@@ -319,6 +319,7 @@ func (s *Server) Register(srv *mcp.Server) {
 	s.registerLinkTools(srv)
 	s.registerFeatureTools(srv)
 	s.registerMachineTools(srv)
+	s.registerSessionShareTool(srv)
 }
 
 func Run(ctx context.Context, s *Server, version string) error {
