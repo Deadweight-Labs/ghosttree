@@ -55,6 +55,16 @@ type Result struct {
 	FromBranch  string `json:"from_branch,omitempty"`
 	ToBranch    string `json:"to_branch,omitempty"`
 	Target      string `json:"target,omitempty"`
+	// The merge close (REQ-834): a met criterion names its number in the issue
+	// (RequestID) and the proof the block checked, "commit:<sha>" or
+	// "file:<path>"; a follow-up names the package and the pull request it
+	// leaves, the issues the rest comes from and the open criteria it carries.
+	Criterion int      `json:"criterion,omitempty"`
+	Proof     string   `json:"proof,omitempty"`
+	PackageID int64    `json:"package_id,omitempty"`
+	PR        int64    `json:"pr,omitempty"`
+	Origins   []int64  `json:"origins,omitempty"`
+	Criteria  []string `json:"criteria,omitempty"`
 }
 
 // MinEvidenceRunes is the shortest quote that counts as evidence: a word or two
@@ -261,7 +271,7 @@ func (g Gate) verdict(r Result, used map[string]int, account int64, person strin
 		return store.ResultNoEvidence
 	case account == 0 || person == "":
 		return store.ResultInvalid
-	case r.Kind == ResultIssue && r.SameAs > 0:
+	case (r.Kind == ResultIssue || r.Kind == ResultFollowUp) && r.SameAs > 0:
 		// The wish is already an open issue: the record points to it, and
 		// nothing is proposed a second time.
 		if openRequestIn(g.Store, g.Run.Project, r.SameAs) {
@@ -346,6 +356,8 @@ func validResult(st *store.Store, project string, r Result) string {
 		if r.KnowledgeID <= 0 || strings.TrimSpace(r.Body) == "" {
 			return store.ResultInvalid
 		}
+	case ResultFollowUp, ResultCriterionMet:
+		return validPackageClose(st, project, r)
 	case ResultComment:
 		if r.IdeaID == 0 || strings.TrimSpace(r.Body) == "" {
 			return store.ResultBadTarget
@@ -410,7 +422,11 @@ func (w writer) propose(r Result) (int64, error) {
 	if w.run.DryRun {
 		return 0, errDryRunWrite
 	}
-	return w.st.InsertKnowledge(w.note(r))
+	id, err := w.st.InsertKnowledge(w.note(r))
+	if err == nil && r.Kind == ResultFollowUp {
+		w.notifyFollowUp(r, 0)
+	}
+	return id, err
 }
 
 // note is the staged entry of a proposal. Acceptance compares the entry with
@@ -431,6 +447,10 @@ func (w writer) note(r Result) store.Knowledge {
 		k.Title = ResultTitlePrefix + "Pain? " + r.Title
 	case ResultCriterion:
 		k.Title = fmt.Sprintf("%sKriterium? REQ-%d: %s", ResultTitlePrefix, r.RequestID, r.Title)
+	case ResultFollowUp:
+		k.Title = ResultTitlePrefix + "Folgeauftrag? " + r.Title
+	case ResultCriterionMet:
+		k.Title = fmt.Sprintf("%sKriterium erfüllt? AC-%d.%d: %s", ResultTitlePrefix, r.RequestID, r.Criterion, r.Title)
 	case ResultRelation:
 		k.Title = fmt.Sprintf("%sBeziehung? REQ-%d %s REQ-%d", ResultTitlePrefix, r.RequestID, r.Relation, r.OtherID)
 		if r.IdeaID > 0 {
@@ -505,6 +525,10 @@ func (w writer) apply(r Result, noteID int64) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("REQ-%d#%d", r.RequestID, c.ID), nil
+	case ResultFollowUp:
+		return w.applyFollowUp(r, noteID)
+	case ResultCriterionMet:
+		return w.applyCriterionMet(r)
 	case ResultRelation:
 		if r.IdeaID > 0 {
 			if _, err := w.access().LinkFeature(r.FeatureID, "idea", r.IdeaID, r.Relation, w.actor()); err != nil {
@@ -677,7 +701,7 @@ func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 			return store.ErrWorkflowResult
 		}
 		err = st.UpdateKnowledgeFromWeb(id, map[string]string{"status": "deprecated"}, person)
-	case ResultIssue:
+	case ResultIssue, ResultFollowUp:
 		id, perr := strconv.ParseInt(strings.TrimPrefix(res.Ref, "REQ-"), 10, 64)
 		if perr != nil {
 			return store.ErrWorkflowResult

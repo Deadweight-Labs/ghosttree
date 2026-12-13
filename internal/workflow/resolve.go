@@ -148,8 +148,25 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 				return out, berr
 			}
 		}
-		if err != nil || len(results) == 0 || ctx.Err() != nil {
+		if err == nil && len(asm.data.Verdicts) > 0 {
+			// The verdicts of a merge close are data on the run, also for a dry run.
+			if verr := r.Store.SetWorkflowVerdicts(run.ID, asm.data.Verdicts); verr != nil {
+				return out, verr
+			}
+		}
+		// What a block settles beside its results (the state of a package) is
+		// written once the gate has written them, never for a dry run.
+		after := func() error {
+			if spec.After == nil || run.DryRun || ctx.Err() != nil {
+				return nil
+			}
+			return spec.After(r.Store, run, &asm.data)
+		}
+		if err != nil || ctx.Err() != nil {
 			return out, err
+		}
+		if len(results) == 0 {
+			return out, after()
 		}
 		// Evidence counts only from the declared inputs, never from the prompt
 		// or the instruction around them.
@@ -168,7 +185,7 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		} else {
 			out.Result += grep.String()
 		}
-		return out, nil
+		return out, after()
 	}), version, nil
 }
 

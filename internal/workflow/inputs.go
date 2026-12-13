@@ -55,6 +55,12 @@ type Data struct {
 	// Balances is what an intake block tallied per session; the engine stores
 	// it with the run.
 	Balances []store.WorkflowBalance
+	// Package is the work package of the pull request as the merge close
+	// reads it, Close what that block found, Verdicts its judgement per open
+	// criterion (REQ-834).
+	Package  *ClosePackage
+	Close    *CloseOutcome
+	Verdicts []store.WorkflowVerdict
 }
 
 // SessionText is what a person typed in one session.
@@ -378,6 +384,11 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 			b.WriteString("</session>\n")
 		}
 		return strings.TrimSpace(b.String()), true
+	case "pr.package":
+		if p := a.closePackage(); p != nil {
+			return p.Text(), true
+		}
+		return "", a.pr() != nil
 	case "requests.criteria":
 		list, err := a.st.OpenRequestCriteria(a.run.Project, 4*maxListLines)
 		if err != nil {

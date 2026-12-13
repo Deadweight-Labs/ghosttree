@@ -244,10 +244,12 @@ func TestSwitchedOnWorkflowThatFailsTheCheckSaysSo(t *testing.T) {
 	save("veraltet", "---\non: idea.created\nuses: ghosttree/idea-match\nmodel: weg\nresults:\n  comment: 1\n---\n")
 	save("sauber", "---\non: pr.merged\nuses: ghosttree/echo\n---\n")
 	_, list := fetchPage(t, e.Lead, e.Base+"/ui/x/shell/workflows")
-	mustContain(t, "list", list, "Fails the check", "unknown model alias weg")
-	if strings.Count(list, "Fails the check") != 1 {
-		t.Fatalf("only the stale workflow is marked:\n%s", list)
+	mustContain(t, "list", list, "unknown model alias weg")
+	if strings.Count(list, "unknown model alias weg") != 2 {
+		t.Fatalf("only the stale workflow is marked (title and label once each):\n%s", list)
 	}
+	_, picked := fetchPage(t, e.Lead, e.Base+"/ui/x/shell/workflows?workflow=veraltet")
+	mustContain(t, "picked", picked, "Fails the check")
 	_, page := fetchPage(t, e.Lead, e.Base+"/ui/x/shell/workflows/veraltet")
 	mustContain(t, "page", page, "Fails the check")
 	_, clean := fetchPage(t, e.Lead, e.Base+"/ui/x/shell/workflows/sauber")
