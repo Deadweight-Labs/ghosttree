@@ -197,6 +197,11 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 	if !pr.Known || pr.HeadSHA == "" {
 		return done("", "", "the pull request or its head commit is not known to ghosttree; nothing reviewed"), nil
 	}
+	if _, ok := in.Values["pr.review_scope"]; !ok {
+		// Without the scope the block cannot tell "nothing touched" from "nothing
+		// read": that is a failure of the run, never an empty review.
+		return store.WorkflowRunOutcome{}, errors.New("the input pr.review_scope was not assembled")
+	}
 	if in.Data.ScopeErr != "" {
 		// An error is not "touches nothing": the run fails, and the review ends
 		// without a verdict instead of passing as empty.

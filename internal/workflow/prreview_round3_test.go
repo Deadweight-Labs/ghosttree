@@ -93,7 +93,7 @@ func TestTheBlockSeparatesAnErrorFromNothingTouchedAndNeverPassesWithoutProof(t 
 	})
 	pr := &store.WorkflowPR{Known: true, HeadSHA: headOne}
 	base := func() Input {
-		return Input{Data: &Data{PR: pr}, Values: map[string]string{"pr.diff": reviewDiff}, Def: &Def{}}
+		return Input{Data: &Data{PR: pr}, Values: map[string]string{"pr.diff": reviewDiff, "pr.review_scope": "x"}, Def: &Def{}}
 	}
 	in := base()
 	in.Data.ScopeErr = "work package: database is locked"

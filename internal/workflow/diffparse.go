@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -38,6 +37,8 @@ type diffSection struct {
 	// marked it as having changes but no patch.
 	status  string
 	noPatch bool
+	// lang is the comment syntax of the file (langNone: it is not code).
+	lang lang
 }
 
 // incomplete says the file shows less than its header counts: it has no patch
@@ -60,40 +61,9 @@ func (s diffSection) incomplete() bool {
 }
 
 var (
-	hunkHeader   = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@`)
-	forgeHeader  = regexp.MustCompile(`^--- (.+) \((added|modified|removed|renamed|changed|copied|unchanged)[^)]*, \+(\d+) -(\d+)\)$`)
-	commentStart = []string{"//", "#", "/*", "*", "--", ";", "<!--", "'''", `"""`, "%"}
+	hunkHeader  = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@`)
+	forgeHeader = regexp.MustCompile(`^--- (.+) \((added|modified|removed|renamed|changed|copied|unchanged)[^)]*, \+(\d+) -(\d+)\)$`)
 )
-
-// notCode says a file holds prose, documentation or test data: a line there may
-// say anything (a pull request can add a page that tells the reviewer what to
-// conclude), so it is no proof of what the code does.
-func notCode(p string) bool {
-	lp := strings.ToLower(p)
-	if strings.Contains(lp, "testdata/") || strings.Contains(lp, "/fixtures/") || strings.HasPrefix(lp, "docs/") || strings.Contains(lp, "/docs/") {
-		return true
-	}
-	switch path.Ext(lp) {
-	case ".md", ".txt", ".rst", ".html", ".htm", ".json", ".yml", ".yaml", ".toml", ".csv", ".tmpl", ".xml", ".svg", ".adoc":
-		return true
-	}
-	return false
-}
-
-// commentOnly says whether a line of source holds nothing but a comment: a
-// comment may say anything, so it proves nothing about what the code does.
-func commentOnly(line string) bool {
-	t := strings.TrimSpace(line)
-	if t == "" {
-		return true
-	}
-	for _, p := range commentStart {
-		if strings.HasPrefix(t, p) {
-			return true
-		}
-	}
-	return false
-}
 
 func atoiOr(s string, def int) int {
 	if s == "" {
@@ -111,6 +81,7 @@ func parseDiff(diff string) []diffSection {
 	var out []diffSection
 	var added, code, all []string
 	var cur diffSection
+	var cs commentState
 	have := false
 	oldRem, newRem := 0, 0
 	flush := func() {
@@ -123,6 +94,7 @@ func parseDiff(diff string) []diffSection {
 	start := func(p, status string, wantAdd, wantDel int) {
 		flush()
 		cur, have, oldRem, newRem = diffSection{path: strings.TrimSpace(p), status: status, wantAdd: wantAdd, wantDel: wantDel}, true, 0, 0
+		cur.lang, cs = langOf(cur.path), commentState{}
 	}
 	for _, line := range strings.Split(diff, "\n") {
 		if oldRem > 0 || newRem > 0 {
@@ -132,8 +104,10 @@ func parseDiff(diff string) []diffSection {
 				cur.gotAdd++
 				added = append(added, line[1:])
 				all = append(all, line[1:])
-				if !notCode(cur.path) && !commentOnly(line[1:]) {
-					code = append(code, line[1:])
+				// Comments are followed through every line of the new side, so a
+				// block comment that a context line opened is known here.
+				if c := strings.TrimSpace(stripComments(line[1:], cur.lang, &cs)); c != "" && cur.lang != langNone {
+					code = append(code, c)
 				}
 				continue
 			case strings.HasPrefix(line, "-"):
@@ -146,6 +120,9 @@ func parseDiff(diff string) []diffSection {
 			case strings.HasPrefix(line, " ") || line == "":
 				oldRem--
 				newRem--
+				if line != "" {
+					stripComments(line[1:], cur.lang, &cs)
+				}
 				continue
 			}
 			// Not a hunk line: the counts were wrong (a truncated patch); leave the hunk.
@@ -166,6 +143,7 @@ func parseDiff(diff string) []diffSection {
 		case hunkHeader.MatchString(line):
 			m := hunkHeader.FindStringSubmatch(line)
 			oldRem, newRem = atoiOr(m[1], 1), atoiOr(m[2], 1)
+			cs = commentState{}
 		}
 	}
 	flush()

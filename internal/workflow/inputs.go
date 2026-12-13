@@ -212,7 +212,7 @@ func (a *assembler) sessions() []SessionText {
 			st.Date = sess.StartedAt[:10]
 		}
 		for _, c := range sessiondistill.UserChunks(chunks) {
-			text := cut(strings.TrimSpace(c.Text), maxMessageChars)
+			text := neutralizeText(cut(strings.TrimSpace(c.Text), maxMessageChars))
 			if total+len(text) > maxMessagesChars {
 				break
 			}
@@ -254,7 +254,7 @@ func (a *assembler) assistantLines(chunks []store.Chunk) []string {
 		if c.Role != "assistant" {
 			continue
 		}
-		text := cut(oneLine(c.Text), maxAssistantChars)
+		text := neutralizeText(cut(oneLine(c.Text), maxAssistantChars))
 		if text == "" {
 			continue
 		}

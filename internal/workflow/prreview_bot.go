@@ -4,19 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/forge"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
-
-// lockOf is the lock of one pull request: a run that ends and the sweep that
-// catches up must not both write its comment and its review. The state is read
-// again under the lock, so that the second one sees what the first one wrote.
-func (p *ReviewPublisher) lockOf(project string, pr int64) *sync.Mutex {
-	m, _ := p.locks.LoadOrStore(fmt.Sprintf("%s#%d", project, pr), &sync.Mutex{})
-	return m.(*sync.Mutex)
-}
 
 // bot writes the comment and the review of the bot, only for a review whose
 // workflow asked for them. A refusal (the App has no right to write pull
@@ -65,7 +56,7 @@ func (p *ReviewPublisher) bot(ctx context.Context, inst int64, rv store.PRReview
 		return
 	}
 	st.CommentID = id
-	cleared := rv.State == store.ReviewPass || rv.State == store.ReviewEmpty || overridden
+	cleared := rv.State == store.ReviewPass || overridden
 	if st.ChangesReviewID > 0 && cleared {
 		err := p.Forge.DismissPullReview(ctx, inst, rv.Project, rv.PR, st.ChangesReviewID, "ghosttree: this commit is released, what the review asked for is cleared")
 		if errors.Is(err, forge.ErrPermissionMissing) || isRate(err) {

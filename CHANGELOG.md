@@ -192,9 +192,10 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   request is neutral. Without the right Checks: write the run page and the
   pull request say so, and the verdict is written once the right is there. A
   review also never passes on a diff that is only a part of the change (cut by
-  the size bound or the pages of files, a file without a patch), and a page of
-  prose, documentation or test data in the diff is no proof of what the code does;
-  text of strangers in a prompt cannot close its own `<input>`. A
+  the size bound or the pages of files, a file without a patch, also a removed
+  one), and only code of a file of a known source language counts as proof, with
+  its line, trailing and block comments taken out (a string literal still counts);
+  text of strangers in a prompt cannot close or open any tag of the machine. A
   workflow that declares `results: comment` also writes one comment that every
   push updates and, where the App holds Pull requests: write, a review that asks
   for changes while the review blocks and otherwise only comments (the App never

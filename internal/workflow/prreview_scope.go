@@ -177,10 +177,10 @@ func (a *assembler) reviewScopeText() string {
 			if i.Required {
 				role = "mandatory"
 			}
-			fmt.Fprintf(&b, "<request ref=\"REQ-%d\" title=%q source=%q role=%q>\n", i.RequestID, cut(oneLine(a.scopeTitles()[i.RequestID]), 200), i.Source, role)
+			fmt.Fprintf(&b, "<request ref=\"REQ-%d\" title=%q source=%q role=%q>\n", i.RequestID, neutralizeText(cut(oneLine(a.scopeTitles()[i.RequestID]), 200)), i.Source, role)
 			last = i.RequestID
 		}
-		fmt.Fprintf(&b, "%s [%s] %s\n", i.Ref, i.State, i.Text)
+		fmt.Fprintf(&b, "%s [%s] %s\n", i.Ref, i.State, neutralizeText(i.Text))
 	}
 	b.WriteString("</request>")
 	return b.String()

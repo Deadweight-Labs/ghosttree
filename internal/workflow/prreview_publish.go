@@ -57,7 +57,7 @@ type ReviewPublisher struct {
 	mu     sync.Mutex
 	rested map[string]time.Time
 	// locks hold one lock per pull request (lockOf).
-	locks sync.Map
+	locks map[string]*prLock
 }
 
 func (p *ReviewPublisher) now() time.Time {
@@ -188,9 +188,8 @@ func (p *ReviewPublisher) Loop(ctx context.Context, every time.Duration) {
 
 // publish writes the state of a review to GitHub and records what came of it.
 func (p *ReviewPublisher) publish(ctx context.Context, rv store.PRReview) (store.PRReview, error) {
-	mu := p.lockOf(rv.Project, rv.PR)
-	mu.Lock()
-	defer mu.Unlock()
+	release := p.lock(rv.Project, rv.PR)
+	defer release()
 	// Read again under the lock: a run and the sweep may have been here first.
 	if fresh, err := p.Store.PRReviewByID(rv.ID); err == nil {
 		rv = fresh
