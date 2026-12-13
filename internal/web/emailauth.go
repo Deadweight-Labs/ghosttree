@@ -632,10 +632,10 @@ func (a *app) redeemMail(w http.ResponseWriter, r *http.Request, l lang, in stor
 		}
 		a.confirmDonePage(l, w, account.Email, next, false)
 	case store.ChallengeReset:
-		// Ein neues Passwort beendet alle Sitzungen des Kontos, auch gestohlene.
-		// Die Person landet dort, wo sie es geändert sieht: am Passwortformular
-		// ihres Profils, mit der Bestätigung.
-		a.sessions.dropAccount(account.ID)
+		// Ein neues Passwort beendet alle Sitzungen des Kontos, auch gestohlene;
+		// RedeemChallenge tut das in derselben Transaktion. Die Person landet
+		// dort, wo sie es geändert sieht: am Passwortformular ihres Profils, mit
+		// der Bestätigung.
 		a.takeNext(w, r, "")
 		a.startSessionAt(w, r, store.Principal{ID: account.ID, Label: account.Name, TokenKind: store.WebSessionKind}, settingsHref+"?notice=password_reset#"+profilePasswordSection)
 	default:
@@ -833,16 +833,19 @@ func (a *app) profilePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash, err := passhash.Hash(pw)
-	if err == nil {
-		err = a.store.SetPassword(me.ID, hash)
-	}
 	if err != nil {
 		http.Error(w, l.msg("adm.load_failed"), http.StatusInternalServerError)
 		return
 	}
-	// Andere Sitzungen enden; die jetzige bleibt.
+	// Das Passwort ändert sich und die anderen Sitzungen enden in einer
+	// Transaktion; die jetzige bleibt.
+	keep := ""
 	if c, err := a.sessionCookieOf(r); err == nil {
-		a.sessions.dropAccountExcept(me.ID, c.Value)
+		keep = c.Value
+	}
+	if err := a.store.SetPasswordAndDropSessions(me.ID, hash, keep); err != nil {
+		http.Error(w, l.msg("adm.load_failed"), http.StatusInternalServerError)
+		return
 	}
 	http.Redirect(w, r, settingsHref+"?notice=password_saved#"+profilePasswordSection, http.StatusSeeOther)
 }

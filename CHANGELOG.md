@@ -1469,6 +1469,12 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Fixed
 
+- Browser sign-ins survive a server restart (REQ-845). Sessions are kept in the
+  database under a hash of the cookie value and end at their expiry, on
+  sign-out, when an account's sessions or token are revoked, or when the account
+  is disabled. Sessions from one-time login links keep their restrictions and
+  fixed lifetime. New `web_sessions` table (additive); the upgrade itself signs
+  everyone out once.
 - The inbox names the right sender and keeps the whole question (REQ-689). A
   question from one person to another shows the person's name instead of
   "Someone", in the row and in "Reply sent to …". The answer to a question that

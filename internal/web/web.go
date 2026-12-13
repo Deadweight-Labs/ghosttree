@@ -250,7 +250,7 @@ func (a *app) uiHeaders(h http.Header) {
 
 func newApp(st *store.Store, opts ...Option) http.Handler {
 	parsePages()
-	a := &app{store: st, sessions: newSessions(), joinLimits: newJoinLimiter(), inviteNames: newInviteNameGuard(), inviteLinks: newInviteLinks(), sourceFlows: newSourceFlows()}
+	a := &app{store: st, sessions: newSessions(st), joinLimits: newJoinLimiter(), inviteNames: newInviteNameGuard(), inviteLinks: newInviteLinks(), sourceFlows: newSourceFlows()}
 	for _, opt := range opts {
 		opt(a)
 	}
