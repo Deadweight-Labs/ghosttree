@@ -14,55 +14,27 @@ import (
 
 var badgeRE = regexp.MustCompile(`class="shell-badge"[^>]*>(\d+)</b>`)
 
-// The number beside Requests counts the open tasks for the viewer, through the
-// same visibility as the list: not the ones for somebody else, not a hidden
-// project's, and a guest only counts what is assigned to them.
-func TestOpenTasksForMeShowAsABadgeAndCountOnlyWhatIsVisible(t *testing.T) {
+// The account menu carries no work numbers (REQ-840): the open tasks of the viewer are
+// counted where the work is, not beside an entry of the menu.
+func TestTheAccountMenuCarriesNoWorkNumbers(t *testing.T) {
 	e := ovEnv(t)
 	req := rqMake(t, e.St, rqSpec{Title: "Ship it"})
-	hidden := rqMake(t, e.St, rqSpec{Title: "Hidden thing", Project: shellHiddenProject})
 	tpTask(t, e, shellProject, req.Request.ID, humantask.CreateInput{Title: "For everyone"})
 	tpTask(t, e, shellProject, req.Request.ID, humantask.CreateInput{Title: "For anna", Assignee: "anna"})
-	tpTask(t, e, shellProject, req.Request.ID, humantask.CreateInput{Title: "For gina", Assignee: "gina"})
-	tpTask(t, e, shellHiddenProject, hidden.Request.ID, humantask.CreateInput{Title: "SECRET-TASK"})
-
-	count := func(c *http.Client, path string) string {
-		t.Helper()
-		_, page := fetchPage(t, c, e.Base+path)
-		m := badgeRE.FindStringSubmatch(page)
-		if m == nil {
-			return ""
+	for name, c := range map[string]*http.Client{"owner": e.Owner, "member": e.Member, "guest": e.Guest, "reviewer": e.Reviewer} {
+		_, page := fetchPage(t, c, e.Base+"/ui/inbox")
+		if badgeRE.MatchString(page) {
+			t.Errorf("%s: a number stands beside an entry of the menu", name)
 		}
-		return m[1]
+		i := strings.Index(page, `class="pop r account-menu"`)
+		j := strings.Index(page[i:], `</details>`)
+		if i < 0 || j < 0 {
+			t.Fatalf("%s: no account menu", name)
+		}
+		if regexp.MustCompile(`>\s*\d+\s*<`).MatchString(page[i : i+j]) {
+			t.Errorf("%s: the account menu carries a number: %s", name, page[i:i+j])
+		}
 	}
-	if got := count(e.Member, "/ui/inbox"); got != "2" {
-		t.Errorf("anna's badge = %q, want 2 (hers and the one for everyone)", got)
-	}
-	// Ein Gast erledigt keine Aufgaben (Robin, 2026-11-09): auch die ihm
-	// zugewiesene wartet nicht auf ihn.
-	if got := count(e.Guest, "/ui/inbox"); got != "" {
-		t.Errorf("gina's badge = %q, want none (a guest does not mark tasks done)", got)
-	}
-	if got := count(e.Owner, "/ui/inbox"); got != "2" {
-		t.Errorf("alice's badge = %q, want 2 (the two for everyone, one of them in the project only she is in)", got)
-	}
-	if got := count(e.Reviewer, "/ui/inbox"); got != "1" {
-		t.Errorf("rita's badge = %q, want 1", got)
-	}
-	// Nothing open: no badge at all.
-	none := ovEnv(t)
-	if got := count2(t, none, none.Member, "/ui/inbox"); got != "" {
-		t.Errorf("badge without tasks = %q", got)
-	}
-}
-
-func count2(t *testing.T, e shellEnv, c *http.Client, path string) string {
-	t.Helper()
-	_, page := fetchPage(t, c, e.Base+path)
-	if m := badgeRE.FindStringSubmatch(page); m != nil {
-		return m[1]
-	}
-	return ""
 }
 
 func trackSince(t *testing.T, st *store.Store, at string) {

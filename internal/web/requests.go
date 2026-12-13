@@ -355,7 +355,12 @@ func (a *app) requestPage(w http.ResponseWriter, r *http.Request) {
 // way on is to make one.
 func (a *app) requestNew(w http.ResponseWriter, r *http.Request) {
 	target := "/ui/orgs"
-	if m := a.newMenuFor(r, a.shellBaseFor(r), a.pickOrg(r, a.orgsOf(r))); m != nil && m.Issue != "" {
+	base := a.shellBaseFor(r)
+	here := selectedProjectOf(base)
+	if !repoAddressable(here) {
+		here = ""
+	}
+	if m := a.newMenuFor(r, base, a.pickOrg(r, a.orgsOf(r)), here); m != nil && m.Issue != "" {
 		target = m.Issue
 		if r.URL.RawQuery != "" {
 			target += "?" + r.URL.RawQuery

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Deadweight-Labs/ghosttree/internal/humantask"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
@@ -41,9 +40,6 @@ type shellMemoKey struct{}
 // shellMemo hängt an der Anfrage (requirePerson) und hält die Hülle.
 type shellMemo struct {
 	base *shellBase
-	// tasks is the number of open tasks for the viewer, once counted.
-	tasks    int
-	tasksSet bool
 	// review is the number of proposals waiting for the viewer's review.
 	review    int
 	reviewSet bool
@@ -111,6 +107,9 @@ type shellView struct {
 	Scope *shellScope
 	// New is the "+" menu of the header: what the viewer can create from here.
 	New *newMenu
+	// Here is the repository the page stands in (its band, or the scope of a global
+	// page); "" outside one. The "+" menu and the command palette create and jump there.
+	Here string
 }
 
 // shellScope names the repository the page is narrowed to.
@@ -119,9 +118,10 @@ type shellScope struct {
 }
 
 // newMenu are the targets of the "+" menu. Issue, idea and pain lead to the form
-// of one repository (the one of the page, else the chosen or first one); Repo
-// leads to where an organization owner creates one; Org leads to the form for a
-// new organization. A target the viewer cannot reach is empty and not shown.
+// of the repository the page stands in; outside a repository they lead to the
+// page that asks which one (newPickHref), never to a repository nobody chose.
+// Repo leads to where an organization owner creates one; Org leads to the form
+// for a new organization. A target the viewer cannot reach is empty and not shown.
 type newMenu struct {
 	Issue, Idea, Pain, Repo, Org string
 }
@@ -129,26 +129,53 @@ type newMenu struct {
 // Any is true when the menu has at least one target.
 func (m *newMenu) Any() bool { return m != nil && (m.Issue != "" || m.Repo != "" || m.Org != "") }
 
-// newMenuFor builds the "+" menu for the viewer on this request.
-func (a *app) newMenuFor(r *http.Request, base shellBase, work store.Org) *newMenu {
+// newPickPath is the page that asks for the repository a new issue, idea or pain is made in.
+const newPickPath = "/ui/new"
+
+// newKinds are the things the "+" menu makes in a repository, with the kind the form takes.
+var newKinds = []string{newKindIssue, newKindIdea, newKindPain}
+
+// newPickHref is the page that asks for the repository of a new object of the kind.
+func newPickHref(kind string) string {
+	if kind == newKindIssue {
+		return newPickPath
+	}
+	return newPickPath + "?kind=" + url.QueryEscape(kind)
+}
+
+// newFormHref is the form of a new object in one repository.
+func newFormHref(repo, kind string) string {
+	if kind == newKindIssue {
+		return repo + "/issues/new"
+	}
+	return repo + "/issues/new?kind=" + url.QueryEscape(kind)
+}
+
+// hereRepo is the repository the page stands in: the one of its band, else the
+// one a global page is narrowed to (the name behind the page name in the header).
+// "" when the page is in none.
+func hereRepo(r *http.Request, sc *shellScope) string {
+	if rv := repoFrom(r); rv != nil && repoAddressable(rv.Project) {
+		return rv.Project
+	}
+	if sc != nil && repoAddressable(sc.Remote) {
+		return sc.Remote
+	}
+	return ""
+}
+
+// newMenuFor builds the "+" menu for the viewer on this request. here is the
+// repository of the page ("" outside one).
+func (a *app) newMenuFor(r *http.Request, base shellBase, work store.Org, here string) *newMenu {
 	if base.who.kind == viewerGuest {
 		return nil
 	}
 	m := &newMenu{}
-	repo := ""
-	if rv := repoFrom(r); rv != nil {
-		repo = rv.Href
-	} else {
-		for _, p := range base.projects {
-			if (repo == "" || p.Selected) && repoAddressable(p.Remote) {
-				repo = repoHref(p.Remote)
-			}
-		}
-	}
-	if repo != "" {
-		m.Issue = repo + "/issues/new"
-		m.Idea = m.Issue + "?kind=idea"
-		m.Pain = m.Issue + "?kind=pain"
+	if here != "" {
+		repo := repoHref(here)
+		m.Issue, m.Idea, m.Pain = newFormHref(repo, newKindIssue), newFormHref(repo, newKindIdea), newFormHref(repo, newKindPain)
+	} else if len(base.projects) > 0 {
+		m.Issue, m.Idea, m.Pain = newPickHref(newKindIssue), newPickHref(newKindIdea), newPickHref(newKindPain)
 	}
 	if browserPrincipal(r).May(store.RightOrgCreate) {
 		m.Org = newOrgHref
@@ -268,7 +295,7 @@ var projectAware = map[string]bool{"inbox": true, "overview": true, "setup": tru
 
 // projectNeutral sind die Seiten über Konto und Verwaltung. Sie filtern nach
 // nichts; die Projektauswahl steht dort nicht, damit sie keinen Filter vortäuscht.
-var projectNeutral = map[string]bool{"issue": true, "pain": true, "knowledgeitem": true, "session": true, "orgs": true, "tokens": true, "device": true, "devicecheck": true, "devicedone": true, "interactive": true, "profile": true, "dashboard": true}
+var projectNeutral = map[string]bool{"issue": true, "pain": true, "knowledgeitem": true, "session": true, "orgs": true, "tokens": true, "device": true, "devicecheck": true, "devicedone": true, "interactive": true, "profile": true, "dashboard": true, "newpick": true}
 
 // navSection ist der Eintrag der Seitenleiste, unter dem eine Seite steht.
 func navKeyFor(section string, kind viewerKind) string {
@@ -305,26 +332,18 @@ func (a *app) shellFor(r *http.Request, name string) shellView {
 		v.Initial = strings.ToUpper(string([]rune(label)[:1]))
 	}
 
-	// Five entries: Home, Agents, Requests, Rooms, Knowledge. A guest has no
-	// agents and no rooms; what is left of Agents for them is the sessions list.
-	v.Primary = []navItem{item("overview", "nav.home", "/ui/")}
+	// The account menu leads to what belongs to the person: the agents (for a guest, the
+	// sessions). Home, issues, rooms and knowledge are reached from the page, the
+	// repositories and the palette; no number stands beside any of them.
 	if kind != viewerGuest {
-		v.Primary = append(v.Primary, item("agents", "nav.agents", "/ui/agents"))
+		v.Primary = []navItem{item("agents", "nav.agents", "/ui/agents")}
 	} else {
-		v.Primary = append(v.Primary, item("sessions", "nav.sessions", "/ui/sessions"))
+		v.Primary = []navItem{item("sessions", "nav.sessions", "/ui/sessions")}
 	}
-	open := a.openTaskCount(r, selectedProjectOf(base))
-	requests := item("requests", "nav.requests", "/ui/requests")
-	requests.Count = open
-	v.Primary = append(v.Primary, requests)
-	if kind != viewerGuest {
-		v.Primary = append(v.Primary, item("rooms", "nav.rooms", "/ui/coord"))
+	knowledgeReview := 0
+	if who.reviewer && (name == "knowledge" || name == "review" || name == "context") {
+		knowledgeReview = a.reviewCount(r, selectedProjectOf(base))
 	}
-	knowledge := item("knowledge", "nav.knowledge", "/ui/knowledge")
-	if who.reviewer {
-		knowledge.Count, knowledge.Quiet = a.reviewCount(r, selectedProjectOf(base)), true
-	}
-	v.Primary = append(v.Primary, knowledge)
 
 	tab := func(key, label, href string, on bool) navItem {
 		return navItem{Key: key, Label: label, Href: href, Current: on}
@@ -345,7 +364,7 @@ func (a *app) shellFor(r *http.Request, name string) shellView {
 	case "knowledge", "review", "context":
 		if who.reviewer {
 			review := tab("review", "nav.review", "/ui/review", name == "review")
-			review.Count = knowledge.Count
+			review.Count = knowledgeReview
 			v.Tabs = []navItem{tab("search", "nav.search", "/ui/knowledge", name == "knowledge"), review, tab("context", "nav.context", "/ui/context", name == "context")}
 			v.TabsLabel = "nav.knowledge"
 		}
@@ -374,7 +393,6 @@ func (a *app) shellFor(r *http.Request, name string) shellView {
 	// The bell leads to the inbox, which lists every repo unless one is named in its address.
 	v.Inbox = a.inboxFor(r, "").Count()
 	v.Orgs = a.orgSwitchFor(r, orgs, work)
-	v.New = a.newMenuFor(r, base, work)
 
 	v.ProjectAction = "/ui/knowledge"
 	if projectAware[name] {
@@ -390,6 +408,8 @@ func (a *app) shellFor(r *http.Request, name string) shellView {
 			}
 		}
 	}
+	v.Here = hereRepo(r, v.Scope)
+	v.New = a.newMenuFor(r, base, work, v.Here)
 	return v
 }
 
@@ -432,33 +452,6 @@ func selectedProjectOf(base shellBase) string {
 		}
 	}
 	return ""
-}
-
-// openTaskCount is the number of open tasks for the viewer in the chosen
-// project (or all they can see): assigned to them, or for everyone. It counts
-// what ListHumanTasks lets through, nothing else, and once per request.
-func (a *app) openTaskCount(r *http.Request, project string) int {
-	memo, _ := r.Context().Value(shellMemoKey{}).(*shellMemo)
-	if memo != nil && memo.tasksSet {
-		return memo.tasks
-	}
-	pa := a.access(r)
-	n := 0
-	for _, p := range visibleProjects(pa, project) {
-		tasks, err := a.store.ListHumanTasks(pa, store.TaskFilter{Project: p, State: humantask.Open, Mine: true, Limit: tasksShown})
-		if err != nil {
-			continue
-		}
-		for _, t := range tasks {
-			if t.State == humantask.Open && pa.CheckTask(t, store.ActWork) == nil {
-				n++
-			}
-		}
-	}
-	if memo != nil {
-		memo.tasks, memo.tasksSet = n, true
-	}
-	return n
 }
 
 // reviewCount is the number of proposals the viewer can review in the chosen

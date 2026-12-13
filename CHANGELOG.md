@@ -164,6 +164,16 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Added
 
+- A command palette opens with Ctrl+K or `/` and jumps to recently visited pages,
+  repositories, the pages of the current repository, objects by number (REQ-n,
+  PKG-n, KN-n, IDEA-n, PAIN-n, TASK-n, #n; only what the viewer may read) and
+  commands, with the full-text search as the last row. It works by keyboard and
+  as a combobox for screen readers; without JavaScript the header search stays
+  as it was.
+- "New" in the header makes an issue, idea or pain in the repository the page is
+  in. Outside a repository it asks which repository, instead of opening the form
+  of the first one.
+
 - Docker: a `Dockerfile` (static `ctx` on a base without a shell, run as an
   unprivileged user, read-only file system), an image per release on
   `ghcr.io/deadweight-labs/ghosttree` (amd64 and arm64, signed), and a
@@ -987,6 +997,10 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   lock for about 3 ms.
 
 ### Changed
+
+- The account menu has two groups (profile, repositories, agents, organizations;
+  settings, appearance, sign out) and no work numbers. Every number in the
+  header now stands once.
 
 - Every permission check asks one named right from a catalog (REQ-722). The
   browser, the CLI and MCP now ask the same right for the same action: a

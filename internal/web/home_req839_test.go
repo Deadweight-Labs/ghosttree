@@ -75,7 +75,7 @@ func TestProfileAndYourRepositoriesLeadToOnePersonPage(t *testing.T) {
 		`data-account="settings" href="/ui/profile?view=settings"`)
 
 	// The organization switcher lists organizations, not the person.
-	list := regexp.MustCompile(`(?s)class="org-list">(.*?)</div>`).FindStringSubmatch(home)
+	list := regexp.MustCompile(`(?s)class="org-list"[^>]*>(.*?)</div>`).FindStringSubmatch(home)
 	if list == nil {
 		t.Fatal("the organization switcher is gone")
 	}
