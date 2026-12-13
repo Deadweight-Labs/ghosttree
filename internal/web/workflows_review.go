@@ -60,7 +60,7 @@ func (a *app) wfReviewOf(l lang, remote string, runID int64) *wfReviewView {
 		row := wfReviewRow{Ref: i.Ref, Href: base + "/issues/" + strconv.FormatInt(i.RequestID, 10), Verdict: l.msg(gateVerdictKeys[i.Verdict]),
 			Where: i.Where, Note: i.Note, Holds: i.Blocks()}
 		switch i.Verdict {
-		case store.VerdictProven:
+		case store.VerdictProven, store.VerdictDone:
 			row.Tone = "ok"
 		case store.VerdictContradicted:
 			row.Tone = "bad"

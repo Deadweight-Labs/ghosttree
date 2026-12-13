@@ -166,9 +166,20 @@ func (a *assembler) reviewScopeText() string {
 	if len(items) == 0 {
 		return "(the pull request touches no request)"
 	}
+	// What the ledger has met or waived is not judged again: the model does not
+	// see it.
+	var open []store.ReviewItem
+	for _, i := range items {
+		if !settled(i) {
+			open = append(open, i)
+		}
+	}
+	if len(open) == 0 {
+		return "(every criterion of the requests the pull request touches is settled in the ledger already)"
+	}
 	var b strings.Builder
 	last := int64(0)
-	for _, i := range items {
+	for _, i := range open {
 		if i.RequestID != last {
 			if last != 0 {
 				b.WriteString("</request>\n")

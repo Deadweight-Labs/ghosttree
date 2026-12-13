@@ -67,6 +67,10 @@ type Data struct {
 	Review      *ReviewOutcome
 	// ScopeErr is set when the touched requests could not be read.
 	ScopeErr string
+	// Diff is the whole diff the server read for the pull request, before it was
+	// cut to the budget of the model: the findings of the review that need no
+	// model (prreview_memory.go) read all of it.
+	Diff string
 	// Chronicle is what the chronicle block decides on (REQ-836).
 	Chronicle *ChronicleData
 	// Package is the work package of the pull request as the merge close
@@ -450,7 +454,8 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 		}
 		if a.prDiff != nil {
 			if d, err := a.prDiff(ctx, a.run.Project, pr.Number); err == nil && strings.TrimSpace(d) != "" {
-				return cutDiff(d, maxDiffChars), true
+				a.data.Diff = d
+				return budgetDiff(d, maxDiffChars, a.diffTerms()), true
 			}
 		}
 		// Without a diff the changed files stand in; the commits are their own input.

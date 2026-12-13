@@ -32,6 +32,8 @@ type ReviewOutcome struct {
 	State, Reason string
 	// HeadSHA is the commit the review is about.
 	HeadSHA string
+	// Notes are the findings that need no model (prreview_memory.go).
+	Notes []store.ReviewNote
 }
 
 // Counts says how many criteria stand in each verdict.
@@ -42,6 +44,8 @@ func (o ReviewOutcome) Counts() (proven, open, contradicted, blocking int) {
 			proven++
 		case store.VerdictContradicted:
 			contradicted++
+		case store.VerdictDone:
+			// Settled in the ledger before: counted nowhere.
 		default:
 			open++
 		}
@@ -142,6 +146,13 @@ func judgeReview(scope []store.ReviewItem, answer []reviewAnswerItem, diff strin
 	out := make([]store.ReviewItem, 0, len(scope))
 	for _, it := range scope {
 		a, ok := byRef[strings.ToUpper(it.Ref)]
+		if settled(it) {
+			// Met or waived in the ledger already, by an earlier pull request or a
+			// person: it is not judged again, whatever the answer says.
+			it.Verdict, it.Note = store.VerdictDone, "already "+it.State+" in the ledger"
+			out = append(out, it)
+			continue
+		}
 		it.Verdict = store.VerdictOpen
 		if !ok {
 			it.Note = "no verdict"
@@ -172,6 +183,9 @@ func judgeReview(scope []store.ReviewItem, answer []reviewAnswerItem, diff strin
 	}
 	return out
 }
+
+// settled says the ledger has the criterion met or waived.
+func settled(i store.ReviewItem) bool { return i.State == "met" || i.State == "waived" }
 
 // reviewAsker makes the one model call of the review: it decodes the answer into
 // v and returns the prompt and the answer for the run's full text. A test
@@ -210,10 +224,20 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 	scope := in.Data.ReviewScope
 	var items []store.ReviewItem
 	prompt, answer := "", ""
-	if len(scope) == 0 {
+	judgeable := 0
+	for _, i := range scope {
+		if !settled(i) {
+			judgeable++
+		}
+	}
+	switch {
+	case len(scope) == 0:
 		// Nothing to judge: no call, no cost.
 		items = []store.ReviewItem{}
-	} else {
+	case judgeable == 0:
+		// Every criterion is settled in the ledger: nothing to ask either.
+		items = judgeReview(scope, nil, "", pr)
+	default:
 		var ans struct {
 			Criteria []reviewAnswerItem `json:"criteria"`
 		}
@@ -226,6 +250,7 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 	}
 	o := &ReviewOutcome{Items: items, HeadSHA: pr.HeadSHA, State: store.ReviewPass}
 	proven, open, contradicted, blocking := o.Counts()
+	settledCount := len(items) - proven - open - contradicted
 	required := false
 	for _, i := range items {
 		required = required || i.Required
@@ -238,7 +263,7 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 		o.State, verdict = store.ReviewEmpty, "touches no request; nothing reviewed"
 	case blocking > 0:
 		o.State, verdict = store.ReviewBlock, fmt.Sprintf("blocks the merge (%d)", blocking)
-	case diffIncomplete(diff, parseDiff(diff)):
+	case judgeable > 0 && diffIncomplete(diff, parseDiff(diff)):
 		// What was read is not the whole change (cut, or a file without a patch): a
 		// contradiction or a missing criterion may lie in the rest, so nothing passes.
 		o.State, o.Reason = store.ReviewFailed, "the diff is incomplete (cut, or a file without a patch), so no verdict can pass"
@@ -248,5 +273,9 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 		o.State, verdict = store.ReviewEmpty, "no mandatory request and nothing proven; nothing holds the merge"
 	}
 	in.Data.Review = o
-	return done(prompt, answer, fmt.Sprintf("%d criteria: %d proven, %d open, %d contradicted; %s", len(items), proven, open, contradicted, verdict)), nil
+	settledNote := ""
+	if settledCount > 0 {
+		settledNote = fmt.Sprintf(", %d already done", settledCount)
+	}
+	return done(prompt, answer, fmt.Sprintf("%d criteria: %d proven, %d open, %d contradicted%s; %s", len(items), proven, open, contradicted, settledNote, verdict)), nil
 }

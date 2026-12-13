@@ -226,6 +226,11 @@ func goneReason(st *store.Store, project string, r Result, parsed bool, prState 
 		if len(r.Origins) > 0 && !slices.ContainsFunc(r.Origins, func(id int64) bool { return !closed(id) }) {
 			return store.ParkIssueClosed
 		}
+	case ResultPainClose:
+		d, err := st.PainByID(r.PainID)
+		if err != nil || d.Project != project || (d.State != "active" && d.State != "mitigated") {
+			return store.ParkEntryGone
+		}
 	case ResultKnowledgeRetire, ResultKnowledgePromote:
 		k, err := st.KnowledgeByID(r.KnowledgeID)
 		if err != nil || (k.Status != "active" && k.Status != "stale") {

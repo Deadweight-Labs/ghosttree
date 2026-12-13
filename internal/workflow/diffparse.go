@@ -39,6 +39,16 @@ type diffSection struct {
 	noPatch bool
 	// lang is the comment syntax of the file (langNone: it is not code).
 	lang lang
+	// lines are the lines of every hunk in order, with the text the hunk header
+	// carries after its second "@@" (usually the enclosing function).
+	lines []diffLine
+}
+
+// diffLine is one line of a hunk: op is '+', '-' or ' '.
+type diffLine struct {
+	op   byte
+	text string
+	ctx  string
 }
 
 // incomplete says the file shows less than its header counts: it has no patch
@@ -61,7 +71,7 @@ func (s diffSection) incomplete() bool {
 }
 
 var (
-	hunkHeader  = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@`)
+	hunkHeader  = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(.*)$`)
 	forgeHeader = regexp.MustCompile(`^--- (.+) \((added|modified|removed|renamed|changed|copied|unchanged)[^)]*, \+(\d+) -(\d+)\)$`)
 )
 
@@ -82,14 +92,17 @@ func parseDiff(diff string) []diffSection {
 	var added, code, all []string
 	var cur diffSection
 	var cs commentState
+	var lines []diffLine
+	hunkCtx := ""
 	have := false
 	oldRem, newRem := 0, 0
 	flush := func() {
 		if have {
 			cur.added, cur.code, cur.all = strings.Join(added, "\n"), strings.Join(code, "\n"), strings.Join(all, "\n")
+			cur.lines = lines
 			out = append(out, cur)
 		}
-		added, code, all = nil, nil, nil
+		added, code, all, lines = nil, nil, nil, nil
 	}
 	start := func(p, status string, wantAdd, wantDel int) {
 		flush()
@@ -102,6 +115,7 @@ func parseDiff(diff string) []diffSection {
 			case strings.HasPrefix(line, "+"):
 				newRem--
 				cur.gotAdd++
+				lines = append(lines, diffLine{'+', line[1:], hunkCtx})
 				added = append(added, line[1:])
 				all = append(all, line[1:])
 				// Comments are followed through every line of the new side, so a
@@ -113,6 +127,7 @@ func parseDiff(diff string) []diffSection {
 			case strings.HasPrefix(line, "-"):
 				oldRem--
 				cur.gotDel++
+				lines = append(lines, diffLine{'-', line[1:], hunkCtx})
 				all = append(all, line[1:])
 				continue
 			case strings.HasPrefix(line, `\`):
@@ -122,6 +137,7 @@ func parseDiff(diff string) []diffSection {
 				newRem--
 				if line != "" {
 					stripComments(line[1:], cur.lang, &cs)
+					lines = append(lines, diffLine{' ', line[1:], hunkCtx})
 				}
 				continue
 			}
@@ -143,6 +159,7 @@ func parseDiff(diff string) []diffSection {
 		case hunkHeader.MatchString(line):
 			m := hunkHeader.FindStringSubmatch(line)
 			oldRem, newRem = atoiOr(m[1], 1), atoiOr(m[2], 1)
+			hunkCtx = strings.TrimSpace(m[3])
 			cs = commentState{}
 		}
 	}

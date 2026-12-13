@@ -37,7 +37,9 @@ func startWorkflows(ctx context.Context, st *store.Store, logger *slog.Logger, a
 				if !ok {
 					return "", forge.ErrPermissionMissing
 				}
-				return app.PullRequestDiff(ctx, inst, project, pr, 80_000)
+				// Read (nearly) all of it: the budget of the model is spread over
+				// the files later (budgetDiff), not spent on the first ones here.
+				return app.PullRequestDiff(ctx, inst, project, pr, 2_000_000)
 			}
 			// The review of a pull request (REQ-838) shows as the check run
 			// "ghosttree Review". The comment and the review of the bot need the

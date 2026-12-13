@@ -547,7 +547,7 @@ func runServer(ctx context.Context, st *store.Store, cfg serveConfig, stdout, st
 	judgeCtx, stopJudge := context.WithCancel(ctx)
 	waitJudge := startUsageJudge(judgeCtx, st, slog.New(slog.NewJSONHandler(stderr, nil)))
 	workflowCtx, stopWorkflows := context.WithCancel(ctx)
-	waitWorkflows := startWorkflows(workflowCtx, st, slog.New(slog.NewJSONHandler(stderr, nil)), ai, cfg.CheckPublicURL)
+	waitWorkflows := startWorkflows(workflowCtx, st, slog.New(slog.NewJSONHandler(stderr, nil)), ai, reviewBaseURL(cfg))
 	handler := buildServerHandler(st, cfg, stderr)
 	var acme *acmeServers
 	if cfg.TLS.enabled() {
@@ -783,4 +783,15 @@ func serverLanguage(cfg serveConfig) string {
 		return ""
 	}
 	return cfg.Language
+}
+
+// reviewBaseURL is the address the check run "ghosttree Review" links to (the
+// page of the run): --check-public-url where it is set, else the server's own
+// public URL, so that "Details" on GitHub leads to the run and not to nowhere.
+// Empty only where the operator named no external address at all.
+func reviewBaseURL(cfg serveConfig) string {
+	if cfg.CheckPublicURL != "" {
+		return cfg.CheckPublicURL
+	}
+	return cfg.PublicURL
 }

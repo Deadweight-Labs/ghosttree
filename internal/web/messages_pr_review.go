@@ -17,6 +17,7 @@ func init() {
 		"pulls.gate.v.proven":            {"proven", "belegt"},
 		"pulls.gate.v.open":              {"open", "offen"},
 		"pulls.gate.v.contradicted":      {"contradicted", "widersprochen"},
+		"pulls.gate.v.done":              {"already done", "schon erledigt"},
 		"pulls.gate.note.no_app":         {"Not shown on GitHub: no GitHub App is set up.", "Nicht auf GitHub zu sehen: keine GitHub-App eingerichtet."},
 		"pulls.gate.note.no_permission":  {"Not shown on GitHub: the App lacks the right Checks: write.", "Nicht auf GitHub zu sehen: der App fehlt das Recht Checks: write."},
 		"pulls.gate.note.commit_gone":    {"Not shown on GitHub: GitHub does not know the commit any more.", "Nicht auf GitHub zu sehen: GitHub kennt den Commit nicht mehr."},

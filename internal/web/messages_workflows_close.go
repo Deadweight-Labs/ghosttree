@@ -10,6 +10,7 @@ func init() {
 		{"wf.in.pr.package", "Package with criteria", "Paket mit Kriterien"},
 		{"wf.kind.followup", "Follow-up issue", "Folgeauftrag"},
 		{"wf.kind.criterion_met", "Criterion met", "Kriterium erfüllt"},
+		{"wf.kind.pain_close", "Pain mitigated", "Pain gemildert"},
 		{"wf.verdicts", "Verdicts on the open criteria", "Urteile über die offenen Kriterien"},
 		{"wf.verdict.met", "Met", "Erfüllt"},
 		{"wf.verdict.not_met", "Not met", "Nicht erfüllt"},
