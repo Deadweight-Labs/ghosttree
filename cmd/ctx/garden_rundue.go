@@ -94,7 +94,7 @@ func cmdGardenRunDue(args []string, stdout io.Writer) int {
 	}
 	run := func(extra []string, ai *store.GardenAI) int {
 		full := append([]string{"check-knowledge"}, extra...)
-		full = append(full, "--state-file", path)
+		full = append(full, "--state-file", path, "--force") // run-due only starts what the switch allows
 		return cmdGardenWith(append(full, pass...), stdout, ai)
 	}
 	return runGardenDue(client.New(sc), *reposDir, *outDir, spend, run, stdout)

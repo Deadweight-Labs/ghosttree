@@ -231,6 +231,7 @@ func cmdGardenWith(args []string, stdout io.Writer, ai *store.GardenAI) int {
 	types := fs.String("type", "pitfall,decision", "entry types to check")
 	limit := fs.Int("limit", 0, "send at most this many entries to the model (0 = all)")
 	maxUSD := fs.Float64("max-usd", 2, "budget in USD; a call that could exceed it is not made")
+	force := fs.Bool("force", false, "run although the gardener's switch is off for the project (without it a run warns on stderr)")
 	dryRun := fs.Bool("dry-run", false, "count tokens and cost without calling the model")
 	propose := fs.Bool("propose", false, "file stale/correction verdicts as staged gardener notes")
 	out := fs.String("out", "", "write the report to this file")
@@ -319,6 +320,9 @@ func cmdGardenWith(args []string, stdout io.Writer, ai *store.GardenAI) int {
 	if err != nil {
 		fmt.Fprintf(stdout, "no config (%s) - run 'ctx setup'\n", config.Path())
 		return 1
+	}
+	if !*force && !*dryRun {
+		warnGardenSwitchOff(os.Stderr, client.New(sc), project)
 	}
 	var model llm.UsageClient
 	if !*dryRun && *mode == "api" {
@@ -916,4 +920,23 @@ func (m *gardenMeter) recordSession(st garden.SessionStat, failed bool) {
 			m.err = err
 		}
 	}
+}
+
+// gardenEnabledClient is what the warning needs of the server.
+type gardenEnabledClient interface {
+	GardenEnabled(project string) (bool, error)
+}
+
+// warnGardenSwitchOff tells, on stderr, that a run goes on although the switch
+// of the gardener is off for the project: the schedule and the budget of the
+// settings govern the runs that "ctx garden run-due" starts, and nothing else.
+// The run itself is not stopped, so a script that calls it keeps working; an
+// unreachable server or an older one says nothing.
+func warnGardenSwitchOff(w io.Writer, c gardenEnabledClient, project string) bool {
+	on, err := c.GardenEnabled(project)
+	if err != nil || on {
+		return false
+	}
+	fmt.Fprintf(w, "warning: the gardener's switch is off for %s; this run is not governed by the settings (schedule, budget). Use \"ctx garden run-due\" for the timer, or --force to silence this.\n", project)
+	return true
 }

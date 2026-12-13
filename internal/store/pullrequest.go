@@ -419,6 +419,13 @@ func (s *Store) RecordPullRequest(c PullRequestChange) (PullRequestResult, error
 	if err := rows.Err(); err != nil {
 		return res, err
 	}
+	// REQ-834: the package of the pull request is merged and not yet checked; the
+	// workflow package-close sets what it finds.
+	if c.Action != "sync" {
+		if err := markPackagesMergedTx(tx, remote, c.Number); err != nil {
+			return res, err
+		}
+	}
 	rows, err = tx.Query(`SELECT m.request_id FROM work_package_requests m JOIN work_packages p ON p.id=m.package_id WHERE p.project=? AND p.pr=?`, remote, c.Number)
 	if err != nil {
 		return res, err

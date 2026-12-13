@@ -121,7 +121,7 @@ func TestGardenerTabShowsTheLatestRunsTheNextRunAndTheSettings(t *testing.T) {
 	}
 
 	_, page := fetchPage(t, e.Owner, e.Base+"/ui/alpha/gardener")
-	runs := page[strings.Index(page, `class="gt-sec">Runs`):]
+	runs := page[strings.Index(page, `class="gt-sec">Last run per repository`):]
 	for _, want := range []string{"shell", "done", "0.42 $", "hidden", "budget reached", "1.50 $"} {
 		if !strings.Contains(runs, want) {
 			t.Errorf("the runs lack %q:\n%s", want, runs)
@@ -130,6 +130,11 @@ func TestGardenerTabShowsTheLatestRunsTheNextRunAndTheSettings(t *testing.T) {
 	// The newest run is on top, and one that ran into the budget is a warning.
 	if strings.Index(runs, "hidden") > strings.Index(runs, "shell") || !strings.Contains(runs, `class="lb warn">budget reached`) {
 		t.Errorf("the runs are not newest first, or the budget run is not a warning:\n%s", runs)
+	}
+	// The tab keeps no run list of its own: it leads to the tab Workflows,
+	// narrowed to the system workflows (REQ-837).
+	if !strings.Contains(page, `/workflows?system=1"`) || !strings.Contains(page, `/workflows?workflow=ghosttree%2Fgarden-ghosts"`) {
+		t.Errorf("the tab does not lead to the system workflows:\n%s", page)
 	}
 	if !strings.Contains(page, "Next run") || !strings.Contains(page, `href="/ui/orgs?org=alpha#gardener"`) {
 		t.Errorf("the next run or the way to the settings is missing:\n%s", page)
