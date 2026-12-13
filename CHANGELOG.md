@@ -214,6 +214,24 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   viewer may read is counted. `/metrics` gains workflow run, cost, open request
   and open proposal counters.
 
+- Merge close: the workflow block `ghosttree/package-close` (template "Merge
+  close") runs when a pull request with a work package is merged and judges
+  every open criterion of the package once against the change: met (with a
+  commit or file of the change and a passage of the diff or commits that was
+  checked, otherwise the verdict stays "uncertain"), not met, or uncertain,
+  each with a reason shown on the run page. Required criteria that stay open
+  become one follow-up issue with exactly those criteria, derived from every
+  issue they came from and added to the package, plus a message in the inbox of
+  whoever made the package. The owner decides: the new result kind `followup`
+  is a proposal that waits for one click on the run page or the review page, or
+  applies at once where the owner's policy allows it (one click takes it back);
+  a criterion proposed as met is always confirmed by a person. A package now
+  shows its state after the merge on the package board, in the package list and
+  on the pull request page: complete, merged with rest (with a link to the
+  follow-up), or merged and not checked (workflow off or run failed). A dry run
+  by hand against a merged pull request shows the verdicts and writes nothing
+  into the project.
+
 - Wish intake: the workflow block `ghosttree/intake` judges every wish a person
   typed in the sessions of a pull request, once, with their own words as the
   quote: already captured (naming the criterion, idea or pain that carries it),
@@ -255,6 +273,19 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   model and checks every result, but writes no proposal, note or automatic
   approval; its run page shows what would have been created. A run by hand
   names who started it and counts against the hourly cap of its trigger.
+- Branch knowledge after a merge: the workflow block `ghosttree/branch-knowledge`
+  (template "Branch knowledge after a merge") reviews, when a pull request is
+  merged, every entry that applied to its head branch alone and that members
+  read, and gives each one outcome with a reason and a quote from the entry:
+  archive it (retired with a reason, never deleted), lift it to the project, or
+  lift it to the branch the change was merged into. The results are the new
+  kinds `knowledge_retire` and `knowledge_promote`. Every verdict is a
+  proposal that a person with the right to edit the entry accepts; none
+  applies by itself, since an entry's text may come from an agent. Only where
+  an entry applies, or whether it still does, changes, never its text, and an
+  accepted verdict can be undone from the run page. Only entries written since
+  the last merge of the same branch are judged, and default or development
+  branches (such as dev into main) are not.
 
 - Docker: a `Dockerfile` (static `ctx` on a base without a shell, run as an
   unprivileged user, read-only file system), an image per release on
@@ -1079,6 +1110,21 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   lock for about 3 ms.
 
 ### Changed
+
+- The Workflows tab is built like Actions: the workflows on the left, the
+  gardener and the distiller pinned and marked as system workflows, the runs on
+  the right with status, trigger, pull request, branch, duration, cost and age.
+  The runs filter by workflow, status, trigger and branch (parameters of the
+  address, so a link keeps the filter). The gardener's tab no longer keeps a
+  run list of its own but leads to the system workflows there, and says what
+  its one switch runs. Before a workflow is switched on, its page and "From
+  template" say when no AI connection or alias is reachable, and templates for
+  pr.merged propose the default and the development branch instead of firing on
+  the default branch only (and none when the default branch is not known).
+  The gardener shows "Running" only with a recorded run in the last 48 hours,
+  and "Runs outside the settings" when it wrote entries no recorded run covers.
+  `ctx garden check-knowledge` warns on stderr when the switch is off for the
+  project (`--force` silences it); a timer should call `ctx garden run-due`.
 
 - The tab row of a repository has at most seven tabs in a fixed order (Code,
   Issues, Pull requests, Knowledge, Workflows, Insights, Settings) and no

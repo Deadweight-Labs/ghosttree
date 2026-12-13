@@ -148,3 +148,45 @@
   & .wfresq p { margin: 8px 0 0; color: var(--fg-muted); overflow-wrap: anywhere; }
   & .wfquote { margin: 8px 0 0; padding-left: 12px; border-left: 2px solid var(--border-default); color: var(--fg-muted); overflow-wrap: anywhere; }
 }
+
+/* The tab Workflows like Actions (REQ-837): the workflows on the left, system
+   workflows pinned on top, the filter bar and the runs on the right. */
+:is(.g2.wf) {
+  & .wfsplit { display: grid; grid-template-columns: 256px minmax(0, 1fr); gap: 24px; align-items: start; }
+  & .wfside { display: flex; flex-direction: column; gap: 2px; }
+  & .wfnav { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; border-radius: 6px; color: var(--fg-default); text-decoration: none; font-size: 14px; line-height: 20px; }
+  & .wfnav:hover { background: var(--bg-muted); }
+  & .wfnav.on { background: var(--bg-muted); font-weight: 600; box-shadow: inset 2px 0 0 var(--accent-fg); }
+  & .wfnav .wfnn { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & .wfnav .st { display: inline-flex; flex: none; }
+  & .wfnav .wfoff { font-size: 12px; flex: none; }
+  & .wfnavh { display: block; margin: 12px 8px 4px; font-size: 12px; font-weight: 600; color: var(--fg-muted); text-decoration: none; }
+  & a.wfnavh:hover { color: var(--fg-default); }
+  & .wfnone { margin: 4px 8px; }
+  & .wfsys { flex: none; }
+  & .wfnew { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-top: 12px; padding: 12px 8px 0; border-top: 1px solid var(--border-muted); }
+  & .wftpl { display: grid; gap: 6px; }
+  & .wftpl .pfield { display: grid; gap: 2px; }
+  & .wfruns { min-width: 0; display: grid; gap: 16px; }
+  & .wfhead .box-h { gap: 8px; }
+  & .wfhead .wfdesc { margin: 0 0 8px; }
+  & .wfhead .box-r { display: grid; gap: 4px; }
+  & .wfjobs { margin: 0; padding-left: 20px; color: var(--fg-muted); }
+  & .wfreach { margin: 0; border-radius: 0; border-width: 1px 0 0; }
+  & .wfnew .wfreach { border-width: 1px; border-radius: 6px; font-size: 12px; }
+  & .wffilter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  & .wffilter .gfield.mono-in { flex: 1 1 200px; min-width: 0; }
+  & .wffilter select.gfield { flex: 0 1 auto; width: auto; min-width: 0; max-width: 180px; }
+  & .wffilter .gfield.mono-in { width: auto; }
+  & .wffilter .dd.selx { flex: 0 1 auto; width: auto; min-width: 0; max-width: 200px; }
+  & .wffilter .dd.selx > .gbtn { max-width: 100%; }
+  & .wfbr { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+  & .wfbr .i { width: 12px; height: 12px; }
+  & .wfmeta .wfdur, & .wfmeta .wfage { white-space: nowrap; }
+}
+@media (max-width: 767px) {
+  :is(.g2.wf) {
+    & .wfsplit { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    & .wffilter select.gfield { flex: 1 1 140px; max-width: none; }
+  }
+}

@@ -20,22 +20,22 @@ import (
 
 const chronicleDef = "---\non: pr.merged\nbranches: [dev, main]\nuses: ghosttree/chronicle@v1\nresults:\n  chronicle: 2\nmodel: mittel\n---\n"
 
-// fakeModel answers every call with the JSON the test sets, in the format of the Anthropic API.
-type fakeModel struct {
+// chronicleModel answers every call with the JSON the test sets, in the format of the Anthropic API.
+type chronicleModel struct {
 	mu     sync.Mutex
 	answer string
 	calls  int
 	prompt string
 }
 
-func (f *fakeModel) set(v any) {
+func (f *chronicleModel) set(v any) {
 	raw, _ := json.Marshal(v)
 	f.mu.Lock()
 	f.answer = string(raw)
 	f.mu.Unlock()
 }
 
-func (f *fakeModel) server(t *testing.T) *httptest.Server {
+func (f *chronicleModel) server(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/resolve") {
@@ -59,7 +59,7 @@ func (f *fakeModel) server(t *testing.T) *httptest.Server {
 type chronicleEnv struct {
 	st      *store.Store
 	e       *Engine
-	model   *fakeModel
+	model   *chronicleModel
 	feature int64
 	pkg     int64
 	pa      *store.ProjectAccess
@@ -70,7 +70,7 @@ type chronicleEnv struct {
 func chronicleWorld(t *testing.T, requests int) *chronicleEnv {
 	t.Helper()
 	st := engineStore(t)
-	model := &fakeModel{}
+	model := &chronicleModel{}
 	srv := model.server(t)
 	p, _ := st.ProjectByRemote(project)
 	if _, err := st.ConnectSourceWithInstallation("person:1", p.OrgID, "github", "alpha", 77, nil); err != nil {

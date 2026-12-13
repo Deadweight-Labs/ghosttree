@@ -579,7 +579,9 @@ ctx garden run-due --repos-dir /path/to/checkouts --state-file /path/state.json 
   --per-session 30 --turns 60 --no-mcp --claude /path/claude --claude-dir /path/claude-home
 ```
 
-Run it from a timer every hour; most runs find nothing due. Each repository
+Run it from a timer every hour; most runs find nothing due. `run-due` is the
+only way a timer should start the gardener: calling `ctx garden check-knowledge`
+directly ignores the switch, the schedule and the budget and records no run. Each repository
 needs a checkout at `<repos-dir>/<owner>/<name>`. The automatic approvals run
 inside the server every ten minutes, on the authority of the owner who switched
 the rules on, and each one can be undone on the Gardener tab.

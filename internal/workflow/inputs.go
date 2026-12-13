@@ -43,6 +43,9 @@ type Data struct {
 	// Sessions are the sessions of the pull request the run may read, with
 	// what a person typed in each, in the order of the pull request.
 	Sessions []SessionText
+	// Branch is what the merge distiller judges: the entries of the merged
+	// branch (branchknowledge.go).
+	Branch *BranchInput
 	// Research is what a research step found; empty without one.
 	Research string
 	// Proposed are the wishes earlier runs of the project already proposed or
@@ -54,6 +57,12 @@ type Data struct {
 	Balances []store.WorkflowBalance
 	// Chronicle is what the chronicle block decides on (REQ-836).
 	Chronicle *ChronicleData
+	// Package is the work package of the pull request as the merge close
+	// reads it, Close what that block found, Verdicts its judgement per open
+	// criterion (REQ-834).
+	Package  *ClosePackage
+	Close    *CloseOutcome
+	Verdicts []store.WorkflowVerdict
 }
 
 // SessionText is what a person typed in one session.
@@ -379,6 +388,11 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 		return strings.TrimSpace(b.String()), true
 	case "chronicle.context", "chronicle.recent":
 		return a.chronicleValue(name)
+	case "pr.package":
+		if p := a.closePackage(); p != nil {
+			return p.Text(), true
+		}
+		return "", a.pr() != nil
 	case "requests.criteria":
 		list, err := a.st.OpenRequestCriteria(a.run.Project, 4*maxListLines)
 		if err != nil {
@@ -398,6 +412,8 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 			}
 		}
 		return strings.Join(lines, "\n"), true
+	case "branch.knowledge":
+		return a.branchKnowledge()
 	case "knowledge.related":
 		pr := a.pr()
 		if pr == nil {

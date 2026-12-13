@@ -184,7 +184,9 @@ var wfInputTexts = []string{
 	"wf.in.pr.sessions.user_messages",
 	"wf.in.pr.sessions.writes",
 	"wf.in.pr.sessions.assistant",
+	"wf.in.pr.package",
 	"wf.in.requests.criteria",
+	"wf.in.branch.knowledge",
 	"wf.in.knowledge.related",
 	"wf.in.requests.open",
 	"wf.in.idea.text",
@@ -195,13 +197,15 @@ var wfInputTexts = []string{
 }
 
 var wfBlockKeys = map[string]string{
-	"ghosttree/echo":         "wf.blk.echo",
-	"ghosttree/ask":          "wf.blk.ask",
-	"ghosttree/pr-knowledge": "wf.blk.pr_knowledge",
-	"ghosttree/pr-wishes":    "wf.blk.pr_wishes",
-	"ghosttree/intake":       "wf.blk.intake",
-	"ghosttree/idea-match":   "wf.blk.idea_match",
-	"ghosttree/criteria":     "wf.blk.criteria",
+	"ghosttree/echo":             "wf.blk.echo",
+	"ghosttree/ask":              "wf.blk.ask",
+	"ghosttree/pr-knowledge":     "wf.blk.pr_knowledge",
+	"ghosttree/pr-wishes":        "wf.blk.pr_wishes",
+	"ghosttree/intake":           "wf.blk.intake",
+	"ghosttree/package-close":    "wf.blk.package_close",
+	"ghosttree/idea-match":       "wf.blk.idea_match",
+	"ghosttree/criteria":         "wf.blk.criteria",
+	"ghosttree/branch-knowledge": "wf.blk.branch_knowledge",
 }
 
 // wfInputKeys maps an input to its text: the text key is wf.in.<input>.

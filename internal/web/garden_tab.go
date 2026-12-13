@@ -51,6 +51,14 @@ type gardenTabView struct {
 	Settings   string
 	Token      string
 	Org        string
+	// The gardener is a system workflow of the tab Workflows (REQ-837): this
+	// tab keeps no run list of its own but leads there, narrowed to the system
+	// workflows. WorkflowsHref is the list of the first repository the viewer
+	// may see runs of; StateKey and Jobs say what the one switch runs.
+	WorkflowsHref  string
+	StateKey, Tone string
+	Jobs           []string
+	Warn           *wfReachWarn
 }
 
 type gardenVerdictPill struct {
@@ -60,7 +68,8 @@ type gardenVerdictPill struct {
 }
 
 type gardenRunRow struct {
-	// Href is the same run in the tab Workflows of its repository.
+	// Href is the list of the gardener's runs of the repository in the tab
+	// Workflows.
 	Href                    string
 	When, Repo, State, Cost string
 	Proposals               int
@@ -191,19 +200,42 @@ func (a *app) gardenTab(w http.ResponseWriter, r *http.Request, org store.Org) {
 		v.Percent = min(100, int(spent*100/g.BudgetMon))
 	}
 	runs, _ := a.store.GardenRuns(org.ID, 30)
+	seen := map[string]bool{}
 	for _, run := range runs {
-		if pa.Role(run.Project).Role == "" {
-			continue // a restricted repository stays unnamed
+		if pa.Role(run.Project).Role == "" || seen[run.Project] {
+			continue // a restricted repository stays unnamed; one row per repository
 		}
+		seen[run.Project] = true
 		row := gardenRunRow{When: shortAge(l, now, parseTime(run.StartedAt)), Repo: lastSegment(run.Project), State: l.msg(gardenRunKeys[run.State]),
 			Cost: fmt.Sprintf("%.2f $", run.CostUSD), Proposals: run.Proposals}
-		if run.WorkflowRunID > 0 && pa.CanSeeWorkflows(run.Project) {
-			row.Href = workflowRunHref(repoHref(run.Project), run.WorkflowRunID)
+		if pa.CanSeeWorkflows(run.Project) {
+			row.Href = wfListHref(repoHref(run.Project), store.WorkflowRunFilter{Workflow: store.GardenBlock})
+			if v.WorkflowsHref == "" {
+				v.WorkflowsHref = wfListHref(repoHref(run.Project), store.WorkflowRunFilter{System: true})
+			}
 		}
 		if run.State == "failed" || run.State == "budget" {
 			row.Tone = "warn"
 		}
 		v.Runs = append(v.Runs, row)
+	}
+	v.Jobs = []string{l.msg("wf.sys.job.ghosts"), l.msg("wf.sys.job.check"), l.msg("wf.sys.job.ledger"), l.msg("wf.sys.job.idle")}
+	// The state is that of a repository the gardener covers (the first one the
+	// viewer sees runs of); the link leads to the list of the first one seen.
+	var covered string
+	for _, p := range a.orgProjects(r, org) {
+		if !pa.CanSeeWorkflows(p.Remote) {
+			continue
+		}
+		if v.WorkflowsHref == "" {
+			v.WorkflowsHref = wfListHref(repoHref(p.Remote), store.WorkflowRunFilter{System: true})
+		}
+		if covered == "" || (!wfGardenOn(g, covered) && wfGardenOn(g, p.Remote)) {
+			covered = p.Remote
+		}
+	}
+	if covered != "" {
+		v.StateKey, v.Tone, v.Warn, _ = a.wfGardenState(l, r, org, covered, g)
 	}
 	log, _ := a.store.GardenAutoLog(org.ID, 30)
 	for _, e := range log {

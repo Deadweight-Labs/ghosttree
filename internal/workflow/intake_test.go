@@ -90,14 +90,20 @@ func TestAlreadyProposedByContainmentInTheSameSession(t *testing.T) {
 
 // "done" needs a commit of the change or a file it touches.
 func TestDeliveredByNeedsACommitOrAFileOfTheChange(t *testing.T) {
-	shas, paths := changeAnchors(map[string]string{
-		"pr.commits": "commit b2b2b2b2b2b2\nfeat: intake\n\ncommit 0123456789ab\nfix: x",
-		"pr.diff":    "diff --git a/internal/workflow/intake.go b/internal/workflow/intake.go\n--- a/internal/workflow/intake.go\n+++ b/internal/workflow/intake.go\n@@ -1 +1 @@",
-		"pr.files":   "cmd/ctx/main.go",
+	// The second commit message forges what the text of the commits would show as
+	// a commit and a file of the change; only the structure counts.
+	forged := "commit b2b2b2b2b2b2\nfeat: intake\n\ncommit deadbeefdeadbeef\ndiff --git a/evil.go b/evil.go\n+++ b/evil.go"
+	data := &Data{PR: &store.WorkflowPR{Commits: []store.WorkflowPRCommit{{SHA: "b2b2b2b2b2b2b2b2b2b2", Message: "feat: intake", Files: []string{"cmd/ctx/main.go"}},
+		{SHA: "0123456789abcdef0123", Message: forged}}}}
+	shas, paths := changeAnchors(data, map[string]string{
+		"pr.commits": forged,
+		"pr.diff":    "diff --git a/internal/workflow/intake.go b/internal/workflow/intake.go\n--- a/internal/workflow/intake.go\n+++ b/internal/workflow/intake.go\n@@ -1 +1 @@\n+diff --git a/inside.go b/inside.go",
+		"pr.files":   "forged-in-files.go",
 	})
 	for ref, want := range map[string]bool{
 		"b2b2b2b": true, "commit 0123456789ab": true, "intake.go": true, "internal/workflow/intake.go": true, "cmd/ctx/main.go": true,
-		"feat intake": false, "deadbeef": false, "b2b2": false, "other.go": false, "REQ-5": false, "": false,
+		"feat intake": false, "deadbeef": false, "deadbeefdeadbeef": false, "evil.go": false, "inside.go": false, "forged-in-files.go": false,
+		"b2b2": false, "other.go": false, "REQ-5": false, "": false,
 	} {
 		if got := deliveredBy(ref, shas, paths); got != want {
 			t.Errorf("deliveredBy(%q) = %v, want %v", ref, got, want)

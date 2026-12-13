@@ -236,6 +236,8 @@ type WorkflowRun struct {
 	// run an event caused.
 	DryRun    bool   `json:"dry_run,omitempty"`
 	StartedBy string `json:"started_by,omitempty"`
+	// Branch is the branch its event named (the base of the pull request).
+	Branch string `json:"branch,omitempty"`
 }
 
 // Manual says whether a person started the run by hand.
@@ -832,7 +834,11 @@ func (s *Store) EmitWorkflowSchedules(at time.Time) (int, error) {
 }
 
 const workflowRunCols = `r.id, r.org_id, r.project, r.workflow, r.workflow_version, r.trigger_id, r.event_id, e.kind, e.subject_kind, e.subject_id,
-	r.chain_depth, r.state, r.reason, r.connection, r.model, r.cost_usd, r.result, r.created_at, r.started_at, r.finished_at, r.text_purged_at, r.dry_run, r.started_by`
+	r.chain_depth, r.state, r.reason, r.connection, r.model, r.cost_usd, r.result, r.created_at, r.started_at, r.finished_at, r.text_purged_at, r.dry_run, r.started_by, ` + workflowRunBranch
+
+// workflowRunBranch is the branch the event of a run named: the base of the
+// pull request; empty for an event without one.
+const workflowRunBranch = `CASE WHEN json_valid(e.data) THEN COALESCE(json_extract(e.data,'$.base'),'') ELSE '' END`
 
 const workflowRunFrom = ` FROM workflow_runs r JOIN workflow_events e ON e.id=r.event_id`
 
@@ -840,7 +846,7 @@ func scanWorkflowRun(r rowScanner) (WorkflowRun, error) {
 	var w WorkflowRun
 	var dry int
 	err := r.Scan(&w.ID, &w.OrgID, &w.Project, &w.Workflow, &w.WorkflowVersion, &w.TriggerID, &w.EventID, &w.EventKind, &w.SubjectKind, &w.SubjectID,
-		&w.ChainDepth, &w.State, &w.Reason, &w.Connection, &w.Model, &w.CostUSD, &w.Result, &w.CreatedAt, &w.StartedAt, &w.FinishedAt, &w.TextPurgedAt, &dry, &w.StartedBy)
+		&w.ChainDepth, &w.State, &w.Reason, &w.Connection, &w.Model, &w.CostUSD, &w.Result, &w.CreatedAt, &w.StartedAt, &w.FinishedAt, &w.TextPurgedAt, &dry, &w.StartedBy, &w.Branch)
 	w.DryRun = dry == 1
 	return w, err
 }
@@ -1038,7 +1044,14 @@ type WorkflowRunFilter struct {
 	State       string
 	// Workflow narrows the list to the runs of one workflow.
 	Workflow string
-	Limit    int
+	// Event narrows the list to the runs an event of this kind caused.
+	Event string
+	// Branch narrows it to the runs whose event named this branch (the base of
+	// a pull request).
+	Branch string
+	// System narrows it to the runs of the system workflows (SystemWorkflows).
+	System bool
+	Limit  int
 }
 
 // workflowRunsOfSubject lists the runs of one subject of a project from its
@@ -1074,6 +1087,20 @@ func (s *Store) WorkflowRunsIn(project string, f WorkflowRunFilter) ([]WorkflowR
 	if f.Workflow != "" {
 		q += ` AND r.workflow=?`
 		args = append(args, f.Workflow)
+	}
+	if f.Event != "" {
+		q += ` AND e.kind=?`
+		args = append(args, f.Event)
+	}
+	if f.Branch != "" {
+		q += ` AND ` + workflowRunBranch + `=?`
+		args = append(args, f.Branch)
+	}
+	if f.System {
+		q += ` AND r.workflow IN (` + strings.TrimSuffix(strings.Repeat("?,", len(SystemWorkflows)), ",") + `)`
+		for _, name := range SystemWorkflows {
+			args = append(args, name)
+		}
 	}
 	q += ` ORDER BY r.id DESC LIMIT ?`
 	args = append(args, f.Limit)
@@ -1202,6 +1229,10 @@ func (s *Store) PurgeWorkflowRunTexts(at time.Time) (int, error) {
 		return 0, err
 	}
 	if _, err := tx.Exec(`UPDATE workflow_dry_results SET payload='' WHERE payload<>'' AND run_id IN (SELECT id FROM workflow_runs WHERE text_purged_at<>'')`); err != nil {
+		return 0, err
+	}
+	// The reasons of the model for its verdicts (REQ-834) are model text too.
+	if _, err := tx.Exec(`UPDATE workflow_run_verdicts SET reason='' WHERE reason<>'' AND run_id IN (SELECT id FROM workflow_runs WHERE text_purged_at<>'')`); err != nil {
 		return 0, err
 	}
 	return int(n), tx.Commit()

@@ -28,10 +28,15 @@ const (
 	// ResultChronicle is an entry or a chapter of the chronicle of a repository
 	// (REQ-836); chronicle.go says what it is checked against.
 	ResultChronicle = "chronicle"
+	// ResultFollowUp is the follow-up issue of a merge close (REQ-834): it
+	// carries the open criteria a merged package left. ResultCriterionMet is the
+	// proposal that a criterion was met by the merge, with a checked proof.
+	ResultFollowUp     = "followup"
+	ResultCriterionMet = "criterion_met"
 )
 
 // ResultKinds lists every kind of result, in the order the pages show them.
-var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultRequirement, ResultRelation, ResultComment, ResultDescription, ResultChronicle}
+var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultCriterionMet, ResultFollowUp, ResultRequirement, ResultRelation, ResultComment, ResultDescription, ResultKnowledgeRetire, ResultKnowledgePromote, ResultChronicle}
 
 // InputSpec is one input the machine puts together for a run: a fixed piece of
 // the event or of the project. Events lists the events that provide it; empty
@@ -71,7 +76,9 @@ var Inputs = []InputSpec{
 	{Name: "pr.sessions.user_messages", Events: prEvents, Summary: "what people typed in the sessions of its commits, nothing the agents wrote", Assembled: true},
 	{Name: "pr.sessions.writes", Events: prEvents, Summary: "what the agents recorded in those sessions: ideas, pains, issues, knowledge, met criteria", Assembled: true, Foreign: true},
 	{Name: "pr.sessions.assistant", Events: prEvents, Summary: "what the agents answered in those sessions, shortened: the context of a wish, never a wish", Assembled: true, Foreign: true},
+	{Name: "branch.knowledge", Events: []string{store.EventPRMerged}, Summary: "the entries that applied to the merged branch only, as far as every member reads them", Assembled: true, Foreign: true},
 	{Name: "knowledge.related", Events: prEvents, Summary: "knowledge of the project its title finds", Assembled: true},
+	{Name: "pr.package", Events: []string{store.EventPRMerged}, Summary: "the work package of the pull request with its issues, open criteria and their proofs", Assembled: true},
 	{Name: "requests.open", Summary: "the open issues of the project", Assembled: true},
 	{Name: "requests.criteria", Summary: "the open issues of the project with their criteria, as AC-<issue>.<number>", Assembled: true},
 	{Name: "idea.text", Events: ideaEvents, Summary: "title, text and summary of the idea", Assembled: true},
@@ -155,6 +162,10 @@ type BlockSpec struct {
 	// Alias names the block this one stands in for under an old name.
 	Alias string
 	Run   Block
+	// After runs once the gate has written the results of a run that is not a
+	// dry run, for what a block settles beside them (the state of a package,
+	// REQ-834). It reads what the block left in Data.
+	After func(st *store.Store, run store.WorkflowRun, data *Data) error
 }
 
 // DistillSessionsName is the block of the session distiller.
@@ -192,10 +203,22 @@ func DefaultCatalog() Catalog {
 		{Name: ChronicleName, Version: "v1", Summary: "after a merge: one chronicle entry with a headline, up to four sentences, the features, package and pull request it touches and what stays open; a chapter when a package of three requests or more is merged",
 			Events: []string{store.EventPRMerged}, Inputs: []string{"pr.text", "pr.commits", "pr.files", "pr.knowledge", "chronicle.context", "chronicle.recent"},
 			Results: []string{ResultChronicle}, Model: true, Instruction: true, Run: Chronicle},
+		// The merge distiller (REQ-101): what applied to the merged branch only is
+		// archived, lifted to the project or to the branch it was merged into.
+		{Name: BranchKnowledgeName, Version: "v1", Summary: "after a merge: every entry that applied to the merged branch only is archived, lifted to the project or lifted to the target branch, with a reason and a quote",
+			Events: []string{store.EventPRMerged}, Inputs: []string{"branch.knowledge", "pr.text", "pr.commits", "pr.diff"},
+			Results: []string{ResultKnowledgeRetire, ResultKnowledgePromote}, Model: true, Instruction: true, Run: BranchKnowledge},
 		{Name: IdeaMatchName, Version: "v1", Summary: "a new idea next to the ideas and features there are: a comment and links to features", Events: []string{store.EventIdeaCreated},
 			Inputs: []string{"idea.text", "idea.related", "features.related"}, Results: []string{ResultComment, ResultRelation}, Model: true, Instruction: true, Research: true, Run: IdeaMatch},
 		{Name: CriteriaName, Version: "v1", Summary: "a closed discussion: requirements for the concept, nothing while a decision is open", Events: []string{store.EventIdeaDiscussionClosed},
 			Inputs: []string{"idea.text", "idea.concept", "idea.decisions"}, Results: []string{ResultRequirement}, Model: true, Instruction: true, Run: Criteria},
+		// The merge close (REQ-834): every open criterion of the package of a merged
+		// pull request is judged once against the change; what stays open becomes a
+		// follow-up issue, at once or after a confirmation as the owner decides.
+		{Name: PackageCloseName, Version: "v1", Summary: "after a merge: every open criterion of the package is met (with a proof), not met or uncertain; the rest becomes a follow-up issue",
+			Events:  []string{store.EventPRMerged},
+			Inputs:  []string{"pr.package", "pr.text", "pr.commits", "pr.files", "pr.diff", "pr.knowledge", "pr.sessions.user_messages", "pr.sessions.writes", "pr.sessions.assistant"},
+			Results: []string{ResultCriterionMet, ResultFollowUp}, Model: true, Instruction: true, Run: PackageClose, After: afterPackageClose},
 		// The gardener and the distillers stay Go code and run where they run
 		// today (DEC-41): the gardener in its sandboxed unit, the distillers
 		// in their jobs. As blocks they have one place in the catalogue; their

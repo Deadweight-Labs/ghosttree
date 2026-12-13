@@ -52,7 +52,24 @@ type Result struct {
 	Refs   []string `json:"refs,omitempty"`
 	Open   []string `json:"open_after,omitempty"`
 	Branch string   `json:"branch,omitempty"`
-	PR     int64    `json:"pr,omitempty"`
+	// KnowledgeID is the entry a verdict of the merge distiller is about
+	// (knowledge_retire, knowledge_promote); FromBranch the branch it is on and
+	// ToBranch where it goes ("" for the project); Target says which of the two.
+	// Only the block sets them, never a model's answer directly.
+	KnowledgeID int64  `json:"knowledge_id,omitempty"`
+	FromBranch  string `json:"from_branch,omitempty"`
+	ToBranch    string `json:"to_branch,omitempty"`
+	Target      string `json:"target,omitempty"`
+	// The merge close (REQ-834): a met criterion names its number in the issue
+	// (RequestID) and the proof the block checked, "commit:<sha>" or
+	// "file:<path>"; a follow-up names the package and the pull request it
+	// leaves, the issues the rest comes from and the open criteria it carries.
+	Criterion int      `json:"criterion,omitempty"`
+	Proof     string   `json:"proof,omitempty"`
+	PackageID int64    `json:"package_id,omitempty"`
+	PR        int64    `json:"pr,omitempty"`
+	Origins   []int64  `json:"origins,omitempty"`
+	Criteria  []string `json:"criteria,omitempty"`
 }
 
 // MinEvidenceRunes is the shortest quote that counts as evidence: a word or two
@@ -259,7 +276,7 @@ func (g Gate) verdict(r Result, used map[string]int, account int64, person strin
 		return store.ResultNoEvidence
 	case account == 0 || person == "":
 		return store.ResultInvalid
-	case r.Kind == ResultIssue && r.SameAs > 0:
+	case (r.Kind == ResultIssue || r.Kind == ResultFollowUp) && r.SameAs > 0:
 		// The wish is already an open issue: the record points to it, and
 		// nothing is proposed a second time.
 		if openRequestIn(g.Store, g.Run.Project, r.SameAs) {
@@ -267,7 +284,13 @@ func (g Gate) verdict(r Result, used map[string]int, account int64, person strin
 		}
 		return store.ResultBadTarget
 	}
-	return validResult(g.Store, g.Run.Project, r)
+	if reason := validResult(g.Store, g.Run.Project, r); reason != "" {
+		return reason
+	}
+	if isBranchKnowledgeKind(r.Kind) {
+		return g.branchVerdict(r, account)
+	}
+	return ""
 }
 
 // autoApplies says whether the owner's automatic approval applies a result at
@@ -280,6 +303,12 @@ func (g Gate) autoApplies(r Result) bool {
 	// never applies by itself, whatever the policy says. An owner accepts it, and only then
 	// does it reach those who follow the repository (REQ-836).
 	if r.Kind == ResultChronicle {
+		return false
+	}
+	// A verdict on an entry never applies by itself, whatever an older policy
+	// says: its quote comes from an entry an agent may have written, and lifting
+	// widens who reads it (REQ-101, KN-5651).
+	if isBranchKnowledgeKind(r.Kind) {
 		return false
 	}
 	return g.Policy.Auto(r.Kind) && (r.Kind == ResultKnowledge || g.trustedEvidence(r)) && (r.IdeaID == 0 || r.Kind == ResultRelation)
@@ -335,6 +364,13 @@ func validResult(st *store.Store, project string, r Result) string {
 		if !inProject(r.RequestID) || !inProject(r.OtherID) || r.RequestID == r.OtherID || !slices.Contains([]string{"related", "blocks", "duplicates", "supersedes", "derived"}, r.Relation) {
 			return store.ResultBadTarget
 		}
+	case ResultKnowledgeRetire, ResultKnowledgePromote:
+		// A verdict needs its reason, which people read on the result.
+		if r.KnowledgeID <= 0 || strings.TrimSpace(r.Body) == "" {
+			return store.ResultInvalid
+		}
+	case ResultFollowUp, ResultCriterionMet:
+		return validPackageClose(st, project, r)
 	case ResultComment:
 		if r.IdeaID == 0 || strings.TrimSpace(r.Body) == "" {
 			return store.ResultBadTarget
@@ -399,7 +435,11 @@ func (w writer) propose(r Result) (int64, error) {
 	if w.run.DryRun {
 		return 0, errDryRunWrite
 	}
-	return w.st.InsertKnowledge(w.note(r))
+	id, err := w.st.InsertKnowledge(w.note(r))
+	if err == nil && r.Kind == ResultFollowUp {
+		w.notifyFollowUp(r, 0)
+	}
+	return id, err
 }
 
 // note is the staged entry of a proposal. Acceptance compares the entry with
@@ -420,6 +460,10 @@ func (w writer) note(r Result) store.Knowledge {
 		k.Title = ResultTitlePrefix + "Pain? " + r.Title
 	case ResultCriterion:
 		k.Title = fmt.Sprintf("%sKriterium? REQ-%d: %s", ResultTitlePrefix, r.RequestID, r.Title)
+	case ResultFollowUp:
+		k.Title = ResultTitlePrefix + "Folgeauftrag? " + r.Title
+	case ResultCriterionMet:
+		k.Title = fmt.Sprintf("%sKriterium erfüllt? AC-%d.%d: %s", ResultTitlePrefix, r.RequestID, r.Criterion, r.Title)
 	case ResultRelation:
 		k.Title = fmt.Sprintf("%sBeziehung? REQ-%d %s REQ-%d", ResultTitlePrefix, r.RequestID, r.Relation, r.OtherID)
 		if r.IdeaID > 0 {
@@ -431,6 +475,9 @@ func (w writer) note(r Result) store.Knowledge {
 		k.Title = fmt.Sprintf("%sAnforderung? IDEA-%d: %s", ResultTitlePrefix, r.IdeaID, r.Title)
 	case ResultChronicle:
 		k.Title, k.Body = chronicleNote(r)
+	case ResultKnowledgeRetire, ResultKnowledgePromote:
+		k.Title = branchNoteTitle(r)
+		k.Body += branchNoteNotice(r)
 	}
 	if k.Body == "" {
 		k.Body = r.Title
@@ -493,6 +540,10 @@ func (w writer) apply(r Result, noteID int64) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("REQ-%d#%d", r.RequestID, c.ID), nil
+	case ResultFollowUp:
+		return w.applyFollowUp(r, noteID)
+	case ResultCriterionMet:
+		return w.applyCriterionMet(r)
 	case ResultRelation:
 		if r.IdeaID > 0 {
 			if _, err := w.access().LinkFeature(r.FeatureID, "idea", r.IdeaID, r.Relation, w.actor()); err != nil {
@@ -505,6 +556,8 @@ func (w writer) apply(r Result, noteID int64) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("relation:%d", rel.ID), nil
+	case ResultKnowledgeRetire, ResultKnowledgePromote:
+		return w.applyBranchKnowledge(r)
 	case ResultComment:
 		if _, err := w.access().AddComment(store.CommentOnIdea, r.IdeaID, r.Body, store.CommentActor{Person: w.person}); err != nil {
 			return "", err
@@ -592,6 +645,23 @@ func AcceptProposal(st *store.Store, noteID, by int64) (string, error) {
 	if validResult(st, run.Project, r) != "" {
 		return "", ErrProposalChanged
 	}
+	// A verdict on an entry holds only while the entry is where it was judged.
+	if isBranchKnowledgeKind(r.Kind) {
+		if checkBranchKnowledge(st, run.Project, account, r) != "" {
+			return "", ErrProposalChanged
+		}
+		// The person who accepts needs the rights over the entry, too.
+		if ek, err := st.KnowledgeByID(r.KnowledgeID); err != nil || checkVerdictActor(st, run.Project, by, ek, r) != nil {
+			return "", ErrProposalAuthorGone
+		}
+	}
+	if isBranchKnowledgeKind(r.Kind) {
+		// A verdict on an entry changes it in the name of the person who
+		// accepted it, not of the account the run acts for.
+		if acc, err := st.AccountByPrincipalID(fmt.Sprintf("person:%d", by)); err == nil {
+			w.person = acc.Name
+		}
+	}
 	ref, err := w.apply(r, noteID)
 	if err != nil {
 		return "", err
@@ -635,7 +705,9 @@ func runAccess(st *store.Store, res store.WorkflowResult) (*store.ProjectAccess,
 // review. The caller checks (the handler of /ui/workflows/undo).
 func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 	res, err := st.WorkflowResultByID(resultID)
-	if err != nil || res.State != store.ResultAuto {
+	// A verdict on an entry a person accepted can be taken back as well: it
+	// changes only where an entry applies or whether it does.
+	if err != nil || (res.State != store.ResultAuto && !(res.State == store.ResultAccepted && isBranchKnowledgeKind(res.Kind))) {
 		return store.ErrWorkflowResult
 	}
 	reason := fmt.Sprintf("automatic approval of workflow run %d undone", res.RunID)
@@ -646,7 +718,7 @@ func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 			return store.ErrWorkflowResult
 		}
 		err = st.UpdateKnowledgeFromWeb(id, map[string]string{"status": "deprecated"}, person)
-	case ResultIssue:
+	case ResultIssue, ResultFollowUp:
 		id, perr := strconv.ParseInt(strings.TrimPrefix(res.Ref, "REQ-"), 10, 64)
 		if perr != nil {
 			return store.ErrWorkflowResult
@@ -684,6 +756,8 @@ func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 			return store.ErrWorkflowResult
 		}
 		err = st.RetireChronicle(id)
+	case ResultKnowledgeRetire, ResultKnowledgePromote:
+		err = undoBranchKnowledge(st, res, by, person)
 	case ResultRelation:
 		if strings.HasPrefix(res.Ref, "FEAT-") {
 			err = undoIdeaLink(st, res)
@@ -700,5 +774,5 @@ func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 	if err != nil {
 		return err
 	}
-	return st.SettleWorkflowResult(resultID, store.ResultAuto, store.ResultUndone, "", by)
+	return st.SettleWorkflowResult(resultID, res.State, store.ResultUndone, "", by)
 }

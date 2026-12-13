@@ -147,6 +147,7 @@ func (a *api) registerRoutes(mux *http.ServeMux) {
 	a.routeFunc(mux, "POST /api/invitations/accept", a.acceptInvitation)
 	a.routeFunc(mux, "PUT /api/account/default-org", a.setDefaultOrg)
 	a.routeFunc(mux, "GET /api/garden/due", a.gardenDue)
+	a.routeFunc(mux, "GET /api/garden/enabled", a.gardenEnabled)
 	a.routeFunc(mux, "POST /api/garden/session-token", a.gardenSessionToken)
 	a.routeFunc(mux, "POST /api/garden/runs", a.gardenRunStart)
 	a.routeFunc(mux, "POST /api/garden/runs/{id}/finish", a.gardenRunFinish)
