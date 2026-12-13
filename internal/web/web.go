@@ -133,6 +133,7 @@ type pageData struct {
 	Profile              profileView
 	InboxV               *inboxView
 	DashV                *dashboardView
+	InboxConfirm         *inboxConfirmView
 	NewIssueV            *newIssueView
 	IdeaV                *ideaPageView
 	DecisionV            *decisionPageView

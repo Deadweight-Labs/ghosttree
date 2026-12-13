@@ -28,7 +28,11 @@ var messagesHome = map[string]string{
 	"inbox.grp.stale":           "Older than 14 days",
 	"inbox.bulk.pick":           "Select",
 	"inbox.bulk.selected":       "Mark selected as done",
-	"inbox.bulk.old":            "Mark everything older than 14 days as done",
+	"inbox.bulk.old":            "Mark notices older than 14 days as done",
+	"inbox.bulk.confirm_title":  "Discard the selected cards?",
+	"inbox.bulk.confirm_text":   "%d cards will leave your inbox. Tasks are dropped, not counted as done; questions are closed without an answer.",
+	"inbox.bulk.confirm_do":     "Discard %d",
+	"inbox.bulk.confirm_cancel": "Cancel",
 	"inbox.bulk.done":           "%d marked as done",
 }
 
@@ -56,7 +60,11 @@ var messagesHomeDE = map[string]string{
 	"inbox.grp.stale":           "Älter als 14 Tage",
 	"inbox.bulk.pick":           "Auswählen",
 	"inbox.bulk.selected":       "Auswahl erledigen",
-	"inbox.bulk.old":            "Alles älter als 14 Tage erledigen",
+	"inbox.bulk.old":            "Hinweise älter als 14 Tage erledigen",
+	"inbox.bulk.confirm_title":  "Ausgewählte Karten verwerfen?",
+	"inbox.bulk.confirm_text":   "%d Karten verlassen deinen Posteingang. Aufgaben werden verworfen, nicht als erledigt gezählt; Fragen werden ohne Antwort geschlossen.",
+	"inbox.bulk.confirm_do":     "%d verwerfen",
+	"inbox.bulk.confirm_cancel": "Abbrechen",
 	"inbox.bulk.done":           "%d erledigt",
 }
 

@@ -89,6 +89,8 @@ type inboxRow struct {
 	// Pick is the value of the tick that selects the row for "Done" in bulk
 	// ("" for a row that has none); see inboxPick.
 	Pick string
+	// Quiet: the row asks nothing (a handoff, a notice); only these leave by age.
+	Quiet bool
 }
 
 // inboxOption is one proposed answer: Key is what the answer route takes, Text
@@ -595,6 +597,7 @@ func (a *app) inboxRows(r *http.Request, forYou []forYouRow) []inboxRow {
 			Token: token, Forms: forms, taskID: f.taskID, TaskN: f.taskID, Actor: f.Actor, ActorKind: f.actorKind, ActorOwner: f.actorOwner, Full: f.Full, RequestID: f.RequestID, Href: f.Href, Cats: inboxCats(f), AttentionID: f.attentionID, DecisionN: f.decisionID, Brief: f.Brief, at: f.at}
 		if forms {
 			row.Pick = inboxPick(f)
+			row.Quiet = inboxQuiet(f)
 		}
 		switch {
 		case f.taskID != 0:

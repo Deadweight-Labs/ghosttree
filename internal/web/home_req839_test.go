@@ -48,17 +48,13 @@ func TestProfileAndYourRepositoriesLeadToOnePersonPage(t *testing.T) {
 	}
 	own := "/ui/" + ns.Slug
 
-	// The old address of the profile leads to the person; the settings stay reachable.
-	resp, err := noFollow(e.Member).Get(e.Base + "/ui/profile")
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != own {
-		t.Errorf("/ui/profile -> %d %q, want a redirect to %s", resp.StatusCode, resp.Header.Get("Location"), own)
-	}
-	if status, page := fetchPage(t, e.Member, e.Base+"/ui/profile?view=settings"); status != http.StatusOK || !strings.Contains(page, `id="sprache"`) {
-		t.Errorf("the account settings are not at /ui/profile?view=settings: %d", status)
+	// /ui/profile stays the account settings (old links with anchors like #sprache
+	// keep working) and points to the person page; only the account menu's "Profile" is the person.
+	for _, path := range []string{"/ui/profile", "/ui/profile?view=settings"} {
+		status, page := fetchPage(t, e.Member, e.Base+path)
+		if status != http.StatusOK || !strings.Contains(page, `id="sprache"`) || !strings.Contains(page, `href="`+own+`"`) {
+			t.Errorf("%s is not the account settings with a link to %s: %d", path, own, status)
+		}
 	}
 
 	// The person page has the tabs Overview, Repositories, Agents.
@@ -135,67 +131,113 @@ func TestOneAgentListGivesTheSameNumbersOnEveryPage(t *testing.T) {
 	}
 }
 
-func TestBellAndInboxCountTheSameAndBulkDoneLowersBoth(t *testing.T) {
+func TestBellAndInboxCountTheSameAndSelectedCardsAreDroppedAfterConfirming(t *testing.T) {
 	e := ovEnv(t)
 	req := rqMake(t, e.St, rqSpec{Title: "Ship it"})
 	var mine []humantask.Task
 	for _, title := range []string{"one", "two", "three", "four"} {
 		mine = append(mine, tpTask(t, e, shellProject, req.Request.ID, humantask.CreateInput{Title: "Card " + title}))
 	}
-	// A card of somebody else is not in this inbox and cannot be ticked from it.
+	// A card of somebody else is not in this inbox and cannot be reached from it.
 	theirs := tpTask(t, e, shellProject, req.Request.ID, humantask.CreateInput{Title: "Card of alice", Assignee: "alice"})
+	// A question to alice: the attention of another person, whose number the form must not be able to name.
+	if _, err := e.St.AppendCoordMessage(store.CoordMessage{DestinationKind: store.DestinationRoom, DestinationID: store.RoomKeyForProject(shellProject),
+		SenderExternalID: "person:2", ClientID: "q-alice", Body: "Alice, may we ship?", Intent: store.IntentQuestion, Mentions: []string{"person:1"}}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := e.St.CoordinationFor(store.Principal{ID: "person:1", Label: "alice", TokenKind: store.WebSessionKind}, "").Attention()
+	if err != nil || len(items) == 0 {
+		t.Fatalf("no question for alice: %v %v", items, err)
+	}
+	foreign := "attention:" + strconv.FormatInt(items[0].ID, 10)
 
 	_, inbox := fetchPage(t, e.Member, e.Base+"/ui/inbox")
 	if bell, all := bellOf(t, inbox), chipAll(t, inbox); bell != 4 || all != 4 {
 		t.Fatalf("bell=%d, chip All=%d, want 4 and 4", bell, all)
 	}
 	mustContain(t, "inbox", inbox, "Today", `data-grp="today"`, `name="item" value="task:`+strconv.FormatInt(mine[0].ID, 10)+`"`)
-	if strings.Contains(inbox, "Card of alice") {
-		t.Fatal("the card of another person is in this inbox")
+	if strings.Contains(inbox, "Card of alice") || strings.Contains(inbox, "may we ship") {
+		t.Fatal("a card of another person is in this inbox")
 	}
 
-	// "Done" for the ticked cards: two of the four, and one of alice's that is not in this inbox.
-	form := url.Values{"op": {"selected"}, "item": {"task:" + strconv.FormatInt(mine[0].ID, 10), "task:" + strconv.FormatInt(mine[1].ID, 10), "task:" + strconv.FormatInt(theirs.ID, 10)}}
-	resp := tpPost(t, e, e.Member, "/ui/inbox/bulk", form)
+	id := func(i int) string { return "task:" + strconv.FormatInt(mine[i].ID, 10) }
+	form := func(confirm bool) url.Values {
+		f := url.Values{"op": {"selected"}, "item": {id(0), id(1), "task:" + strconv.FormatInt(theirs.ID, 10), foreign, "attention:999999"}}
+		if confirm {
+			f.Set("confirm", "1")
+		}
+		return f
+	}
+	// The first answer is a page that names the number and changes nothing; foreign and unknown cards are not counted.
+	resp := tpPost(t, e, e.Member, "/ui/inbox/bulk", form(false))
+	page := body(t, resp)
+	mustContain(t, "confirm page", page, "2 cards will leave your inbox", "dropped, not counted as done")
+	for _, task := range mine {
+		if got, _ := e.St.TaskByID(task.ID); got.State != humantask.Open {
+			t.Fatalf("a task changed before the confirmation: %q", got.State)
+		}
+	}
+	// After the confirmation the two ticked tasks are dropped, never "done"; nothing of anybody else moves.
+	resp = tpPost(t, e, e.Member, "/ui/inbox/bulk", form(true))
 	resp.Body.Close()
-	for i, want := range []string{humantask.Done, humantask.Done, humantask.Open, humantask.Open} {
+	for i, want := range []string{humantask.Dropped, humantask.Dropped, humantask.Open, humantask.Open} {
 		if got, _ := e.St.TaskByID(mine[i].ID); got.State != want {
 			t.Errorf("card %d is %q, want %q", i, got.State, want)
 		}
 	}
 	if got, _ := e.St.TaskByID(theirs.ID); got.State != humantask.Open {
-		t.Errorf("a card of somebody else was finished from this inbox: %q", got.State)
+		t.Errorf("a card of somebody else was cleared from this inbox: %q", got.State)
+	}
+	open, err := e.St.CoordinationFor(store.Principal{ID: "person:1", Label: "alice", TokenKind: store.WebSessionKind}, "").Attention()
+	if err != nil || len(open) == 0 || open[0].State != store.AttentionOpen {
+		t.Errorf("the question of alice was closed from another inbox: %+v %v", open, err)
 	}
 	_, inbox = fetchPage(t, e.Member, e.Base+"/ui/inbox?bulk=2")
 	if bell, all := bellOf(t, inbox), chipAll(t, inbox); bell != 2 || all != 2 {
-		t.Errorf("after ticking two: bell=%d, chip All=%d, want 2 and 2", bell, all)
+		t.Errorf("after clearing two: bell=%d, chip All=%d, want 2 and 2", bell, all)
 	}
 	mustContain(t, "inbox", inbox, "2 marked as done")
+}
 
-	// Two weeks later what is left is old: folded, and finished in one step.
+// "Everything older" never touches a task or a question: they ask for an action.
+func TestEverythingOlderNeverClearsTasks(t *testing.T) {
+	e := ovEnv(t)
+	req := rqMake(t, e.St, rqSpec{Title: "Ship it"})
+	var tasks []humantask.Task
+	for _, title := range []string{"one", "two"} {
+		tasks = append(tasks, tpTask(t, e, shellProject, req.Request.ID, humantask.CreateInput{Title: "Old card " + title}))
+	}
 	defer func(prev func() time.Time) { overviewNow = prev }(overviewNow)
 	overviewNow = func() time.Time { return time.Now().Add(20 * 24 * time.Hour) }
-	_, inbox = fetchPage(t, e.Member, e.Base+"/ui/inbox")
-	mustContain(t, "inbox", inbox, `class="ibstale"`, "Older than 14 days", "Mark everything older than 14 days as done")
+	_, inbox := fetchPage(t, e.Member, e.Base+"/ui/inbox")
+	mustContain(t, "inbox", inbox, `class="ibstale"`, "Older than 14 days")
 	if strings.Contains(inbox, `<details class="ibstale" open`) {
 		t.Error("the old cards are not folded")
 	}
-	if bell := bellOf(t, inbox); bell != chipAll(t, inbox) || bell != 2 {
-		t.Errorf("old cards: bell=%d, chip All=%d, want 2", bell, chipAll(t, inbox))
+	if strings.Contains(inbox, `name="op" value="old"`) {
+		t.Error("an inbox of old tasks offers \"everything older\"")
 	}
-	resp = tpPost(t, e, e.Member, "/ui/inbox/bulk", url.Values{"op": {"old"}})
+	resp := tpPost(t, e, e.Member, "/ui/inbox/bulk", url.Values{"op": {"old"}})
 	resp.Body.Close()
-	for _, task := range mine[2:] {
-		if got, _ := e.St.TaskByID(task.ID); got.State != humantask.Done {
-			t.Errorf("old card %d is %q after \"everything older\"", task.ID, got.State)
+	for _, task := range tasks {
+		if got, _ := e.St.TaskByID(task.ID); got.State != humantask.Open {
+			t.Errorf("old task %d is %q after \"everything older\"", task.ID, got.State)
 		}
 	}
-	if got, _ := e.St.TaskByID(theirs.ID); got.State != humantask.Open {
-		t.Errorf("\"everything older\" finished a card of somebody else: %q", got.State)
-	}
 	_, inbox = fetchPage(t, e.Member, e.Base+"/ui/inbox")
-	if bell := bellOf(t, inbox); bell != 0 {
-		t.Errorf("the bell still says %d after everything was finished", bell)
+	if bell := bellOf(t, inbox); bell != 2 || chipAll(t, inbox) != 2 {
+		t.Errorf("bell=%d, chip=%d, want 2 and 2", bell, chipAll(t, inbox))
+	}
+}
+
+func TestOnlyHandoffsAndNoticesAreQuiet(t *testing.T) {
+	for mark, want := range map[string]bool{"handoff": true, "ask": false, "approve": false, "warn": false} {
+		if got := inboxQuiet(forYouRow{attentionID: 3, Mark: mark}); got != want {
+			t.Errorf("%s: quiet=%v, want %v", mark, got, want)
+		}
+	}
+	if inboxQuiet(forYouRow{taskID: 3}) || inboxQuiet(forYouRow{decisionID: 3}) {
+		t.Error("a task or a decision is never quiet")
 	}
 }
 
@@ -216,7 +258,7 @@ func TestBulkDoneNeedsTheRightToDecide(t *testing.T) {
 
 func TestInboxGroupsByAgeAndFoldsWhatIsOlderThanTwoWeeks(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
-	ago := func(d time.Duration) inboxRow { return inboxRow{at: now.Add(-d), Pick: "task:1"} }
+	ago := func(d time.Duration) inboxRow { return inboxRow{at: now.Add(-d), Pick: "attention:1", Quiet: true} }
 	rows := []inboxRow{ago(time.Hour), ago(30 * time.Hour), ago(6 * 24 * time.Hour), ago(10 * 24 * time.Hour), ago(30 * 24 * time.Hour), {}}
 	got := groupInbox(rows, now)
 	if len(got) != 3 {
@@ -281,5 +323,45 @@ func TestProjectActivityIsTheNewestSignOfWork(t *testing.T) {
 	}
 	if empty, err := e.St.ProjectActivity(nil); err != nil || len(empty) != 0 {
 		t.Errorf("no projects: %v, %v", empty, err)
+	}
+}
+
+func TestDashboardCountsAndRepoLinkMatchTheirTargets(t *testing.T) {
+	e := ovEnv(t)
+	ns, err := e.St.EnsureUserNamespace("person:2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b"} {
+		if _, err := e.St.CreateNamedProject("person:2", name, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := rqMake(t, e.St, rqSpec{Title: "Ship it"})
+	tpTask(t, e, shellProject, req.Request.ID, humantask.CreateInput{Title: "A card"})
+	_, dash := fetchPage(t, e.Member, e.Base+"/ui/")
+	_, inbox := fetchPage(t, e.Member, e.Base+"/ui/inbox")
+	// The same heading has the same number on both pages.
+	head := regexp.MustCompile(`Waiting for you</h2><span class="counter">(\d+)</span>`)
+	d, i := head.FindStringSubmatch(dash), head.FindStringSubmatch(inbox)
+	if d == nil || i == nil || d[1] != i[1] {
+		t.Errorf("\"Waiting for you\" counts %v on the dashboard and %v in the inbox", d, i)
+	}
+	// "All 2" leads to a list of exactly two repositories.
+	mustContain(t, "dashboard", dash, `href="/ui/`+ns.Slug+`/repositories">All 2<`)
+	_, repos := fetchPage(t, e.Member, e.Base+"/ui/"+ns.Slug+"/repositories")
+	mustContain(t, "repositories", repos, "2 repositories")
+}
+
+func TestPersonTitleShowsTheAddressOnlyWhenItDiffersFromTheName(t *testing.T) {
+	e := ovEnv(t)
+	ns, _ := e.St.EnsureUserNamespace("person:2")
+	_, page := fetchPage(t, e.Member, e.Base+"/ui/"+ns.Slug)
+	h1 := regexp.MustCompile(`(?s)<h1>(.*?)</h1>`).FindStringSubmatch(page)
+	if h1 == nil {
+		t.Fatal("no title")
+	}
+	if strings.EqualFold(strings.TrimSpace(strings.ReplaceAll(strings.Split(h1[1], "<")[0], "\n", "")), ns.Slug) && strings.Contains(h1[1], `class="muted"`) {
+		t.Errorf("the title says the same twice: %s", h1[1])
 	}
 }

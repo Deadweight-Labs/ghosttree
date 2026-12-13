@@ -50,11 +50,12 @@ func (g inboxGroup) Pickable() int {
 	return n
 }
 
-// StalePickable counts the folded rows that carry a tick.
+// StalePickable counts the folded rows that "everything older" may clear: the
+// quiet ones (handoffs, notices), never a task or a question.
 func (g inboxGroup) StalePickable() int {
 	n := 0
 	for _, row := range g.Stale {
-		if row.Pick != "" {
+		if row.Quiet && row.Pick != "" {
 			n++
 		}
 	}
@@ -102,10 +103,33 @@ func inboxPick(f forYouRow) string {
 	return ""
 }
 
-// inboxBulk finishes many rows of the inbox at once: op "selected" the ticked
-// ones, op "old" everything older than two weeks. It acts only on rows that are
-// in the viewer's own inbox right now (inboxFor reads them through the rights
-// of the lists), whatever the form says; a value that is not there is ignored.
+// inboxQuiet says whether a waiting row asks nothing of the person: a handoff or
+// a notice is something to take note of, not something to do or to answer. Only
+// these can be cleared by age; a task or a question never leaves by that way.
+func inboxQuiet(f forYouRow) bool {
+	return f.attentionID != 0 && f.Mark != "ask" && f.Mark != "approve" && f.Mark != "warn"
+}
+
+// inboxDroppedNote is the reason a task gets when it leaves through the inbox:
+// it is dropped, never counted as done by the person.
+const inboxDroppedNote = "im Posteingang verworfen"
+
+// inboxConfirmView is the page that names how many cards a selection discards.
+type inboxConfirmView struct {
+	Token, Project, Filter string
+	Items                  []string
+	N                      int
+}
+
+// inboxBulk clears many rows of the inbox at once. It acts only on rows that are
+// in the viewer's own inbox right now (inboxFor reads them through the rights of
+// the lists), whatever the form says; a value that is not there is ignored.
+//
+// op "old" finishes the quiet rows (handoffs, notices) older than two weeks and
+// nothing else: a task or a question asks for an action and never leaves by age.
+// op "selected" takes the ticked rows, after a page that names their number
+// (confirm=1 is the answer to it): a task is dropped with a note, not marked done,
+// so nothing counts as done that nobody did; a question is closed without an answer.
 func (a *app) inboxBulk(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -120,6 +144,7 @@ func (a *app) inboxBulk(w http.ResponseWriter, r *http.Request) {
 		wanted[v] = true
 	}
 	var tasks, attention []int64
+	var picks []string
 	for _, row := range data.Waiting {
 		pick := inboxPick(row)
 		if pick == "" {
@@ -128,30 +153,46 @@ func (a *app) inboxBulk(w http.ResponseWriter, r *http.Request) {
 		take := false
 		switch op {
 		case "old":
-			take = !row.at.IsZero() && now.Sub(row.at) > inboxStaleAfter
+			take = inboxQuiet(row) && !row.at.IsZero() && now.Sub(row.at) > inboxStaleAfter
 		case "selected":
 			take = wanted[pick]
 		}
 		if !take {
 			continue
 		}
+		picks = append(picks, pick)
 		if row.taskID != 0 {
 			tasks = append(tasks, row.taskID)
 		} else {
 			attention = append(attention, row.attentionID)
 		}
 	}
+	q := url.Values{}
+	if project != "" {
+		q.Set("project", project)
+	}
+	if f := r.FormValue("f"); f != "" && inboxFilterKnown(f) {
+		q.Set("f", f)
+	}
+	if op == "selected" && r.FormValue("confirm") != "1" {
+		if len(picks) == 0 {
+			http.Redirect(w, r, "/ui/inbox"+queryOf(q), http.StatusSeeOther)
+			return
+		}
+		l := a.langFor(r)
+		a.renderBrowser(w, r, "inboxconfirm", pageData{Title: l.msg("inbox.bulk.confirm_title"),
+			InboxConfirm: &inboxConfirmView{Token: csrfOf(r), Project: project, Filter: q.Get("f"), Items: picks, N: len(picks)}})
+		return
+	}
 	done := 0
-	if len(tasks) > 0 {
-		pa := a.access(r)
-		accountID, _ := store.AccountNumericID(browserPrincipal(r).ID)
-		actor := humantask.Actor{AccountID: accountID, Person: personOf(r), Web: fromSignIn(r)}
-		// One by one: a task that cannot be ticked (it was done elsewhere in the
-		// meantime) must not hold back the others.
-		for _, id := range tasks {
-			if _, err := pa.MarkTasksDone([]int64{id}, "", actor); err == nil {
-				done++
-			}
+	pa := a.access(r)
+	accountID, _ := store.AccountNumericID(browserPrincipal(r).ID)
+	actor := humantask.Actor{AccountID: accountID, Person: personOf(r), Web: fromSignIn(r)}
+	// One by one: a card that cannot be cleared (it was done elsewhere in the
+	// meantime) must not hold back the others.
+	for _, id := range tasks {
+		if err := pa.DiscardTask(id, inboxDroppedNote, actor); err == nil {
+			done++
 		}
 	}
 	access := a.browserCoord(r)
@@ -160,13 +201,7 @@ func (a *app) inboxBulk(w http.ResponseWriter, r *http.Request) {
 			done++
 		}
 	}
-	q := url.Values{"bulk": {strconv.Itoa(done)}}
-	if project != "" {
-		q.Set("project", project)
-	}
-	if f := r.FormValue("f"); f != "" && inboxFilterKnown(f) {
-		q.Set("f", f)
-	}
+	q.Set("bulk", strconv.Itoa(done))
 	http.Redirect(w, r, "/ui/inbox?"+q.Encode(), http.StatusSeeOther)
 }
 

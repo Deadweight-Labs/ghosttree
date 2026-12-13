@@ -59,16 +59,6 @@ func (v profileView) At(section string) *profileNote {
 // the form to change it.
 func (a *app) profilePage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	// The bare address is the old "Profile": it leads to the person page. The
-	// settings are at ?view=settings, and where an action sends its answer (?notice=).
-	if q := r.URL.Query(); q.Get("view") != "settings" && q.Get("notice") == "" {
-		target := profileSettingsHref
-		if href := a.personHref(r); href != "" {
-			target = href
-		}
-		http.Redirect(w, r, target, http.StatusFound)
-		return
-	}
 	a.renderProfile(w, r, http.StatusOK, "", "", "")
 }
 

@@ -9,7 +9,7 @@
 {{range .Merges}}<a class="row drow" href="{{.Href}}"><span class="gav mk" aria-hidden="true">{{mi "merge"}}</span><span class="dt"><span class="rl">{{.Title}}</span><span class="muted">{{.Repo}} {{.Num}}</span></span><span class="muted">{{.Ago}}</span></a>{{end}}</section>{{end}}
 </div>
 <aside class="dside" aria-labelledby="dash-repos-h"><div class="box">
-<div class="box-h"><h2 class="t" id="dash-repos-h">{{t "home.dash.repos"}}</h2><span class="sp"></span><a class="gbtn sm quiet" href="{{.ReposAll}}">{{t "home.dash.repos_all" .ReposCount}}</a></div>
+<div class="box-h"><h2 class="t" id="dash-repos-h">{{t "home.dash.repos"}}</h2><span class="sp"></span>{{if .ReposOwn}}<a class="gbtn sm quiet" href="{{.ReposAll}}">{{t "home.dash.repos_all" .ReposOwn}}</a>{{end}}</div>
 {{if .Repos}}<div class="dsearch"><label class="gfield">{{mi "search"}}<input type="search" data-dash-filter placeholder="{{t "home.dash.repos_find"}}" aria-label="{{t "home.dash.repos_find"}}" autocomplete="off" spellcheck="false"></label></div>
 {{range .Repos}}<a class="drepo{{if .More}} more{{end}}" href="{{.Href}}"{{if .More}} hidden{{end}}><span class="rl">{{.Name}}</span>{{with .Ago}}<span class="muted">{{.}}</span>{{end}}</a>{{end}}
 <div class="box-empty" data-dash-none hidden>{{t "home.dash.no_repos_search"}}</div>{{end}}</div></aside>

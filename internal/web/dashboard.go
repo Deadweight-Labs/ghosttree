@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,9 +56,10 @@ type dashMerge struct {
 
 type dashboardView struct {
 	Repos []dashRepo
-	// ReposAll is where all repositories are listed (the person page).
-	ReposAll   string
-	ReposCount int
+	// ReposAll is the page of the person's own repositories and ReposOwn how many
+	// stand there ("" and 0 when there is none): the link says the number it leads to.
+	ReposAll string
+	ReposOwn int
 	// Cards are the rows of "Waiting for you", Total the number the bell shows
 	// and the inbox lists, InboxHref the inbox.
 	Cards     []inboxRow
@@ -103,7 +105,6 @@ func (a *app) dashboardPage(w http.ResponseWriter, r *http.Request) {
 		}
 		return strings.Compare(x.Remote, y.Remote)
 	})
-	v.ReposCount = len(projects)
 	for i, p := range projects {
 		if i >= dashRepoMax {
 			break
@@ -114,15 +115,18 @@ func (a *app) dashboardPage(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Repos = append(v.Repos, row)
 	}
-	v.ReposAll = "/ui/orgs"
-	if href := a.personHref(r); href != "" {
-		v.ReposAll = href + "/repositories"
+	if ns, ok := a.store.UserNamespace(browserPrincipal(r).ID); ok && a.shellBaseFor(r).who.kind != viewerGuest {
+		if n := len(a.orgProjects(r, ns)); n > 0 {
+			v.ReposAll, v.ReposOwn = "/ui/"+url.PathEscape(ns.Slug)+"/repositories", n
+		}
 	}
 
 	// What waits: the newest of the rows that need the viewer, filled up with
 	// what was said to them. The number is the one of the bell.
 	data := a.inboxFor(r, "")
-	v.Total = data.Count()
+	// The number of the heading is the one of the inbox box of the same name: the
+	// rows that wait. What was only said to the person is at the bell, not here.
+	v.Total = len(data.Waiting)
 	waiting := slices.Clone(data.Waiting)
 	slices.SortStableFunc(waiting, func(x, y forYouRow) int {
 		if x.rank != y.rank {
@@ -138,18 +142,6 @@ func (a *app) dashboardPage(w http.ResponseWriter, r *http.Request) {
 	if forms {
 		a.inboxProposals(r, pa, "", cards)
 		a.inboxDecisionRows(l, token, cards)
-	}
-	said := slices.Clone(data.Said)
-	sortInboxRows(said)
-	for i := range said {
-		if len(cards) >= dashCards {
-			break
-		}
-		said[i].Token, said[i].Forms = token, forms
-		if !forms {
-			said[i].Actions, said[i].Reply = nil, nil
-		}
-		cards = append(cards, said[i])
 	}
 	for i := range cards {
 		// The ticks belong to the inbox, which has the form that finishes them.

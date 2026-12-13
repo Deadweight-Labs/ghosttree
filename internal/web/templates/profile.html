@@ -1,6 +1,7 @@
 {{define "profile"}}{{template "head" .}}{{template "nav" .}}<main class="g2 set ag pf"><div class="wrap"><div class="pgrid">
 <aside class="pfside"><div class="pav">{{avatarX "xl" "human" .Profile.Name "" false}}</div>
 <h1 class="pn">{{.Profile.Name}}</h1>
+{{with .Shell.Own}}<a class="gbtn blk" href="{{.}}">{{t "adm.account.to_profile"}}</a>{{end}}
 {{if and .Interactive (not .Profile.Locked)}}<details class="pedit"{{if .Profile.At "name"}} open{{end}}><summary class="gbtn blk">{{t "profile.edit"}}</summary><form class="dform" method="post" action="/ui/profile"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><label class="fl"><span>{{t "profile.name"}}</span><span class="gfield"><input name="name" value="{{.Profile.Name}}" maxlength="64" autocomplete="name" required></span></label><div><button class="gbtn pri">{{t "profile.save"}}</button></div></form></details>{{end}}
 {{with .Profile.At "name"}}{{template "pfnote" .}}{{end}}
 {{if and .Interactive .Profile.Locked}}<div class="flash info" role="status">{{mi "lock"}}<div>{{t "profile.err.locked"}}</div></div>{{end}}

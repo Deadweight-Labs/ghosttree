@@ -340,7 +340,11 @@ func (a *app) userBandFor(r *http.Request, org store.Org, current string) *bandV
 		counts["gardener"], opts.Gardener = n, true
 	}
 	b := userBand("/ui/"+url.PathEscape(org.Slug), current, counts, opts)
-	b.Head = &bandHead{Name: org.Name, Handle: org.Slug}
+	b.Head = &bandHead{Name: org.Name}
+	if !strings.EqualFold(org.Name, org.Slug) {
+		// The name large and the address small, as GitHub does; once when they are the same.
+		b.Head.Handle = org.Slug
+	}
 	owner := "person:" + strconv.FormatInt(org.AccountID, 10)
 	if link, ok := a.store.AccountGitHub(owner); ok {
 		b.Head.Avatar = "/ui/avatar/" + strconv.FormatInt(org.AccountID, 10)
