@@ -327,7 +327,7 @@ func (a *app) shellFor(r *http.Request, name string) shellView {
 	item := func(key, label, href string) navItem {
 		return navItem{Key: key, Label: label, Href: href, Current: key == current}
 	}
-	v := shellView{On: true, Settings: profileSettingsHref, Own: a.personHref(r), RoleKey: who.roleKey, Guest: kind == viewerGuest, Host: a.publicHost(r), CanAll: kind == viewerOwner || len(base.projects) > 1}
+	v := shellView{On: true, Settings: settingsHref, Own: a.personHref(r), RoleKey: who.roleKey, Guest: kind == viewerGuest, Host: a.publicHost(r), CanAll: kind == viewerOwner || len(base.projects) > 1}
 	if label := strings.TrimSpace(browserPrincipal(r).Label); label != "" {
 		v.Initial = strings.ToUpper(string([]rune(label)[:1]))
 	}

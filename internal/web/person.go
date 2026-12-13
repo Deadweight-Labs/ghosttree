@@ -12,11 +12,14 @@ import (
 // The page of a person (REQ-839): the one place "Profile" and "Your repositories"
 // lead to. It is the namespace page /ui/{slug} with the tabs Overview,
 // Repositories and Agents; the account settings (name, mail, language,
-// notifications) stay on /ui/profile?view=settings.
+// notifications) are on /ui/settings.
 
-// profileSettingsHref is the account settings page. A bare /ui/profile leads to
-// the person page instead.
-const profileSettingsHref = "/ui/profile?view=settings"
+// settingsHref is the account settings page (REQ-844): a navigation at the left
+// (profile, language, notifications, sessions, devices and tokens, connections)
+// and one section at a time. The address /ui/profile and its parameter
+// ?view=settings of before lead here; the old anchors #sprache and
+// #benachrichtigungen are answered by the data-alias of the navigation.
+const settingsHref = "/ui/settings"
 
 // personRecentRepos is how many repositories the overview of a person lists.
 const personRecentRepos = 6

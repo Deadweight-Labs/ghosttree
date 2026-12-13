@@ -184,6 +184,24 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   "Subscription" cards that can be switched off and cleared in bulk. Issues,
   packages and pull requests have a subscription switch in their sidebar. The MCP
   tool list ceilings grew by 50 bytes for it.
+- Account settings have a page of their own, `/ui/settings`, with a navigation
+  at the left (Profile, Language, Notifications, Sessions, Devices and tokens,
+  Connections) that opens one section at a time. The page of a person shows no
+  settings any more. `/ui/profile`, `?view=settings` and the old anchors
+  (`#sprache`, `#benachrichtigungen`, `#sessions`) lead to the matching section.
+  Links in mails and in the texts of `ctx` and the MCP tools name the new address.
+- The organization settings are in four groups (General, Members and permissions,
+  AI and automation, Integrations), and no two entries carry the same name: the
+  three "AI connections" are now "AI connections", "Server AI release" and
+  "Language model of the server", "Ownership" is "Repository owner" and
+  "In short" is "Summaries". The form of the gardener lines up at 1440 and
+  390 px; before, its checkboxes ran into the next label.
+- A glossary (`internal/web/glossary.go`) fixes how the interface names each
+  object in German and in English. Issue, Pull Request, Feature, Workflow,
+  Runbook, Session and Pain stay English in German, as in GitHub's German
+  interface; Wissen, Idee, Paket, Raum, Aufgabe, Gärtner and Prüfung are German.
+  Tests hold both catalogs to it and look for words of the other language in the
+  catalogs, on the main pages in both languages, and in Go code.
 
 - Issue, idea, pain, work package and pull request pages share one column of
   facts in a fixed order (assignees, labels, work package, features, development),
@@ -1111,6 +1129,10 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Changed
 
+- One name for one thing: "Work package" and "Arbeitspaket" are "Package" and
+  "Paket", "Request" in German is "Issue", "Review" and "Reviewer" in German are
+  "Prüfung" and "Prüfer", and an agent Session is a "Session" where the German
+  texts said "Sitzung" (a sign-in of a browser stays a "Sitzung").
 - The Workflows tab is built like Actions: the workflows on the left, the
   gardener and the distiller pinned and marked as system workflows, the runs on
   the right with status, trigger, pull request, branch, duration, cost and age.

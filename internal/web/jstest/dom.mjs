@@ -141,6 +141,10 @@ export class Element extends Node {
       },
     };
   }
+  get nextElementSibling() {
+    const list = this.parentNode ? this.parentNode.childNodes : [];
+    return list.slice(list.indexOf(this) + 1).find((n) => n instanceof Element) || null;
+  }
   get hidden() { return this.attrs.has("hidden"); }
   set hidden(v) { this.toggleAttribute("hidden", v); }
   get disabled() { return this.attrs.has("disabled"); }
@@ -298,14 +302,14 @@ function simple(piece) {
   let rest = piece;
   const tag = /^[a-zA-Z][\w-]*/.exec(rest);
   if (tag) { checks.push((el) => el.localName === tag[0].toLowerCase()); rest = rest.slice(tag[0].length); }
-  const re = /^(?:\.([\w-]+)|\[([\w-]+)(?:=(?:"([^"]*)"|([\w-]+)))?\]|:not\(([^)]*)\)|(:scope))/;
+  const re = /^(?:\.([\w-]+)|\[([\w-]+)(?:(\^?)=(?:"([^"]*)"|([\w-]+)))?\]|:not\(([^)]*)\)|(:scope))/;
   while (rest) {
     const m = re.exec(rest);
     if (!m) throw new Error("selector not supported by the test DOM: " + piece);
     if (m[1]) checks.push((el) => el.classList.contains(m[1]));
-    else if (m[2]) checks.push((el) => el.hasAttribute(m[2]) && ((m[3] ?? m[4]) === undefined || el.getAttribute(m[2]) === (m[3] ?? m[4])));
-    else if (m[6]) checks.push((el) => el === scopeRoot);
-    else { const inner = simple(m[5]); checks.push((el) => !inner(el)); }
+    else if (m[2]) checks.push((el) => el.hasAttribute(m[2]) && ((m[4] ?? m[5]) === undefined || (m[3] ? el.getAttribute(m[2]).startsWith(m[4] ?? m[5]) : el.getAttribute(m[2]) === (m[4] ?? m[5]))));
+    else if (m[7]) checks.push((el) => el === scopeRoot);
+    else { const inner = simple(m[6]); checks.push((el) => !inner(el)); }
     rest = rest.slice(m[0].length);
   }
   return (el) => checks.every((c) => c(el));

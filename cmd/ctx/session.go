@@ -124,7 +124,7 @@ func cmdSessionShareSetting(c *client.Client, machine, project, def string, back
 		fmt.Fprintln(stdout, "no project: pass --project <remote>, for example github.com/owner/repo")
 		return 2
 	}
-	page := strings.TrimSuffix(c.ServerURL(), "/") + "/ui/profile#sessions"
+	page := strings.TrimSuffix(c.ServerURL(), "/") + "/ui/settings#sessions"
 	if def == "off" {
 		if err := c.SetSessionShareDefault(project, false); err != nil {
 			fmt.Fprintf(stdout, "share sessions: %v\n", err)

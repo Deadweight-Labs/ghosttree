@@ -12,7 +12,7 @@ import (
 func TestProfileRenamingIsRateLimitedAndRefusesMixedScripts(t *testing.T) {
 	srv, st, _ := testWeb(t)
 	c := loginInteractive(t, srv, st, "alice")
-	csrf := renderedCSRFToken(t, c, srv.URL+"/ui/profile?view=settings")
+	csrf := renderedCSRFToken(t, c, srv.URL+"/ui/settings")
 	post := func(name string) int {
 		return sameOriginPostForm(t, c, srv.URL+"/ui/profile", url.Values{"name": {name}, "csrf_token": {csrf}}).StatusCode
 	}
@@ -51,11 +51,11 @@ func TestGuestProfileHasNoNameForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := loginInteractive(t, srv, st, "gus")
-	resp, _ := c.Get(srv.URL + "/ui/profile?view=settings")
+	resp, _ := c.Get(srv.URL + "/ui/settings")
 	if page := body(t, resp); strings.Contains(page, `name="name"`) || !strings.Contains(page, msg("profile.err.locked")) {
 		t.Fatalf("guest sees the form: %s", page)
 	}
-	resp = sameOriginPostForm(t, c, srv.URL+"/ui/profile?view=settings", url.Values{"name": {"Gustav"}, "csrf_token": {renderedCSRFToken(t, c, srv.URL+"/ui/profile?view=settings")}})
+	resp = sameOriginPostForm(t, c, srv.URL+"/ui/profile?view=settings", url.Values{"name": {"Gustav"}, "csrf_token": {renderedCSRFToken(t, c, srv.URL+"/ui/settings")}})
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("guest rename: %d", resp.StatusCode)
 	}

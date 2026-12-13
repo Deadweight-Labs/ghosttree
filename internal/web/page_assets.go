@@ -10,7 +10,7 @@ var pageAssets = map[string]struct{ CSS, JS []string }{
 	"orgs":         {CSS: []string{"ui-settings.css"}, JS: []string{"ui-settings.js"}},
 	"gardentab":    {CSS: []string{"ui-knowledge.css", "ui-org.css", "ui-garden.css"}},
 	"tokens":       {CSS: []string{"ui-settings.css"}},
-	"profile":      {CSS: []string{"ui-settings.css", "ui-agents.css"}},
+	"profile":      {CSS: []string{"ui-settings.css"}, JS: []string{"ui-settings.js"}},
 	"device":       {CSS: []string{"ui-settings.css"}},
 	"devicecheck":  {CSS: []string{"ui-settings.css"}},
 	"devicedone":   {CSS: []string{"ui-settings.css"}},

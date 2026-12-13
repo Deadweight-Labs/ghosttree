@@ -34,7 +34,7 @@ func (s *Server) handleSessionShare(_ context.Context, _ *mcp.CallToolRequest, i
 	}
 	b.WriteString("Only the person can change this: ")
 	if base := s.client.ServerURL(); base != "" {
-		b.WriteString(base + "/ui/profile#sessions or ")
+		b.WriteString(base + "/ui/settings#sessions or ")
 	}
 	b.WriteString("`ctx session share --default on|off --project <remote>` / `--backfill` in a terminal.\n")
 	return textResult(b.String()), nil, nil

@@ -49,7 +49,7 @@ func (a *app) profileSessionShareSave(w http.ResponseWriter, r *http.Request) {
 	if a.sessionShareFailed(w, r, err) {
 		return
 	}
-	http.Redirect(w, r, "/ui/profile#sessions", http.StatusSeeOther)
+	http.Redirect(w, r, settingsHref+"#sessions", http.StatusSeeOther)
 }
 
 // profileSessionShareBackfill shares the account's existing private sessions of
@@ -59,7 +59,7 @@ func (a *app) profileSessionShareBackfill(w http.ResponseWriter, r *http.Request
 	if a.sessionShareFailed(w, r, err) {
 		return
 	}
-	http.Redirect(w, r, "/ui/profile?notice=sessions_shared&n="+strconv.Itoa(n)+"#sessions", http.StatusSeeOther)
+	http.Redirect(w, r, settingsHref+"?notice=sessions_shared&n="+strconv.Itoa(n)+"#sessions", http.StatusSeeOther)
 }
 
 func (a *app) sessionShareFailed(w http.ResponseWriter, r *http.Request, err error) bool {

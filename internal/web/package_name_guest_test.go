@@ -61,7 +61,7 @@ func TestPackageChipOnTheIssueHidesTheBranchNameForGuests(t *testing.T) {
 	}
 	path := "/ui/x/shell/issues/" + itoa(req.Request.ID)
 	chip := func(page string) string {
-		i := strings.Index(page, `<h3>Work package</h3>`)
+		i := strings.Index(page, `<h3>Package</h3>`)
 		if i < 0 {
 			return ""
 		}

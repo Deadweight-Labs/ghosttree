@@ -40,7 +40,7 @@ func init() {
 	add("err.back_pulls", "Back to the pull requests", "Zurück zu den Pull Requests")
 	add("err.back_commits", "Back to the commits", "Zurück zu den Commits")
 	add("err.back_runbooks", "Back to the runbooks", "Zurück zu den Runbooks")
-	add("err.back_tasks", "Back to the tasks", "Zurück zu den Tasks")
+	add("err.back_tasks", "Back to the tasks", "Zurück zu den Aufgaben")
 	add("err.back_docs", "Back to the documents", "Zurück zu den Dokumenten")
 	add("err.back_features", "Back to the features", "Zurück zu den Features")
 	add("err.back_packages", "Back to the packages", "Zurück zu den Paketen")

@@ -48,8 +48,8 @@ func TestProfileSwitchesTurnAKindOffInTheInboxAndAtTheBell(t *testing.T) {
 	tpTask(t, e, shellProject, req.Request.ID, humantask.CreateInput{Kind: "input", Title: "Second thing"})
 	bell := regexp.MustCompile(`class="top-count"[^>]*>2<`)
 
-	_, profile := fetchPage(t, e.Member, e.Base+"/ui/profile?view=settings")
-	mustContain(t, "profile", profile, `id="benachrichtigungen"`, "Notifications", "Mentions", "Questions to me", "Decisions", "Tasks", "Gardener", "Tasks in the inbox and at the bell")
+	_, profile := fetchPage(t, e.Member, e.Base+"/ui/settings")
+	mustContain(t, "profile", profile, `id="notifications"`, "Notifications", "Mentions", "Questions to me", "Decisions", "Tasks", "Gardener", "Tasks in the inbox and at the bell")
 	if n := strings.Count(profile, `aria-checked="true"`); n != 6 {
 		t.Errorf("all six kinds start on, %d are", n)
 	}
@@ -62,7 +62,7 @@ func TestProfileSwitchesTurnAKindOffInTheInboxAndAtTheBell(t *testing.T) {
 	}
 
 	// Another kind off changes nothing for the tasks.
-	if resp := notifySwitch(t, e, e.Member, store.NotifyGardener, false); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/profile?view=settings#benachrichtigungen" {
+	if resp := notifySwitch(t, e, e.Member, store.NotifyGardener, false); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/settings#notifications" {
 		t.Fatalf("switch -> %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	_, inbox = fetchPage(t, e.Member, e.Base+"/ui/inbox")
@@ -80,14 +80,14 @@ func TestProfileSwitchesTurnAKindOffInTheInboxAndAtTheBell(t *testing.T) {
 			t.Errorf("%s: the bell still counts the tasks", path)
 		}
 	}
-	_, profile = fetchPage(t, e.Member, e.Base+"/ui/profile?view=settings")
+	_, profile = fetchPage(t, e.Member, e.Base+"/ui/settings")
 	if n := strings.Count(profile, `aria-checked="true"`); n != 4 {
 		t.Errorf("two kinds are off, %d of six are on", n)
 	}
 
 	// Nothing of this is another person's: the owner still sees the tasks, and a task
 	// that waited does not vanish, it is back as soon as the switch is.
-	_, owner := fetchPage(t, e.Owner, e.Base+"/ui/profile?view=settings")
+	_, owner := fetchPage(t, e.Owner, e.Base+"/ui/settings")
 	if n := strings.Count(owner, `aria-checked="true"`); n != 6 {
 		t.Errorf("the owner's switches follow the member's: %d on", n)
 	}
