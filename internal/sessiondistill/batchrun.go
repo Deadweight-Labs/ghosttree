@@ -55,6 +55,19 @@ type SubmitReport struct {
 	// SkippedWithoutProject counts sessions held back because they ran outside
 	// a repository. Reported rather than silent: it is a quarter of the archive.
 	SkippedWithoutProject int
+	// ByProject counts the sessions submitted per project: the system
+	// workflow records one run for each.
+	ByProject map[string]int
+}
+
+// ProjectUsage is what a collection did in one project, for the run the
+// system workflow records for it.
+type ProjectUsage struct {
+	Sessions, Items, Failed int
+	// Skipped counts the findings left out because an open proposal says the
+	// same (see DropProposed).
+	Skipped                        int
+	PromptTokens, CompletionTokens int
 }
 
 type CollectReport struct {
@@ -69,6 +82,22 @@ type CollectReport struct {
 	Truncated        int
 	PromptTokens     int
 	CompletionTokens int
+	// Skipped counts the findings left out as already proposed.
+	Skipped   int
+	ByProject map[string]*ProjectUsage
+}
+
+// project is the usage of one project, created on first use.
+func (r *CollectReport) project(name string) *ProjectUsage {
+	if r.ByProject == nil {
+		r.ByProject = map[string]*ProjectUsage{}
+	}
+	u := r.ByProject[name]
+	if u == nil {
+		u = &ProjectUsage{}
+		r.ByProject[name] = u
+	}
+	return u
 }
 
 // maxReportedFailures bounds the list. A run where everything failed should say
@@ -159,6 +188,10 @@ func SubmitBatch(ctx context.Context, st *store.Store, client llm.BatchClient, o
 			}
 		}
 		report.PromptChars += len(user) + len(sysPrompt)
+		if report.ByProject == nil {
+			report.ByProject = map[string]int{}
+		}
+		report.ByProject[session.Scope.Project]++
 		reqs = append(reqs, llm.BatchRequest{
 			CustomID: customID, System: sysPrompt, User: user,
 			MaxTokens: MaxOutputTokens, JSONMode: true,
@@ -250,6 +283,9 @@ func ingestBatch(st *store.Store, batch store.DistillBatch, results map[string]l
 		if err != nil {
 			return err
 		}
+		usage := report.project(session.Scope.Project)
+		usage.PromptTokens += result.PromptTokens
+		usage.CompletionTokens += result.CompletionTokens
 		chunks, err := st.ReadSession(item.SessionID, 0, maxChunksPerSession)
 		if err != nil {
 			return err
@@ -261,6 +297,7 @@ func ingestBatch(st *store.Store, batch store.DistillBatch, results map[string]l
 			// keys on transcript content, so raising the cap later would not
 			// bring it back.
 			report.Failed++
+			usage.Failed++
 			report.Truncated++
 			report.note("session %d: reply truncated at the output cap, left in the backlog", item.SessionID)
 			continue
@@ -294,18 +331,24 @@ func ingestBatch(st *store.Store, batch store.DistillBatch, results map[string]l
 			// for the same result, so the alternative is paying for it hourly,
 			// forever.
 			report.Failed++
+			usage.Failed++
 			report.note("session %d: %v", item.SessionID, err)
 			if _, err := st.ApplySessionDistillation(item.SessionID, item.Digest, PromptVersion, session.Scope, nil); err != nil {
 				return err
 			}
 			continue
 		}
+		parsed, skipped := DropProposed(st, session.Scope.Project, parsed)
 		n, err := st.ApplySessionDistillation(item.SessionID, item.Digest, PromptVersion, session.Scope, parsed)
 		if err != nil {
 			return err
 		}
 		report.Sessions++
 		report.Items += n
+		report.Skipped += skipped
+		usage.Sessions++
+		usage.Items += n
+		usage.Skipped += skipped
 	}
 	return nil
 }

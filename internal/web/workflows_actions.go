@@ -132,6 +132,28 @@ func (a *app) wfGardenState(l lang, r *http.Request, org store.Org, remote strin
 	return key, tone, warn, 0
 }
 
+// wfDistillOn says whether the namespace the project belongs to switched the
+// distiller on.
+func (a *app) wfDistillOn(remote string) bool {
+	p, ok := a.store.ProjectByRemote(remote)
+	if !ok {
+		return false
+	}
+	g, _ := a.store.GardenSettingsFor(p.OrgID)
+	return g.Distill
+}
+
+// wfDistillRecent says whether a run of the distiller is recorded in the project
+// within the window the gardener's state uses.
+func (a *app) wfDistillRecent(r *http.Request, remote string) bool {
+	runs, err := a.access(r).WorkflowRuns(remote, store.WorkflowRunFilter{Workflow: wfSysDistill, System: true, Limit: 1})
+	if err != nil || len(runs) == 0 {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, runs[0].CreatedAt)
+	return err == nil && overviewNow().UTC().Sub(at) <= wfGardenWindow
+}
+
 // wfSideItem is one entry of the list of workflows.
 type wfSideItem struct {
 	Name, Label, Href string
@@ -300,6 +322,9 @@ func (a *app) wfSystemSide(l lang, r *http.Request, base, remote string, f store
 				it.Warn = l.msg(key)
 			}
 		}
+		if k == wfSysDistill {
+			it.Off = !a.wfDistillOn(remote)
+		}
 		out = append(out, it)
 	}
 	return out
@@ -332,7 +357,24 @@ func (a *app) wfSystemHead(l lang, r *http.Request, remote, key string) *wfSyste
 			v.Need = l.msg("wf.sys.owner_only")
 		}
 	case wfSysDistill:
-		v.StateKey, v.Tone = "wf.sys.state.none", "out"
+		v.Jobs = []string{l.msg("wf.sys.job.sessions")}
+		v.StateKey, v.Tone = "wf.sys.state.off", "out"
+		// The switch belongs to the namespace of the project, whoever looks.
+		if a.wfDistillOn(remote) {
+			v.StateKey = "wf.sys.state.idle"
+			if a.wfDistillRecent(r, remote) {
+				v.StateKey, v.Tone = "wf.sys.state.on", "ok"
+			}
+		}
+		org, ok := a.wfOrgOf(r, remote)
+		if !ok {
+			return v
+		}
+		if store.OrgRoleHas(org.Role, store.RightOrgAI) {
+			v.SettingsHref = orgSettingsHref(org, "#gardener")
+		} else {
+			v.Need = l.msg("wf.sys.owner_only")
+		}
 	}
 	return v
 }

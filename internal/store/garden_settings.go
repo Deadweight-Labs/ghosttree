@@ -64,8 +64,12 @@ type GardenSettings struct {
 	// ModelAlias is the model alias of the owner the gardener's runs use
 	// (REQ-695); empty keeps the server's model.
 	ModelAlias string `json:"model_alias,omitempty"`
-	UpdatedBy  int64  `json:"updated_by,omitempty"`
-	UpdatedAt  string `json:"updated_at,omitempty"`
+	// Distill: the distiller of finished sessions works for this namespace
+	// (the system workflow ghosttree/distill-sessions). Off by default; kept in
+	// its own table, so the gardener's rows and their readers stay as they are.
+	Distill   bool   `json:"distill,omitempty"`
+	UpdatedBy int64  `json:"updated_by,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
 // DefaultGardenSettings is what a namespace gets when the gardener is first
@@ -196,7 +200,7 @@ CREATE TRIGGER IF NOT EXISTS garden_auto_log_no_delete BEFORE DELETE ON garden_a
 `
 
 func ensureGardenSettings(db *sql.DB) error {
-	if _, err := db.Exec(gardenSettingsSchema); err != nil {
+	if _, err := db.Exec(gardenSettingsSchema + distillSettingsSchema); err != nil {
 		return err
 	}
 	if err := addColumnIfMissing(db, "garden_runs", "workflow_run_id", "INTEGER NOT NULL DEFAULT 0"); err != nil {
@@ -234,8 +238,11 @@ const gardenSettingsCols = `org_id, enabled, frequency, at_minute, weekday, repo
 func gardenSettingsTx(q rowQuerier, orgID int64) (GardenSettings, bool) {
 	g, err := scanGardenSettings(q.QueryRow(`SELECT `+gardenSettingsCols+` FROM garden_settings WHERE org_id=?`, orgID))
 	if err != nil {
-		return DefaultGardenSettings(orgID), false
+		d := DefaultGardenSettings(orgID)
+		d.Distill = distillOnTx(q, orgID)
+		return d, false
 	}
+	g.Distill = distillOnTx(q, orgID)
 	return g, true
 }
 
@@ -283,6 +290,11 @@ func (s *Store) SetGardenSettings(actorPrincipal string, in GardenSettings) erro
 		in.OrgID, boolInt(in.Enabled), in.Frequency, in.AtMinute, in.Weekday, strings.Join(in.Repos, "\n"), in.BudgetRun, in.BudgetMon,
 		strings.Join(in.Rules, "\n"), actor, now(), in.ModelAlias)
 	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO distill_settings(org_id,enabled,updated_by,updated_at) VALUES(?,?,?,?)
+		ON CONFLICT(org_id) DO UPDATE SET enabled=excluded.enabled, updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+		in.OrgID, boolInt(in.Distill), actor, now()); err != nil {
 		return err
 	}
 	// The gardener is a service: it works only where a project names it. The
@@ -661,6 +673,15 @@ func (s *Store) FinishGardenRun(accountPrincipal string, runID int64, state stri
 	if _, err := tx.Exec(`UPDATE workflow_runs SET state=?, reason=?, cost_usd=?, result=?, finished_at=? WHERE state='running' AND id=(SELECT workflow_run_id FROM garden_runs WHERE id=?)`,
 		state, reason, costUSD, fmt.Sprintf("%d proposals", proposals), ts, runID); err != nil {
 		return err
+	}
+	// What it filed is the run's results: each entry waits on the review page,
+	// and the person's decision there settles the result (REQ-837).
+	var wrID int64
+	_ = tx.QueryRow(`SELECT workflow_run_id FROM garden_runs WHERE id=?`, runID).Scan(&wrID)
+	if wrID > 0 {
+		if _, err := recordSystemResultsTx(tx, wrID, project, started, "harness", GardenerHarness); err != nil {
+			return err
+		}
 	}
 	// Its token for the model proxy ends with it.
 	if err := revokeRunTokensTx(tx, `id=(SELECT workflow_run_id FROM garden_runs WHERE id=?)`, runID); err != nil {
