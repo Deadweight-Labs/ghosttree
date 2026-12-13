@@ -10,53 +10,65 @@ import (
 )
 
 // PullLink is a pull request tied to a set of requests: through the work package
-// the request is a member of, or because the title or text of the pull request
-// names it ("REQ-12"). Nothing is written to GitHub for it; it only reads what
-// GitHub reported.
+// the request is a member of, or because its title or text names the request with
+// a keyword ("Closes REQ-12", "Refs REQ-12", "Lastenheft REQ-12"). A passing
+// mention does not count, as on GitHub. Nothing is written to GitHub for it; it
+// only reads what GitHub reported.
 type PullLink struct {
 	Number int64  `json:"number"`
 	Title  string `json:"title"`
 	State  string `json:"state"`
 	Head   string `json:"head"`
 	// ViaPackage says the pull request is the one of a package the request is in;
-	// otherwise it only names the request.
+	// otherwise it names the request with a keyword.
 	ViaPackage bool `json:"via_package"`
 }
 
 // maxPullLinks bounds the answer of PullsLinkedTo.
 const maxPullLinks = 12
 
-// mentionScanLimit bounds the pull requests read per request when looking for a
-// mention.
-const mentionScanLimit = 100
+// mentionKeyword is what makes a mention a link: a closing or referring word in
+// front of one or more request numbers.
+var mentionKeyword = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|references?|part of|lastenheft|implements?|addresses)\b[:\s]*((?:\(?REQ-\d+\)?[,\s]*(?:and\s+)?)+)`)
+var requestNumber = regexp.MustCompile(`(?i)\bREQ-(\d+)\b`)
 
-func mentionPattern(id int64) *regexp.Regexp {
-	return regexp.MustCompile(`(?i)\bREQ-` + strconv.FormatInt(id, 10) + `\b`)
+// mentionedRequests lists the numbers a text names with a keyword.
+func mentionedRequests(text string) map[int64]bool {
+	out := map[int64]bool{}
+	for _, m := range mentionKeyword.FindAllStringSubmatch(text, -1) {
+		for _, n := range requestNumber.FindAllStringSubmatch(m[1], -1) {
+			if id, err := strconv.ParseInt(n[1], 10, 64); err == nil {
+				out[id] = true
+			}
+		}
+	}
+	return out
 }
 
-// pullsMentioning lists the pull requests of the project whose title or text
-// names one of the requests.
-func (s *Store) pullsMentioning(project string, id int64) ([]PullLink, error) {
+// pullMentions reads the pull requests of the project whose title or text names a
+// request: one query for all of them, filtered by the keyword and the exact number
+// after loading.
+func (s *Store) pullMentions(project string, ids map[int64]bool) (map[int64][]PullLink, error) {
 	if s.reader != nil {
-		return s.reader.pullsMentioning(project, id)
+		return s.reader.pullMentions(project, ids)
 	}
-	like := "%REQ-" + strconv.FormatInt(id, 10) + "%"
 	rows, err := s.db.Query(`SELECT number,title,state,head_ref,body FROM git_pull_requests
-		WHERE project=? AND (title LIKE ? OR body LIKE ?) ORDER BY number DESC LIMIT ?`, project, like, like, mentionScanLimit)
+		WHERE project=? AND (title LIKE '%REQ-%' OR body LIKE '%REQ-%') ORDER BY number DESC`, project)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	re := mentionPattern(id)
-	var out []PullLink
+	out := map[int64][]PullLink{}
 	for rows.Next() {
 		var l PullLink
 		var body string
 		if err := rows.Scan(&l.Number, &l.Title, &l.State, &l.Head, &body); err != nil {
 			return nil, err
 		}
-		if re.MatchString(l.Title) || re.MatchString(body) {
-			out = append(out, l)
+		for id := range mentionedRequests(l.Title + "\n" + body) {
+			if ids[id] {
+				out[id] = append(out[id], l)
+			}
 		}
 	}
 	return out, rows.Err()
@@ -64,9 +76,9 @@ func (s *Store) pullsMentioning(project string, id int64) ([]PullLink, error) {
 
 // PullsLinkedTo gives the pull requests of a project that belong to the requests:
 // the pull request bound to a work package the request is a member of, and the
-// pull requests that name the request in their title or text. A request the
-// viewer may not read adds nothing, and neither does a package of another
-// project. Open ones come first, then by number, the newest first.
+// pull requests that name the request with a keyword in their title or text. A
+// request the viewer may not read adds nothing, and neither does a package of
+// another project. Open ones come first, then by number, the newest first.
 func (a *ProjectAccess) PullsLinkedTo(project string, requestIDs []int64) ([]PullLink, error) {
 	project = scope.NormalizeRemote(project)
 	if project == "" {
@@ -83,11 +95,13 @@ func (a *ProjectAccess) PullsLinkedTo(project string, requestIDs []int64) ([]Pul
 		}
 		seen[l.Number] = &l
 	}
+	readable := map[int64]bool{}
 	for _, id := range requestIDs {
 		ref, err := a.st.RequestRef(RefRequest, id)
 		if err != nil || ref.Project != project || !requestReadable(a, ref) {
 			continue
 		}
+		readable[id] = true
 		pkgs, err := a.st.packagesOfRequest(id)
 		if err != nil {
 			return nil, err
@@ -102,12 +116,16 @@ func (a *ProjectAccess) PullsLinkedTo(project string, requestIDs []int64) ([]Pul
 			}
 			add(PullLink{Number: info.Number, Title: info.Title, State: info.State, Head: info.Head, ViaPackage: true})
 		}
-		found, err := a.st.pullsMentioning(project, id)
+	}
+	if len(readable) > 0 {
+		found, err := a.st.pullMentions(project, readable)
 		if err != nil {
 			return nil, err
 		}
-		for _, l := range found {
-			add(l)
+		for _, list := range found {
+			for _, l := range list {
+				add(l)
+			}
 		}
 	}
 	out := make([]PullLink, 0, len(seen))
@@ -125,3 +143,6 @@ func (a *ProjectAccess) PullsLinkedTo(project string, requestIDs []int64) ([]Pul
 	}
 	return out, nil
 }
+
+// MentionedRequests lists the request numbers a text names with a keyword.
+func MentionedRequests(text string) map[int64]bool { return mentionedRequests(text) }

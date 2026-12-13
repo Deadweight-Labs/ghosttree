@@ -45,23 +45,23 @@ type pullChecksTab struct {
 // the package carries.
 func (a *app) pullSide(l lang, view *repoView, visible branchVisible, d store.PullDetail, v *pullView) *sideBar {
 	s := newSideBar(l)
-	s.set(sideAssignees, sidePeople([]string{d.Author}))
 	if d.Package != nil {
-		s.set(sidePackage, []sideItem{{Text: v.Side.Package, Href: view.Href + "/packages/" + strconv.FormatInt(d.Package.ID, 10), Sub: v.Side.PackageNote}})
+		s.set(sidePackage, []factItem{{Text: v.Side.Package, Href: view.Href + "/packages/" + strconv.FormatInt(d.Package.ID, 10), Sub: v.Side.PackageNote}})
 	}
-	var feats []sideItem
+	var feats []factItem
 	for _, f := range v.Side.Features {
-		feats = append(feats, sideItem{Text: f.Title, Href: f.Href})
+		feats = append(feats, factItem{Text: f.Title, Href: f.Href})
 	}
 	s.set(sideFeatures, feats)
-	var dev []sideItem
+	var dev []factItem
 	if d.Head != "" {
 		dev = append(dev, branchDev(l, v.Base, d.Head, visible))
 	}
 	for _, m := range v.Members {
-		dev = append(dev, sideItem{Pill: numberedPill(l, "request", m.N, m.Href, ""), Sub: m.Title})
+		dev = append(dev, factItem{Pill: numberedPill(l, "request", m.N, m.Href, ""), Sub: m.Title})
 	}
 	s.set(sideDev, dev)
+	s.moreAt(sideDev, v.ChecklistHref)
 	return s
 }
 

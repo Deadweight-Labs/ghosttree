@@ -16,11 +16,14 @@ import (
 func asideOf(t *testing.T, page string) string {
 	t.Helper()
 	i := strings.Index(page, `<aside class="side"`)
-	j := strings.Index(page, `</aside>`)
-	if i < 0 || j < i {
+	if i < 0 {
 		t.Fatal("the page has no column of facts")
 	}
-	return page[i:j]
+	j := strings.Index(page[i:], `</aside>`)
+	if j < 0 {
+		t.Fatal("the column of facts is not closed")
+	}
+	return page[i : i+j]
 }
 
 // sideGroupOf is the text of one group of the column ("" when the group is not there).
@@ -40,7 +43,7 @@ func sideGroupOf(aside, key string) string {
 	return rest
 }
 
-var sideKeys = []string{"assignees", "labels", "package", "features", "development"}
+var factKeys = []string{"assignees", "labels", "package", "features", "development"}
 
 // mustFollowTheOrder says the five groups stand in the fixed order and the group of
 // the subscription is not there (nothing is subscribed yet).
@@ -48,7 +51,7 @@ func mustFollowTheOrder(t *testing.T, what, page string) string {
 	t.Helper()
 	aside := asideOf(t, page)
 	last := -1
-	for _, k := range sideKeys {
+	for _, k := range factKeys {
 		g := sideGroupOf(aside, k)
 		if g == "" {
 			t.Errorf("%s: the group %q is missing", what, k)
@@ -129,8 +132,8 @@ func TestTheIssueNamesItsPackagePullRequestsAndBranchesWithTheirState(t *testing
 	record(shellProject, 17, "feat: the package pull request", "feat/dev", "open", nil)
 	record(shellProject, 18, "fix: closes REQ-"+id, "feat/merged", "merged", nil)
 	record(shellProject, 19, "chore: a text that names it", "feat/closed", "closed", &body)
-	record(shellProject, 20, "chore: names REQ-"+id+"0, another issue", "feat/other", "open", nil)
-	record(shellProject, 22, "x <img src=x onerror=alert(1)> REQ-"+id, "feat/xss", "open", nil)
+	record(shellProject, 20, "chore: closes REQ-"+id+"0, another issue", "feat/other", "open", nil)
+	record(shellProject, 22, "x <img src=x onerror=alert(1)> closes REQ-"+id, "feat/xss", "open", nil)
 	// A pull request of a project the viewer cannot read never shows, whatever it names.
 	record(shellHiddenProject, 21, "SECRET-DEV REQ-"+id, "feat/secret", "open", nil)
 

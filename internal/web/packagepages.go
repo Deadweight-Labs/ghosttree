@@ -91,7 +91,7 @@ func (a *app) packageSide(r *http.Request, l lang, pa *store.ProjectAccess, remo
 	if v.Required > 0 {
 		note = l.msg("packages.required_open", v.RequiredOpen, v.Required)
 	}
-	s.set(sidePackage, []sideItem{{Text: v.Name, Sub: note}})
+	s.set(sidePackage, []factItem{{Text: v.Name, Href: repo + "/packages/" + strconv.FormatInt(full.ID, 10), Sub: note}})
 	var ids []int64
 	for _, m := range full.Members {
 		ids = append(ids, m.RequestID)
@@ -99,8 +99,20 @@ func (a *app) packageSide(r *http.Request, l lang, pa *store.ProjectAccess, remo
 	_, feats, dev := a.requestsSide(r, l, pa, remote, repo, ids, []string{full.Branch})
 	if full.PR > 0 {
 		if info, err := pa.PullRequestView(remote, full.PR); err == nil {
-			dev = append([]sideItem{pullDev(l, repo, info.Number, info.Title, info.State)}, dev...)
+			dev = append([]factItem{pullDev(l, repo, info.Number, info.Title, info.State)}, dev...)
 		}
+	}
+	// The branch tells where it was inherited from; the pull request leads to GitHub.
+	if v.Inherited != "" {
+		for i := range dev {
+			if dev[i].Pill != "" && strings.Contains(string(dev[i].Pill), "branch") {
+				dev[i].Sub = l.msg("issue.dev.inherited", v.Inherited)
+				break
+			}
+		}
+	}
+	if v.PRGitHub != "" {
+		dev = append(dev, factItem{Text: l.msg("issue.dev.github"), Href: v.PRGitHub, External: true})
 	}
 	s.set(sideFeatures, feats)
 	s.set(sideDev, dedupeSide(dev))

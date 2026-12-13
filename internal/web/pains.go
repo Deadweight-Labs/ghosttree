@@ -105,6 +105,9 @@ func (a *app) painPageIn(w http.ResponseWriter, r *http.Request, remote string) 
 		State: p.State, StateLabel: label(l, painStateKeys, p.State), Remaining: p.Remaining, Accepted: p.AcceptedReason, Age: longAge(l, overviewNow().UTC(), parseTime(p.CreatedAt)),
 		Blocks: bodyBlocks(p.Body, 0), Token: csrfOf(r), Back: "/ui/pains?project=" + url.QueryEscape(p.Project)}
 	v.Actor = a.actorViewOf(l, pa, actor.Pain, p.ID, p.Person, true)
+	if isBotAuthor(v.Actor, p.Person) {
+		v.Blocks = bodyBlocks(foreignMarkdown(p.Body), 0)
+	}
 	v.CanWork = pa.CheckPain(p, store.ActWork) == nil
 	v.CanIdea = v.CanWork && pa.Allow(p.Project, store.ResIdea, store.ActCreate, store.Object{Own: true})
 	v.Explain = a.explainFor(l, explain.KindPain, p.ID)

@@ -97,6 +97,9 @@ func (a *app) ideaInRepo(w http.ResponseWriter, r *http.Request, remote, id stri
 		Tone: ideaStateTone[i.State], Blocks: bodyBlocks(i.Body, 0), Reason: i.Reason, Base: view.Href, Token: csrfOf(r), Viewer: browserPrincipal(r).Label,
 		Git: anchorViewOf(pa, remote, i.GitAnchor, originVia(i.OriginContext))}
 	v.Actor = a.actorViewOf(l, pa, actor.Idea, i.ID, i.Person, true)
+	if isBotAuthor(v.Actor, i.Person) {
+		v.Blocks = bodyBlocks(foreignMarkdown(i.Body), 0)
+	}
 	for _, lb := range i.Labels {
 		v.Labels = append(v.Labels, rowLabel{Text: lb.Name, Class: labelClass(lb.Color), Href: view.Href + "/issues?q=" + url.QueryEscape("label:"+lb.Name)})
 	}
@@ -149,7 +152,7 @@ func (a *app) ideaInRepo(w http.ResponseWriter, r *http.Request, remote, id stri
 	pkgs, feats, dev := a.requestsSide(r, l, pa, remote, view.Href, derived, nil)
 	if affects, err := pa.IdeaAffects(i.ID); err == nil {
 		for _, f := range affects {
-			feats = append(feats, sideItem{Text: f.Name, Href: view.Href + "/features/" + strconv.FormatInt(f.ID, 10)})
+			feats = append(feats, factItem{Text: f.Name, Href: view.Href + "/features/" + strconv.FormatInt(f.ID, 10)})
 		}
 	}
 	v.Side.set(sidePackage, pkgs)

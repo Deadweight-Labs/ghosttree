@@ -35,8 +35,8 @@ type sideDevPill struct {
 	Icon, Tone, Num, State, Title, Href string
 }
 
-// sideItem is one entry of a group; the first field that is set decides how it shows.
-type sideItem struct {
+// factItem is one entry of a group; the first field that is set decides how it shows.
+type factItem struct {
 	// Person is shown as an avatar with the name; Pill is a ready pill of pill.go.
 	Person string
 	Pill   template.HTML
@@ -44,12 +44,18 @@ type sideItem struct {
 	Text   string
 	Href   string
 	Sub    string
+	// Progress is "3/5" with Percent beside a thin bar ("" for none).
+	Progress string
+	Percent  int
+	// External marks an address outside ghosttree.
+	External bool
 }
 
 type sideGroup struct {
 	Key, Title string
-	Items      []sideItem
+	Items      []factItem
 	More       int
+	MoreHref   string
 	// Box is the editable label block of the objects that carry labels.
 	Box *labelBoxView
 }
@@ -80,7 +86,7 @@ func (s *sideBar) group(key string) *sideGroup {
 }
 
 // set fills a group; more beyond sideMax shows as a count.
-func (s *sideBar) set(key string, items []sideItem) {
+func (s *sideBar) set(key string, items []factItem) {
 	g := s.group(key)
 	if g == nil {
 		return
@@ -92,6 +98,13 @@ func (s *sideBar) set(key string, items []sideItem) {
 	g.Items = items
 }
 
+// moreAt makes the "+n more" of a group a link.
+func (s *sideBar) moreAt(key, href string) {
+	if g := s.group(key); g != nil {
+		g.MoreHref = href
+	}
+}
+
 func (s *sideBar) labels(box *labelBoxView) {
 	if g := s.group(sideLabels); g != nil {
 		g.Box = box
@@ -100,29 +113,29 @@ func (s *sideBar) labels(box *labelBoxView) {
 
 // watch adds the group "Subscription" after the others. Nothing calls it with
 // entries yet: the group stays away until there is something to show.
-func (s *sideBar) watch(l lang, items []sideItem) {
+func (s *sideBar) watch(l lang, items []factItem) {
 	if len(items) == 0 || s.group(sideWatch) != nil {
 		return
 	}
 	s.Groups = append(s.Groups, sideGroup{Key: sideWatch, Title: l.msg("issue.side.watch"), Items: items})
 }
 
-func sidePeople(names []string) []sideItem {
-	var out []sideItem
+func sidePeople(names []string) []factItem {
+	var out []factItem
 	seen := map[string]bool{}
 	for _, n := range names {
 		if n != "" && !seen[n] {
 			seen[n] = true
-			out = append(out, sideItem{Person: n})
+			out = append(out, factItem{Person: n})
 		}
 	}
 	return out
 }
 
 // dedupeSide drops the entries that lead to the same address twice.
-func dedupeSide(items []sideItem) []sideItem {
+func dedupeSide(items []factItem) []factItem {
 	seen := map[string]bool{}
-	return slices.DeleteFunc(items, func(it sideItem) bool {
+	return slices.DeleteFunc(items, func(it factItem) bool {
 		key := it.Href
 		if it.Dev != nil {
 			key = it.Dev.Href
@@ -137,20 +150,20 @@ func dedupeSide(items []sideItem) []sideItem {
 }
 
 // pullDev is a pull request as an entry of "Development".
-func pullDev(l lang, base string, n int64, title, state string) sideItem {
+func pullDev(l lang, base string, n int64, title, state string) factItem {
 	icon, _, _ := pullStateLook(state)
 	tone := map[string]string{store.PullOpen: "open", store.PullMerged: "merged", store.PullClosed: "closed"}[state]
-	return sideItem{Dev: &sideDevPill{Icon: icon, Tone: tone, Num: "#" + strconv.FormatInt(n, 10), State: label(l, pullStateKeys, state),
+	return factItem{Dev: &sideDevPill{Icon: icon, Tone: tone, Num: "#" + strconv.FormatInt(n, 10), State: label(l, pullStateKeys, state),
 		Title: title, Href: base + "/pulls/" + strconv.FormatInt(n, 10)}}
 }
 
 // branchDev is a branch as an entry of "Development"; a branch the viewer may not
 // see by name is the lock pill.
-func branchDev(l lang, list, name string, visible branchVisible) sideItem {
+func branchDev(l lang, list, name string, visible branchVisible) factItem {
 	if visible != nil && !visible(name) {
-		return sideItem{Pill: hiddenBranchChip(l)}
+		return factItem{Pill: hiddenBranchChip(l)}
 	}
-	return sideItem{Pill: branchPill(l, name, list+"?q="+url.QueryEscape("is:any branch:"+name))}
+	return factItem{Pill: branchPill(l, name, list+"?q="+url.QueryEscape("is:any branch:"+name))}
 }
 
 // requestsSide gathers what the groups "Package", "Features" and "Development"
@@ -158,8 +171,14 @@ func branchDev(l lang, list, name string, visible branchVisible) sideItem {
 // touch, and the pull requests and branches tied to them through those packages
 // and through mentions. repo is the address of the repository ("" when the page
 // has none: then nothing is linked).
-func (a *app) requestsSide(r *http.Request, l lang, pa *store.ProjectAccess, remote, repo string, ids []int64, branches []string) (pkgs, feats, dev []sideItem) {
+func (a *app) requestsSide(r *http.Request, l lang, pa *store.ProjectAccess, remote, repo string, ids []int64, branches []string) (pkgs, feats, dev []factItem) {
 	if repo == "" || remote == "" {
+		return nil, nil, nil
+	}
+	// Only what the viewer may read counts: a request he cannot read adds neither its
+	// packages nor its features nor its pull requests.
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return !a.requestReadable(pa, id) })
+	if len(ids) == 0 && len(branches) == 0 {
 		return nil, nil, nil
 	}
 	seenPkg := map[int64]bool{}
@@ -173,7 +192,18 @@ func (a *app) requestsSide(r *http.Request, l lang, pa *store.ProjectAccess, rem
 				continue
 			}
 			seenPkg[p.ID] = true
-			pkgs = append(pkgs, sideItem{Text: packageName(l, p.Package), Href: repo + "/packages/" + strconv.FormatInt(p.ID, 10), Sub: label(l, packageStateKeys, p.State)})
+			item := factItem{Text: packageName(l, p.Package), Href: repo + "/packages/" + strconv.FormatInt(p.ID, 10), Sub: label(l, packageStateKeys, p.State)}
+			if d, err := a.store.PackageByID(p.ID); err == nil {
+				done, total := 0, 0
+				for _, m := range pa.PackageView(d, false).Members {
+					done += m.Met + m.Waived
+					total += m.Open + m.Met + m.Waived
+				}
+				if total > 0 {
+					item.Progress, item.Percent = strconv.Itoa(done)+"/"+strconv.Itoa(total), done*100/total
+				}
+			}
+			pkgs = append(pkgs, item)
 			if p.Branch != "" && !slices.Contains(branches, p.Branch) && !p.NameHidden {
 				branches = append(branches, p.Branch)
 			}
@@ -188,7 +218,7 @@ func (a *app) requestsSide(r *http.Request, l lang, pa *store.ProjectAccess, rem
 				}
 				seen[fid] = true
 				if f, err := pa.FeatureView(fid); err == nil && f.Project == remote {
-					feats = append(feats, sideItem{Text: f.Name, Href: repo + "/features/" + strconv.FormatInt(fid, 10)})
+					feats = append(feats, factItem{Text: f.Name, Href: repo + "/features/" + strconv.FormatInt(fid, 10)})
 				}
 			}
 		}

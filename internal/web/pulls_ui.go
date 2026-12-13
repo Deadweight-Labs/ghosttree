@@ -678,6 +678,10 @@ func (a *app) pullDetail(w http.ResponseWriter, r *http.Request, remote, id stri
 	a.pullChecklist(l, pa, view, d, v)
 	v.Checks = pullChecks(l, d, v)
 	pullStatusOf(l, view, d, cl.Items, v)
+	if !a.seesAllBranches(pa, remote) {
+		// The state of the checks is not told to a guest (it belongs to the code), so the line stays away.
+		v.Status = nil
+	}
 	v.Bar = a.pullSide(l, view, visible, d, v)
 	for _, k := range d.Brief.Knowledge {
 		if len(v.Know) >= pullKnowledgeMax {
@@ -903,9 +907,6 @@ func pullChecks(l lang, d store.PullDetail, v *pullView) []pullCheck {
 	c := d.Checklist
 	if c.HasPackage {
 		add(c.RequiredOpen == 0, packageName(l, d.Package.Package), l.msg("pulls.chk.criteria", v.Stat.Done, v.Stat.Total))
-		if c.RequiredTotal > 0 && c.RequiredOpen > 0 {
-			add(false, l.msg("pulls.chk.required"), l.msg("pulls.chk.required_open", c.RequiredOpen, c.RequiredTotal))
-		}
 	}
 	if len(d.Features) > 0 {
 		if c.FeaturesOpen > 0 {

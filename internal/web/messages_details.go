@@ -11,6 +11,8 @@ func init() {
 		"issue.side.development":  {"Development", "Entwicklung"},
 		"issue.side.watch":        {"Subscription", "Abo"},
 		"issue.side.none":         {"None", "Keine"},
+		"issue.dev.inherited":     {"inherited from %s", "geerbt von %s"},
+		"issue.dev.github":        {"On GitHub", "Auf GitHub"},
 		"pulls.tab.checks":        {"Checks", "Checks"},
 		"pulls.stat.checks_ok":    {"All checks passed", "Alle Checks bestanden"},
 		"pulls.stat.checks_bad":   {"Checks failed", "Checks fehlgeschlagen"},
