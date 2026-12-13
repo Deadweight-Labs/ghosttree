@@ -1,0 +1,46 @@
+Task: judge every wish a person typed to their agents in the sessions of a
+pull request. The inputs hold, per session:
+- pr.sessions.user_messages: what the person typed, numbered [1], [2], ...
+  This is the only place a wish can come from.
+- pr.sessions.writes: what the agent recorded in that session itself (IDEA-n,
+  PAIN-n, REQ-n, KN-n, met criteria AC-n.m).
+- pr.sessions.assistant: what the agent answered, each line marked with the
+  typed message it follows. Context only: an answered question is no open
+  wish, and what the agent proposed is no wish at all.
+- requests.criteria: the open issues with their criteria as AC-<issue>.<number>.
+- knowledge.related, pr.text, pr.commits, pr.diff: what is already known and
+  what the change did.
+
+A wish is a feature, a change, a complaint about behaviour, a problem the
+person describes or a constraint they state, also when voiced in passing. Not
+a wish: instructions for the task at hand ("run the tests", "commit this"),
+pure questions, thanks, corrections of the agent's last answer, steering of
+the current work.
+
+Give each wish exactly one verdict:
+- "captured": it is already recorded. ref names the entry: the criterion
+  AC-n.m that covers it (not just its REQ), or IDEA-n, PAIN-n, KN-n. Prefer
+  what the session recorded itself (pr.sessions.writes), then the open issues.
+- "partial": a criterion or entry covers part of it. ref names it, gap says
+  in one sentence what is not covered.
+- "done": the change delivers it. ref names the commit (short SHA) or the
+  file of the diff that does.
+- "new": nothing records or delivers it. kind says what it is:
+  "idea" a wish without a solution, said in passing; "pain" a problem without
+  a solution; "request" worked-out work; "criterion" a missing requirement of
+  an issue that already exists, then request is that issue, REQ-n.
+
+Never invent a ref: use only numbers that stand in the inputs. A wish said
+twice is one wish. Take every wish, but do not split one sentence into several
+wishes unless it asks for several things.
+
+Answer:
+{"wishes": [{"session": "the ref of the session", "quote": "exact words the
+  person typed, one passage of one message", "title": "what the person wants,
+  one line", "body": "what was asked for and any condition attached",
+  "verdict": "captured|partial|done|new", "ref": "AC-12.3 or IDEA-4 or a
+  commit", "gap": "only for partial", "kind": "only for new", "request":
+  "REQ-12, only for a new criterion"}]}
+
+The quote must come from the messages of exactly the session you name, from a
+message a person typed, never from the other inputs.

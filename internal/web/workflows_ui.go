@@ -84,6 +84,9 @@ type workflowRunView struct {
 	WorkflowHref string
 	// Results are what the run created or was refused (REQ-695).
 	Results []wfResultRow
+	// Balance is the tally of an intake run per session (REQ-833), with the
+	// sum as its last row.
+	Balance []wfBalanceRow
 	Token   string
 	// Tools are the tool calls of an own prompt (REQ-698), from the full text.
 	Tools []wfToolRow
@@ -185,6 +188,7 @@ var wfStateLook = map[string]struct{ icon, tone, key string }{
 
 var wfEventKeys = map[string]string{
 	store.EventPRMerged:             "wf.event.pr.merged",
+	store.EventPRPushed:             "wf.event.pr.pushed",
 	store.EventIdeaCreated:          "wf.event.idea.created",
 	store.EventIdeaDiscussionClosed: "wf.event.idea.discussion_closed",
 	store.EventSchedule:             "wf.event.schedule",
@@ -363,6 +367,7 @@ func (a *app) workflowRunPage(w http.ResponseWriter, r *http.Request, remote, id
 	} else {
 		v.Results, v.Token = a.wfResultRows(r, pa, remote, run.ID), csrfOf(r)
 	}
+	v.Balance = a.wfBalanceRows(l, run.ID)
 	if run.Manual() {
 		v.StartedBy = a.wfStartedBy(run.StartedBy)
 	}

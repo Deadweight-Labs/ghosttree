@@ -330,7 +330,17 @@ func TestTemplateWishesProposesOneIssuePerOpenWishFromTypedMessagesOnly(t *testi
 		t.Fatalf("both sessions belong to the pull request: %+v", links)
 	}
 	e.provider.answer = func(system, user string) string {
-		if !strings.Contains(user, `<session ref="`+sess.PublicID+`"`) || strings.Contains(user, "Export als PDF") || strings.Contains(user, "Gehaltsliste") {
+		// What the agent said is context in its own input and nowhere else: the
+		// typed messages hold only what a person typed.
+		typed := user
+		if i := strings.Index(user, `<input name="pr.sessions.assistant">`); i >= 0 {
+			j := strings.Index(user[i:], "</input>")
+			if !strings.Contains(user[i:i+j], "Export als PDF") {
+				t.Errorf("the answer of the agent is missing as context: %s", user)
+			}
+			typed = user[:i] + user[i+j:]
+		}
+		if !strings.Contains(user, `<session ref="`+sess.PublicID+`"`) || strings.Contains(typed, "Export als PDF") || strings.Contains(user, "Gehaltsliste") {
 			t.Errorf("the model got more or less than the typed messages: %s", user)
 		}
 		return jsonText(map[string]any{"wishes": []map[string]any{

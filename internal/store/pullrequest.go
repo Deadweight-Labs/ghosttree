@@ -361,6 +361,11 @@ func (s *Store) RecordPullRequest(c PullRequestChange) (PullRequestResult, error
 			return res, err
 		}
 	}
+	if c.Action == "synchronize" && state == "open" {
+		if err := recordPRPushedTx(tx, remote, c.Number, base, head, title, ts); err != nil {
+			return res, err
+		}
+	}
 	if !justMerged {
 		return res, tx.Commit()
 	}
