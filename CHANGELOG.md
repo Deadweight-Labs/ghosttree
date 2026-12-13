@@ -164,6 +164,8 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Added
 
+- Lists: knowledge, sessions, features and work packages use the same row as issues and pull requests, each with an open/closed switch that shows the number behind it (knowledge: open or retired/superseded; sessions: running or ended; features: active or retired). The filter buttons write into the search field and the field sets the buttons (`is:`, `type:`, `author:`, `area:`, `harness:`, `machine:`, `since:`, `branch:`); a word a list does not understand is named in a notice. Gardener and workflow suggestions are shown only under Review. Times read the same everywhere with the full date, including the year, in the tooltip; singular forms are correct in English and German ("1 Monat", "1 issue"), and date groups of another year show the year.
+
 - Docker: a `Dockerfile` (static `ctx` on a base without a shell, run as an
   unprivileged user, read-only file system), an image per release on
   `ghcr.io/deadweight-labs/ghosttree` (amd64 and arm64, signed), and a
