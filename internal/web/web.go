@@ -133,6 +133,7 @@ type pageData struct {
 	Profile              profileView
 	InboxV               *inboxView
 	DashV                *dashboardView
+	NewPickV             *newPickView
 	InboxConfirm         *inboxConfirmView
 	NewIssueV            *newIssueView
 	IdeaV                *ideaPageView
@@ -353,6 +354,8 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "POST /ui/labels/assign", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.labelAssign)))))
 	a.registerPainTaskPages(mux)
 	a.handle(mux, "GET /ui/search", a.requirePerson(http.HandlerFunc(a.searchPage)))
+	a.handle(mux, "GET /ui/palette", a.requirePerson(http.HandlerFunc(a.palette)))
+	a.handle(mux, "GET /ui/new", a.requirePerson(http.HandlerFunc(a.newPickPage)))
 	a.handle(mux, "GET /ui/search/stream", a.requirePerson(http.HandlerFunc(a.searchStream)))
 	a.handle(mux, "GET /ui/search/suggest", a.requirePerson(http.HandlerFunc(a.searchSuggest)))
 	a.handle(mux, "GET /ui/knowledge", a.requirePerson(http.HandlerFunc(a.knowledgePage)))
@@ -768,6 +771,8 @@ var webRoutes = map[string]webClass{
 	"GET /ui/search":                        webProject,
 	"GET /ui/search/stream":                 webProject,
 	"GET /ui/search/suggest":                webProject,
+	"GET /ui/palette":                       webProject,
+	"GET /ui/new":                           webProject,
 	"POST /ui/review/bulk":                  webAdmin,
 	"POST /ui/review/held":                  webAdmin,
 	"POST /ui/review/{id}/{verdict}":        webAdmin,

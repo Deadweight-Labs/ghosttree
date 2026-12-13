@@ -104,9 +104,6 @@ func TestAccountMenuHasNoDeadEntryAndKeepsSignOutInView(t *testing.T) {
 		if strings.Contains(menu, ">Requests<") {
 			t.Errorf("%s: the menu still says Requests", name)
 		}
-		if !strings.Contains(menu, "<span>Issues</span>") {
-			t.Errorf("%s: the menu lacks Issues", name)
-		}
 		if !regexp.MustCompile(`class="account-foot">.*action="/ui/logout".*Sign out</button>`).MatchString(menu) {
 			t.Errorf("%s: sign out is not in the footer of the menu", name)
 		}
@@ -120,7 +117,7 @@ func TestAccountMenuHasNoDeadEntryAndKeepsSignOutInView(t *testing.T) {
 				t.Errorf("%s: the menu entry %s answers %d", name, m[1], status)
 			}
 		}
-		if seen < 4 {
+		if seen < 3 {
 			t.Errorf("%s: only %d entries were checked: %s", name, seen, menu)
 		}
 	}

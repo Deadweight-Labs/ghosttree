@@ -64,6 +64,25 @@ func TestJSFixturesAreWhatTheTemplatesRender(t *testing.T) {
 	}
 	goldenFixture(t, "suggest-field.html", []byte(field+"\n"))
 
+	// The command palette (REQ-840): the header field and the closed palette as the layout writes them,
+	// and the groups of rows /ui/palette sends.
+	box := regexp.MustCompile(`(?s)<div class="pal" id="pal".*?</template>\n</div></div>`).FindString(page)
+	if box == "" || !strings.Contains(box, `data-palette="/ui/palette"`) || !strings.Contains(box, `data-project="`+shellProject+`"`) {
+		t.Fatalf("the palette is not on the page:\n%.600s", page)
+	}
+	goldenFixture(t, "palette-shell.html", []byte(field+"\n"+box+"\n"))
+	var groups bytes.Buffer
+	err = langEN.page().ExecuteTemplate(&groups, "palettegroups", paletteView{Groups: []paletteGroup{
+		{Label: "Objects", Rows: []paletteRow{{Href: "/ui/requests/7", Title: "Fix the deploy", Lead: "Open", Mark: "issue", ID: "REQ-7"}}},
+		{Label: "Pages", Rows: []paletteRow{{Href: "/ui/x/shell/issues", Title: "Issues", Lead: "x/shell", Mark: "issue"}, {Href: "/ui/x/shell/pulls", Title: "Pull requests", Lead: "x/shell", Mark: "pr"}}},
+		{Label: "Commands", Rows: []paletteRow{{Href: "/ui/x/shell/issues/new", Title: "New issue", Lead: "x/shell", Mark: "issue"}}},
+		{Rows: []paletteRow{{Href: "/ui/search?q=deploy", Title: "Search for “deploy”", Mark: "search"}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	goldenFixture(t, "palette-rows.html", groups.Bytes())
+
 	// The filter fields of the issue list and the pull list, as the pages write them.
 	for list, path := range map[string]string{"issues": "/ui/x/shell/issues", "pulls": "/ui/x/shell/pulls"} {
 		_, page := fetchPage(t, x.Owner, x.Base+path)
