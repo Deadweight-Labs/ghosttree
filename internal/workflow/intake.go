@@ -132,27 +132,30 @@ func requestOf(ref string) int64 {
 }
 
 var (
-	hexToken   = regexp.MustCompile(`^[0-9a-f]+$`)
-	commitLine = regexp.MustCompile(`(?m)^commit ([0-9a-f]{7,40})\b`)
-	diffPath   = regexp.MustCompile(`(?m)^(?:diff --git a/(\S+) b/\S+|\+\+\+ b/(\S+)|--- a/(\S+))`)
+	hexToken = regexp.MustCompile(`^[0-9a-f]+$`)
+	diffPath = regexp.MustCompile(`(?m)^(?:diff --git a/(\S+) b/\S+|\+\+\+ b/(\S+)|--- a/(\S+))`)
 )
 
 // changeAnchors are the commit SHAs and file paths the change shows: the
 // commits input and the files and diff inputs, nothing else.
-func changeAnchors(values map[string]string) (shas, paths []string) {
-	for _, m := range commitLine.FindAllStringSubmatch(values["pr.commits"], -1) {
-		shas = append(shas, strings.ToLower(m[1]))
+//
+// Only what the server knows in structure counts: the SHAs of the commits of the
+// pull request and the paths it reported, plus the header lines of the diff. The
+// text of the commits input is never read for it, since a commit message may
+// carry a line that looks like "commit <hex>" or "diff --git" and is also what a
+// quote would be taken from.
+func changeAnchors(data *Data, values map[string]string) (shas, paths []string) {
+	if data != nil && data.PR != nil {
+		for _, c := range data.PR.Commits {
+			shas = append(shas, strings.ToLower(c.SHA))
+		}
+		paths = append(paths, prFiles(data.PR)...)
 	}
 	for _, m := range diffPath.FindAllStringSubmatch(values["pr.diff"], -1) {
 		for _, g := range m[1:] {
 			if g != "" {
 				paths = append(paths, g)
 			}
-		}
-	}
-	for _, l := range strings.Split(values["pr.files"], "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			paths = append(paths, l)
 		}
 	}
 	return shas, paths
@@ -204,7 +207,7 @@ var Intake = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOut
 	if alias {
 		known = in.Values["requests.open"]
 	}
-	shas, paths := changeAnchors(in.Values)
+	shas, paths := changeAnchors(in.Data, in.Values)
 	asRequest := func(kind string) string {
 		if alias && (kind == ResultIdea || kind == ResultPain) {
 			return ResultIssue

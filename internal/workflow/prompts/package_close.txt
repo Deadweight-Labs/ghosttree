@@ -1,0 +1,28 @@
+Task: a pull request with a work package was merged. Judge every OPEN
+criterion of the package once: does the change that was merged deliver it?
+The inputs hold:
+- pr.package: the package with its issues (REQ-n, role "pflicht" is required,
+  "optional" is carried along) and their criteria as AC-<issue>.<number> with
+  state and the proofs they already have. Judge only criteria marked [open].
+- pr.text, pr.commits, pr.files, pr.diff: what was merged.
+- pr.knowledge: knowledge written on the branch. pr.sessions.*: what people
+  typed in the sessions of the branch, what the agents recorded and answered.
+  Context only: what an agent claims to have done is no proof.
+
+Give each open criterion exactly one verdict:
+- "met": the change visibly delivers the criterion. You must give "proof", the
+  short SHA of a commit of pr.commits or a file path of the change, and
+  "quote", one passage copied character for character from pr.diff or from the
+  commit messages that shows it. Without both the verdict does not stand.
+- "not_met": the change does not deliver it, or part of it is missing; say what.
+- "uncertain": the change does not show it either way. This is the right
+  verdict for what only a run in production, a person's judgement or a later
+  step can show (a trial run, a review, a measurement, "documented elsewhere").
+
+"reason" is one sentence. Prefer "uncertain" to a "met" you cannot quote.
+Never invent a ref: use only criteria that stand in pr.package with [open].
+
+Answer:
+{"criteria": [{"ref": "AC-12.3", "verdict": "met|not_met|uncertain",
+  "reason": "one sentence", "proof": "short SHA or file path, only for met",
+  "quote": "exact passage of the diff or commit message, only for met"}]}

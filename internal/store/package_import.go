@@ -160,7 +160,7 @@ func (s *Store) ImportBranchRelations(project string, dryRun bool, person string
 		pkg, have := packages[key]
 		if !have {
 			err := tx.QueryRow(`SELECT `+packageCols+` FROM work_packages WHERE project=? AND branch=? AND state='open'`, refProject, branch).Scan(
-				&pkg.ID, &pkg.Project, &pkg.Branch, &pkg.Name, &pkg.State, &pkg.PR, &pkg.CreatedBy, &pkg.CreatedAt, &pkg.UpdatedAt)
+				&pkg.ID, &pkg.Project, &pkg.Branch, &pkg.Name, &pkg.State, &pkg.PR, &pkg.CreatedBy, &pkg.CreatedAt, &pkg.UpdatedAt, &pkg.CloseState, &pkg.CloseFollowUp, &pkg.CloseRun)
 			switch {
 			case err == nil:
 			case errors.Is(err, sql.ErrNoRows):

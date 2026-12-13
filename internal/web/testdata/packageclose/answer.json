@@ -1,0 +1,37 @@
+{
+  "criteria": [
+    {
+      "ref": "AC-{A}.1",
+      "verdict": "met",
+      "reason": "The block starts on pr.merged with the branches of the trigger, as the diff shows.",
+      "proof": "{SHA7}",
+      "quote": "package-close starts on pr.merged with the branches of the trigger"
+    },
+    {
+      "ref": "AC-{A}.2",
+      "verdict": "met",
+      "reason": "The verdicts look tested.",
+      "proof": "{SHA7}",
+      "quote": "a sentence that stands nowhere in the change"
+    },
+    {
+      "ref": "AC-{A}.3",
+      "verdict": "uncertain",
+      "reason": "A trial run on production cannot be seen in the diff."
+    },
+    {
+      "ref": "AC-{B}.1",
+      "verdict": "met",
+      "reason": "The board shows the state.",
+      "proof": "internal/web/not-in-this-change.go",
+      "quote": "package-close starts on pr.merged with the branches of the trigger"
+    },
+    {
+      "ref": "AC-999999.1",
+      "verdict": "met",
+      "reason": "An invented criterion.",
+      "proof": "{SHA7}",
+      "quote": "package-close starts on pr.merged with the branches of the trigger"
+    }
+  ]
+}

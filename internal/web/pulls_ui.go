@@ -906,7 +906,12 @@ func pullChecks(l lang, d store.PullDetail, v *pullView) []pullCheck {
 	}
 	c := d.Checklist
 	if c.HasPackage {
-		add(c.RequiredOpen == 0, packageName(l, d.Package.Package), l.msg("pulls.chk.criteria", v.Stat.Done, v.Stat.Total))
+		text := l.msg("pulls.chk.criteria", v.Stat.Done, v.Stat.Total)
+		if d.Package.CloseState != "" {
+			// The state after the merge (REQ-834) goes on the line of the required criteria.
+			text += " · " + label(l, packageCloseKeys, d.Package.CloseState)
+		}
+		add(c.RequiredOpen == 0, packageName(l, d.Package.Package), text)
 	}
 	if len(d.Features) > 0 {
 		if c.FeaturesOpen > 0 {
