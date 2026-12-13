@@ -190,6 +190,8 @@ type uiRow struct {
 	// issue so the live stream can replace it.
 	Live   template.HTML
 	LiveID string
+	// Class is an extra class of the row, for a list that styles its own part of it.
+	Class string
 	// Git is the anchor (commit, pull request, branch) the object was written at.
 	Git *anchorView
 }

@@ -5,6 +5,12 @@ package web
 // einheitlichen Suchzeile dazukamen. Sie kommen beim Start in beide Kataloge.
 
 var messagesLists = map[string]string{
+	"sessions.tab.open":          "Running",
+	"sessions.tab.closed":        "Ended",
+	"sessions.menu.machine":      "Machine",
+	"sessions.menu.agent":        "Agent",
+	"sessions.menu.period":       "Time",
+	"sessions.menu.owner":        "Owner",
 	"knowledge.state.open":       "Open",
 	"knowledge.state.retired":    "Retired",
 	"knowledge.state.superseded": "Superseded",
@@ -14,6 +20,12 @@ var messagesLists = map[string]string{
 }
 
 var messagesListsDE = map[string]string{
+	"sessions.tab.open":          "Laufend",
+	"sessions.tab.closed":        "Beendet",
+	"sessions.menu.machine":      "Maschine",
+	"sessions.menu.agent":        "Agent",
+	"sessions.menu.period":       "Zeitraum",
+	"sessions.menu.owner":        "Besitzer",
 	"knowledge.state.open":       "Offen",
 	"knowledge.state.retired":    "Zurückgezogen",
 	"knowledge.state.superseded": "Abgelöst",

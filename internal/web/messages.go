@@ -616,7 +616,6 @@ var messages = map[string]string{
 	"sessions.period.today":        "Today",
 	"sessions.period.7d":           "Last 7 days",
 	"sessions.period.30d":          "Last 30 days",
-	"sessions.owner_filter":        "Whose sessions",
 	"sessions.everyone":            "Everyone",
 	"sessions.mine":                "Mine",
 	"sessions.apply":               "Apply",

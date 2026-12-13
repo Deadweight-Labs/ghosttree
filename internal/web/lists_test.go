@@ -1,6 +1,7 @@
 package web
 
 import (
+	"html"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -24,14 +25,14 @@ var (
 
 // stateTab is one tab of the state switch of a list page.
 type stateTab struct {
-	On                  bool
+	On                 bool
 	Href, Count, Label string
 }
 
 func stateTabs(page string) []stateTab {
 	var out []stateTab
 	for _, m := range stateTabRE.FindAllStringSubmatch(page, -1) {
-		out = append(out, stateTab{On: m[1] != "", Href: strings.ReplaceAll(m[2], "&amp;", "&"), Count: m[3], Label: m[4]})
+		out = append(out, stateTab{On: m[1] != "", Href: html.UnescapeString(m[2]), Count: m[3], Label: m[4]})
 	}
 	return out
 }
@@ -209,5 +210,106 @@ func TestListLanguageUsesTheQueryPackage(t *testing.T) {
 	bad := parseListLine("-is:open type:x label:y since:oops", knowledgeListSpec, overviewNow())
 	if len(bad.Problems) != 4 {
 		t.Errorf("problems = %v, want four", bad.Problems)
+	}
+}
+
+// ---- sessions ---------------------------------------------------------------
+
+// ageSession moves the last activity of a session back, so that it counts as ended.
+func ageSession(t *testing.T, st *store.Store, id int64, stamp string) {
+	t.Helper()
+	if _, err := st.DB().Exec(`UPDATE sessions SET last_seen_at=? WHERE id=?`, stamp, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionStateSwitchCountsWhatTheListShows(t *testing.T) {
+	e := seedSessions(t)
+	ageSession(t, e.St, e.id["alice-private"], "2025-03-04T10:00:00Z")
+	ageSession(t, e.St, e.id["anna-project"], "2026-12-01T10:00:00Z")
+	for name, c := range map[string]*http.Client{"owner": e.Owner, "member": e.Member, "guest": e.Guest} {
+		_, running := e.get(t, c, "/ui/sessions?q=is:open")
+		tabs := stateTabs(running)
+		if len(tabs) != 2 || !tabs[0].On || tabs[0].Label != "Running" || tabs[1].Label != "Ended" {
+			t.Fatalf("%s: tabs %+v", name, tabs)
+		}
+		if got, want := strings.Count(running, `class="row srow`), strconvAtoi(tabs[0].Count); got != want {
+			t.Errorf("%s: Running says %s, the list has %d rows", name, tabs[0].Count, got)
+		}
+		_, ended := e.get(t, c, "/ui/sessions?q=is:closed")
+		if got, want := strings.Count(ended, `class="row srow`), strconvAtoi(tabs[1].Count); got != want {
+			t.Errorf("%s: Ended says %s, the list has %d rows", name, tabs[1].Count, got)
+		}
+		if name == "guest" && strings.Contains(running+ended, e.pid["anna-private"]) {
+			t.Error("a guest sees a private session")
+		}
+	}
+	_, owner := e.get(t, e.Owner, "/ui/sessions?q=is:closed")
+	if ot := stateTabs(owner); strconvAtoi(ot[1].Count) < 2 {
+		t.Errorf("the owner has two ended sessions, the switch says %s", ot[1].Count)
+	}
+	// A date group of another year carries the year.
+	if !strings.Contains(owner, "2025") {
+		t.Error("the group of 2025 has no year")
+	}
+	// The time of a row is a <time> with the full date in the tooltip.
+	if !regexp.MustCompile(`<time class="age" datetime="2025-03-04T10:00:00Z" data-local="title" title="2025-03-04 10:00 UTC">[^<]+</time>`).MatchString(owner) {
+		t.Errorf("row time: %.600s", owner)
+	}
+	// Nothing runs and nothing is named: the list opens on the ended sessions, not on an empty half.
+	for _, name := range []string{"alice-private", "anna-project", "anna-guests", "hidden-project"} {
+		ageSession(t, e.St, e.id[name], "2026-11-01T10:00:00Z")
+	}
+	_, fallback := e.get(t, e.Owner, "/ui/sessions")
+	if got := strings.Count(fallback, `class="row srow`); got < 3 {
+		t.Errorf("with nothing running the list shows %d rows", got)
+	}
+	if ft := stateTabs(fallback); len(ft) != 2 || !ft[1].On {
+		t.Errorf("the fallback should show the ended half: %+v", ft)
+	}
+}
+
+func TestSessionFiltersAndSearchFieldAreOneThing(t *testing.T) {
+	e := seedSessions(t)
+	ageSession(t, e.St, e.id["alice-private"], "2026-11-01T10:00:00Z")
+	_, page := e.get(t, e.Owner, "/ui/sessions")
+	m := regexp.MustCompile(`href="([^"]*machine%3Alaptop[^"]*)"`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("no menu item for machine:laptop in %.300s", page)
+	}
+	_, byMachine := e.get(t, e.Owner, html.UnescapeString(m[1]))
+	if !strings.Contains(byMachine, "machine:laptop") {
+		t.Error("the field does not show the filter of the button")
+	}
+	if strings.Contains(byMachine, e.pid["hidden-project"]) || !strings.Contains(byMachine, e.pid["anna-project"]) {
+		t.Error("the machine filter did not narrow the list")
+	}
+	// An old link is folded into the text.
+	_, legacy := e.get(t, e.Owner, "/ui/sessions?machine=laptop&agent=claude-code")
+	if !strings.Contains(legacy, "machine:laptop") || !strings.Contains(legacy, "harness:claude-code") {
+		t.Error("the old parameters are not shown in the field")
+	}
+	// A state tab keeps the other words.
+	for _, tab := range stateTabs(byMachine) {
+		if !strings.Contains(tab.Href, "machine%3Alaptop") {
+			t.Errorf("tab %q dropped the machine: %s", tab.Label, tab.Href)
+		}
+	}
+	// What the list does not understand is named; a guest has no machine filter.
+	for _, c := range []struct {
+		who  *http.Client
+		q    string
+		want string
+	}{
+		{e.Owner, "since:oops", "<code>since:oops</code>"},
+		{e.Owner, "is:oen", "<code>is:oen</code>"},
+		{e.Owner, "author:robin", "<code>author:robin</code>"},
+		{e.Owner, "type:bug", "<code>type:bug</code>"},
+		{e.Guest, "machine:laptop", "<code>machine:laptop</code>"},
+	} {
+		_, p := e.get(t, c.who, "/ui/sessions?q="+url.QueryEscape(c.q))
+		if !strings.Contains(p, "Not understood") || !strings.Contains(p, c.want) {
+			t.Errorf("%q: no banner naming %s", c.q, c.want)
+		}
 	}
 }
