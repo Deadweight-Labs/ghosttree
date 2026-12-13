@@ -84,7 +84,7 @@ var table = []Core{
 			{Name: "pulls", Rare: true, Tool: "pull_list", Line: "pull requests (state, branch, author)"},
 			{Name: "insights", Rare: true, Tool: "insights_get", Line: "per week or month: created, done, lead time, workflow cost"},
 			{Name: "machine", Rare: true, Tool: "machine_get", Line: "a machine and its sharing (name; none lists yours)"},
-			{Name: "snapshot_list", Rare: true, Tool: "context_snapshot_list", Line: "named snapshots of this project"},
+			{Name: "snapshot_list", Rare: true, Tool: "context_snapshot_list", Line: "named snapshots"},
 			{Name: "snapshot_get", Rare: true, Tool: "context_snapshot_get", Line: "one snapshot (name; domain, key)"},
 		},
 	},
