@@ -249,7 +249,7 @@ func (a *app) wfRow(l lang, base string, run store.WorkflowRun) wfRunRow {
 		Result: run.Result, Cost: wfCost(l, run.CostUSD), Trigger: wfTriggerOf(base, run)}
 	row.Reason = wfReasonText(l, run.Reason)
 	if t := parseTime(run.CreatedAt); !t.IsZero() {
-		row.Age = shortAgo(l, overviewNow().UTC(), t)
+		row.Age = longAge(l, overviewNow().UTC(), t)
 	}
 	return row
 }

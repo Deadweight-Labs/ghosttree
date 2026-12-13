@@ -223,7 +223,7 @@ func TestGettingStartedIsForOwnersAndAConnectedMachineDoesNotTrapThem(t *testing
 		t.Errorf("an old connection without an agent should not hold the owner in Getting started: %d", status)
 	}
 	_, agents := fetchPage(t, e.Owner, e.Base+"/ui/agents")
-	if !strings.Contains(agents, "Start Claude or Codex in a project") || !strings.Contains(agents, "oldbox") || !strings.Contains(agents, "Last seen 1 h ago") {
+	if !strings.Contains(agents, "Start Claude or Codex in a project") || !strings.Contains(agents, "oldbox") || !strings.Contains(agents, "Last seen 1h ago") {
 		t.Errorf("the agents page should show the machine and the next step: %s", agents)
 	}
 }

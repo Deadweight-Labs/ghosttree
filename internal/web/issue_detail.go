@@ -186,7 +186,7 @@ func (a *app) fillIssue(r *http.Request, pa *store.ProjectAccess, remote, base, 
 	if v.Branch != nil {
 		pkg = v.Branch.Package
 	}
-	ago := func(at string) string { return shortAgo(l, now, parseTime(at)) }
+	ago := func(at string) string { return longAge(l, now, parseTime(at)) }
 	acts := a.visibleActivity(pa, detail)
 	v.Events = issueEvents(l, acts, v.Criteria, assignees, pkg, ago, repoHref(remote))
 	a.stampEvents(l, v.Events, req.ID)
@@ -202,7 +202,7 @@ func (a *app) fillIssue(r *http.Request, pa *store.ProjectAccess, remote, base, 
 	if v.CanEdit {
 		editHref = v.Base + "/" + strconv.FormatInt(req.ID, 10) + "?panel=edit#edit"
 	}
-	v.First = firstOf(l, v.Actor, firstNonEmpty(v.Actor.Label, v.Person), l.msg("issue.commented"), shortAgo(l, now, parseTime(req.CreatedAt)), l.msg("issue.author"), editHref)
+	v.First = firstOf(l, v.Actor, firstNonEmpty(v.Actor.Label, v.Person), l.msg("issue.commented"), longAge(l, now, parseTime(req.CreatedAt)), l.msg("issue.author"), editHref)
 	events := withoutRepeatedNotes(v.Events, comments)
 	if v.hasFirst() {
 		for _, e := range events {
@@ -246,7 +246,7 @@ func (a *app) fillIssue(r *http.Request, pa *store.ProjectAccess, remote, base, 
 		if now.Sub(created) < time.Minute {
 			v.Opened = l.msg("issue.opened_now")
 		} else {
-			v.Opened = l.msg("issue.opened", shortAgo(l, now, created))
+			v.Opened = l.msg("issue.opened", longAge(l, now, created))
 		}
 	}
 }

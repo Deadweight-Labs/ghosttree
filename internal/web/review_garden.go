@@ -121,7 +121,7 @@ func (a *app) gardenBlock(r *http.Request, pa *store.ProjectAccess, project stri
 		if n == 1 {
 			key = "review.garden.checked_one"
 		}
-		v.Source = l.msg(key, n, shortAgo(l, now, newest))
+		v.Source = l.msg(key, n, longAge(l, now, newest))
 	}
 	return v
 }

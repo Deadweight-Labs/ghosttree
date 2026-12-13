@@ -183,7 +183,7 @@ func (a *app) gardenTab(w http.ResponseWriter, r *http.Request, org store.Org) {
 	}
 	now := overviewNow().UTC()
 	if next := store.NextGardenRun(g, now); !next.IsZero() {
-		v.Next = l.dateTime(next.Local())
+		v.Next = clockText(l, next, overviewNow())
 	}
 	spent := a.store.GardenSpent(org.ID, now)
 	v.Spent, v.Budget = fmt.Sprintf("%.2f $", spent), fmt.Sprintf("%.2f $", g.BudgetMon)
@@ -347,7 +347,7 @@ func (a *app) gardenSettingsFor(r *http.Request, org store.Org) *gardenSettingsV
 	now := overviewNow().UTC()
 	v.Spent = fmt.Sprintf("%.2f $", a.store.GardenSpent(org.ID, now))
 	if next := store.NextGardenRun(g, now); !next.IsZero() {
-		v.Next = l.dateTime(next.Local())
+		v.Next = clockText(l, next, overviewNow())
 	}
 	return v
 }

@@ -157,6 +157,8 @@ var rawStates = map[string]bool{
 	"active": true, "mitigated": true, "resolved": true, "obsolete": true,
 	"accepted": true, "dismissed": true, "confirmed": true, "retired": true,
 	"decided": true, "deferred": true,
+	// Zustände eines Wissenseintrags, der aus dem Umlauf ging.
+	"superseded": true, "archived": true, "stale": true,
 	// Vertrauensstufen eines Wissenseintrags. Die Agentensuche lässt
 	// unbestätigte Einträge weg, is:staged holt sie ausdrücklich.
 	"staged": true, "quarantined": true, "trusted": true, "verified": true,
@@ -218,6 +220,8 @@ const (
 	KeyBy      = "by"
 	KeyHarness = "harness"
 	KeyModel   = "model"
+	// machine: ist die Maschine, auf der eine Session lief (REQ-842).
+	KeyMachine = "machine"
 )
 
 var keyAlias = map[string]string{
@@ -229,7 +233,7 @@ var keyAlias = map[string]string{
 	"author": KeyAuthor, "for": KeyFor, "assignee": KeyFor,
 	"label": KeyLabel, "area": KeyArea, "topic": KeyTopic,
 	"created": KeyCreated, "updated": KeyUpdated, "since": KeySince, "until": KeyUntil,
-	"by": KeyBy, "harness": KeyHarness, "model": KeyModel,
+	"by": KeyBy, "harness": KeyHarness, "model": KeyModel, "machine": KeyMachine,
 }
 
 // KnownKeys für die Fehlermeldung, sortiert.
@@ -494,7 +498,7 @@ func parseTerm(key string, neg bool, value, word string, now time.Time) (Term, e
 				return Term{}, fail(word, "by:%s is not known; use by:agent or by:human", alt)
 			}
 			t.Values = append(t.Values, v)
-		case KeyLabel, KeyTopic, KeyType, KeyAuthor, KeyFor, KeyRepo, KeyBranch, KeyHarness, KeyModel:
+		case KeyLabel, KeyTopic, KeyType, KeyAuthor, KeyFor, KeyRepo, KeyBranch, KeyHarness, KeyModel, KeyMachine:
 			v := unquote(alt)
 			if bad := controlOrLine(v); bad {
 				return Term{}, fail(word, "%s: no control characters", key)
@@ -967,6 +971,8 @@ type Facts struct {
 	// Actor ist human oder agent, leer wenn unbekannt; Harness (claude-code,
 	// codex) und Model (claude-opus-5-5) nur bei einem Agenten (REQ-620).
 	Actor, Harness, Model string
+	// Machine ist die Maschine einer Session.
+	Machine string
 	// Confidence ist die Vertrauensstufe eines Wissenseintrags (staged,
 	// trusted, ...); is: trifft sie wie einen Zustand.
 	Confidence string
@@ -1179,6 +1185,8 @@ func matchTerm(t Term, f Facts) bool {
 			}
 		}
 		return false
+	case KeyMachine:
+		return f.Machine != "" && contains(t.Values, strings.ToLower(f.Machine))
 	case KeyModel:
 		for _, v := range t.Values {
 			if modelMatch(f.Model, v) {

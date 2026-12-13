@@ -34,7 +34,7 @@ func (a *app) threadStateEvents(l lang, threadID int64) []coordThreadEventView {
 			who = l.msg("coord.event.someone")
 		}
 		at := parseTime(e.CreatedAt)
-		out = append(out, coordThreadEventView{Text: sentence(who), When: shortAgo(l, now, at), At: e.CreatedAt, State: e.Data})
+		out = append(out, coordThreadEventView{Text: sentence(who), When: longAge(l, now, at), At: e.CreatedAt, State: e.Data})
 	}
 	return out
 }

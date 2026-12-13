@@ -466,11 +466,11 @@ func (a *app) inboxMentions(r *http.Request, project string, asked map[int64]boo
 		}
 		row := inboxRow{Mark: "rooms", Mention: true, Title: name, In: name, InHref: "/ui/coord?room=" + url.QueryEscape(s.Room.Key),
 			Href: "/ui/coord?room=" + url.QueryEscape(s.Room.Key), at: last,
-			Age: shortAgo(l, overviewNow().UTC(), last)}
+			Age: longAge(l, overviewNow().UTC(), last)}
 		row.Actions = []inboxAction{{Label: l.msg("inbox.act.read"), Short: l.msg("inbox.short.read"), ReadRoom: s.Room.Key, ReadSeq: s.LastSequence, ReadThreads: true}}
 		if m.Present {
 			row.Actor, row.Lead, row.Title, row.Body = m.Author, m.Author, "", previewText(l, m.Msg.Body, 220, mentionNamesOf(a.access(r), roomProject(s.Room.Key), m.Msg.Body))
-			row.Age = shortAgo(l, overviewNow().UTC(), parseTime(m.Msg.CreatedAt))
+			row.Age = longAge(l, overviewNow().UTC(), parseTime(m.Msg.CreatedAt))
 			if unread > 1 {
 				row.Rest = l.msg("inbox.mentions", unread)
 			}
@@ -534,7 +534,7 @@ func (a *app) inboxDirect(r *http.Request, asked map[int64]bool) ([]inboxRow, er
 		created := parseTime(m.Msg.CreatedAt)
 		room := "/ui/coord?room=" + url.QueryEscape(s.Room.Key)
 		row := inboxRow{Mark: "rooms", Actor: m.Author, Lead: m.Author, Body: previewText(l, m.Msg.Body, 220, nil), Cats: []string{"direkt"},
-			Age: shortAgo(l, overviewNow().UTC(), created), at: created, Mention: true,
+			Age: longAge(l, overviewNow().UTC(), created), at: created, Mention: true,
 			Href: coordRoomURL(s.Room.Key, "around", m.Msg.Sequence) + "#message-" + strconv.FormatInt(m.Msg.Sequence, 10)}
 		if s.Room.Kind == store.RoomGroup {
 			row.In, row.InHref = coordRoomLabel(l, s.Room, current.ID, labels), room
@@ -815,7 +815,7 @@ func (a *app) inboxDoneRows(r *http.Request, pa *store.ProjectAccess, project st
 	}
 	rows := make([]inboxRow, 0, len(entries))
 	for _, e := range entries {
-		row := inboxRow{Done: true, Title: e.Title, Lead: e.DoneBy, Rest: label(l, inboxHowKeys, e.How), Age: shortAgo(l, now, parseTime(e.At)), Mark: e.Reason}
+		row := inboxRow{Done: true, Title: e.Title, Lead: e.DoneBy, Rest: label(l, inboxHowKeys, e.How), Age: longAge(l, now, parseTime(e.At)), Mark: e.Reason}
 		if q := e.QuickAnswer; q != nil && strings.TrimSpace(q.Text) != "" {
 			row.Quick = &inboxQuick{Text: q.Text, Person: q.Person}
 		}

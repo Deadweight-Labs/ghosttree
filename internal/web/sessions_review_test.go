@@ -43,7 +43,7 @@ func TestGuestsSeeNoCounts(t *testing.T) {
 	e := seedSessions(t)
 	for _, u := range []string{"/ui/sessions", "/ui/sessions?q=zebrafish"} {
 		_, page := e.get(t, e.Guest, u)
-		if m := regexp.MustCompile(`<option[^>]*>[^<]*\(\d+\)</option>`).FindString(page); m != "" {
+		if m := regexp.MustCompile(`class="opt[^"]*"[^>]*>.*?[^<]*\(\d+\)</a>`).FindString(page); m != "" {
 			t.Errorf("guest %s has a facet count: %s", u, m)
 		}
 		if regexp.MustCompile(`\d+ matches?|in \d+ sessions?`).MatchString(page) {
@@ -55,7 +55,7 @@ func TestGuestsSeeNoCounts(t *testing.T) {
 		t.Error("member lost the match count")
 	}
 	_, page = e.get(t, e.Member, "/ui/sessions")
-	if !regexp.MustCompile(`<option[^>]*>[^<]*\(\d+\)</option>`).MatchString(page) {
+	if !regexp.MustCompile(`class="opt[^"]*"[^>]*>.*?[^<]*\(\d+\)</a>`).MatchString(page) {
 		t.Error("member lost the facet counts")
 	}
 }

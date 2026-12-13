@@ -257,7 +257,7 @@ func (a *app) homeAttention(r *http.Request, now time.Time) ([]forYouRow, error)
 			row.Mark, row.Action, row.rank, row.Tone = "handoff", l.msg("home.act.accept"), rankHandoff, ""
 		}
 		if !created.IsZero() {
-			row.Age = shortAgo(l, now, created)
+			row.Age = longAge(l, now, created)
 		}
 		rows = append(rows, row)
 	}
