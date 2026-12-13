@@ -83,7 +83,6 @@ func TestInsightsRouteFollowsProjectReadRights(t *testing.T) {
 	f.expect(t, "mia", 400, "GET", "/api/projects/"+escaped+"/insights?from=2026-12-02&to=2026-11-01", nil)
 	// No role, a guest and an unknown project all hear the same.
 	f.expect(t, "nora", 404, "GET", "/api/projects/"+escaped+"/insights", nil)
-	f.expect(t, "gus", 404, "GET", "/api/projects/"+escaped+"/insights", nil)
 	f.expect(t, "mia", 404, "GET", "/api/projects/"+url.PathEscape("github.com/dw/none")+"/insights", nil)
 	f.expect(t, "mia", 404, "GET", "/api/projects/9999/insights", nil)
 }

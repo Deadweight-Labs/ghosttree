@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"html/template"
 	"math"
@@ -64,16 +65,15 @@ func (a *app) insightsPage(w http.ResponseWriter, r *http.Request) {
 	if _, stop := a.gateList(w, r, pa, project, store.ResRequest); stop {
 		return
 	}
-	// Ein Gast sieht keine Kennzahlen: schon die Zahlen verrieten, was es im Projekt gibt.
-	if a.shellBaseFor(r).who.kind == viewerGuest {
-		http.NotFound(w, r)
-		return
-	}
 	bucket := "week"
 	if r.URL.Query().Get("bucket") == "month" {
 		bucket = "month"
 	}
-	in, err := a.store.Insights(store.InsightsFilter{Project: project, Bucket: bucket, Link: store.InsightLinker(view.Href, project)})
+	in, err := pa.Insights(store.InsightsFilter{Project: project, Bucket: bucket, Link: store.InsightLinker(view.Href, project)})
+	if errors.Is(err, store.ErrAccessNotFound) || errors.Is(err, store.ErrAccessForbidden) {
+		http.NotFound(w, r)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -88,13 +88,20 @@ func (a *app) insightsPage(w http.ResponseWriter, r *http.Request) {
 		v.Buckets = append(v.Buckets, issueStateTab{Icon: "clock", Label: b.label, Href: href, On: bucket == b.key})
 	}
 	for _, p := range in.Pulse {
-		v.Pulses = append(v.Pulses, insightsPulse{Title: l.msg("insights.pulse", p.Days), Stats: []insightsStat{
+		stats := []insightsStat{
 			{l.msg("insights.done"), strconv.Itoa(p.Done.N), p.Done.Href},
 			{l.msg("insights.new"), strconv.Itoa(p.New.N), p.New.Href},
-			{l.msg("insights.open_packages"), strconv.Itoa(p.OpenPackages.N), p.OpenPackages.Href},
-			{l.msg("insights.merged_prs"), strconv.Itoa(p.MergedPRs.N), p.MergedPRs.Href},
-			{l.msg("insights.agents"), strconv.Itoa(p.Agents.N), p.Agents.Href},
-		}})
+		}
+		// A source the viewer may not read is left out, not shown as zero.
+		for _, o := range []struct {
+			key string
+			c   *store.Count
+		}{{"insights.open_packages", p.OpenPackages}, {"insights.merged_prs", p.MergedPRs}, {"insights.agents", p.Agents}} {
+			if o.c != nil {
+				stats = append(stats, insightsStat{l.msg(o.key), strconv.Itoa(o.c.N), o.c.Href})
+			}
+		}
+		v.Pulses = append(v.Pulses, insightsPulse{Title: l.msg("insights.pulse", p.Days), Stats: stats})
 	}
 
 	cats := make([]string, len(in.Buckets))
@@ -157,10 +164,12 @@ func (a *app) insightsPage(w http.ResponseWriter, r *http.Request) {
 			Tips:  tips(l.msg("insights.open"), func(b store.InsightBucket) string { return itoa(b.Open.N) })},
 	}, nil, func(f float64) string { return fmt.Sprintf("%.0f", f) })})
 
-	if in.Total.Workflow.Runs.N > 0 {
+	if in.Total.Workflow != nil && in.Total.Workflow.Runs.N > 0 {
 		cost := make([]float64, len(in.Buckets))
 		for i, b := range in.Buckets {
-			cost[i] = b.Workflow.CostUSD
+			if b.Workflow != nil {
+				cost[i] = b.Workflow.CostUSD
+			}
 		}
 		v.Charts = append(v.Charts, insightsChart{Title: l.msg("insights.chart.cost"), SVG: barChart(l.msg("insights.chart.cost"), cats, []barSeries{
 			{Class: "cost", Vals: cost, Hrefs: hrefs(func(b store.InsightBucket) string { return b.Workflow.Runs.Href }),
@@ -171,6 +180,9 @@ func (a *app) insightsPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, kind := range store.InsightKinds {
+		if _, shown := in.Total.Created[kind]; !shown {
+			continue
+		}
 		st := func(label string, c store.Count) insightsStat { return insightsStat{label, itoa(c.N), c.Href} }
 		v.Rows = append(v.Rows, insightsRow{
 			Label:   l.msg(insightKindKeys[kind]),
@@ -179,7 +191,11 @@ func (a *app) insightsPage(w http.ResponseWriter, r *http.Request) {
 			Dropped: st(l.msg("insights.dropped"), in.Total.Dropped[kind]),
 		})
 	}
-	for _, f := range in.Total.Workflow.By {
+	var byFlow []store.WorkflowCell
+	if in.Total.Workflow != nil {
+		byFlow = in.Total.Workflow.By
+	}
+	for _, f := range byFlow {
 		v.Flows = append(v.Flows, insightsFlow{Name: f.Workflow, Runs: itoa(f.Runs), Failed: itoa(f.Failed), Cost: fmt.Sprintf("$%.2f", f.CostUSD), Href: f.Href})
 	}
 	a.renderBrowser(w, r, "insights", pageData{Title: l.msg("repo.tab.insights"), Project: project, InsightsV: v})
@@ -270,7 +286,7 @@ func barChart(label string, cats []string, series []barSeries, marks []float64, 
 			y := yOf(marks[i])
 			fmt.Fprintf(&b, `<line class="ins-mark" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>`, x0, x0+group, y, y)
 		}
-		if i%step == 0 || i == n-1 && (n-1)%step >= step/2 {
+		if (n-1-i)%step == 0 {
 			fmt.Fprintf(&b, `<text class="ins-xlab" x="%.1f" y="%.1f" text-anchor="middle">%s</text>`, x0+group/2, H-8, esc(cats[i]))
 		}
 	}

@@ -8,7 +8,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/idea"
+	"github.com/Deadweight-Labs/ghosttree/internal/pain"
 )
+
+// insightResource ist das Recht, mit dem der Betrachter die Art lesen darf.
+var insightResource = map[string]Resource{"request": ResRequest, "idea": ResIdea, "pain": ResPain, "knowledge": ResKnowledge}
 
 // Kennzahlen eines Projekts (REQ-835): angelegt, erledigt, verworfen,
 // Durchlaufzeit, offener Bestand, belegte Kriterien und Workflow-Läufe je
@@ -40,6 +46,8 @@ type InsightsFilter struct {
 	// Objektart (request, idea, pain, knowledge, criterion) oder ein Reiter
 	// (packages, pulls, sessions, workflows). Ohne Link bleibt Href leer.
 	Link func(kind, query string) string `json:"-"`
+	// access begrenzt auf das, was der Betrachter lesen darf (ProjectAccess.Insights).
+	access *ProjectAccess
 	// Now ersetzt die Uhr in Tests.
 	Now time.Time `json:"-"`
 }
@@ -93,17 +101,18 @@ type InsightBucket struct {
 	LeadTime LeadTime         `json:"lead_time"`
 	Open     Count            `json:"open"`
 	Criteria map[string]Count `json:"criteria"`
-	Workflow WorkflowSpan     `json:"workflows"`
+	Workflow *WorkflowSpan    `json:"workflows,omitempty"`
 }
 
 // Pulse ist der Rückblick der letzten Tage ab jetzt.
 type Pulse struct {
-	Days         int   `json:"days"`
-	Done         Count `json:"done"`
-	New          Count `json:"new"`
-	OpenPackages Count `json:"open_packages"`
-	MergedPRs    Count `json:"merged_prs"`
-	Agents       Count `json:"active_agents"`
+	Days int   `json:"days"`
+	Done Count `json:"done"`
+	New  Count `json:"new"`
+	// OpenPackages, MergedPRs und Agents fehlen, wenn der Betrachter die Quelle nicht lesen darf.
+	OpenPackages *Count `json:"open_packages,omitempty"`
+	MergedPRs    *Count `json:"merged_prs,omitempty"`
+	Agents       *Count `json:"active_agents,omitempty"`
 }
 
 // Insights ist die Antwort.
@@ -121,6 +130,9 @@ type Insights struct {
 type insightItem struct {
 	id                     int64
 	created, done, dropped time.Time
+	// Angaben für den Lesefilter.
+	person, heldBy, branch, machine, confidence, origin, sessionRef string
+	author                                                          int64
 }
 
 func parseStamp(v string) time.Time {
@@ -155,11 +167,24 @@ func bucketNext(t time.Time, bucket string) time.Time {
 
 func within(t, from, to time.Time) bool { return !t.IsZero() && !t.Before(from) && t.Before(to) }
 
-// Insights zählt die Kennzahlen eines Projekts. Wer sie lesen darf, entscheidet
-// der Aufrufer.
-func (s *Store) Insights(f InsightsFilter) (Insights, error) {
+// Insights zählt die Kennzahlen eines Projekts so, wie der Betrachter sie lesen
+// darf: Requests, Ideen, Pains und Wissen nach demselben Lesefilter wie die
+// Suche (die verlinkte Liste zeigt genau die gezählten Objekte), Workflow-Läufe,
+// Pakete, PRs und Agenten nur mit dem Leserecht der jeweiligen Quelle. Eine
+// Quelle ohne Recht fehlt in der Antwort, sie steht nicht als Null da.
+func (a *ProjectAccess) Insights(f InsightsFilter) (Insights, error) {
+	if err := a.Check(f.Project, ResRequest, ActRead, Object{}); err != nil {
+		return Insights{}, err
+	}
+	f.access = a
+	return a.st.insights(f)
+}
+
+// insights zählt ohne Rechtefilter und ist nur für Aufrufer da, die ihn
+// selbst gesetzt haben.
+func (s *Store) insights(f InsightsFilter) (Insights, error) {
 	if s.reader != nil {
-		return s.reader.Insights(f)
+		return s.reader.insights(f)
 	}
 	var out Insights
 	if f.Bucket == "" {
@@ -248,7 +273,10 @@ func insightFilterEcho(f InsightsFilter) map[string]any {
 }
 
 type insightData struct {
-	byKind    map[string]struct{ created, done, dropped []time.Time }
+	byKind map[string]struct{ created, done, dropped []time.Time }
+	// kinds sind die Arten, die der Betrachter lesen darf; workflows, ob er die Läufe lesen darf.
+	kinds     map[string]bool
+	workflows bool
 	requests  []insightItem
 	criteria  []struct{ met, waived time.Time }
 	runs      []insightRun
@@ -267,8 +295,27 @@ type insightRun struct {
 // (ObjectFacts), damit Zahl und Verweis dieselben Objekte meinen. Workflow-Läufe
 // kennen diese Achsen nicht und werden nie gefiltert.
 func (s *Store) loadInsightData(f InsightsFilter) (*insightData, error) {
-	d := &insightData{byKind: map[string]struct{ created, done, dropped []time.Time }{}}
+	d := &insightData{byKind: map[string]struct{ created, done, dropped []time.Time }{}, kinds: map[string]bool{}}
 	d.filtering = f.Branch != "" || f.Package > 0 || f.Feature > 0 || f.Label != ""
+	visible := func(kind string, it insightItem) bool {
+		a := f.access
+		if a == nil {
+			return true
+		}
+		switch kind {
+		case "request":
+			ref := ObjectRef{ID: it.id, Project: f.Project, Person: it.person, HeldBy: it.heldBy}
+			obj, ok := a.RequestObject(ref)
+			return ok && a.Check(f.Project, ResRequest, ActRead, obj) == nil
+		case "idea":
+			return a.CanSeeIdea(idea.Idea{ID: it.id, Project: f.Project, AuthorID: it.author})
+		case "pain":
+			return a.CanSeePain(pain.Pain{ID: it.id, Project: f.Project, AuthorID: it.author})
+		}
+		k := Knowledge{ID: it.id, Person: it.person, Confidence: it.confidence, Origin: it.origin, SessionRef: it.sessionRef}
+		k.Scope.Project, k.Scope.Branch, k.Scope.Machine = f.Project, it.branch, it.machine
+		return a.CanSeeKnowledge(k)
+	}
 	keep := func(kind string, items []insightItem) (map[int64]bool, error) {
 		if !d.filtering {
 			return nil, nil
@@ -318,6 +365,19 @@ func (s *Store) loadInsightData(f InsightsFilter) (*insightData, error) {
 			return err
 		}
 		rows.Close()
+		if f.access != nil {
+			if res := insightResource[kind]; f.access.Check(f.Project, res, ActRead, Object{}) != nil {
+				return nil
+			}
+			shown := items[:0]
+			for _, it := range items {
+				if visible(kind, it) {
+					shown = append(shown, it)
+				}
+			}
+			items = shown
+		}
+		d.kinds[kind] = true
 		ok, err := keep(kind, items)
 		if err != nil {
 			return err
@@ -341,31 +401,43 @@ func (s *Store) loadInsightData(f InsightsFilter) (*insightData, error) {
 		d.byKind[kind] = agg
 		return nil
 	}
-	scan3 := func(rows interface{ Scan(...any) error }) (insightItem, error) {
-		var id int64
-		var created, done, dropped string
-		if err := rows.Scan(&id, &created, &done, &dropped); err != nil {
-			return insightItem{}, err
+	scan := func(extra func(it *insightItem) []any) func(rows interface{ Scan(...any) error }) (insightItem, error) {
+		return func(rows interface{ Scan(...any) error }) (insightItem, error) {
+			var it insightItem
+			var created, done, dropped string
+			dest := []any{&it.id, &created, &done, &dropped}
+			if extra != nil {
+				dest = append(dest, extra(&it)...)
+			}
+			if err := rows.Scan(dest...); err != nil {
+				return insightItem{}, err
+			}
+			it.created, it.done, it.dropped = parseStamp(created), parseStamp(done), parseStamp(dropped)
+			return it, nil
 		}
-		return insightItem{id: id, created: parseStamp(created), done: parseStamp(done), dropped: parseStamp(dropped)}, nil
 	}
+	scanReq := scan(func(it *insightItem) []any { return []any{&it.person, &it.heldBy} })
+	scanAuthor := scan(func(it *insightItem) []any { return []any{&it.author} })
+	scanKnow := scan(func(it *insightItem) []any {
+		return []any{&it.branch, &it.machine, &it.confidence, &it.person, &it.origin, &it.sessionRef}
+	})
 	// Ideen, Pains und Wissen halten den Abschluss nur in updated_at fest; die
 	// Suchzeile closed: liest denselben Wert.
-	if err := load("request", `SELECT id,created_at,CASE WHEN state='done' THEN done_at ELSE '' END,CASE WHEN state='dropped' THEN dropped_at ELSE '' END FROM requests WHERE project=?`, scan3); err != nil {
+	if err := load("request", `SELECT id,created_at,CASE WHEN state='done' THEN done_at ELSE '' END,CASE WHEN state='dropped' THEN dropped_at ELSE '' END,person,CASE WHEN origin='distilled' AND person='' THEN session_ref ELSE '' END FROM requests WHERE project=?`, scanReq); err != nil {
 		return nil, err
 	}
-	if err := load("idea", `SELECT id,created_at,CASE WHEN state='accepted' THEN updated_at ELSE '' END,CASE WHEN state='dismissed' THEN updated_at ELSE '' END FROM ideas WHERE project=?`, scan3); err != nil {
+	if err := load("idea", `SELECT id,created_at,CASE WHEN state='accepted' THEN updated_at ELSE '' END,CASE WHEN state='dismissed' THEN updated_at ELSE '' END,COALESCE((SELECT a.account_id FROM idea_authors a WHERE a.idea_id=ideas.id),0) FROM ideas WHERE project=?`, scanAuthor); err != nil {
 		return nil, err
 	}
-	if err := load("pain", `SELECT id,created_at,CASE WHEN state='resolved' THEN updated_at ELSE '' END,CASE WHEN state IN ('accepted','obsolete') THEN updated_at ELSE '' END FROM pains WHERE project=?`, scan3); err != nil {
+	if err := load("pain", `SELECT id,created_at,CASE WHEN state='resolved' THEN updated_at ELSE '' END,CASE WHEN state IN ('accepted','obsolete') THEN updated_at ELSE '' END,COALESCE((SELECT a.account_id FROM pain_authors a WHERE a.pain_id=pains.id),0) FROM pains WHERE project=?`, scanAuthor); err != nil {
 		return nil, err
 	}
-	if err := load("knowledge", `SELECT id,created_at,'',CASE WHEN status IN ('superseded','deprecated','archived') THEN updated_at ELSE '' END FROM knowledge WHERE project=? AND confidence IN ('trusted','verified')`, scan3); err != nil {
+	if err := load("knowledge", `SELECT id,created_at,'',CASE WHEN status IN ('superseded','deprecated','archived') THEN updated_at ELSE '' END,branch,machine,confidence,person,origin,session_ref FROM knowledge WHERE project=? AND confidence IN ('trusted','verified')`, scanKnow); err != nil {
 		return nil, err
 	}
 
 	var allowed map[int64]bool
-	if d.filtering {
+	if d.filtering || f.access != nil {
 		allowed = map[int64]bool{}
 		for _, it := range d.requests {
 			allowed[it.id] = true
@@ -393,6 +465,10 @@ func (s *Store) loadInsightData(f InsightsFilter) (*insightData, error) {
 	}
 	crows.Close()
 
+	d.workflows = f.access == nil || f.access.CanSeeWorkflows(f.Project)
+	if !d.workflows {
+		return d, nil
+	}
 	rrows, err := s.db.Query(`SELECT workflow,state,cost_usd,created_at FROM workflow_runs WHERE project=?`, f.Project)
 	if err != nil {
 		return nil, err
@@ -470,6 +546,9 @@ func (d *insightData) bucket(f InsightsFilter, lo, hi time.Time) InsightBucket {
 		return c
 	}
 	for _, kind := range InsightKinds {
+		if !d.kinds[kind] {
+			continue
+		}
 		agg := d.byKind[kind]
 		n := func(ts []time.Time) int {
 			c := 0
@@ -532,6 +611,9 @@ func (d *insightData) bucket(f InsightsFilter, lo, hi time.Time) InsightBucket {
 	b.Criteria["met"] = count("criterion", met, "kind:criterion is:done closed:"+rng+terms)
 	b.Criteria["waived"] = count("criterion", waived, "kind:criterion is:waived closed:"+rng+terms)
 
+	if !d.workflows {
+		return b
+	}
 	cells := map[string]*WorkflowCell{}
 	total := WorkflowSpan{}
 	for _, r := range d.runs {
@@ -564,7 +646,7 @@ func (d *insightData) bucket(f InsightsFilter, lo, hi time.Time) InsightBucket {
 	if f.Link != nil {
 		total.Runs.Href = f.Link("workflows", "")
 	}
-	b.Workflow = total
+	b.Workflow = &total
 	return b
 }
 
@@ -605,54 +687,85 @@ func (s *Store) insightPulse(f InsightsFilter, d *insightData, now time.Time, da
 	}
 	p.Done = link("request", "is:request is:done closed:"+rng+terms, nIn(req.done))
 	p.New = link("request", "is:request created:"+rng+terms, nIn(req.created))
-	var open, merged, agents int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM work_packages WHERE project=? AND state='open'`, f.Project).Scan(&open); err != nil {
-		return p, err
+	a := f.access
+	if a == nil || a.Check(f.Project, ResPackage, ActRead, Object{}) == nil {
+		open := 0
+		if a != nil {
+			list, err := a.PackagesOfProject(f.Project, "open")
+			if err != nil {
+				return p, err
+			}
+			open = len(list)
+		} else if err := s.db.QueryRow(`SELECT COUNT(*) FROM work_packages WHERE project=? AND state='open'`, f.Project).Scan(&open); err != nil {
+			return p, err
+		}
+		c := link("packages", "", open)
+		p.OpenPackages = &c
 	}
-	// merged_at ist, was GitHub meldet; der Zeitstempel hat dieselbe Form.
-	mrows, err := s.db.Query(`SELECT merged_at FROM git_pull_requests WHERE project=? AND state='merged' AND merged_at!=''`, f.Project)
-	if err != nil {
-		return p, err
-	}
-	for mrows.Next() {
-		var at string
-		if err := mrows.Scan(&at); err != nil {
+	if a == nil || a.Check(f.Project, ResProject, ActRead, Object{}) == nil {
+		merged := 0
+		mrows, err := s.db.Query(`SELECT merged_at FROM git_pull_requests WHERE project=? AND state='merged' AND merged_at!=''`, f.Project)
+		if err != nil {
+			return p, err
+		}
+		for mrows.Next() {
+			var at string
+			if err := mrows.Scan(&at); err != nil {
+				mrows.Close()
+				return p, err
+			}
+			if within(parseStamp(at), lo, hi) {
+				merged++
+			}
+		}
+		if err := mrows.Err(); err != nil {
 			mrows.Close()
 			return p, err
 		}
-		if within(parseStamp(at), lo, hi) {
-			merged++
-		}
-	}
-	if err := mrows.Err(); err != nil {
 		mrows.Close()
-		return p, err
+		c := link("pulls", "", merged)
+		p.MergedPRs = &c
 	}
-	mrows.Close()
-	arows, err := s.db.Query(`SELECT harness||':'||external_id,last_seen_at FROM sessions WHERE project=?`, f.Project)
-	if err != nil {
-		return p, err
-	}
-	seen := map[string]bool{}
-	for arows.Next() {
-		var id, at string
-		if err := arows.Scan(&id, &at); err != nil {
+	if a == nil || a.Check(f.Project, ResSessionMeta, ActRead, Object{}) == nil {
+		arows, err := s.db.Query(`SELECT harness||':'||external_id,last_seen_at,account_id,shared,visibility FROM sessions WHERE project=?`, f.Project)
+		if err != nil {
+			return p, err
+		}
+		// The rows are read to the end first: the access check queries the database too.
+		type seenSession struct {
+			id   string
+			sess Session
+		}
+		var recent []seenSession
+		for arows.Next() {
+			var id, at, vis string
+			var account int64
+			var shared bool
+			if err := arows.Scan(&id, &at, &account, &shared, &vis); err != nil {
+				arows.Close()
+				return p, err
+			}
+			if !within(parseStamp(at), lo, hi) {
+				continue
+			}
+			sess := Session{AccountID: account, Shared: shared, Visibility: vis}
+			sess.Scope.Project = f.Project
+			recent = append(recent, seenSession{id, sess})
+		}
+		if err := arows.Err(); err != nil {
 			arows.Close()
 			return p, err
 		}
-		if within(parseStamp(at), lo, hi) {
-			seen[id] = true
-		}
-	}
-	if err := arows.Err(); err != nil {
 		arows.Close()
-		return p, err
+		seen := map[string]bool{}
+		for _, r := range recent {
+			if a == nil || a.CanSeeSessionMeta(r.sess) {
+				seen[r.id] = true
+			}
+		}
+		c := link("sessions", "", len(seen))
+		p.Agents = &c
 	}
-	arows.Close()
-	agents = len(seen)
-	p.OpenPackages = link("packages", "", open)
-	p.MergedPRs = link("pulls", "", merged)
-	p.Agents = link("sessions", "", agents)
 	return p, nil
 }
 
@@ -667,4 +780,29 @@ func InsightLinker(repoHref, remote string) func(kind, query string) string {
 		}
 		return "/ui/search?" + url.Values{"project": {remote}, "q": {query}}.Encode()
 	}
+}
+
+// Summary schreibt den Rückblick in einer Zeile. Eine Quelle, die der
+// Betrachter nicht lesen darf, fehlt darin.
+func (p Pulse) Summary() string {
+	parts := []string{fmt.Sprintf("%d done", p.Done.N), fmt.Sprintf("%d new", p.New.N)}
+	if p.OpenPackages != nil {
+		parts = append(parts, fmt.Sprintf("%d open packages", p.OpenPackages.N))
+	}
+	if p.MergedPRs != nil {
+		parts = append(parts, fmt.Sprintf("%d merged PRs", p.MergedPRs.N))
+	}
+	if p.Agents != nil {
+		parts = append(parts, fmt.Sprintf("%d active agents", p.Agents.N))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// WorkflowRuns sind Läufe und Kosten der Spanne; ok ist falsch, wenn der
+// Betrachter die Läufe nicht lesen darf.
+func (b InsightBucket) WorkflowRuns() (runs int, costUSD float64, ok bool) {
+	if b.Workflow == nil {
+		return 0, 0, false
+	}
+	return b.Workflow.Runs.N, b.Workflow.CostUSD, true
 }

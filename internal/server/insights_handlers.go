@@ -12,10 +12,10 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
-// Kennzahlen eines Projekts (REQ-835). Die Rechte sind die der Anfragenliste:
-// wer die Requests des Projekts lesen darf, sieht die Zeitreihen. Ein Gast
-// sieht sie nicht, denn schon die Zahlen verrieten, was es im Projekt gibt, das
-// ihm nicht gehört.
+// Kennzahlen eines Projekts (REQ-835). Wer die Requests des Projekts lesen darf,
+// bekommt die Zeitreihen, gezählt über genau die Objekte, die er lesen darf
+// (ProjectAccess.Insights); Quellen ohne Leserecht (Workflow-Läufe, Pakete, PRs,
+// Agenten) fehlen in der Antwort.
 var insightsRoutes = map[string]routeClass{
 	"GET /api/projects/{p}/insights": classProject,
 }
@@ -65,12 +65,13 @@ func (a *api) projectInsights(w http.ResponseWriter, r *http.Request) {
 	if !a.listGate(w, r, p.Remote, store.ResRequest) {
 		return
 	}
-	if a.access(r).IsProjectGuest(p.Remote) && a.st.AccessEnforced() {
-		denyAccess(w, store.ErrAccessNotFound)
-		return
-	}
 	q := r.URL.Query()
 	f := store.InsightsFilter{Project: p.Remote, Bucket: q.Get("bucket"), Branch: q.Get("branch"), Label: q.Get("label")}
+	// Branch and package names are not for a guest: a filter on them would tell which exist.
+	if a.access(r).IsProjectGuest(p.Remote) && (f.Branch != "" || q.Get("package") != "") {
+		writeCoded(w, http.StatusBadRequest, "invalid_input", "branch and package filters are not available to guests")
+		return
+	}
 	var err error
 	for _, d := range []struct {
 		name string
@@ -96,9 +97,10 @@ func (a *api) projectInsights(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f.Link = a.insightLink(p.Remote)
-	res, err := a.st.Insights(f)
+	res, err := a.access(r).Insights(f)
 	var bad *store.InsightsError
 	switch {
+	case denyAccess(w, err):
 	case errors.As(err, &bad):
 		writeCoded(w, http.StatusBadRequest, "invalid_input", bad.Msg)
 	case err != nil:

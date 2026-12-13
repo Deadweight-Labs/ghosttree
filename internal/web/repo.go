@@ -519,9 +519,7 @@ func (a *app) repoViewFor(r *http.Request, pa *store.ProjectAccess, kind viewerK
 	v.Waiting = waitersOf(tasks)
 	tab("tasks", "repo.tab.tasks", countText(len(tasks)), true)
 	tab("packages", "repo.tab.packages", a.packageCount(pa, remote), true)
-	if kind != viewerGuest {
-		tab("insights", "repo.tab.insights", "", true)
-	}
+	tab("insights", "repo.tab.insights", "", true)
 	if pa != nil && pa.Check(remote, store.ResLabel, store.ActEdit, store.Object{}) == nil {
 		tab("settings", "repo.tab.settings", "", true)
 	}

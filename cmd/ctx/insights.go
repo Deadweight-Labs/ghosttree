@@ -58,8 +58,7 @@ func cmdInsights(args []string, stdout io.Writer) int {
 func writeInsightsTable(stdout io.Writer, in store.Insights) {
 	fmt.Fprintf(stdout, "%s  %s .. %s per %s\n\n", in.Project, in.From, in.To, in.Bucket)
 	for _, pl := range in.Pulse {
-		fmt.Fprintf(stdout, "last %2d days: %d done, %d new, %d open packages, %d merged PRs, %d active agents\n",
-			pl.Days, pl.Done.N, pl.New.N, pl.OpenPackages.N, pl.MergedPRs.N, pl.Agents.N)
+		fmt.Fprintf(stdout, "last %2d days: %s\n", pl.Days, pl.Summary())
 	}
 	fmt.Fprintln(stdout)
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
@@ -72,14 +71,15 @@ func writeInsightsTable(stdout io.Writer, in store.Insights) {
 			}
 			return n
 		}
+		runs, cost, _ := b.WorkflowRuns()
 		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%.1f\t%.1f\t%d\t%d\t%d\t%.2f\n", b.Start, sum(b.Created), sum(b.Done), sum(b.Dropped),
-			b.LeadTime.MedianHours, b.LeadTime.P90Hours, b.Open.N, b.Criteria["met"].N, b.Workflow.Runs.N, b.Workflow.CostUSD)
+			b.LeadTime.MedianHours, b.LeadTime.P90Hours, b.Open.N, b.Criteria["met"].N, runs, cost)
 	}
 	for _, b := range in.Buckets {
 		row(b)
 	}
 	tw.Flush()
-	if len(in.Total.Workflow.By) > 0 {
+	if in.Total.Workflow != nil && len(in.Total.Workflow.By) > 0 {
 		fmt.Fprintln(stdout, "\nworkflows:")
 		for _, w := range in.Total.Workflow.By {
 			fmt.Fprintf(stdout, "  %-28s %4d runs  %3d failed  $%.2f\n", w.Workflow, w.Runs, w.Failed, w.CostUSD)
@@ -87,6 +87,9 @@ func writeInsightsTable(stdout io.Writer, in store.Insights) {
 	}
 	fmt.Fprintln(stdout, "\nper kind (whole period):")
 	for _, k := range store.InsightKinds {
+		if _, shown := in.Total.Created[k]; !shown {
+			continue
+		}
 		fmt.Fprintf(stdout, "  %-10s created %d, done %d, dropped %d\n", k, in.Total.Created[k].N, in.Total.Done[k].N, in.Total.Dropped[k].N)
 	}
 }

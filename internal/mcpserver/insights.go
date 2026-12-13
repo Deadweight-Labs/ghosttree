@@ -37,14 +37,20 @@ func (s *Server) handleInsightsGet(_ context.Context, _ *mcp.CallToolRequest, in
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s, %s to %s per %s\n", out.Project, out.From, out.To, out.Bucket)
 	for _, p := range out.Pulse {
-		fmt.Fprintf(&b, "last %d days: %d done, %d new, %d open packages, %d merged PRs, %d active agents\n",
-			p.Days, p.Done.N, p.New.N, p.OpenPackages.N, p.MergedPRs.N, p.Agents.N)
+		fmt.Fprintf(&b, "last %d days: %s\n", p.Days, p.Summary())
 	}
 	for _, k := range store.InsightKinds {
+		if _, shown := out.Total.Created[k]; !shown {
+			continue
+		}
 		fmt.Fprintf(&b, "%s: created %d, done %d, dropped %d\n", k, out.Total.Created[k].N, out.Total.Done[k].N, out.Total.Dropped[k].N)
 	}
 	lt := out.Total.LeadTime
-	fmt.Fprintf(&b, "lead time: median %.1f h, p90 %.1f h over %d requests; open now %d; criteria met %d; workflow runs %d, $%.2f\n",
-		lt.MedianHours, lt.P90Hours, lt.N, out.Total.Open.N, out.Total.Criteria["met"].N, out.Total.Workflow.Runs.N, out.Total.Workflow.CostUSD)
+	fmt.Fprintf(&b, "lead time: median %.1f h, p90 %.1f h over %d requests; open now %d; criteria met %d",
+		lt.MedianHours, lt.P90Hours, lt.N, out.Total.Open.N, out.Total.Criteria["met"].N)
+	if runs, cost, ok := out.Total.WorkflowRuns(); ok {
+		fmt.Fprintf(&b, "; workflow runs %d, $%.2f", runs, cost)
+	}
+	b.WriteString("\n")
 	return textResult(b.String()), out, nil
 }

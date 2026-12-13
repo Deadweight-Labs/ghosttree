@@ -23,14 +23,13 @@ func TestInsightsTabShowsPulseChartsAndLinks(t *testing.T) {
 	_, month := fetchPage(t, e.Owner, base+"/insights?bucket=month")
 	mustContain(t, "months", month, `<a class="tab on" href="/ui/x/shell/insights?bucket=month"`)
 
-	// A guest gets no insights and no tab.
-	if code, _ := fetchPage(t, e.Guest, base+"/insights"); code != http.StatusNotFound {
-		t.Errorf("guest insights = %d, want 404", code)
+	// A guest reads the page, over what a guest may read: no active agents.
+	code, guest := fetchPage(t, e.Guest, base+"/insights")
+	if code != http.StatusOK {
+		t.Fatalf("guest insights = %d", code)
 	}
-	_, guestCode := fetchPage(t, e.Guest, base)
-	if strings.Contains(guestCode, `data-tab="insights"`) {
-		t.Errorf("guest sees the insights tab")
-	}
+	mustContain(t, "guest insights", guest, "Open packages", "Merged PRs")
+	mustNotContain(t, "guest insights", guest, "Active agents")
 }
 
 func TestBarChartScalesAndLinksBars(t *testing.T) {

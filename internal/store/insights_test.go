@@ -140,7 +140,7 @@ func insightsFixture(t *testing.T) *Store {
 func TestInsightsSeries(t *testing.T) {
 	s := insightsFixture(t)
 	var linked []string
-	in, err := s.Insights(InsightsFilter{
+	in, err := s.insights(InsightsFilter{
 		Project: insightsProject, From: time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC),
 		Bucket: "week", Now: time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC),
 		Link: func(kind, q string) string { linked = append(linked, q); return "/x/" + kind },
@@ -208,7 +208,7 @@ func TestInsightsFiltersAndErrors(t *testing.T) {
 	base := InsightsFilter{Project: insightsProject, From: time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC), Bucket: "month"}
 	f := base
 	f.Package = 7
-	in, err := s.Insights(f)
+	in, err := s.insights(f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,12 +226,12 @@ func TestInsightsFiltersAndErrors(t *testing.T) {
 	}
 	f = base
 	f.Branch = "feat/a"
-	if in, err = s.Insights(f); err != nil || in.Total.Created["request"].N != 2 {
+	if in, err = s.insights(f); err != nil || in.Total.Created["request"].N != 2 {
 		t.Errorf("branch filter: %v %+v", err, in.Total.Created["request"])
 	}
 	f = base
 	f.Package = 99
-	if in, err = s.Insights(f); err != nil || in.Total.Created["request"].N != 0 || in.Total.Workflow.Runs.N != 3 {
+	if in, err = s.insights(f); err != nil || in.Total.Created["request"].N != 0 || in.Total.Workflow.Runs.N != 3 {
 		t.Errorf("unknown package: %v %+v runs %d", err, in.Total.Created["request"], in.Total.Workflow.Runs.N)
 	}
 	for _, bad := range []InsightsFilter{
@@ -239,7 +239,7 @@ func TestInsightsFiltersAndErrors(t *testing.T) {
 		{Project: insightsProject, From: base.To, To: base.From},
 		{Project: insightsProject, From: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), To: base.To, Bucket: "week"},
 	} {
-		if _, err := s.Insights(bad); err == nil {
+		if _, err := s.insights(bad); err == nil {
 			t.Errorf("accepted %+v", bad)
 		} else if _, ok := err.(*InsightsError); !ok {
 			t.Errorf("error type %T", err)
