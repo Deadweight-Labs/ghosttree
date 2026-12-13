@@ -146,7 +146,11 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		if out.Result != "" {
 			out.Result += "; "
 		}
-		out.Result += grep.String()
+		if run.DryRun {
+			out.Result += grep.Dry()
+		} else {
+			out.Result += grep.String()
+		}
 		return out, nil
 	}), version, nil
 }

@@ -70,3 +70,20 @@ func (c *Client) SaveWorkflowVia(project, name, text, note string, base int, via
 	err = c.do("PUT", workflowPath(name), nil, map[string]any{"project": project, "text": text, "note": note, "base": base, "via": via}, &out)
 	return out, err
 }
+
+// WorkflowRunSpec says what a run by hand is about: a merged pull request or
+// an idea, none for a schedule.
+type WorkflowRunSpec struct {
+	PR     int64
+	Idea   int64
+	Event  string
+	DryRun bool
+}
+
+// RunWorkflow starts a run of a workflow by hand (REQ-832) and returns the
+// queued run.
+func (c *Client) RunWorkflow(project, name string, spec WorkflowRunSpec) (store.WorkflowRun, error) {
+	var out store.WorkflowRun
+	err := c.do("POST", workflowPath(name)+"/run", nil, map[string]any{"project": project, "pr": spec.PR, "idea": spec.Idea, "event": spec.Event, "dry_run": spec.DryRun}, &out)
+	return out, err
+}

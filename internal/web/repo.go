@@ -56,7 +56,7 @@ type repoTab struct {
 }
 
 // repoTabIcons names the icon of each tab of the band.
-var repoTabIcons = map[string]string{"code": "code", "issues": "issue", "pulls": "pr", "knowledge": "book", "docs": "file", "runbooks": "play", "workflows": "sprout", "rooms": "chat", "sessions": "term", "commits": "commit", "tasks": "tasks", "packages": "list", "settings": "gear"}
+var repoTabIcons = map[string]string{"code": "code", "issues": "issue", "pulls": "pr", "knowledge": "book", "docs": "file", "runbooks": "play", "workflows": "sprout", "rooms": "chat", "sessions": "term", "commits": "commit", "tasks": "tasks", "packages": "list", "insights": "chart", "settings": "gear"}
 
 // Band is the tab band under the header: the row, and behind the separator the
 // tabs of the second group.
@@ -332,6 +332,8 @@ func (a *app) repoRoute(w http.ResponseWriter, r *http.Request) {
 		h = a.repoTasksPage
 	case "packages":
 		h = a.repoPackagesPage
+	case "insights":
+		h = a.insightsPage
 	case "features":
 		h = a.featuresPage
 	case "knowledge":
@@ -517,6 +519,7 @@ func (a *app) repoViewFor(r *http.Request, pa *store.ProjectAccess, kind viewerK
 	v.Waiting = waitersOf(tasks)
 	tab("tasks", "repo.tab.tasks", countText(len(tasks)), true)
 	tab("packages", "repo.tab.packages", a.packageCount(pa, remote), true)
+	tab("insights", "repo.tab.insights", "", true)
 	if pa != nil && pa.Check(remote, store.ResLabel, store.ActEdit, store.Object{}) == nil {
 		tab("settings", "repo.tab.settings", "", true)
 	}

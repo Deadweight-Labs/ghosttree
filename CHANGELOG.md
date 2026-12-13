@@ -174,6 +174,21 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   in. Outside a repository it asks which repository, instead of opening the form
   of the first one.
 - Lists: knowledge, sessions, features and work packages use the same row as issues and pull requests, each with an open/closed switch that shows the number behind it (knowledge: open or retired/superseded; sessions: running or ended; features: active or retired). The filter buttons write into the search field and the field sets the buttons (`is:`, `type:`, `author:`, `area:`, `harness:`, `machine:`, `since:`, `branch:`); a word a list does not understand is named in a notice. Gardener and workflow suggestions are shown only under Review. Times read the same everywhere with the full date, including the year, in the tooltip; singular forms are correct in English and German ("1 Monat", "1 issue"), and date groups of another year show the year.
+- Insights: figures counted from the stock, without a model. Requests and
+  criteria now carry the time they were done, dropped, met or waived (filled
+  from the activity log on the first start). `GET /api/projects/{p}/insights`,
+  the repository tab Insights, `ctx insights` and `context_get action=insights`
+  show created, done and dropped per kind, lead time, open requests, met
+  criteria and workflow runs with their cost per week or month; every number
+  links to the list behind it (new search qualifier `closed:`). Only what the
+  viewer may read is counted. `/metrics` gains workflow run, cost, open request
+  and open proposal counters.
+- Workflows can be started by hand, like `workflow_dispatch` at GitHub: the
+  button "Start run" on the page of a workflow, `ctx workflow run <name> --pr N
+  [--idea N] [--dry-run]` and the MCP tool `workflow_run`. A dry run calls the
+  model and checks every result, but writes no proposal, note or automatic
+  approval; its run page shows what would have been created. A run by hand
+  names who started it and counts against the hourly cap of its trigger.
 
 - Docker: a `Dockerfile` (static `ctx` on a base without a shell, run as an
   unprivileged user, read-only file system), an image per release on

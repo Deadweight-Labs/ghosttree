@@ -32,6 +32,7 @@ var pageAssets = map[string]struct{ CSS, JS []string }{
 	"commits":      {CSS: []string{"ui-pulls.css"}},
 	"branches":     {CSS: []string{"ui-pulls.css", "ui-branches.css"}},
 	"commit":       {CSS: []string{"ui-pulls.css"}},
+	"insights":     {CSS: []string{"ui-insights.css"}},
 	"search":       {CSS: []string{"ui-search.css"}},
 	"docs":         {CSS: []string{"ui-docs.css"}},
 	"doc":          {CSS: []string{"ui-docs.css"}},

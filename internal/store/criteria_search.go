@@ -18,6 +18,7 @@ type CriterionHit struct {
 	RequestTitle string              `json:"request_title"`
 	RequestState string              `json:"request_state"`
 	UpdatedAt    string              `json:"updated_at"`
+	ClosedAt     string              `json:"closed_at,omitempty"`
 	Evidence     []CriterionEvidence `json:"evidence,omitempty"`
 }
 
@@ -87,7 +88,7 @@ func (s *Store) criteriaRows(project, state string) ([]CriterionHit, error) {
 	if s.reader != nil {
 		return s.reader.criteriaRows(project, state)
 	}
-	q := `SELECT c.id,c.request_id,c.number,c.description,c.state,r.title,r.state,c.updated_at
+	q := `SELECT c.id,c.request_id,c.number,c.description,c.state,r.title,r.state,c.updated_at,c.met_at||c.waived_at
 		FROM request_criteria c JOIN requests r ON r.id=c.request_id WHERE r.project=?`
 	args := []any{project}
 	if state != "" && state != "all" {
@@ -102,7 +103,7 @@ func (s *Store) criteriaRows(project, state string) ([]CriterionHit, error) {
 	var out []CriterionHit
 	for rows.Next() {
 		var c CriterionHit
-		if err := rows.Scan(&c.ID, &c.RequestID, &c.Number, &c.Description, &c.State, &c.RequestTitle, &c.RequestState, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.RequestID, &c.Number, &c.Description, &c.State, &c.RequestTitle, &c.RequestState, &c.UpdatedAt, &c.ClosedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
