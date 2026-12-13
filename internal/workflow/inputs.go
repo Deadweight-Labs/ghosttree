@@ -45,12 +45,25 @@ type Data struct {
 	Sessions []SessionText
 	// Research is what a research step found; empty without one.
 	Research string
+	// Proposed are the wishes earlier runs of the project already proposed or
+	// applied, by kind and quote (ProposedKey): a check-in does not propose
+	// them a second time (REQ-833).
+	Proposed map[string]bool
+	// Balances is what an intake block tallied per session; the engine stores
+	// it with the run.
+	Balances []store.WorkflowBalance
 }
 
 // SessionText is what a person typed in one session.
 type SessionText struct {
 	Ref, Person, Date string
 	Messages          []string
+	// Writes are the entries the session recorded itself (IDEA, PAIN, REQ,
+	// KN, met criteria), as one line each; Assistant is what the agent
+	// answered, shortened, each line marked with the typed message it
+	// follows. Neither is ever a wish: they are the context a wish is judged
+	// in (REQ-833).
+	Writes, Assistant []string
 }
 
 // Researcher searches the net for a short query and returns what it found as
@@ -190,10 +203,92 @@ func (a *assembler) sessions() []SessionText {
 			st.Messages = append(st.Messages, text)
 		}
 		if len(st.Messages) > 0 {
+			st.Assistant = a.assistantLines(chunks)
+			st.Writes = a.sessionWrites(sess)
 			a.data.Sessions = append(a.data.Sessions, st)
 		}
 	}
 	return a.data.Sessions
+}
+
+// Limits of what the agents said, in characters: it is context, not input.
+const (
+	maxAssistantChars = 600
+	maxAssistantTotal = 20_000
+	maxSessionWrites  = 300
+)
+
+// assistantLines are the answers of the agent in a session, shortened, each
+// marked with the number of the typed message it follows, so that the model
+// sees whether a question was answered. The numbers are those of
+// sessiondistill.UserChunks, which also drops the turns nobody typed.
+func (a *assembler) assistantLines(chunks []store.Chunk) []string {
+	typed := map[int]bool{}
+	for _, c := range sessiondistill.UserChunks(chunks) {
+		typed[c.Seq] = true
+	}
+	var out []string
+	n, total := 0, 0
+	for _, c := range chunks {
+		if typed[c.Seq] {
+			n++
+			continue
+		}
+		if c.Role != "assistant" {
+			continue
+		}
+		text := cut(oneLine(c.Text), maxAssistantChars)
+		if text == "" {
+			continue
+		}
+		if total+len(text) > maxAssistantTotal {
+			break
+		}
+		total += len(text)
+		out = append(out, fmt.Sprintf("(after [%d]) %s", n, text))
+	}
+	return out
+}
+
+// sessionWrites are the entries a session recorded, as far as every member of
+// the project reads them (audience.go): the author stamps of the store say
+// which session wrote what, so no transcript has to be parsed for it.
+func (a *assembler) sessionWrites(sess store.Session) []string {
+	res, err := a.st.SessionResults(sess)
+	if err != nil {
+		a.errs = append(a.errs, "session writes: "+err.Error())
+		return nil
+	}
+	var out []string
+	for _, i := range res.Ideas {
+		if o, err := a.st.IdeaByID(i.ID); err == nil && a.membersReadIdea(o) {
+			out = append(out, fmt.Sprintf("IDEA-%d %s", o.ID, cut(oneLine(o.Title), 200)))
+		}
+	}
+	for _, p := range res.Pains {
+		if o, err := a.st.PainByID(p.ID); err == nil && a.membersReadPain(o) {
+			out = append(out, fmt.Sprintf("PAIN-%d %s", o.ID, cut(oneLine(o.Title), 200)))
+		}
+	}
+	for _, r := range res.Requests {
+		if a.membersReadRequest(r.ID) {
+			out = append(out, fmt.Sprintf("REQ-%d %s", r.ID, cut(oneLine(r.Title), 200)))
+		}
+	}
+	for _, k := range res.Knowledge {
+		if a.membersReadKnowledge(k.Knowledge) {
+			out = append(out, fmt.Sprintf("KN-%d [%s] %s", k.ID, k.Type, cut(oneLine(k.Title), 200)))
+		}
+	}
+	for _, c := range res.Criteria {
+		if a.membersReadRequest(c.RequestID) {
+			out = append(out, fmt.Sprintf("AC-%d.%d %s: %s", c.RequestID, c.Number, c.State, cut(oneLine(c.Text), 200)))
+		}
+	}
+	if len(out) > maxSessionWrites {
+		out = out[:maxSessionWrites]
+	}
+	return out
 }
 
 // sharedWithProject says whether the owner of a session opened it to the
@@ -263,6 +358,42 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 			b.WriteString("</session>\n")
 		}
 		return strings.TrimSpace(b.String()), true
+	case "pr.sessions.writes", "pr.sessions.assistant":
+		if a.pr() == nil {
+			return "", false
+		}
+		var b strings.Builder
+		for _, s := range a.sessions() {
+			lines := s.Writes
+			if name == "pr.sessions.assistant" {
+				lines = s.Assistant
+			}
+			fmt.Fprintf(&b, "<session ref=%q>\n", s.Ref)
+			for _, l := range lines {
+				b.WriteString(l + "\n")
+			}
+			b.WriteString("</session>\n")
+		}
+		return strings.TrimSpace(b.String()), true
+	case "requests.criteria":
+		list, err := a.st.OpenRequestCriteria(a.run.Project, 4*maxListLines)
+		if err != nil {
+			return "", false
+		}
+		var lines []string
+		for _, r := range list {
+			if !a.membersReadRequest(r.ID) {
+				continue
+			}
+			lines = append(lines, fmt.Sprintf("REQ-%d %s", r.ID, r.Title))
+			for _, c := range r.Criteria {
+				lines = append(lines, fmt.Sprintf("  AC-%d.%d [%s] %s", r.ID, c.Number, c.State, cut(oneLine(c.Text), 240)))
+			}
+			if len(lines) >= 3*maxListLines {
+				break
+			}
+		}
+		return strings.Join(lines, "\n"), true
 	case "knowledge.related":
 		pr := a.pr()
 		if pr == nil {

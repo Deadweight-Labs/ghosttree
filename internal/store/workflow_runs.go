@@ -24,18 +24,21 @@ import (
 
 // Kinds of events.
 const (
-	EventPRMerged             = "pr.merged"
+	EventPRMerged = "pr.merged"
+	// EventPRPushed: new commits on a pull request that is still open
+	// (GitHub's synchronize), at most one per pull request in a window.
+	EventPRPushed             = "pr.pushed"
 	EventIdeaCreated          = "idea.created"
 	EventIdeaDiscussionClosed = "idea.discussion_closed"
 	EventSchedule             = "schedule"
 )
 
 // WorkflowEventKinds lists every kind of event the log accepts.
-var WorkflowEventKinds = []string{EventPRMerged, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule}
+var WorkflowEventKinds = []string{EventPRMerged, EventPRPushed, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule}
 
 // WorkflowTriggerKinds lists the kinds of event a trigger may be set on:
 // all of them since stage E3, which writes idea.discussion_closed (DEC-46).
-var WorkflowTriggerKinds = []string{EventPRMerged, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule}
+var WorkflowTriggerKinds = []string{EventPRMerged, EventPRPushed, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule}
 
 // Where an event came from.
 const (
@@ -294,7 +297,7 @@ type WorkflowDispatchReport struct {
 const workflowSchema = `
 CREATE TABLE IF NOT EXISTS workflow_events(
   id INTEGER PRIMARY KEY,
-  kind TEXT NOT NULL CHECK(kind IN ('pr.merged','idea.created','idea.discussion_closed','schedule')),
+  kind TEXT NOT NULL CHECK(kind IN ('pr.merged','pr.pushed','idea.created','idea.discussion_closed','schedule')),
   project TEXT NOT NULL,
   org_id INTEGER NOT NULL DEFAULT 0,
   subject_kind TEXT NOT NULL DEFAULT '',
@@ -313,7 +316,7 @@ CREATE TABLE IF NOT EXISTS workflow_triggers(
   id INTEGER PRIMARY KEY,
   project TEXT NOT NULL,
   workflow TEXT NOT NULL,
-  event_kind TEXT NOT NULL CHECK(event_kind IN ('pr.merged','idea.created','idea.discussion_closed','schedule')),
+  event_kind TEXT NOT NULL CHECK(event_kind IN ('pr.merged','pr.pushed','idea.created','idea.discussion_closed','schedule')),
   branch TEXT NOT NULL DEFAULT '',
   every_minutes INTEGER NOT NULL DEFAULT 0,
   allow_chain INTEGER NOT NULL DEFAULT 0 CHECK(allow_chain IN (0,1)),
@@ -357,6 +360,9 @@ CREATE TABLE IF NOT EXISTS workflow_settings(
 
 func ensureWorkflows(db *sql.DB) error {
 	if _, err := db.Exec(workflowSchema); err != nil {
+		return err
+	}
+	if err := allowEventPRPushed(db); err != nil {
 		return err
 	}
 	// The tool calls of an own prompt (REQ-698) go with the full text.

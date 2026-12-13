@@ -124,6 +124,12 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 			}
 		}
 		in.Data = &asm.data
+		if spec.Alias == IntakeName || spec.Name == IntakeName {
+			// A check-in does not propose again what an earlier run proposed.
+			if earlier, err := r.Store.WorkflowProposedWishes(run.Project); err == nil {
+				asm.data.Proposed = ProposedSet(earlier)
+			}
+		}
 		if d.Stage() == StagePrompt {
 			in.Tools = newToolbox(asm, &d, r.Web)
 			in.Tools.allowSearchWords(inputsText(&d, in.Values))
@@ -131,6 +137,13 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		var results []Result
 		in.Propose = func(r Result) { results = append(results, r) }
 		out, err := inner.Run(ctx, in)
+		if err == nil && len(asm.data.Balances) > 0 {
+			// The tally is data on the run, also for a dry run: it is what the
+			// run found, and writes nothing into the project.
+			if berr := r.Store.SetWorkflowBalance(run.ID, asm.data.Balances); berr != nil {
+				return out, berr
+			}
+		}
 		if err != nil || len(results) == 0 || ctx.Err() != nil {
 			return out, err
 		}

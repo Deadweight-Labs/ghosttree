@@ -42,7 +42,7 @@ const (
 
 // WorkflowAutoKinds are the kinds of result an owner may let apply without a
 // person's acceptance.
-var WorkflowAutoKinds = []string{"knowledge", "issue", "criterion", "relation"}
+var WorkflowAutoKinds = []string{"knowledge", "issue", "criterion", "relation", "idea", "pain"}
 
 var (
 	ErrWorkflowResult = errors.New("unknown or settled workflow result")
@@ -100,7 +100,7 @@ CREATE INDEX IF NOT EXISTS workflow_run_results_note ON workflow_run_results(not
 `
 
 func ensureWorkflowResults(db *sql.DB) error {
-	if _, err := db.Exec(workflowResultSchema + workflowDryResultSchema); err != nil {
+	if _, err := db.Exec(workflowResultSchema + workflowDryResultSchema + workflowBalanceSchema); err != nil {
 		return err
 	}
 	return addColumnIfMissing(db, "workflow_settings", "policy", "TEXT NOT NULL DEFAULT ''")

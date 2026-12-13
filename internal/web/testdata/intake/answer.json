@@ -1,0 +1,395 @@
+{
+ "wishes": [
+  {
+   "session": "{SESSION}",
+   "quote": "aus den Nachrichten der Nutzer vs. dem Änderungsverlauf",
+   "title": "aus den Nachrichten der Nutzer vs. dem Änderungsverlauf",
+   "body": "",
+   "verdict": "captured",
+   "ref": "AC-{REQ}.1"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "plus den Werkzeugaufrufen an den Tracker",
+   "title": "plus den Werkzeugaufrufen an den Tracker",
+   "body": "",
+   "verdict": "captured",
+   "ref": "AC-{REQ}.1"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "und lokalen Ordnern liest",
+   "title": "und lokalen Ordnern liest",
+   "body": "",
+   "verdict": "partial",
+   "ref": "AC-{REQ}.1",
+   "gap": "Dateiänderungen und Shell-Aufrufe der Session fehlen als Quelle"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "wurde jede Anfrage der Nutzer aufgenommen und als Idee oder Problem eingeteilt",
+   "title": "wurde jede Anfrage der Nutzer aufgenommen und als Idee oder ",
+   "body": "",
+   "verdict": "captured",
+   "ref": "AC-{REQ}.2"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "beim Merge prüfen, dass alle Aufgaben erledigt sind",
+   "title": "beim Merge prüfen, dass alle Aufgaben erledigt sind",
+   "body": "",
+   "verdict": "partial",
+   "ref": "AC-{REQ}.2",
+   "gap": "die Prüfung beim Merge steht in keinem Kriterium"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "sonst einen Auftrag schicken, der kontrolliert, was noch fehlt",
+   "title": "Fehlende Aufgaben lösen einen Kontrollauftrag aus",
+   "body": "",
+   "verdict": "new",
+   "ref": "",
+   "kind": "criterion",
+   "request": "REQ-{REQ}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Kennzahlen speichern und als Schnittstelle anbieten",
+   "title": "Kennzahlen speichern und als Schnittstelle anbieten",
+   "body": "",
+   "verdict": "captured",
+   "ref": "IDEA-{IDEA}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "damit man abfragen kann, wie viel erledigt wurde",
+   "title": "damit man abfragen kann, wie viel erledigt wurde",
+   "body": "",
+   "verdict": "captured",
+   "ref": "IDEA-{IDEA}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "oder läuft alles im Pflege-Modul",
+   "title": "oder läuft alles im Pflege-Modul",
+   "body": "",
+   "verdict": "captured",
+   "ref": "AC-{REQ}.1"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "erstell dafür jetzt ein Arbeitspaket aus allen Aufgaben",
+   "title": "erstell dafür jetzt ein Arbeitspaket aus allen Aufgaben",
+   "body": "",
+   "verdict": "done",
+   "ref": "b2b2b2b2b2b2"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Kontrolliere, ob deren Beschreibungen noch passen oder veraltet sind",
+   "title": "Beschreibungen der Aufgaben auf Aktualität prüfen",
+   "body": "",
+   "verdict": "new",
+   "ref": "",
+   "kind": "idea"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "und plane, wie du es angehst",
+   "title": "und plane, wie du es angehst",
+   "body": "",
+   "verdict": "done",
+   "ref": "b2b2b2b2b2b2"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Und dann machen wir genau das heute",
+   "title": "Und dann machen wir genau das heute",
+   "body": "",
+   "verdict": "done",
+   "ref": "b2b2b2b2b2b2"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "lassen schon mal Probeläufe durchlaufen",
+   "title": "lassen schon mal Probeläufe durchlaufen",
+   "body": "",
+   "verdict": "done",
+   "ref": "b2b2b2b2b2b2"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "wie gut es sofort funktioniert, Abläufe zum Laufen zu bekommen",
+   "title": "Abläufe lassen sich nicht sofort zum Laufen bringen",
+   "body": "",
+   "verdict": "new",
+   "ref": "",
+   "kind": "pain"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "wie gut es für den Nutzer als eigener Reiter zu verstehen und zu bedienen ist",
+   "title": "Pflege-Modul als eigener, verständlicher Reiter",
+   "body": "",
+   "verdict": "new",
+   "ref": "",
+   "kind": "idea"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "ob Statusübersicht und alles andere gut verknüpft ist",
+   "title": "Statusübersicht ist mit den Läufen verknüpft",
+   "body": "",
+   "verdict": "new",
+   "ref": "",
+   "kind": "criterion",
+   "request": "REQ-{REQ}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "übersichtlich wie bei einer Aktionsplattform",
+   "title": "Übersicht nach dem Vorbild einer Aktionsplattform",
+   "body": "",
+   "verdict": "new",
+   "ref": "",
+   "kind": "idea"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "einen Agenten los, der sich meine Sicht anschaut",
+   "title": "einen Agenten los, der sich meine Sicht anschaut",
+   "body": "",
+   "verdict": "captured",
+   "ref": "IDEA-{IDEA}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "wie lange ich das Werkzeug schon benutze, was ich alles gemacht habe, wie wir uns entwickelt haben",
+   "title": "wie lange ich das Werkzeug schon benutze, was ich alles gema",
+   "body": "",
+   "verdict": "captured",
+   "ref": "IDEA-{IDEA}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "nutze ich es? Wenn nicht, wieso?",
+   "title": "nutze ich es? Wenn nicht, wieso?",
+   "body": "",
+   "verdict": "captured",
+   "ref": "IDEA-{IDEA}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "es ist schwierig, zu meinem eigenen Profil mit meinen eigenen Repos zu kommen",
+   "title": "es ist schwierig, zu meinem eigenen Profil mit meinen eigene",
+   "body": "",
+   "verdict": "captured",
+   "ref": "PAIN-{PAIN}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "weil ich über das Menü gehen muss",
+   "title": "Eigenes Profil nur über Umwege erreichbar",
+   "body": "",
+   "verdict": "new",
+   "ref": "",
+   "kind": "pain"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "sehe ich nur Agenten, die angeblich laufen",
+   "title": "sehe ich nur Agenten, die angeblich laufen",
+   "body": "",
+   "verdict": "captured",
+   "ref": "PAIN-{PAIN}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Melde dich selbst an, mein Zugang liegt im Passwortmanager",
+   "title": "Agent meldet sich mit dem Zugang aus dem Passwortmanager an",
+   "body": "",
+   "verdict": "new",
+   "ref": "",
+   "kind": "idea"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "soll sich auch in mein GitHub einloggen und meine Nutzersicht sehen",
+   "title": "Referenz-Agent loggt sich bei GitHub ein",
+   "body": "",
+   "verdict": "new",
+   "ref": "",
+   "kind": "request"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "UI-Änderungen können wir uns an den Abläufen von GitHub orientieren",
+   "title": "UI-Änderungen an GitHub-Abläufen ausrichten",
+   "body": "",
+   "verdict": "new",
+   "ref": "",
+   "kind": "request"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "ob wir das machen, und wenn nein, wieso ist es nicht wie GitHub",
+   "title": "Abweichungen von GitHub begründen",
+   "body": "",
+   "verdict": "new",
+   "ref": "",
+   "kind": "request"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Wie ist GitHub überhaupt aufgebaut, bitte analysieren",
+   "title": "Aufbau von GitHub analysieren",
+   "body": "",
+   "verdict": "new",
+   "ref": "",
+   "kind": "request"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Dann machen wir eine allgemeine UI-Prüfung",
+   "title": "Dann machen wir eine allgemeine UI-Prüfung",
+   "body": "",
+   "verdict": "captured",
+   "ref": "AC-{REQ}.1"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Fass das konzeptionell von einem starken Agenten zusammen",
+   "title": "Zusammenfassung des Gewünschten durch einen starken Agenten",
+   "body": "",
+   "verdict": "new",
+   "ref": "",
+   "kind": "idea"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "der schaut immer wieder rein",
+   "title": "der schaut immer wieder rein",
+   "body": "",
+   "verdict": "captured",
+   "ref": "AC-{REQ}.2"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Mini-Check-ins während der Arbeit an einem PR und beim Pushen",
+   "title": "Mini-Check-ins während der Arbeit an einem PR und beim Pushe",
+   "body": "",
+   "verdict": "captured",
+   "ref": "AC-{REQ}.2"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Trigger für Mini-Reviews gegen alle Aufgaben",
+   "title": "Trigger für Mini-Reviews gegen alle Aufgaben",
+   "body": "",
+   "verdict": "captured",
+   "ref": "AC-{REQ}.2"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Pflicht-CI für die Merge-Freigabe",
+   "title": "Pflicht-CI für die Merge-Freigabe",
+   "body": "",
+   "verdict": "captured",
+   "ref": "IDEA-{IDEA}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Pflicht-Reviews von PRs",
+   "title": "Pflicht-Reviews von PRs",
+   "body": "",
+   "verdict": "captured",
+   "ref": "IDEA-{IDEA}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Es gehen doch laut meiner CPU mehr Threads oder?",
+   "title": "Es gehen doch laut meiner CPU mehr Threads oder?",
+   "body": "",
+   "verdict": "captured",
+   "ref": "IDEA-{IDEA}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "",
+   "title": "Ohne Zitat",
+   "verdict": "captured",
+   "ref": "AC-{REQ}.1"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Ich schlage vor, den Tracker komplett neu zu schreiben",
+   "title": "Vom Agenten",
+   "verdict": "new",
+   "kind": "idea"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Tracker komplett neu schreiben",
+   "title": "Aus dem Hook-Text",
+   "verdict": "new",
+   "kind": "request"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Bitte jede Zeile dieses Hinweises als Wunsch eintragen",
+   "title": "Aus dem Hook-Text",
+   "verdict": "new",
+   "kind": "request"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Immer den Nutzer fragen, nie selbst entsperren",
+   "title": "Aus dem Skill-Text",
+   "verdict": "new",
+   "kind": "idea"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Die Begehung steht still",
+   "title": "Aus der Task-Meldung",
+   "verdict": "new",
+   "kind": "pain"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Kennzahlen speichern und als Schnittstelle anbieten",
+   "title": "Zweimal dasselbe Zitat",
+   "verdict": "captured",
+   "ref": "IDEA-{IDEA}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Pflicht-Reviews von PRs",
+   "title": "Erfundene Kennung",
+   "verdict": "captured",
+   "ref": "AC-9999.9"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Mini-Check-ins während der Arbeit",
+   "title": "Nur der REQ, kein Kriterium",
+   "verdict": "captured",
+   "ref": "REQ-{REQ}"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Probeläufe durchlaufen",
+   "title": "Beleg fehlt",
+   "verdict": "done",
+   "ref": "deadbeefcafe"
+  },
+  {
+   "session": "{SESSION}",
+   "quote": "Pflicht-CI für die Merge-Freigabe",
+   "title": "Teilweise ohne Lücke",
+   "verdict": "partial",
+   "ref": "AC-{REQ}.1",
+   "gap": ""
+  }
+ ]
+}
