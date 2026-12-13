@@ -272,7 +272,7 @@ func (a *app) wfFilterFor(l lang, pa *store.ProjectAccess, base, remote string, 
 		v.States = append(v.States, wfOption{Value: s, Label: l.msg(wfStateLook[s].key), On: f.State == s})
 	}
 	v.Events = append(v.Events, wfOption{Value: "", Label: l.msg("wf.filter.all_events"), On: f.Event == ""})
-	for _, e := range []string{store.EventPRMerged, store.EventPRPushed, store.EventIdeaCreated, store.EventIdeaDiscussionClosed, store.EventSchedule} {
+	for _, e := range []string{store.EventPRMerged, store.EventPRPushed, store.EventIdeaCreated, store.EventIdeaDiscussionClosed, store.EventSchedule, store.EventSessionEnded, store.EventSessionIdle} {
 		v.Events = append(v.Events, wfOption{Value: e, Label: l.msg(wfEventKeys[e]), On: f.Event == e})
 	}
 	v.Branches = append(v.Branches, wfOption{Value: "", Label: l.msg("wf.filter.all_branches"), On: f.Branch == ""})

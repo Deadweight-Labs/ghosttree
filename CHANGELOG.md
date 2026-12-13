@@ -342,6 +342,26 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   (the gardener's) reaches none of it. Workflows that read what people typed
   (such as the pull request wishes) only read shared sessions, so this is
   what lets them see a person's messages.
+- Workflows between the merges. Two new events, `session.ended` (the
+  SessionEnd hook closed a session) and `session.idle` (an agent that is alive
+  has been quiet for a while; `every:` on that event is the minutes of silence,
+  5 to 1440, default 120, and each threshold gets its own event). Four new
+  blocks and templates use them, none of which declares anything done, closes
+  anything because it is old, or restarts an agent: the watchdog ("Festhänger-
+  Wächter") tells a person once for each case when running work waits for them
+  (a question in the room, a task, an agent silent in the middle of a turn) and
+  pauses the work of sessions the hooks proved over, so that issues stop
+  showing "Working" for them; the handover ("Übergabe bei Session-Ende") writes
+  a handover on the issue when a session ends with open work and none was
+  written, with facts from the ledger and one sentence of the small model,
+  marked as derived (a private session gets ledger facts only, no commits and
+  no model text); the tidier ("Aufräumer") suggests to close a package whose
+  pull request was closed or merged, reminds of tasks marked done and not
+  confirmed and empties status lines older than two days; the resubmission
+  ("Wiedervorlage") suggests to reopen deferred decisions whose date has come
+  (a date in the trigger text) or whose trigger in words a new issue or pain
+  meets, and names the quote. All of them write hints into the inbox, each case
+  once and only to people who can read the project and act on it.
 - Workflows can be started by hand, like `workflow_dispatch` at GitHub: the
   button "Start run" on the page of a workflow, `ctx workflow run <name> --pr N
   [--idea N] [--dry-run]` and the MCP tool `workflow_run`. A dry run calls the

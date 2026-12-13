@@ -88,6 +88,8 @@ var wfTemplateKeys = map[string]string{
 	"pr-review": "wf.tpl.pr_review", "pr-review-opened": "wf.tpl.pr_review_opened",
 	"idee-abgleich": "wf.tpl.idee_abgleich", "kriterien-aus-diskussion": "wf.tpl.kriterien_aus_diskussion", "merge-abschluss": "wf.tpl.merge_abschluss",
 	"branch-wissen-nach-merge": "wf.tpl.branch_wissen_nach_merge", "vorschlags-stau": "wf.tpl.vorschlags_stau",
+	"festhaenger-waechter": "wf.tpl.festhaenger_waechter", "uebergabe-bei-session-ende": "wf.tpl.uebergabe_bei_session_ende",
+	"aufraeumer": "wf.tpl.aufraeumer", "wiedervorlage": "wf.tpl.wiedervorlage",
 }
 
 // wfTemplateOption is one template in the choice "From template".
@@ -222,6 +224,8 @@ var wfEventKeys = map[string]string{
 	store.EventIdeaCreated:          "wf.event.idea.created",
 	store.EventIdeaDiscussionClosed: "wf.event.idea.discussion_closed",
 	store.EventSchedule:             "wf.event.schedule",
+	store.EventSessionEnded:         "wf.event.session.ended",
+	store.EventSessionIdle:          "wf.event.session.idle",
 }
 
 // wfReasonKeys word the reasons the server gives; a block's own reason is

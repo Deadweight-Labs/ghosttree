@@ -9,23 +9,24 @@ import (
 // alias, is stage 1 (a block without an instruction), calls a model with a
 // small budget, and creates only kinds its block can create.
 func TestTemplatesPassTheCheckWithAliasMittelAndASmallBudget(t *testing.T) {
-	if len(Templates()) != 10 {
+	if len(Templates()) != 14 {
 		t.Fatalf("templates: %d", len(Templates()))
 	}
 	for _, tpl := range Templates() {
-		d, rep := Check(tpl.Text, Env{Alias: func(name string) bool { return name == "mittel" }})
+		d, rep := Check(tpl.Text, Env{Alias: func(name string) bool { return name == "mittel" || name == "klein" }})
 		if !rep.OK() {
 			t.Fatalf("%s: %v", tpl.Name, rep.Errors)
 		}
-		if spec, _ := DefaultCatalog().Lookup(d.Uses); !spec.Model {
+		spec, _ := DefaultCatalog().Lookup(d.Uses)
+		if !spec.Model {
 			// The proposal queue (REQ-847) calls no model: no alias, no budget,
 			// and it sets proposals aside rather than creating any.
-			if d.Model != "" || d.Stage() != StageBlock || d.On != "schedule" {
+			if d.Model != "" || d.Stage() != StageBlock || (d.On != "schedule" && d.On != "session.idle") {
 				t.Fatalf("%s: %+v", tpl.Name, d)
 			}
 			continue
 		}
-		if d.Model != "mittel" || d.RunUSD <= 0 || d.RunUSD > 0.5 || d.MonthUSD > 10 || d.Stage() != StageBlock || len(d.Results) == 0 {
+		if (d.Model != "mittel" && d.Model != "klein") || d.RunUSD <= 0 || d.RunUSD > 0.5 || d.MonthUSD > 10 || d.Stage() != StageBlock || (len(d.Results) == 0 && !(len(spec.Results) == 1 && spec.Results[0] == ResultHint)) {
 			t.Fatalf("%s: %+v", tpl.Name, d)
 		}
 		if !strings.HasPrefix(d.Uses, BlockPrefix) {

@@ -34,7 +34,8 @@ do and saves it as a new version, and refuses when the workflow was changed on
 the server since the pull (it shows what changed; pull --force takes the server's
 version over your file). new makes a file that passes the check, or one from a
 template (wissen-nach-merge, wuensche-im-pr, idee-abgleich, kriterien-aus-diskussion, merge-abschluss,
-branch-wissen-nach-merge, repo-chronik, pr-review, pr-review-opened, vorschlags-stau).
+branch-wissen-nach-merge, repo-chronik, pr-review, pr-review-opened, vorschlags-stau,
+festhaenger-waechter, uebergabe-bei-session-ende, aufraeumer, wiedervorlage).
 Nothing of this is committed.`
 
 // templateNames is the list for the messages; a test keeps the usage text above
