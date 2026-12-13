@@ -107,6 +107,7 @@ type api struct {
 	uncheckedHook        func(route string)
 	writeLimit           *writeLimiter
 	metricsToken         string
+	repoHref             func(remote string) string
 }
 
 type personKey struct{}
@@ -198,6 +199,7 @@ func (a *api) registerRoutes(mux *http.ServeMux) {
 	a.registerActorRoutes(mux)
 	a.registerInboxRoutes(mux)
 	a.registerRequestCountRoutes(mux)
+	a.registerInsightsRoutes(mux)
 	a.registerLabelRoutes(mux)
 	a.registerIdeaWorkshopRoutes(mux)
 	a.registerFeatureRoutes(mux)

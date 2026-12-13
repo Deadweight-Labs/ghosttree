@@ -24,6 +24,18 @@ type Request struct {
 	IdempotencyKey string     `json:"-"`
 	CreatedAt      string     `json:"created_at"`
 	UpdatedAt      string     `json:"updated_at"`
+	// DoneAt und DroppedAt sind der Zeitpunkt des Abschlusses; leer, solange der
+	// Request offen ist. updated_at wandert bei jeder späteren Korrektur mit, sie nicht.
+	DoneAt    string `json:"done_at,omitempty"`
+	DroppedAt string `json:"dropped_at,omitempty"`
+}
+
+// ClosedAt ist der Zeitpunkt, an dem der Request erledigt oder verworfen wurde.
+func (r Request) ClosedAt() string {
+	if r.DoneAt != "" {
+		return r.DoneAt
+	}
+	return r.DroppedAt
 }
 
 func (r Request) HumanID() string { return fmt.Sprintf("REQ-%d", r.ID) }
@@ -41,6 +53,9 @@ type Criterion struct {
 	Requirement *RequirementRef `json:"requirement,omitempty"`
 	CreatedAt   string          `json:"created_at"`
 	UpdatedAt   string          `json:"updated_at"`
+	// MetAt und WaivedAt: wann das Kriterium belegt oder erlassen wurde.
+	MetAt    string `json:"met_at,omitempty"`
+	WaivedAt string `json:"waived_at,omitempty"`
 }
 
 // RequirementRef verweist auf eine Anforderung (Nummer ab 1) im Konzept einer Idee.

@@ -20,6 +20,8 @@ var writerMethodClasses = map[string]string{
 	"SignalReport":                  "read",
 	"ToolReportSince":               "read",
 	"ContextUseReport":              "read",
+	"Insights":                      "read",
+	"DomainMetrics":                 "read",
 	"JudgeDeliveries":               "administrative",
 	"ToolUseStats":                  "read",
 	"RawDictSample":                 "read",

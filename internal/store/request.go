@@ -117,20 +117,20 @@ func (s *Store) RequestByID(id int64) (requestdomain.Detail, error) {
 	}
 	var d requestdomain.Detail
 	r := &d.Request
-	err := s.db.QueryRow(`SELECT id,type,title,description,state,priority,project,branch,machine,origin,person,session_ref,idempotency_key,created_at,updated_at FROM requests WHERE id=?`, id).Scan(
+	err := s.db.QueryRow(`SELECT id,type,title,description,state,priority,project,branch,machine,origin,person,session_ref,idempotency_key,created_at,updated_at,done_at,dropped_at FROM requests WHERE id=?`, id).Scan(
 		&r.ID, &r.Type, &r.Title, &r.Description, &r.State, &r.Priority, &r.Scope.Project, &r.Scope.Branch, &r.Scope.Machine,
-		&r.Origin, &r.Person, &r.SessionRef, &r.IdempotencyKey, &r.CreatedAt, &r.UpdatedAt)
+		&r.Origin, &r.Person, &r.SessionRef, &r.IdempotencyKey, &r.CreatedAt, &r.UpdatedAt, &r.DoneAt, &r.DroppedAt)
 	if err != nil {
 		return d, err
 	}
-	rows, err := s.db.Query(`SELECT id,request_id,number,description,state,created_at,updated_at FROM request_criteria WHERE request_id=? ORDER BY number`, id)
+	rows, err := s.db.Query(`SELECT id,request_id,number,description,state,created_at,updated_at,met_at,waived_at FROM request_criteria WHERE request_id=? ORDER BY number`, id)
 	if err != nil {
 		return d, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var c requestdomain.Criterion
-		if err := rows.Scan(&c.ID, &c.RequestID, &c.Number, &c.Description, &c.State, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.RequestID, &c.Number, &c.Description, &c.State, &c.CreatedAt, &c.UpdatedAt, &c.MetAt, &c.WaivedAt); err != nil {
 			return d, err
 		}
 		d.Criteria = append(d.Criteria, c)
@@ -449,7 +449,11 @@ func (s *Store) SetCriterionState(id int64, state string, evidence requestdomain
 		return requestdomain.NewRuleError("criterion_terminal", "acceptance criterion is already resolved", "do not record the same transition twice", nil)
 	}
 	ts := now()
-	if _, err := tx.Exec(`UPDATE request_criteria SET state=?,updated_at=? WHERE id=?`, state, ts, id); err != nil {
+	closedColumn := "met_at"
+	if state == "waived" {
+		closedColumn = "waived_at"
+	}
+	if _, err := tx.Exec(`UPDATE request_criteria SET state=?,updated_at=?,`+closedColumn+`=? WHERE id=?`, state, ts, ts, id); err != nil {
 		return err
 	}
 	// Ein Anker je Vorgang, von Nachweis und Aktivität geteilt: beide halten
@@ -511,7 +515,7 @@ func (s *Store) CompleteRequest(id int64, evidence requestdomain.Evidence) error
 		return requestdomain.NewRuleError("open_criteria", fmt.Sprintf("request REQ-%d cannot be completed", id), "satisfy or waive the remaining criteria", open)
 	}
 	ts := now()
-	res, err := tx.Exec(`UPDATE requests SET state='done',updated_at=? WHERE id=? AND state='open' AND NOT EXISTS (SELECT 1 FROM request_criteria WHERE request_id=? AND state='open')`, ts, id, id)
+	res, err := tx.Exec(`UPDATE requests SET state='done',updated_at=?,done_at=? WHERE id=? AND state='open' AND NOT EXISTS (SELECT 1 FROM request_criteria WHERE request_id=? AND state='open')`, ts, ts, id, id)
 	if err != nil {
 		return err
 	}
@@ -550,7 +554,7 @@ func (s *Store) DropRequest(id int64, reason, person string, anchor ...*gitancho
 	}
 	defer tx.Rollback()
 	ts := now()
-	res, err := tx.Exec(`UPDATE requests SET state='dropped',updated_at=? WHERE id=? AND state='open'`, ts, id)
+	res, err := tx.Exec(`UPDATE requests SET state='dropped',updated_at=?,dropped_at=? WHERE id=? AND state='open'`, ts, ts, id)
 	if err != nil {
 		return err
 	}

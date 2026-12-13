@@ -159,6 +159,7 @@ type pageData struct {
 	TasksV               *tasksView
 	TaskV                *taskPageView
 	PackagesV            *packagesView
+	InsightsV            *insightsView
 	PackageV             *packageView
 	// Styles and Scripts are the files of pageAssets for this page.
 	Styles, Scripts []string

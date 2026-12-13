@@ -586,6 +586,7 @@ func buildServerHandler(st *store.Store, cfg serveConfig, stderr io.Writer) http
 		server.WithContextSnapshotLimits(cfg.SnapshotLimits),
 		server.WithLogger(logger),
 		server.WithBuildVersion(version),
+		server.WithRepoHref(web.RepoHref),
 		server.WithTrustedProxies(cfg.TrustedProxies),
 		server.WithAIProxy(cfg.AIProxyURL),
 	}
