@@ -412,6 +412,8 @@ var writerMethodClasses = map[string]string{
 	"DeleteWebSessionsOf":           "write",
 	"RelabelWebSessions":            "write",
 	"WebSession":                    "read",
+	"WebSessionAlive":               "read",
+	"SetPasswordAndDropSessions":    "write",
 	"PruneWebSessions":              "write",
 	"ReserveInviteMail":             "write",
 	"RevokeOwnToken":                "write",

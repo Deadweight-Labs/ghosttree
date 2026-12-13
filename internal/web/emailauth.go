@@ -837,16 +837,13 @@ func (a *app) profilePassword(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, l.msg("adm.load_failed"), http.StatusInternalServerError)
 		return
 	}
-	// Andere Sitzungen enden zuerst; die jetzige bleibt. Scheitert danach das
-	// Setzen, sind nur fremde Sitzungen beendet, nie bleibt eine gestohlene
-	// neben dem neuen Passwort bestehen.
+	// Das Passwort ändert sich und die anderen Sitzungen enden in einer
+	// Transaktion; die jetzige bleibt.
+	keep := ""
 	if c, err := a.sessionCookieOf(r); err == nil {
-		if err := a.sessions.dropAccountExcept(me.ID, c.Value); err != nil {
-			http.Error(w, "could not end the other sessions", http.StatusInternalServerError)
-			return
-		}
+		keep = c.Value
 	}
-	if err := a.store.SetPassword(me.ID, hash); err != nil {
+	if err := a.store.SetPasswordAndDropSessions(me.ID, hash, keep); err != nil {
 		http.Error(w, l.msg("adm.load_failed"), http.StatusInternalServerError)
 		return
 	}

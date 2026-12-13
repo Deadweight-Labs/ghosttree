@@ -228,10 +228,13 @@ func (a *app) liveEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-tick.C:
 		}
-		_, live := a.sessions.get(cookie.Value)
+		// Every tick asks only whether the session still exists; the full read
+		// (which also moves the end) and the token check wait for the interval.
+		live := a.store.WebSessionAlive(cookie.Value)
 		if live && time.Since(lastRecheck) >= sessionRecheckInterval {
 			lastRecheck = time.Now()
-			if !a.store.PrincipalValid(principal) {
+			_, live = a.sessions.get(cookie.Value)
+			if live && !a.store.PrincipalValid(principal) {
 				_ = a.sessions.remove(cookie.Value)
 				live = false
 			}

@@ -109,6 +109,21 @@ func (s *Store) WebSession(id string) (WebSession, bool) {
 	return WebSession{Principal: p, Link: link, Expires: end}, true
 }
 
+// WebSessionAlive says whether a session of id exists and has not ended. It is a
+// primary-key lookup that neither decodes the principal nor extends the session,
+// so an open stream can ask every tick.
+func (s *Store) WebSessionAlive(id string) bool {
+	if s.reader != nil {
+		return s.reader.WebSessionAlive(id)
+	}
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM web_sessions WHERE id_hash=? AND expires_at > ?`, webSessionHash(id), webTime(time.Now())).Scan(&one)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		slog.Warn("web_session_alive_failed", "error", err)
+	}
+	return err == nil
+}
+
 // ExtendWebSession moves the end of a session.
 func (s *Store) ExtendWebSession(id string, expires time.Time) error {
 	if s.writer != nil {

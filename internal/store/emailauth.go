@@ -632,6 +632,44 @@ func (s *Store) SetPassword(account, hash string) error {
 	return setPasswordTx(s.db, id, hash)
 }
 
+// SetPasswordAndDropSessions sets the password and ends every browser session of
+// the account but the one with the id keepSession (empty: none is kept), in one
+// transaction. A sign-in with the old password cannot slip in between and keep a
+// session next to the new password.
+func (s *Store) SetPasswordAndDropSessions(account, hash, keepSession string) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{account, hash, keepSession}, func(d *Store, p []any) error {
+			return d.SetPasswordAndDropSessions(p[0].(string), p[1].(string), p[2].(string))
+		})
+	}
+	id, err := parsePersonPrincipalID(account)
+	if err != nil {
+		return err
+	}
+	if hash == "" {
+		return ErrInvalidInput
+	}
+	if !s.AccountActive(account) {
+		return ErrAccountDisabled
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := setPasswordTx(tx, id, hash); err != nil {
+		return err
+	}
+	keepHash := ""
+	if keepSession != "" {
+		keepHash = webSessionHash(keepSession)
+	}
+	if _, err := tx.Exec(`DELETE FROM web_sessions WHERE account_id=? AND id_hash<>?`, account, keepHash); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // PasswordHash liefert den gespeicherten Hash eines Kontos, leer ohne Passwort.
 func (s *Store) PasswordHash(account string) string {
 	if s.reader != nil {

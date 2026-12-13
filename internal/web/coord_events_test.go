@@ -611,9 +611,6 @@ func TestCoordSSEStopsWhenRequestContextIsCancelled(t *testing.T) {
 }
 
 func TestCoordSSESignalsTerminalBrowserSessionRemoval(t *testing.T) {
-	old := sessionRecheckInterval
-	sessionRecheckInterval = 50 * time.Millisecond
-	t.Cleanup(func() { sessionRecheckInterval = old })
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
