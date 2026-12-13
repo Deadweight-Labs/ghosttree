@@ -363,7 +363,7 @@ func TestNewIssueQuerySurvivesThePageThatAsks(t *testing.T) {
 	}
 	// Owner: two repositories, the page lists forms that carry the query.
 	_, page := fetchPage(t, e.Owner, e.Base+"/ui/new?kind=idea&"+q)
-	if !strings.Contains(page, `href="/ui/x/shell/issues/new?kind=idea&amp;body=text&amp;title=Fix&#43;%26&#43;go"`) {
+	if !strings.Contains(page, `href="/ui/x/shell/issues/new?body=text&amp;kind=idea&amp;title=Fix&#43;%26&#43;go"`) {
 		t.Errorf("the list drops the query:\n%s", page)
 	}
 }

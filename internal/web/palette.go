@@ -424,26 +424,22 @@ func (a *app) newPickPage(w http.ResponseWriter, r *http.Request) {
 	extra := r.URL.Query()
 	extra.Del("kind")
 	form := func(remote string) string {
-		href := newFormHref(repoHref(remote), kind)
-		if len(extra) == 0 {
-			return href
+		u, err := url.Parse(newFormHref(repoHref(remote), kind))
+		if err != nil {
+			return repoHref(remote)
 		}
-		sep := "?"
-		if strings.Contains(href, "?") {
-			sep = "&"
+		q := u.Query()
+		for k, vs := range extra {
+			for _, v := range vs {
+				q.Add(k, v)
+			}
 		}
-		return href + sep + extra.Encode()
+		// Scheme and host stay empty: the address is a path on this site,
+		// and what the request brought only goes into the query.
+		return (&url.URL{Path: u.Path, RawQuery: q.Encode()}).String()
 	}
 	if len(remotes) == 1 {
-		// The target is built here from the repository's own path; only the
-		// encoded query comes from the request. Refuse anything that would
-		// leave this site all the same.
-		target := form(remotes[0])
-		if !strings.HasPrefix(target, "/ui/") || strings.HasPrefix(target, "//") || strings.ContainsAny(target, "\\\r\n") {
-			http.NotFound(w, r)
-			return
-		}
-		http.Redirect(w, r, target, http.StatusFound)
+		http.Redirect(w, r, form(remotes[0]), http.StatusFound)
 		return
 	}
 	activity, _ := a.store.ProjectActivity(remotes)
