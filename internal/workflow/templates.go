@@ -124,3 +124,8 @@ func Templates() []Template {
 	}
 	return out
 }
+
+func init() {
+	// The workflows between the merges (REQ-848), added behind the others.
+	TemplateNames = append(TemplateNames, "festhaenger-waechter", "uebergabe-bei-session-ende", "aufraeumer", "wiedervorlage")
+}

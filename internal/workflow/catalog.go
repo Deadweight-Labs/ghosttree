@@ -140,6 +140,8 @@ func inputValue(name string, ev store.WorkflowEvent, eventJSON string) (string, 
 		return ev.Data["merge_sha"], true
 	case "schedule.slot":
 		return ev.Data["slot"], true
+	case "session.id":
+		return ev.Data["session"], true
 	}
 	return "", false
 }
@@ -251,6 +253,9 @@ func DefaultCatalog() Catalog {
 		{Name: DistillSessionsName, Version: "v1", Summary: "the distiller: knowledge and wishes from finished sessions", Events: []string{store.EventSchedule},
 			Reads: []string{"session transcripts"}, Results: []string{ResultKnowledge}, Model: true, External: true},
 	} {
+		c[b.Name] = b
+	}
+	for _, b := range betweenBlocks() {
 		c[b.Name] = b
 	}
 	return c
