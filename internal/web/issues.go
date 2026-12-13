@@ -284,7 +284,7 @@ func (a *app) issuesPage(w http.ResponseWriter, r *http.Request) {
 		if next == "" {
 			next = "is:" + s.kind
 		}
-		v.Segments = append(v.Segments, issueSegment{Kind: s.kind, Label: s.label, Count: strconv.Itoa(counts[s.kind]), Href: href(withQualifier(next, dropIs(isStates...), "is:open")), Current: s.kind == iq.Segment})
+		v.Segments = append(v.Segments, issueSegment{Kind: s.kind, Label: s.label, Count: counts[s.kind], Href: href(withQualifier(next, dropIs(isStates...), "is:open")), Current: s.kind == iq.Segment})
 	}
 	// The number beside a state tab is what the list behind it shows. While the
 	// search narrows the list down (text, label, author, ...) that is counted for
@@ -294,23 +294,20 @@ func (a *app) issuesPage(w http.ResponseWriter, r *http.Request) {
 		if narrowed {
 			count = a.hitsInState(r, l, pa, project, iq, q, state, v.Base)
 		}
-		if count == "" {
-			count = "0"
-		}
 		v.Tabs = append(v.Tabs, issueStateTab{Icon: icon, Label: label, Count: count, Href: href(withQualifier(q, dropIs(isStates...), "is:"+state)), On: on})
 	}
 	closed := iq.State == "closed" || iq.State == "done" || iq.State == "dropped"
 	rest := a.otherStateCounts(pa, project)
 	switch iq.Segment {
 	case segIdea:
-		tab("idea", "issues.tab.open", strconv.Itoa(counts[segIdea]), "open", iq.State == "open")
+		tab("idea", "issues.tab.open", counts[segIdea], "open", iq.State == "open")
 		tab("issue", "issues.tab.accepted", rest["accepted"], "accepted", iq.State == "accepted")
 		tab("drop", "issues.tab.dismissed", rest["dismissed"], "dismissed", iq.State == "dismissed")
 	case segPain:
-		tab("pain", "issues.tab.open", strconv.Itoa(counts[segPain]), "open", iq.State == "open")
+		tab("pain", "issues.tab.open", counts[segPain], "open", iq.State == "open")
 		tab("done", "issues.tab.done", rest["pains"], "closed", closed)
 	default:
-		tab("issue", "issues.tab.open", strconv.Itoa(counts[segIssue]), "open", iq.State == "open")
+		tab("issue", "issues.tab.open", counts[segIssue], "open", iq.State == "open")
 		tab("done", "issues.tab.closed", rest["issues"], "closed", closed)
 	}
 	v.Menus = a.issueMenus(l, pa, project, q, iq, href, v.Rows)
@@ -345,7 +342,7 @@ func (q issueQuery) narrowed() bool {
 }
 
 // hitsInState is the number of entries the list shows for the query in the
-// given state; "n+" when there are more than one page of them.
+// given state; "" when there are more than one page of them.
 func (a *app) hitsInState(r *http.Request, l lang, pa *store.ProjectAccess, project string, iq issueQuery, q, state, base string) string {
 	tmp := &issuesView{Base: base}
 	iq.State = state
@@ -361,11 +358,11 @@ func (a *app) hitsInState(r *http.Request, l lang, pa *store.ProjectAccess, proj
 	if err != nil {
 		return ""
 	}
-	n := strconv.Itoa(len(tmp.Rows))
 	if tmp.Older != "" {
-		n += "+"
+		// More than a page: the real number is not known, so none is shown.
+		return ""
 	}
-	return n
+	return strconv.Itoa(len(tmp.Rows))
 }
 
 // issueNewMenu is the button for the segment on show and the other two in the
@@ -453,53 +450,55 @@ func (a *app) issueMenus(l lang, pa *store.ProjectAccess, project, q string, iq 
 
 // otherStateCounts are the numbers beside the tabs that are not "open": accepted and
 // dismissed ideas, finished pains, closed issues. Each is what the list behind the
-// tab would show, up to repoCountAt.
+// tab would show; one that cannot be counted in full is left out.
 func (a *app) otherStateCounts(pa *store.ProjectAccess, project string) map[string]string {
 	out := map[string]string{}
 	for _, st := range []string{idea.Accepted, idea.Dismissed} {
-		if list, err := pa.SearchIdeas(idea.Filter{Project: project, State: st, Limit: repoCountAt}); err == nil {
-			out[st] = countText(len(list))
+		if list, err := pa.SearchIdeas(idea.Filter{Project: project, State: st, Limit: scanIdeas}); err == nil {
+			out[st] = headCount(len(list), scanIdeas)
 		}
 	}
-	if list, err := pa.SearchPains(pain.Filter{Project: project, State: "all", Limit: 500}); err == nil {
+	if list, err := pa.SearchPains(pain.Filter{Project: project, State: "all", Limit: scanPains}); err == nil {
 		n := 0
 		for _, p := range list {
 			if !painOpen(p.State) {
 				n++
 			}
 		}
-		out["pains"] = countText(n)
+		out["pains"] = headCount(n, scanPains)
+		if len(list) >= scanPains {
+			out["pains"] = ""
+		}
 	}
 	closed := 0
 	for _, st := range []string{"done", "dropped"} {
-		if page, err := a.store.SearchRequestsWith(pa.RequestFilter(requestdomain.SearchFilter{Scope: scope.Axes{Project: project}, State: st, Limit: repoCountAt}), store.SearchAuto); err == nil {
-			closed += len(page.Results)
+		if n, err := pa.CountRequests(scope.Axes{Project: project}, st); err == nil {
+			closed += n
 		}
 	}
-	out["issues"] = countText(closed)
+	out["issues"] = strconv.Itoa(closed)
 	return out
 }
 
-// issueSegmentCounts are the open entries of each segment.
-func (a *app) issueSegmentCounts(pa *store.ProjectAccess, project string) map[string]int {
-	out := map[string]int{}
-	out[segIssue], out[segPain] = a.issueCounts(pa, project)
-	if list, err := pa.SearchIdeas(idea.Filter{Project: project, Limit: 500}); err == nil {
-		out[segIdea] = len(list)
+// issueSegmentCounts are the open entries of each segment, "" for one that cannot be counted in full.
+func (a *app) issueSegmentCounts(pa *store.ProjectAccess, project string) map[string]string {
+	out := map[string]string{segIssue: strconv.Itoa(a.openIssueCount(pa, project)), segIdea: "", segPain: ""}
+	if list, err := pa.SearchIdeas(idea.Filter{Project: project, Limit: scanIdeas}); err == nil {
+		out[segIdea] = headCount(len(list), scanIdeas)
 	}
-	return out
-}
-
-func (a *app) issueCounts(pa *store.ProjectAccess, project string) (issues, pains int) {
-	issues = a.openIssueCount(pa, project)
-	if list, err := pa.SearchPains(pain.Filter{Project: project, Limit: 500}); err == nil {
+	if list, err := pa.SearchPains(pain.Filter{Project: project, Limit: scanPains}); err == nil {
+		n := 0
 		for _, p := range list {
 			if painOpen(p.State) {
-				pains++
+				n++
 			}
 		}
+		out[segPain] = headCount(len(list), scanPains)
+		if out[segPain] != "" {
+			out[segPain] = strconv.Itoa(n)
+		}
 	}
-	return issues, pains
+	return out
 }
 
 func painOpen(state string) bool { return state == "active" || state == "mitigated" }

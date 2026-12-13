@@ -31,6 +31,8 @@ body.ui.gt .shell { display: flex; flex-direction: column; min-height: 100vh; pa
   .rside { position: static; padding: 0; border-bottom: 1px solid var(--border-default); background: var(--canvas-subtle); }
   .rside-nav { overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
   .rside-nav::-webkit-scrollbar { display: none; }
+  /* A cut entry fades out at the edge instead of being chopped; the padding of the row keeps the first and the last clear. */
+  .rside-nav { -webkit-mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent); }
   .rside-nav ul { flex-direction: row; gap: 4px; padding: 6px 16px; width: max-content; }
   .rside-nav a { min-height: 44px; padding: 0 12px; }
   .rside-nav a.sel::before { left: 8px; right: 8px; top: auto; bottom: 0; width: auto; height: 3px; }

@@ -469,12 +469,3 @@ func (a *app) featureItems(l lang, pa *store.ProjectAccess, view *repoView, vers
 func featureLink(remote string, id int64) string {
 	return repoHref(remote) + "/features/" + url.PathEscape(strconv.FormatInt(id, 10))
 }
-
-// featureCount ist die Zahl der aktiven Features für den Reiter, bis repoCountAt.
-func (a *app) featureCount(pa *store.ProjectAccess, remote string) string {
-	list, err := pa.SearchFeatures(feature.Filter{Project: remote, Limit: repoCountAt})
-	if err != nil {
-		return ""
-	}
-	return countText(len(list))
-}

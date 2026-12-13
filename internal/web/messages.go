@@ -102,7 +102,7 @@ var messages = map[string]string{
 	"home.projects_one":       "1 project",
 	"home.proposals":          "%d knowledge proposals are waiting for you",
 	"home.proposals_one":      "1 knowledge proposal waits for you",
-	"home.proposals_more":     "%d+ knowledge proposals are waiting for you",
+	"home.proposals_more":     "Many knowledge proposals are waiting for you",
 	"ov.work.working":         "Working",
 	"ov.work.waiting_user":    "Waiting on you",
 	"ov.work.stuck":           "Stuck?",

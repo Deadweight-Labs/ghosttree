@@ -1040,9 +1040,11 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   Commits and Branches under Code; Ideas, Pains, Packages and Tasks under
   Issues; Review, Agent context, Documents, Features, Runbooks, Sessions and
   Rooms under Knowledge. A tab without its feature is missing. Only the Issues
-  and Pull requests tabs carry a number, and it counts what is open, in full
-  ("99+" is gone). Every old address still works, and the command palette
-  offers the same pages.
+  and Pull requests tabs carry a number, and it counts what is open, in full.
+  A count that cannot be made in full (a search cut at its limit, a list longer
+  than the store returns) shows no number instead of "99+" or "n+". Every old
+  address still works (the old Ideas and Pains addresses keep their search),
+  and the command palette offers the same pages.
 - The account menu has two groups (profile, repositories, agents, organizations;
   settings, appearance, sign out) and no work numbers. Every number in the
   header now stands once.

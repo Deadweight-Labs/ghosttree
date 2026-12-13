@@ -26,8 +26,7 @@ import (
 // repository head above them is the same for every tab.
 
 const (
-	repoHost    = "github.com"
-	repoCountAt = 100
+	repoHost = "github.com"
 )
 
 type repoCtxKey struct{}
@@ -311,12 +310,10 @@ func (a *app) repoRoute(w http.ResponseWriter, r *http.Request) {
 	case len(rest) == 2 && tab != "code":
 		a.repoDetail(w, r, remote, tab, rest[1])
 		return
-	case tab == "pains":
-		// Pains are a segment of the issue list since decision #4315.
-		http.Redirect(w, r, repoHref(remote)+"/issues?q="+url.QueryEscape("is:pain is:open"), http.StatusFound)
-		return
-	case tab == "ideas":
-		http.Redirect(w, r, repoHref(remote)+"/issues?q="+url.QueryEscape("is:idea is:open"), http.StatusFound)
+	case tab == "pains" || tab == "ideas":
+		// Pains and ideas are segments of the issue list since decision #4315. The old address leads there
+		// and takes its own query along (q, label, state, ...).
+		http.Redirect(w, r, segmentHref(repoHref(remote), strings.TrimSuffix(tab, "s"), r.URL.Query()), http.StatusFound)
 		return
 	case tab == "rooms":
 		if a.viewerOf(r, pa).kind == viewerGuest {
@@ -544,6 +541,42 @@ func repoPageHref(base, page string) string {
 	return base + "/" + page
 }
 
+// segmentHref is the address of the issue list for the segment "idea" or "pain" with the query of an old address:
+// its search text stays, label and state become qualifiers, anything else is kept. Without a state the list shows
+// the open entries.
+func segmentHref(base, seg string, in url.Values) string {
+	q := url.Values{}
+	for k, vs := range in {
+		if k != "project" && k != "state" && k != "label" && k != "q" {
+			q[k] = vs
+		}
+	}
+	line := strings.TrimSpace(in.Get("q"))
+	for _, extra := range []string{"label:" + in.Get("label"), "is:" + in.Get("state")} {
+		if _, val, _ := strings.Cut(extra, ":"); val != "" && !strings.Contains(" "+line+" ", " "+extra+" ") {
+			line = strings.TrimSpace(line + " " + extra)
+		}
+	}
+	if !strings.Contains(" "+line+" ", " is:"+seg+" ") {
+		line = strings.TrimSpace("is:" + seg + " " + line)
+	}
+	if in.Get("state") == "" && !hasStateQualifier(line) {
+		line += " is:open"
+	}
+	q.Set("q", line)
+	return base + "/issues?" + q.Encode()
+}
+
+// hasStateQualifier says whether the search line names a state (is:open, is:closed, is:accepted, ...).
+func hasStateQualifier(line string) bool {
+	for _, tok := range strings.Fields(line) {
+		if v, ok := strings.CutPrefix(strings.ToLower(tok), "is:"); ok && v != segIssue && v != segIdea && v != segPain {
+			return true
+		}
+	}
+	return false
+}
+
 // repoPage is the page the request stands on, finer than the tab: an idea or a pain stands in the issue area, but
 // it is the entry Ideas or Pains that is open, not Issues.
 func repoPage(r *http.Request, current string) string {
@@ -581,7 +614,7 @@ func (a *app) fillRepoTabs(r *http.Request, v *repoView, pa *store.ProjectAccess
 		v.Tabs = append(v.Tabs, repoTab{Key: key, Label: repoPageLabels[key], Href: hrefOf(key), Count: count, Current: key == open, Attention: dot})
 	}
 	mentions := 0
-	if r != nil && kind != viewerGuest {
+	if r != nil && kind != viewerGuest && open == "knowledge" {
 		mentions = a.roomMentions(r, remote)
 	}
 	var l lang
@@ -634,7 +667,7 @@ func (a *app) fillRepoTabs(r *http.Request, v *repoView, pa *store.ProjectAccess
 		}
 		return true
 	}
-	var segs map[string]int
+	var segs map[string]string
 	if open == "issues" {
 		segs = a.issueSegmentCounts(pa, remote)
 	}
@@ -645,17 +678,19 @@ func (a *app) fillRepoTabs(r *http.Request, v *repoView, pa *store.ProjectAccess
 		it := sideItem{Key: p, Label: repoPageLabels[p], Href: hrefOf(p), Icon: repoTabIcons[p], Current: p == page}
 		switch p {
 		case "issues":
-			it.Count = countText(segs[segIssue])
+			it.Count = zeroless(segs[segIssue])
 		case "ideas":
-			it.Count = countText(segs[segIdea])
+			it.Count = zeroless(segs[segIdea])
 		case "pains":
-			it.Count = countText(segs[segPain])
+			it.Count = zeroless(segs[segPain])
 		case "packages":
 			it.Count = a.packageCount(pa, remote)
 		case "tasks":
-			it.Count, it.Waiting = countText(len(tasks)), v.Waiting
+			it.Count, it.Waiting = scanCount(len(tasks), scanTasks), v.Waiting
 		case "review":
-			it.Count = countText(a.pendingFor(pa, remote))
+			if n, ok := a.pendingCount(pa, remote); ok {
+				it.Count = countText(n)
+			}
 		case "rooms":
 			it.Mentions = mentions
 		}
@@ -665,19 +700,6 @@ func (a *app) fillRepoTabs(r *http.Request, v *repoView, pa *store.ProjectAccess
 		v.Side = nil
 	}
 	return v
-}
-
-// sessionCount is the number of sessions the viewer can list for the project, up
-// to repoCountAt.
-func (a *app) sessionCount(pa *store.ProjectAccess, remote string) string {
-	if pa == nil {
-		return ""
-	}
-	page, err := a.store.BrowseSessions(pa, store.SessionFilter{Project: remote}, "", repoCountAt)
-	if err != nil {
-		return ""
-	}
-	return countText(len(page.Rows))
 }
 
 // packageCount is the number of open work packages the viewer can list.
@@ -690,18 +712,6 @@ func (a *app) packageCount(pa *store.ProjectAccess, remote string) string {
 		return ""
 	}
 	return countText(len(list))
-}
-
-// commitCount is the number of commits ghosttree knows for the project.
-func (a *app) commitCount(pa *store.ProjectAccess, remote string) string {
-	if pa == nil {
-		return ""
-	}
-	list, err := pa.Commits(remote, "", 1, 0)
-	if err != nil {
-		return ""
-	}
-	return countText(list.Total)
 }
 
 // roomMentions is the number of unread mentions of the viewer in the room of the
@@ -733,16 +743,41 @@ func initialsOf(s string) string {
 	return string(out)
 }
 
+// countText is the number beside a tab or a sidebar entry: only what is open, in full, and nothing for zero.
 func countText(n int) string {
-	switch {
-	case n <= 0:
+	if n <= 0 {
 		return ""
 	}
 	return strconv.Itoa(n)
 }
 
-// openIssueCount counts the open issues the viewer can list, up to repoCountAt.
-// It asks the list's own query: the store's counter reads the branch axis of a
+// How many rows each store call returns at most. A count made from a scan that came back full is not the real
+// number, so it is left out: a number that is shown is exact, and "n+" does not exist.
+const (
+	scanTasks     = 500
+	scanIdeas     = 500
+	scanPains     = 200
+	scanFeatures  = 500
+	scanKnowledge = 400
+)
+
+// scanCount is countText for a count made from a scan of at most limit rows; "" when the scan came back full.
+func scanCount(n, limit int) string {
+	if n >= limit {
+		return ""
+	}
+	return countText(n)
+}
+
+// headCount is the number in a list head: "0" for nothing, "" (no number) when the scan came back full.
+func headCount(n, limit int) string {
+	if n >= limit {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+// openIssueCount counts the open issues the viewer can list, in full. It asks the list's own query: the store's counter reads the branch axis of a
 // request differently and misses requests that have a branch.
 func (a *app) openIssueCount(pa *store.ProjectAccess, remote string) int {
 	n, err := pa.CountRequests(scope.Axes{Project: remote}, "open")
@@ -754,6 +789,14 @@ func (a *app) openIssueCount(pa *store.ProjectAccess, remote string) int {
 
 func (a *app) openIssues(pa *store.ProjectAccess, remote string) string {
 	return countText(a.openIssueCount(pa, remote))
+}
+
+// zeroless drops the "0" of a head count: a sidebar entry shows only what is open.
+func zeroless(s string) string {
+	if s == "0" {
+		return ""
+	}
+	return s
 }
 
 func (a *app) knowledgeCount(pa *store.ProjectAccess, remote string) string {

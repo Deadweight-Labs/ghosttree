@@ -220,11 +220,11 @@
     const marker = document.querySelector(`template[data-kind-body="${key}"]`);
     if (marker) marker.before(tpl(t.innerHTML));
   };
-  // sum shows the hits of all kinds that are done, "+" when one was cut at its cap.
+  // sum shows the hits of all kinds that are done, nothing when one was cut at its cap (its real number is unknown).
   const sum = () => {
     if (!allCount) return;
     const list = Object.values(counts);
-    allCount.textContent = list.reduce((n, c) => n + c.total, 0) + (list.some((c) => c.capped) ? "+" : "");
+    allCount.textContent = list.some((c) => c.capped) ? "" : list.reduce((n, c) => n + c.total, 0);
   };
   const reveal = () => {
     kinds.hidden = Object.keys(sides).length === 0;

@@ -105,7 +105,7 @@ func reviewRows(l lang, garden *gardenView, cards []knowledgeCard) []rvRow {
 // agents. The current one follows ?source=.
 func reviewTabs(r *http.Request, l lang, gardener, agents int, source string) []knTab {
 	mk := func(label, src string, n int) knTab {
-		return knTab{Label: l.msg(label), Href: withQuery(r, map[string]string{"source": src}), Count: countText(n), Current: source == src}
+		return knTab{Label: l.msg(label), Href: withQuery(r, map[string]string{"source": src}), Count: zeroless(strconv.Itoa(n)), Current: source == src}
 	}
 	return []knTab{mk("review.tab.all", "", gardener+agents), mk("review.tab.gardener", "gardener", gardener), mk("review.tab.agents", "agents", agents)}
 }
@@ -142,7 +142,7 @@ func contextLines(text, delivered string) []contextLine {
 	return out
 }
 
-// pendingFor counts the entries waiting for review that the viewer may see.
+// pendingFor counts the entries waiting for review that the viewer may see (at most reviewShown).
 func (a *app) pendingFor(pa *store.ProjectAccess, project string) int {
 	pend, err := a.store.PendingKnowledge(project, a.overfetch(reviewShown), pa.Viewer())
 	if err != nil {
@@ -151,14 +151,24 @@ func (a *app) pendingFor(pa *store.ProjectAccess, project string) int {
 	return len(keep(pend, reviewShown, pa.CanSeeKnowledge))
 }
 
-// knowledgeCountText is the number of live entries the viewer sees in the
-// project (all projects when empty), as the tab shows it.
+// pendingCount is the number of entries waiting for review that the viewer may see; ok is false when the scan came
+// back full and the real number is not known.
+func (a *app) pendingCount(pa *store.ProjectAccess, project string) (n int, ok bool) {
+	pend, err := a.store.PendingKnowledge(project, scanKnowledge, pa.Viewer())
+	if err != nil || len(pend) >= scanKnowledge {
+		return 0, false
+	}
+	return len(keep(pend, 0, pa.CanSeeKnowledge)), true
+}
+
+// knowledgeCountText is the number of live entries the viewer sees in the project (all projects when empty), "0"
+// for none and "" when the scan came back full.
 func (a *app) knowledgeCountText(pa *store.ProjectAccess, project string) string {
-	found, err := a.store.BrowseKnowledge(project, "", "", a.overfetch(repoCountAt), pa.Viewer())
-	if err != nil {
+	found, err := a.store.BrowseKnowledge(project, "", "", scanKnowledge, pa.Viewer())
+	if err != nil || len(found) >= scanKnowledge {
 		return ""
 	}
-	return countText(len(keep(found, repoCountAt, func(k store.Knowledge) bool {
+	return strconv.Itoa(len(keep(found, 0, func(k store.Knowledge) bool {
 		return pa.CanSeeKnowledge(k) && (k.Status == "active" || k.Status == "stale") && !isProposal(k)
 	})))
 }

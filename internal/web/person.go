@@ -73,7 +73,7 @@ func (a *app) personOverview(r *http.Request, org store.Org, v *orgPageView) {
 	names := orgProjectNames(projects)
 	for _, p := range projects {
 		v.Recent = append(v.Recent, orgRepoRow{Name: names[p.Remote], Href: repoHref(p.Remote), Shared: p.Shared, Remote: p.Remote, User: true,
-			Collaborators: a.store.ProjectCollaborators(p.Remote), Issues: orZero(a.openIssues(pa, p.Remote)), Knowledge: orZero(a.knowledgeCount(pa, p.Remote))})
+			Collaborators: a.store.ProjectCollaborators(p.Remote), Issues: orZero(a.openIssues(pa, p.Remote)), Knowledge: a.knowledgeCount(pa, p.Remote)})
 	}
 	cards, _ := a.orgAgentCards(r, org)
 	v.Sections = sectionAgents(cards, csrfOf(r), r.URL.RequestURI())
