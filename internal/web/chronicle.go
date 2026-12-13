@@ -390,12 +390,29 @@ func (a *app) watchMenuFor(r *http.Request, pa *store.ProjectAccess, remote stri
 	return m
 }
 
-// backOr is the return address of a form: a path of the interface (safeBack), else the fallback.
+// backOr is the return address of a form: a path of the interface (uiBack), else the fallback.
 func backOr(raw, fallback string) string {
-	if back := safeBack(raw); back != "" {
+	if back := uiBack(raw); back != "" {
 		return back
 	}
 	return fallback
+}
+
+// uiBack accepts only a path that starts with a single "/ui/": no scheme, host,
+// backslash, control character, "//" or ".." segment. The address is built anew
+// from the parsed path, query and fragment, so nothing the request brought can
+// name another site.
+func uiBack(raw string) string {
+	u, ok := cleanLocal(raw)
+	if !ok || !strings.HasPrefix(u.Path, "/ui/") || strings.HasPrefix(u.Path, "/ui//") || strings.Contains(u.Path, "//") || u.Path == "/ui/language" || u.Path == "/ui/logout" {
+		return ""
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == ".." || seg == "." {
+			return ""
+		}
+	}
+	return (&url.URL{Path: u.Path, RawQuery: u.RawQuery, Fragment: u.Fragment}).String()
 }
 
 // watchSet is POST /ui/watch: the level for a repository and, for "Branches", the branches.
@@ -483,7 +500,7 @@ func (a *app) watchSide(r *http.Request, l lang, s *sideBar, pa *store.ProjectAc
 	if !strings.HasPrefix(principal.ID, "person:") || !pa.ChronicleReadable(project) {
 		return
 	}
-	on := a.store.ObjectWatched(principal.ID, kind, id)
+	on := a.store.ObjectWatched(principal.ID, project, kind, id)
 	t := &watchToggle{Project: project, Kind: kind, ID: id, On: on, Token: csrfOf(r), Back: r.URL.Path, Next: "1",
 		StateText: l.msg("repo.watch.not"), ButtonText: l.msg("repo.watch.sub"), Tip: l.msg(watchTipKeys[kind])}
 	if on {

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -86,7 +87,7 @@ CREATE TABLE IF NOT EXISTS object_watch(
   kind TEXT NOT NULL CHECK(kind IN ('request','package','pull')),
   object_id INTEGER NOT NULL,
   set_at TEXT NOT NULL,
-  PRIMARY KEY(account_id, kind, object_id)) WITHOUT ROWID;
+  PRIMARY KEY(account_id, project, kind, object_id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS chronicle_seen(
   account_id INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
   entry_id INTEGER NOT NULL REFERENCES chronicle_entries(id) ON DELETE CASCADE,
@@ -175,7 +176,34 @@ func CheckChronicleText(headline, body string, open []string) error {
 			return fmt.Errorf("%w: an open point is at most %d characters", ErrChronicle, ChronicleOpenRunes)
 		}
 	}
+	// Model text from foreign input is shown to people: no escape or bidi characters.
+	if hasHiddenRunes(h, false) || hasHiddenRunes(body, true) {
+		return fmt.Errorf("%w: control and invisible formatting characters are not allowed", ErrChronicle)
+	}
+	for _, o := range open {
+		if hasHiddenRunes(o, false) {
+			return fmt.Errorf("%w: control and invisible formatting characters are not allowed", ErrChronicle)
+		}
+	}
 	return nil
+}
+
+// hasHiddenRunes finds control characters (ESC, NUL, ...) and format characters
+// (bidi overrides, zero-width marks) or invalid UTF-8; a text of several lines
+// may keep its line breaks and tabs.
+func hasHiddenRunes(s string, multiline bool) bool {
+	if !utf8.ValidString(s) {
+		return true
+	}
+	for _, r := range s {
+		if multiline && (r == '\n' || r == '\r' || r == '\t') {
+			continue
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
+			return true
+		}
+	}
+	return false
 }
 
 func chronJSON(v []string) string {
@@ -540,16 +568,16 @@ func (s *Store) SetRepoWatch(principalID, project string, w RepoWatch) error {
 }
 
 // ObjectWatched says whether the person follows the object.
-func (s *Store) ObjectWatched(principalID, kind string, objectID int64) bool {
+func (s *Store) ObjectWatched(principalID, project, kind string, objectID int64) bool {
 	if s.reader != nil {
-		return s.reader.ObjectWatched(principalID, kind, objectID)
+		return s.reader.ObjectWatched(principalID, project, kind, objectID)
 	}
 	id, ok := accountNumericID(principalID)
 	if !ok {
 		return false
 	}
 	var one int
-	return s.db.QueryRow(`SELECT 1 FROM object_watch WHERE account_id=? AND kind=? AND object_id=?`, id, kind, objectID).Scan(&one) == nil
+	return s.db.QueryRow(`SELECT 1 FROM object_watch WHERE account_id=? AND project=? AND kind=? AND object_id=?`, id, scopeNormalize(project), kind, objectID).Scan(&one) == nil
 }
 
 // SetObjectWatch follows or unfollows a single issue, package or pull request.
@@ -564,7 +592,7 @@ func (s *Store) SetObjectWatch(principalID, project, kind string, objectID int64
 		return ErrWatch
 	}
 	if !on {
-		_, err := s.db.Exec(`DELETE FROM object_watch WHERE account_id=? AND kind=? AND object_id=?`, id, kind, objectID)
+		_, err := s.db.Exec(`DELETE FROM object_watch WHERE account_id=? AND project=? AND kind=? AND object_id=?`, id, scopeNormalize(project), kind, objectID)
 		return err
 	}
 	var one int

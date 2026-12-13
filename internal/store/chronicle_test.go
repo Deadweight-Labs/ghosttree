@@ -49,6 +49,10 @@ func TestAChronicleTextKeepsItsLimits(t *testing.T) {
 		{"five sentences", "h", "Eins. Zwei. Drei! Vier? Fünf.", nil, true},
 		{"four open", "h", "x", []string{"a", "b", "c", "d"}, true},
 		{"empty open point", "h", "x", []string{" "}, true},
+		{"escape in headline", "h\x1b[2J", "x", nil, true},
+		{"bidi override in body", "h", "gut \u202Eevil", nil, true},
+		{"zero width in open point", "h", "x", []string{"a\u200Bb"}, true},
+		{"line break in body is fine", "h", "Eins.\nZwei.", nil, false},
 		{"version number is no stop", "h", "Version 1.2 kommt. Dann 2.0 danach", nil, false},
 	} {
 		err := CheckChronicleText(c.head, c.body, c.open)

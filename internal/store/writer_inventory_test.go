@@ -539,6 +539,7 @@ var writerMethodClasses = map[string]string{
 	"ChronicleList":                 "read",
 	"ChronicleSinceChapter":         "read",
 	"ObjectWatched":                 "read",
+	"OpenWorkflowResultsOfKind":     "read",
 	"RepoWatchOf":                   "read",
 	"ChronicleVersions":             "read",
 	"ChroniclePRExists":             "read",

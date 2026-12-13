@@ -646,6 +646,13 @@ func AcceptProposal(st *store.Store, noteID, by int64) (string, error) {
 		return "", ErrProposalChanged
 	}
 	// A verdict on an entry holds only while the entry is where it was judged.
+	// A chronicle entry reaches everybody who follows the repository: only a
+	// person who may edit the chronicle accepts one (REQ-836).
+	if r.Kind == ResultChronicle {
+		if !st.Access(store.Principal{ID: fmt.Sprintf("person:%d", by)}).CanEditChronicle(run.Project) {
+			return "", ErrProposalAuthorGone
+		}
+	}
 	if isBranchKnowledgeKind(r.Kind) {
 		if checkBranchKnowledge(st, run.Project, account, r) != "" {
 			return "", ErrProposalChanged

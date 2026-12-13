@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -241,6 +242,23 @@ func TestAChronicleEntryNeverAppliesByItself(t *testing.T) {
 	if got := chronicleOf(t, w.st, "main"); len(got) != 0 {
 		t.Fatalf("an entry exists before an owner accepted it: %+v", got)
 	}
+	// A member who may confirm notes is no owner: accepting would publish model text to every follower.
+	if _, err := w.st.AddAccount("lena", "", false); err != nil {
+		t.Fatal(err)
+	}
+	code, _, err := w.st.CreateInvitation("person:1", 1, "", store.OrgMember, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.st.AcceptInvitation("person:2", code); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AcceptProposal(w.st, results[0].NoteID, 2); !errors.Is(err, ErrProposalAuthorGone) {
+		t.Fatalf("a member accepted a chronicle entry: %v", err)
+	}
+	if got := chronicleOf(t, w.st, "main"); len(got) != 0 {
+		t.Fatalf("an entry exists after a member's attempt: %+v", got)
+	}
 	// Gegenprobe: a person accepts it, and then it is an entry that carries no mark.
 	if _, err := AcceptProposal(w.st, results[0].NoteID, 1); err != nil {
 		t.Fatal(err)
@@ -413,6 +431,26 @@ func TestTheContextNamesOnlyWhatMembersRead(t *testing.T) {
 	}
 	if !strings.Contains(ctx, fmt.Sprintf("FEAT-%d \"Repo-Chronik\"", w.feature)) {
 		t.Fatalf("the feature is missing: %s", ctx)
+	}
+	// The free text of a feature is written by members; the model gets title and number only.
+	if strings.Contains(ctx, "Die kurze Geschichte des Repos") {
+		t.Fatalf("the summary of a feature reaches the prompt: %s", ctx)
+	}
+}
+
+// A title is replaced by its number only as a whole word, not from the middle of another word.
+func TestNumbersOnlyReplacesWholeWordsOnly(t *testing.T) {
+	d := &ChronicleData{Allowed: map[string]string{"FEAT-7": "Chronik", "PR#1": "x"}}
+	for in, want := range map[string]string{
+		"Die Chronik kommt":       "Die FEAT-7 kommt",
+		"Chroniken und Chronikon": "Chroniken und Chronikon",
+		"chronik, Chronik":        "FEAT-7, FEAT-7",
+		"Chronik Chronik":         "FEAT-7 FEAT-7",
+		"Die Superchronik":        "Die Superchronik",
+	} {
+		if got := d.numbersOnly(in); got != want {
+			t.Errorf("numbersOnly(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

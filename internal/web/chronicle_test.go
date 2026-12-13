@@ -261,14 +261,14 @@ func TestTheSidebarOfAnIssueSwitchesTheSubscription(t *testing.T) {
 	if resp := postForm(t, e, e.Member, "/ui/watch/object", form); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("watch = %d", resp.StatusCode)
 	}
-	if !e.St.ObjectWatched("person:2", store.WatchRequest, id) || e.St.ObjectWatched("person:1", store.WatchRequest, id) {
+	if !e.St.ObjectWatched("person:2", shellProject, store.WatchRequest, id) || e.St.ObjectWatched("person:1", shellProject, store.WatchRequest, id) {
 		t.Fatal("the subscription is per person")
 	}
 	_, after := fetchPage(t, e.Member, page)
 	mustContain(t, "after", after, "Subscribed", "Unsubscribe")
 	form.Set("on", "0")
 	postForm(t, e, e.Member, "/ui/watch/object", form)
-	if e.St.ObjectWatched("person:2", store.WatchRequest, id) {
+	if e.St.ObjectWatched("person:2", shellProject, store.WatchRequest, id) {
 		t.Fatal("still followed")
 	}
 	// An object of another repository, and an unknown kind, are not followed.
@@ -277,7 +277,7 @@ func TestTheSidebarOfAnIssueSwitchesTheSubscription(t *testing.T) {
 	postForm(t, e, e.Member, "/ui/watch/object", url.Values{"project": {shellProject}, "kind": {"request"}, "id": {itoa(hidden.Request.ID)}, "on": {"1"}})
 	postForm(t, e, e.Member, "/ui/watch/object", url.Values{"project": {shellProject}, "kind": {"idea"}, "id": {itoa(id)}, "on": {"1"}})
 	for _, k := range []string{store.WatchRequest, "idea"} {
-		if e.St.ObjectWatched("person:2", k, hidden.Request.ID) || e.St.ObjectWatched("person:2", k, id) && k == "idea" {
+		if e.St.ObjectWatched("person:2", shellHiddenProject, k, hidden.Request.ID) || e.St.ObjectWatched("person:2", shellProject, k, id) && k == "idea" {
 			t.Fatalf("followed %s of somewhere else", k)
 		}
 	}

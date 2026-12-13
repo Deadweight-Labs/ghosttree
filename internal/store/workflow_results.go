@@ -220,6 +220,27 @@ func (s *Store) WorkflowResultsOf(runID int64) ([]WorkflowResult, error) {
 	return out, rows.Err()
 }
 
+// OpenWorkflowResultsOfKind lists the proposals of a kind in a project that still wait for a person.
+func (s *Store) OpenWorkflowResultsOfKind(project, kind string) ([]WorkflowResult, error) {
+	if s.reader != nil {
+		return s.reader.OpenWorkflowResultsOfKind(project, kind)
+	}
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT `+workflowResultCols+` FROM workflow_run_results WHERE project=? AND kind=? AND state=? ORDER BY id`, scopeNormalize(project), kind, ResultProposed)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []WorkflowResult
+	for rows.Next() {
+		w, err := scanWorkflowResult(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
 // WorkflowResultByID reads one result.
 func (s *Store) WorkflowResultByID(id int64) (WorkflowResult, error) {
 	if s.reader != nil {

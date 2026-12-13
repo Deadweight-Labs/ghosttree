@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -79,7 +80,7 @@ var Chronicle = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRun
 		return done("", "", "no target branch in the event; nothing written"), nil
 	}
 	if cd.Have && !cd.Chapter {
-		return done("", "", fmt.Sprintf("PR #%d is already in the chronicle of %s; nothing written", cd.PR, cd.Branch)), nil
+		return done("", "", fmt.Sprintf("PR #%d is already in the chronicle of %s, or proposed and waiting; nothing written", cd.PR, cd.Branch)), nil
 	}
 	task := promptChronicle
 	if cd.Chapter {
@@ -137,7 +138,12 @@ func (d *ChronicleData) numbersOnly(text string) string {
 	// Longer titles first, so that a title that contains another is replaced whole.
 	sort.Slice(list, func(i, j int) bool { return len(list[i].label) > len(list[j].label) })
 	for _, p := range list {
-		text = regexp.MustCompile(`(?i)`+regexp.QuoteMeta(p.label)).ReplaceAllString(text, p.ref)
+		// Only at word boundaries: a title is not cut out of the middle of a longer word.
+		re := regexp.MustCompile(`(?i)(^|[^\p{L}\p{N}_])` + regexp.QuoteMeta(p.label) + `($|[^\p{L}\p{N}_])`)
+		// Two titles side by side share their boundary, so a second pass takes the other.
+		for i := 0; i < 2; i++ {
+			text = re.ReplaceAllString(text, "${1}"+p.ref+"${2}")
+		}
 	}
 	return text
 }
@@ -397,6 +403,21 @@ func (a *assembler) chronicle() *ChronicleData {
 			}
 		}
 	}
+	// A proposal that still waits for a person counts like an entry: a rerun for the same pull
+	// request does not pile up a second one.
+	if open, err := a.st.OpenWorkflowResultsOfKind(project, ResultChronicle); err == nil {
+		for _, res := range open {
+			var r Result
+			if json.Unmarshal([]byte(res.Payload), &r) != nil || r.PR != pr.Number || r.Branch != cd.Branch {
+				continue
+			}
+			if r.Type == store.ChronicleChapter {
+				cd.Chapter = false
+			} else {
+				cd.Have = true
+			}
+		}
+	}
 	if cd.Chapter {
 		cd.Recent, _ = a.st.ChronicleSinceChapter(project, cd.Branch, 60)
 	}
@@ -425,8 +446,6 @@ func (a *assembler) chronicleValue(name string) (string, bool) {
 		for _, r := range refs {
 			switch label := cd.Allowed[r]; {
 			case strings.HasPrefix(r, "PR#"):
-			case strings.HasPrefix(r, "FEAT-"):
-				fmt.Fprintf(&b, "%s \"%s\"%s\n", r, label, a.featureSummary(r))
 			default:
 				fmt.Fprintf(&b, "%s \"%s\"\n", r, label)
 			}
@@ -445,18 +464,6 @@ func (a *assembler) chronicleValue(name string) (string, bool) {
 		}
 	}
 	return strings.TrimSpace(b.String()), true
-}
-
-func (a *assembler) featureSummary(ref string) string {
-	n, err := strconv.ParseInt(strings.TrimPrefix(ref, "FEAT-"), 10, 64)
-	if err != nil {
-		return ""
-	}
-	f, err := a.pa.FeatureView(n)
-	if err != nil || f.Project != a.run.Project || strings.TrimSpace(f.Summary) == "" {
-		return ""
-	}
-	return ": " + cut(oneLine(f.Summary), 200)
 }
 
 func sortRefs(refs []string) {
