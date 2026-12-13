@@ -9,6 +9,7 @@ var messagesSessionShare = map[string]string{
 	"profile.sessions.toggle":   "New sessions",
 	"profile.sessions.existing": "Share existing (%d)",
 	"profile.sessions.ask":      "Share your %[1]d private sessions in %[2]s with all members, guests included?",
+	"profile.sessions.ask_one":  "Share your private session in %[2]s with all members, guests included?",
 	"profile.sessions.do":       "Share",
 	"profile.sessions.done":     "%s sessions shared.",
 }
@@ -20,6 +21,7 @@ var messagesSessionShareDE = map[string]string{
 	"profile.sessions.toggle":   "Neue Sessions",
 	"profile.sessions.existing": "Vorhandene teilen (%d)",
 	"profile.sessions.ask":      "Deine %[1]d privaten Sessions in %[2]s mit allen Mitgliedern teilen, auch Gästen?",
+	"profile.sessions.ask_one":  "Deine private Session in %[2]s mit allen Mitgliedern teilen, auch Gästen?",
 	"profile.sessions.do":       "Teilen",
 	"profile.sessions.done":     "%s Sessions geteilt.",
 }

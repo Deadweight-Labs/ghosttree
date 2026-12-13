@@ -86,6 +86,7 @@ func init() {
 		{"wf.balance.done", "Done", "Umgesetzt"},
 		{"wf.balance.new", "New", "Neu"},
 		{"wf.balance.new_detail", "%[1]d ideas, %[2]d pains, %[3]d issues, %[4]d criteria", "%[1]d Ideen, %[2]d Pains, %[3]d Issues, %[4]d Kriterien"},
+		{"wf.balance.new_detail_one", "1 idea, %[2]d pains, %[3]d issues, %[4]d criteria", "1 Idee, %[2]d Pains, %[3]d Issues, %[4]d Kriterien"},
 		{"wf.balance.discarded", "Discarded", "Verworfen"},
 		{"wf.kind.idea", "Idea", "Idee"},
 		{"wf.kind.pain", "Pain", "Pain"},

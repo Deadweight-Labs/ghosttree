@@ -81,8 +81,8 @@ func TestTaskListOfTheRepositoryAndMyTasksLinkToTheCanonicalAddress(t *testing.T
 	if strings.Contains(memberMine, "SECRET") {
 		t.Error("my tasks names a task of a repository the viewer has no role in")
 	}
-	// The repository tab leads to the list.
-	_, code := fetchPage(t, e.Member, e.Base+"/ui/x/shell")
+	// The sidebar of the Issues tab leads to the list.
+	_, code := fetchPage(t, e.Member, e.Base+"/ui/x/shell/issues")
 	mustContain(t, "repository band", code, `href="/ui/x/shell/tasks"`, `href="/ui/x/shell/packages"`)
 }
 

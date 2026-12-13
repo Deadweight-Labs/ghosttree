@@ -29,6 +29,7 @@ func init() {
 		{"wf.sys.state.idle", "On, no run in the last 48 hours", "An, kein Lauf in den letzten 48 Stunden"},
 		{"wf.sys.state.outside", "Runs outside the settings", "Läuft außerhalb der Einstellungen"},
 		{"wf.sys.outside_note", "The gardener wrote %d entries that no recorded run covers. It runs by a path that the switch, the schedule and the budget do not govern.", "Der Gärtner hat %d Einträge geschrieben, die kein aufgezeichneter Lauf abdeckt. Er läuft über einen Weg, den Schalter, Zeitplan und Budget nicht steuern."},
+		{"wf.sys.outside_note_one", "The gardener wrote 1 entry that no recorded run covers. It runs by a path that the switch, the schedule and the budget do not govern.", "Der Gärtner hat 1 Eintrag geschrieben, den kein aufgezeichneter Lauf abdeckt. Er läuft über einen Weg, den Schalter, Zeitplan und Budget nicht steuern."},
 		{"wf.reach.neutral", "Not runnable: no model can be reached. An owner of the namespace can fix it.", "Nicht lauffähig: Kein Modell ist erreichbar. Ein Owner des Namensraums kann das beheben."},
 		{"wf.branches.unknown", "Default branch unknown: the trigger fires only on the GitHub default branch. Name the branches in the file.", "Standardbranch unbekannt: Der Trigger feuert nur auf dem GitHub-Standardbranch. Nenne die Branches in der Datei."},
 		{"wf.head.file", "File and versions", "Datei und Versionen"},

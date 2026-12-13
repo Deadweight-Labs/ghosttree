@@ -323,7 +323,7 @@ func (a *app) wfSystemHead(l lang, r *http.Request, remote, key string) *wfSyste
 		}
 		if wfGardenOn(g, remote) {
 			if next := store.NextGardenRun(g, overviewNow().UTC()); !next.IsZero() {
-				v.Next = l.dateTime(next.Local())
+				v.Next = clockText(l, next, overviewNow())
 			}
 		}
 		if store.OrgRoleHas(org.Role, store.RightOrgAI) {

@@ -84,7 +84,7 @@ func configuredProver() *identProver {
 
 func (e *linkEnv) post(t *testing.T, c *http.Client, path string, form url.Values) *http.Response {
 	t.Helper()
-	form.Set("csrf_token", renderedCSRFToken(t, c, e.base+"/ui/profile"))
+	form.Set("csrf_token", renderedCSRFToken(t, c, e.base+"/ui/profile?view=settings"))
 	return sameOriginPostForm(t, c, e.base+path, form)
 }
 
@@ -118,7 +118,7 @@ func (e *linkEnv) callback(t *testing.T, c *http.Client, query string) string {
 
 func (e *linkEnv) profile(t *testing.T, c *http.Client) string {
 	t.Helper()
-	_, page := fetchPage(t, c, e.base+"/ui/profile")
+	_, page := fetchPage(t, c, e.base+"/ui/profile?view=settings")
 	return page
 }
 
@@ -336,7 +336,7 @@ func TestGitHubLinkRoutesNeedCSRFOriginAndAnInteractiveSession(t *testing.T) {
 	if err := e.st.SetAccountGitHub("person:1", "octocat", 5); err != nil {
 		t.Fatal(err)
 	}
-	good := renderedCSRFToken(t, e.alice, e.base+"/ui/profile")
+	good := renderedCSRFToken(t, e.alice, e.base+"/ui/profile?view=settings")
 	for _, path := range []string{"/ui/profile/github/link", "/ui/profile/github/unlink"} {
 		for name, tok := range map[string]string{"missing": "", "wrong": "nope"} {
 			if resp := sameOriginPostForm(t, e.alice, e.base+path, url.Values{"csrf_token": {tok}}); resp.StatusCode == http.StatusSeeOther {
@@ -384,7 +384,7 @@ func TestGuestsCannotLinkOrUnlinkGitHub(t *testing.T) {
 	e := newLinkEnv(t, configuredProver())
 	guest := guestSession(t, e)
 	for _, path := range []string{"/ui/profile/github/link", "/ui/profile/github/unlink"} {
-		resp := sameOriginPostForm(t, guest, e.base+path, url.Values{"csrf_token": {renderedCSRFToken(t, guest, e.base+"/ui/profile")}})
+		resp := sameOriginPostForm(t, guest, e.base+path, url.Values{"csrf_token": {renderedCSRFToken(t, guest, e.base+"/ui/profile?view=settings")}})
 		if resp.StatusCode != http.StatusForbidden {
 			t.Errorf("%s as guest answers %d", path, resp.StatusCode)
 		}

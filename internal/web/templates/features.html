@@ -2,7 +2,8 @@
 {{with .FeaturesV}}<div class="ilayout"><div class="imain">
 <div class="sbarrow"><form class="sbar" method="get" action="{{.Base}}" role="search"><label class="gfield mono-in">{{mi "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{t "features.search_hint"}}" aria-label="{{t "features.search_label"}}" autocomplete="off" spellcheck="false"></label><button class="sr">{{t "issues.search_go"}}</button></form>{{if or .Bar.Can .Bar.Need}}{{template "mgbtn" (dict "Can" .Bar.Can "Need" .Bar.Need "ID" "ft-need" "Href" .NewHref "Icon" "plus" "Label" "features.new" "Primary" true)}}{{end}}</div>
 {{with .Form}}{{template "featureform" .}}{{end}}
-<div class="box"><div class="box-h lh">{{range .Tabs}}<a class="tab{{if .On}} on{{end}}" href="{{.Href}}">{{mi .Icon}}<span><span class="n">{{.Count}}</span> {{t .Label}}</span></a>{{end}}</div>
+{{template "uiproblems" .Unsupported}}
+<div class="box"><div class="box-h lh">{{template "uistates" .Tabs}}<span class="sp"></span>{{template "uifilters" .Menus}}</div>
 {{if .Rows}}{{range .Rows}}{{template "uirow" .}}
 {{end}}{{else if .NoMatch}}<div class="empty"><span>{{t "features.no_matches"}}</span><a class="gbtn sm" href="{{.ClearHref}}">{{t "requests.clear"}}</a></div>
 {{else if eq .EmptyKey "features.empty"}}{{if .Bar.Can}}{{template "emptyact" (dict "Class" "empty" "Text" (t "features.empty") "Action" (t "features.new") "Href" .NewHref "Primary" true)}}{{else}}{{template "emptyact" (dict "Class" "empty" "Text" (t "features.empty"))}}{{end}}

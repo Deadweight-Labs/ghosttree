@@ -6,7 +6,7 @@
    (.rband) and the footer (.gt-foot), so pages that are still in the Clay
    look are not touched. Colours come from ui-tokens.css. */
 
-:is(.g2, .gh-header, .rband, .gt-foot, .pcard) {
+:is(.g2, .gh-header, .rband, .rside, .gt-foot, .pcard) {
   &, & *, & *::before, & *::after { box-sizing: border-box; }
   & a { color: var(--accent-fg); text-decoration: none; }
   & a:hover { text-decoration: underline; }
@@ -271,7 +271,7 @@
 
 /* Touch targets on the phone: 44 px */
 @media (max-width: 767px) {
-  :is(.g2, .gh-header, .rband, .gt-foot) {
+  :is(.g2, .gh-header, .rband, .rside, .gt-foot) {
     & .wrap { padding: 0 16px; }
     & .gbtn, & .gbtn.sm { height: 44px; min-height: 44px; }
     & .gbtn.icon, & .gbtn.sm.icon { width: 44px; }

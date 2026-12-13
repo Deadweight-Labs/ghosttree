@@ -62,8 +62,8 @@ func TestIssuesTabFiltersBySearchText(t *testing.T) {
 	if !strings.Contains(page, "Alpha exporter") || !strings.Contains(page, "Beta crash") || strings.Contains(page, "Gamma finished") {
 		t.Error("the default list is not the open issues")
 	}
-	if !strings.Contains(page, `data-seg="issue"`) || !strings.Contains(page, `data-seg="idea"`) || !strings.Contains(page, `data-seg="pain"`) {
-		t.Error("the segments Issues, Ideas and Pains are missing")
+	if !strings.Contains(page, `data-side="issues"`) || !strings.Contains(page, `data-side="ideas"`) || !strings.Contains(page, `data-side="pains"`) || strings.Contains(page, `data-seg="idea"`) {
+		t.Error("the sidebar entries Issues, Ideas and Pains are missing, or the page still has its own segments")
 	}
 	if page := get("type:bug"); strings.Contains(page, "Alpha exporter") || !strings.Contains(page, "Beta crash") {
 		t.Error("type:bug does not filter")
@@ -235,43 +235,16 @@ func TestIssuePagesHideWhatTheViewerMayNotSee(t *testing.T) {
 	}
 }
 
-func TestRepoTabsAreCodeIssuesPullsKnowledgeRunbooksAndAMenu(t *testing.T) {
+func TestRepoPagesWithoutATabOfTheirOwnStandInTheSidebar(t *testing.T) {
 	e := ovEnv(t)
-	_, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell")
-	row := page[strings.Index(page, `class="utabs"`):strings.Index(page, `class="tsep"`)]
-	last := -1
-	for _, key := range []string{"code", "issues", "pulls", "knowledge", "runbooks"} {
-		i := strings.Index(row, `data-tab="`+key+`"`)
-		if i < last || i < 0 {
-			t.Errorf("tab %s is missing or out of order", key)
-		}
-		last = i
+	if status, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/runbooks"); status != http.StatusOK || !strings.Contains(page, `data-side="runbooks"`) || !strings.Contains(page, "ui-runbooks.css") {
+		t.Errorf("runbooks page: status=%d or not its own page", status)
 	}
-	for _, key := range []string{"pains", "sessions", "rooms", "commits"} {
-		if strings.Contains(row, `data-tab="`+key+`"`) {
-			t.Errorf("tab %s stands in the row", key)
-		}
-	}
-	menu := page[strings.Index(page, `class="tsep"`):]
-	last = -1
-	for _, key := range []string{"rooms", "sessions", "features", "commits", "tasks", "packages"} {
-		i := strings.Index(menu, `data-tab="`+key+`"`)
-		if i < last || i < 0 {
-			t.Errorf("the second group lacks %s or has it out of order", key)
-		}
-		last = i
-	}
-	if strings.Contains(page, `data-ic=`) {
-		t.Error("a tab shrinks to an icon")
-	}
-	if status, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/runbooks"); status != http.StatusOK || !strings.Contains(page, `data-tab="runbooks"`) || !strings.Contains(page, "ui-runbooks.css") {
-		t.Errorf("runbooks tab: status=%d or not its own page", status)
-	}
-	// Without anything reported yet both tabs are pages of their own with one empty line.
+	// Without anything reported yet both are pages of their own with one empty line.
 	for tab, line := range map[string]string{"pulls": "No pull requests yet.", "commits": "No commits yet."} {
 		status, empty := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/"+tab)
-		if status != http.StatusOK || !strings.Contains(empty, line) || !strings.Contains(empty, `data-tab="`+tab+`"`) || !strings.Contains(empty, "ui-pulls.css") {
-			t.Errorf("tab %s: status=%d or no empty line", tab, status)
+		if status != http.StatusOK || !strings.Contains(empty, line) || !strings.Contains(empty, "ui-pulls.css") {
+			t.Errorf("page %s: status=%d or no empty line", tab, status)
 		}
 	}
 }

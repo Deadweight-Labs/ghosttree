@@ -288,7 +288,7 @@ func (a *app) wfRow(l lang, base string, run store.WorkflowRun) wfRunRow {
 		System: wfSystemKeys[run.Workflow] != "", Manual: run.Manual(), Elapsed: wfDuration(l, run.StartedAt, run.FinishedAt)}
 	row.Reason = wfReasonText(l, run.Reason)
 	if t := parseTime(run.CreatedAt); !t.IsZero() {
-		row.Age = shortAgo(l, overviewNow().UTC(), t)
+		row.Age = longAge(l, overviewNow().UTC(), t)
 	}
 	return row
 }

@@ -1,0 +1,50 @@
+/* The command palette (ui-palette.js, REQ-840) and the page that asks for the
+   repository of a new issue, idea or pain. One centred card over a dimmed page; on
+   a phone it fills the screen. Colours come from the tokens, so light and dark need
+   no rules of their own. */
+
+.pal { position: fixed; z-index: 100; inset: 0; display: flex; align-items: flex-start; justify-content: center; padding: 10vh 16px 16px; }
+.pal[hidden] { display: none; }
+.pal .i, .g2.np .i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; vertical-align: text-bottom; }
+.pal-back { position: absolute; inset: 0; background: rgb(1 4 9 / .45); }
+.pal-box { position: relative; display: flex; flex-direction: column; box-sizing: border-box; width: 640px; max-width: 100%; max-height: min(560px, 78vh); overflow: hidden; color: var(--fg-default); background: var(--canvas-default); border: 1px solid var(--border-default); border-radius: 12px; box-shadow: var(--shadow-pop); font: 14px/1.5 var(--ui-font); }
+.pal-in { display: flex; align-items: center; gap: 10px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--border-muted); color: var(--fg-muted); }
+.pal-in:focus-within { box-shadow: inset 0 -2px 0 var(--accent-emphasis); }
+.pal-in input { flex: 1; min-width: 0; height: 52px; padding: 0; color: var(--fg-default); background: transparent; border: 0; outline: 0; font: inherit; font-size: 16px; }
+.pal-in input::placeholder { color: var(--fg-muted); }
+.pal-x { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; color: var(--fg-muted); background: transparent; border: 0; border-radius: 6px; cursor: pointer; }
+.pal-x:hover { background: var(--neutral-muted); }
+.pal-x:focus-visible { outline: 2px solid var(--accent-fg); outline-offset: -2px; }
+.pal-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 8px; overscroll-behavior: contain; }
+.pal-list[aria-busy="true"] { opacity: .85; }
+.pal-g { margin: 0; padding: 0; list-style: none; }
+.pal-g + .pal-g { margin-top: 4px; }
+.pal-all { padding-top: 4px; border-top: 1px solid var(--border-muted); }
+.pal-h { padding: 8px 8px 4px; color: var(--fg-muted); font-size: 12px; font-weight: 600; }
+.pal-o { border-radius: 6px; }
+.pal-o[aria-selected="true"] { background: var(--accent-subtle); }
+.pal-a { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px; color: var(--fg-default); text-decoration: none; }
+.pal-a:hover { text-decoration: none; }
+.pal-m { display: inline-flex; flex: none; color: var(--fg-muted); }
+.pal-o[aria-selected="true"] .pal-m { color: var(--accent-fg); }
+.pal-id { flex: none; color: var(--fg-muted); font: 12px/20px var(--ui-mono); }
+.pal-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal-l { flex: 1 1 0; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); font-size: 12px; text-align: right; }
+body.pal-open { overflow: hidden; }
+
+@media (max-width: 767px) {
+  .pal { padding: 0; }
+  .pal-box { width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
+  .pal-in input { height: 56px; }
+  .pal-a { padding: 12px 8px; }
+  .pal-x { width: 44px; height: 44px; }
+}
+
+/* Which repository: the page "+ New" leads to outside a repository. */
+.g2.np .np-h { margin: 0 0 16px; font-size: 24px; font-weight: 600; line-height: 1.25; }
+.g2.np .box { max-width: 640px; }
+.g2.np .np-row { display: flex; align-items: center; gap: 10px; padding: 10px 16px; color: var(--fg-default); text-decoration: none; }
+.g2.np .np-row + .np-row { border-top: 1px solid var(--border-muted); }
+.g2.np .np-row:hover { background: var(--row-hover); text-decoration: none; }
+.g2.np .np-m { display: inline-flex; color: var(--fg-muted); }
+.g2.np .np-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }

@@ -406,7 +406,7 @@ func (a *app) deadLink(l lang, w http.ResponseWriter, r *http.Request, purpose, 
 		if email, ok := a.store.SpentConfirmLink(token); ok {
 			next := "/ui/login"
 			if _, in := a.joinSession(r); in {
-				next = "/ui/profile"
+				next = profileSettingsHref
 			}
 			a.confirmDonePage(l, w, email, next, true)
 			return
@@ -772,7 +772,7 @@ func (a *app) confirmPending(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	email := a.store.PendingEmail(browserPrincipal(r).ID)
 	if email == "" {
-		http.Redirect(w, r, "/ui/profile", http.StatusSeeOther)
+		http.Redirect(w, r, profileSettingsHref, http.StatusSeeOther)
 		return
 	}
 	a.renderEmailAuth(l, w, http.StatusOK, "authcode", emailAuthView{Purpose: store.ChallengeConfirm, Masked: maskedOr(email), Email: email})
@@ -784,7 +784,7 @@ func (a *app) confirmResend(w http.ResponseWriter, r *http.Request) {
 	me := browserPrincipal(r)
 	email := a.store.PendingEmail(me.ID)
 	if email == "" || !a.mailAvailable() {
-		http.Redirect(w, r, "/ui/profile", http.StatusSeeOther)
+		http.Redirect(w, r, profileSettingsHref, http.StatusSeeOther)
 		return
 	}
 	if !a.askAllowedIP(w, r, l) {

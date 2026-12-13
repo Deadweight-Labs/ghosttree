@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/feature"
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -38,6 +40,8 @@ var featureUsage = []struct{ Key, Label string }{
 type featuresView struct {
 	Q, Base        string
 	Tabs           []issueStateTab
+	Menus          []issueMenu
+	Unsupported    []string
 	Rows           []uiRow
 	Empty, NoMatch bool
 	EmptyKey       string
@@ -114,6 +118,14 @@ func (a *app) registerNewPages(mux *http.ServeMux) {
 	a.registerTaskPages(mux)
 }
 
+// featureListSpec is what the search field of the feature list understands
+// (REQ-842): a feature is active or retired; is:open and is:closed say the same.
+var featureListSpec = listSpec{
+	Keys:    []string{query.KeyAuthor},
+	States:  []string{feature.Active, feature.Retired},
+	Aliases: map[string]string{"open": feature.Active, "closed": feature.Retired},
+}
+
 // featuresPage ist /ui/{org}/{repo}/features.
 func (a *app) featuresPage(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
@@ -123,66 +135,67 @@ func (a *app) featuresPage(w http.ResponseWriter, r *http.Request) {
 	if _, stop := a.gateList(w, r, pa, project, store.ResFeature); stop {
 		return
 	}
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if len(q) > 200 {
-		q = q[:200]
+	line := cutRunes(strings.TrimSpace(r.URL.Query().Get("q")), 200)
+	// The old parameter of the tab is folded into the text.
+	if r.URL.Query().Get("state") == feature.Retired && !strings.Contains(line, "is:") {
+		line = strings.TrimSpace(line + " is:retired")
 	}
-	state := feature.Active
-	if r.URL.Query().Get("state") == feature.Retired {
-		state = feature.Retired
-	}
-	all, err := pa.SearchFeatures(feature.Filter{Project: project, State: "all", Limit: featureListMax})
+	now := overviewNow().UTC()
+	ll := parseListLine(line, featureListSpec, now)
+	listed, err := pa.SearchFeatures(feature.Filter{Project: project, State: "all", Query: ll.Q.Text, Limit: featureListMax})
 	if err != nil {
 		a.featureError(w, r, err)
 		return
 	}
-	shown := all
-	if q != "" {
-		if shown, err = pa.SearchFeatures(feature.Filter{Project: project, State: "all", Query: q, Limit: featureListMax}); err != nil {
-			a.featureError(w, r, err)
-			return
+	var authors []string
+	var matching []feature.Feature
+	for _, f := range listed {
+		if f.Person != "" && !slices.Contains(authors, f.Person) && !strings.ContainsAny(f.Person, " \t:") {
+			authors = append(authors, f.Person)
+		}
+		if ll.Q.Match(query.Facts{Kind: query.KindFeature, State: f.State, Author: f.Person}) {
+			matching = append(matching, f)
 		}
 	}
+	slices.Sort(authors)
 	active, retired := 0, 0
-	for _, f := range all {
+	for _, f := range matching {
 		if f.State == feature.Retired {
 			retired++
 		} else {
 			active++
 		}
 	}
+	state := ll.State
 	base := view.Href + "/features"
-	v := &featuresView{Q: q, Base: base, EmptyKey: "features.empty"}
-	href := func(state string) string {
-		args := []string{}
-		if q != "" {
-			args = append(args, "q", q)
-		}
-		if state == feature.Retired {
-			args = append(args, "state", feature.Retired)
-		}
-		return pathWith(base, args...)
-	}
+	v := &featuresView{Q: ll.Raw, Base: base, EmptyKey: "features.empty", Unsupported: ll.Problems}
 	v.Tabs = []issueStateTab{
-		{Icon: "feature", Label: "features.tab.active", Count: strconv.Itoa(active), Href: href(feature.Active), On: state == feature.Active},
-		{Icon: "drop", Label: "features.tab.retired", Count: strconv.Itoa(retired), Href: href(feature.Retired), On: state == feature.Retired},
+		{Icon: "feature", Label: "features.tab.active", Count: strconv.Itoa(active), Href: ll.stateHref(base, feature.Active), On: state == feature.Active},
+		{Icon: "drop", Label: "features.tab.retired", Count: strconv.Itoa(retired), Href: ll.stateHref(base, feature.Retired), On: state == feature.Retired},
+	}
+	if len(authors) > 0 || ll.Value(query.KeyAuthor) != "" {
+		var cs []listChoice
+		for _, name := range authors {
+			cs = append(cs, listChoice{Value: name, Label: name})
+		}
+		v.Menus = append(v.Menus, ll.keyMenu(base, query.KeyAuthor, l.msg("knowledge.menu.author"), l.msg("knowledge.menu.any_author"), cs))
 	}
 	pkgs := a.featurePackages(l, pa, project)
-	now := overviewNow().UTC()
-	for _, f := range shown {
+	for _, f := range matching {
 		if (f.State == feature.Retired) != (state == feature.Retired) {
 			continue
 		}
 		v.Rows = append(v.Rows, a.featureRowOf(l, pa, view, f, pkgs, now))
 	}
+	narrowed := ll.Narrowed() || len(ll.Problems) > 0
 	switch {
 	case len(v.Rows) > 0:
-	case q != "":
+	case narrowed:
 		v.NoMatch, v.ClearHref = true, base
 	case state == feature.Retired:
 		v.EmptyKey = "features.empty_retired"
 	}
-	if q == "" && state == feature.Active && pa.Allow(project, store.ResFeature, store.ActEdit, store.Object{}) {
+	if !narrowed && state == feature.Active && pa.Allow(project, store.ResFeature, store.ActEdit, store.Object{}) {
 		v.Gap = &featureGap{}
 		list := pa.UncoveredFeatureIssues(project)
 		v.Gap.Count = len(list)
@@ -190,8 +203,10 @@ func (a *app) featuresPage(w http.ResponseWriter, r *http.Request) {
 			if i == featureGapShown {
 				break
 			}
-			v.Gap.Rows = append(v.Gap.Rows, uiRow{Icon: "done", Tone: "closed", StateLabel: l.msg("requests.state.done"), Num: "#" + strconv.FormatInt(c.ID, 10),
-				Title: c.Title, Href: view.Href + "/issues/" + strconv.FormatInt(c.ID, 10), Age: shortAge(l, now, parseTime(c.UpdatedAt)), AgeTitle: l.dateTime(parseTime(c.UpdatedAt).Local())})
+			row := uiRow{Icon: "done", Tone: "closed", StateLabel: l.msg("requests.state.done"), Num: "#" + strconv.FormatInt(c.ID, 10),
+				Title: c.Title, Href: view.Href + "/issues/" + strconv.FormatInt(c.ID, 10)}
+			row.setAge(l, now, parseTime(c.UpdatedAt))
+			v.Gap.Rows = append(v.Gap.Rows, row)
 		}
 	}
 	v.Bar = a.leadBar(r, l, pa, project, store.ResFeature, store.ActCreate)
@@ -250,7 +265,7 @@ func featurePRs(versions []feature.Version) []int64 {
 func (a *app) featureRowOf(l lang, pa *store.ProjectAccess, view *repoView, f feature.Feature, pkgs map[int64]string, now time.Time) uiRow {
 	row := uiRow{Icon: "feature", Tone: "feat", StateLabel: label(l, featureStateKeys, f.State), Num: "#" + strconv.FormatInt(f.ID, 10),
 		Title: f.Name, Href: view.Href + "/features/" + strconv.FormatInt(f.ID, 10), Kind: l.msg("features.rev", f.Revision),
-		Age: shortAge(l, now, parseTime(f.UpdatedAt)), AgeTitle: l.dateTime(parseTime(f.UpdatedAt).Local()), Person: f.Person,
+		Age: shortAge(l, now, parseTime(f.UpdatedAt)), AgeTitle: fullStamp(l, parseTime(f.UpdatedAt)), AgeStamp: rfcStamp(parseTime(f.UpdatedAt)), Person: f.Person,
 		Excerpt: plainSnippet(l, f.Summary, 180)}
 	for _, ref := range f.Affects {
 		if ref.Kind != feature.KindIdea {
@@ -305,7 +320,7 @@ func (a *app) featureDetail(w http.ResponseWriter, r *http.Request, remote, id s
 	r2 = r2.WithContext(context.WithValue(r2.Context(), repoCtxKey{}, view))
 	now := overviewNow().UTC()
 	v := &featureView{ID: f.ID, Name: f.Name, Summary: f.Summary, State: f.State, StateLabel: label(l, featureStateKeys, f.State),
-		Tone: featureStateTone[f.State], Revision: f.Revision, Person: f.Person, Age: shortAgo(l, now, parseTime(f.UpdatedAt)),
+		Tone: featureStateTone[f.State], Revision: f.Revision, Person: f.Person, Age: longAge(l, now, parseTime(f.UpdatedAt)),
 		Blocks: bodyBlocks(f.Behavior, 0), Limits: bodyBlocks(f.Limits, 0), Reason: f.Reason}
 	for _, u := range featureUsage {
 		text := map[string]string{"cli": f.CLI, "mcp": f.MCP, "api": f.API, "ui": f.UI}[u.Key]
@@ -371,7 +386,7 @@ func (a *app) featureDetail(w http.ResponseWriter, r *http.Request, remote, id s
 	}
 	makerView := a.actorViewOf(l, pa, actor.Feature, f.ID, maker, true)
 	v.Items = a.featureItems(l, pa, view, versions, f, now, makerView)
-	v.First = firstOf(l, makerView, maker, l.msg("features.described_ch"), shortAgo(l, now, parseTime(madeAt)), l.msg("features.rev", f.Revision), "")
+	v.First = firstOf(l, makerView, maker, l.msg("features.described_ch"), longAge(l, now, parseTime(madeAt)), l.msg("features.rev", f.Revision), "")
 	seen := map[string]bool{}
 	for _, ver := range versions {
 		if ver.Person != "" && !seen[ver.Person] {
@@ -422,7 +437,7 @@ func (a *app) featureItems(l lang, pa *store.ProjectAccess, view *repoView, vers
 	var items []tlItem
 	for _, ver := range versions {
 		it := tlItem{ID: "version-" + strconv.Itoa(ver.Revision), Act: "feature.version", Who: ver.Person, Icon: "pencil",
-			Age: shortAgo(l, now, parseTime(ver.CreatedAt)), Body: mdText(ver.Message),
+			Age: longAge(l, now, parseTime(ver.CreatedAt)), Body: mdText(ver.Message),
 			Git: anchorViewOf(pa, view.Project, ver.GitAnchor, originVia(ver.OriginContext))}
 		if ver.Revision <= 1 {
 			if ver.Person == maker.Person {
@@ -444,7 +459,7 @@ func (a *app) featureItems(l lang, pa *store.ProjectAccess, view *repoView, vers
 	}
 	if f.State == feature.Retired {
 		items = append(items, tlItem{ID: "retired", Act: "feature.retired", Icon: "drop", Head: template.HTML(html.EscapeString(l.msg("features.ev.retired"))),
-			Age: shortAgo(l, now, parseTime(f.UpdatedAt)), Body: mdText(f.Reason)})
+			Age: longAge(l, now, parseTime(f.UpdatedAt)), Body: mdText(f.Reason)})
 	}
 	return items
 }
@@ -453,13 +468,4 @@ func (a *app) featureItems(l lang, pa *store.ProjectAccess, view *repoView, vers
 // anderen Seiten).
 func featureLink(remote string, id int64) string {
 	return repoHref(remote) + "/features/" + url.PathEscape(strconv.FormatInt(id, 10))
-}
-
-// featureCount ist die Zahl der aktiven Features für den Reiter, bis repoCountAt.
-func (a *app) featureCount(pa *store.ProjectAccess, remote string) string {
-	list, err := pa.SearchFeatures(feature.Filter{Project: remote, Limit: repoCountAt})
-	if err != nil {
-		return ""
-	}
-	return countText(len(list))
 }

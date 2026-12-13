@@ -448,7 +448,7 @@ func (a *app) pullRow(l lang, base, q string, it store.PullSummary, pkg pullPack
 	row := uiRow{Icon: icon, Tone: tone, StateLabel: label(l, pullStLabelKeys, it.State), Num: "#" + strconv.FormatInt(it.Number, 10), Title: it.Title,
 		Href: base + "/" + strconv.FormatInt(it.Number, 10), Kind: pullKind(l, it.Title), Age: shortAge(l, now, t), Person: it.Author}
 	if !t.IsZero() {
-		row.AgeTitle = l.msg(titleKey, l.dateTime(t.Local()))
+		row.AgeTitle, row.AgeStamp = l.msg(titleKey, fullStamp(l, t)), rfcStamp(t)
 	}
 	switch {
 	case it.Head == "":
@@ -696,9 +696,9 @@ func (a *app) pullDetail(w http.ResponseWriter, r *http.Request, remote, id stri
 	// line "opened the pull request" it would repeat goes.
 	if v.Blocks = bodyBlocks(d.Body, 0); len(v.Blocks) > 0 {
 		opened := parseTime(d.OpenedAt)
-		v.First = firstOf(l, actorView{}, firstNonEmpty(d.Author, l.msg("pulls.author_unknown")), l.msg("pulls.ev.opened"), shortAgo(l, now, opened), "", "")
+		v.First = firstOf(l, actorView{}, firstNonEmpty(d.Author, l.msg("pulls.author_unknown")), l.msg("pulls.ev.opened"), longAge(l, now, opened), "", "")
 		if !opened.IsZero() {
-			v.First.Long = l.dateTime(opened.Local())
+			v.First.Long = fullStamp(l, opened)
 		}
 		v.Items = slices.DeleteFunc(v.Items, func(it tlItem) bool { return it.ID == "opened" })
 	}
@@ -918,7 +918,7 @@ func pullChecks(l lang, d store.PullDetail, v *pullView) []pullCheck {
 func (a *app) pullItems(l lang, view *repoView, d store.PullDetail, commits []store.CommitInfo, v *pullView) []tlItem {
 	now := overviewNow().UTC()
 	var items []tlItem
-	open := tlItem{ID: "opened", Act: "pull.opened", Who: d.Author, Icon: "pr", Head: template.HTML(html.EscapeString(l.msg("pulls.ev.opened"))), Age: shortAgo(l, now, parseTime(d.OpenedAt)), at: parseTime(d.OpenedAt)}
+	open := tlItem{ID: "opened", Act: "pull.opened", Who: d.Author, Icon: "pr", Head: template.HTML(html.EscapeString(l.msg("pulls.ev.opened"))), Age: longAge(l, now, parseTime(d.OpenedAt)), at: parseTime(d.OpenedAt)}
 	if d.Author == "" {
 		open.Tone = "ok"
 	}
@@ -958,7 +958,7 @@ func (a *app) pullItems(l lang, view *repoView, d store.PullDetail, commits []st
 		}
 		it := tlItem{ID: "commits-" + strconv.Itoa(i), Act: "pull.commits", Who: g.who, Icon: "commit", Tone: "ok", Head: template.HTML(head), Right: template.HTML(right.String()), at: g.last}
 		if !g.last.IsZero() {
-			it.Age = shortAgo(l, now, g.last)
+			it.Age = longAge(l, now, g.last)
 		}
 		items = append(items, it)
 	}
@@ -968,9 +968,9 @@ func (a *app) pullItems(l lang, view *repoView, d store.PullDetail, commits []st
 		if d.Base != "" {
 			head += " " + string(v.BaseChip)
 		}
-		items = append(items, tlItem{ID: "merged", Act: "pull.merged", Icon: "merge", Tone: "don", Head: template.HTML(head), Age: shortAgo(l, now, parseTime(firstNonEmpty(d.MergedAt, d.UpdatedAt))), at: parseTime(firstNonEmpty(d.MergedAt, d.UpdatedAt))})
+		items = append(items, tlItem{ID: "merged", Act: "pull.merged", Icon: "merge", Tone: "don", Head: template.HTML(head), Age: longAge(l, now, parseTime(firstNonEmpty(d.MergedAt, d.UpdatedAt))), at: parseTime(firstNonEmpty(d.MergedAt, d.UpdatedAt))})
 	case store.PullClosed:
-		items = append(items, tlItem{ID: "closed", Act: "pull.closed", Icon: "drop", Head: template.HTML(html.EscapeString(l.msg("pulls.ev.closed"))), Age: shortAgo(l, now, parseTime(d.UpdatedAt)), at: parseTime(d.UpdatedAt)})
+		items = append(items, tlItem{ID: "closed", Act: "pull.closed", Icon: "drop", Head: template.HTML(html.EscapeString(l.msg("pulls.ev.closed"))), Age: longAge(l, now, parseTime(d.UpdatedAt)), at: parseTime(d.UpdatedAt)})
 	}
 	// One rule with or without messages: by time. The opening no longer jumps.
 	sort.SliceStable(items, func(i, j int) bool { return before(items[i].at, items[j].at) })

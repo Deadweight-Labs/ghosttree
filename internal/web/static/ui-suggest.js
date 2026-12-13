@@ -14,7 +14,9 @@
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey)) return;
     if ((event.key || "").toLowerCase() !== "k") return;
-    const field = document.getElementById("shell-search") || fields[0];
+    // With the command palette the field of the header has no drop-down and Ctrl+K opens the palette.
+    const field = document.getElementById("shell-search");
+    if (!field || !field.hasAttribute("data-suggest")) return;
     event.preventDefault();
     field.focus();
     if (field.select) field.select();
