@@ -19,7 +19,7 @@ type wfBalanceRow struct {
 
 // wfBalanceRows are the tally of a run per session and, when there are several
 // sessions, their sum. A run without a tally (every other block) has none.
-func (a *app) wfBalanceRows(l lang, runID int64) []wfBalanceRow {
+func (a *app) wfBalanceRows(l lang, pa *store.ProjectAccess, runID int64) []wfBalanceRow {
 	list, err := a.store.WorkflowBalanceOf(runID)
 	if err != nil || len(list) == 0 {
 		return nil
@@ -30,7 +30,13 @@ func (a *app) wfBalanceRows(l lang, runID int64) []wfBalanceRow {
 	}
 	var out []wfBalanceRow
 	var sum store.WorkflowBalance
+	var shown []store.WorkflowBalance
 	for _, b := range list {
+		if !pa.SeesOwned(b.Owner) {
+			// A private session of somebody else: its row names it, so it is theirs (REQ-833).
+			continue
+		}
+		shown = append(shown, b)
 		r := row(b)
 		r.Session = b.Session
 		if b.Session != "-" {
@@ -39,7 +45,7 @@ func (a *app) wfBalanceRows(l lang, runID int64) []wfBalanceRow {
 		out = append(out, r)
 		sum.Add(b)
 	}
-	if len(list) > 1 {
+	if len(shown) > 1 {
 		r := row(sum)
 		r.Session, r.Total = l.msg("wf.balance.total"), true
 		out = append(out, r)

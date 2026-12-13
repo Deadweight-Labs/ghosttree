@@ -25,8 +25,8 @@ func sessionShareAllowed(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // sessionShareWebOnly refuses a token for what makes private transcripts
-// readable for a project: switching the setting on and sharing existing
-// sessions. A token is what an agent holds; only a person in a web session
+// readable for a project or an organization: switching the setting on, sharing
+// existing sessions and the organization's setting. A token is what an agent holds; only a person in a web session
 // decides this. Switching off and reading stay open to tokens.
 func sessionShareWebOnly(w http.ResponseWriter, r *http.Request) bool {
 	if principalOf(r).TokenKind == store.WebSessionKind {
@@ -43,7 +43,7 @@ func writeSessionShareError(w http.ResponseWriter, err error) {
 		writeNotFound(w)
 	case errors.Is(err, store.ErrInvalidInput):
 		writeErr(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, store.ErrNotSessionOwner):
+	case errors.Is(err, store.ErrNotSessionOwner), errors.Is(err, store.ErrNotOrgOwner):
 		writeCoded(w, http.StatusForbidden, "forbidden", err.Error())
 	default:
 		writeStoreError(w, http.StatusInternalServerError, err)
@@ -120,4 +120,71 @@ func (a *api) sessionShareBackfill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"project": body.Project, "count": n, "shared": true})
+}
+
+// orgSessionShare answers GET /api/account/org-session-sharing?org=<slug>:
+// whether the organization shares the sessions of its projects with its
+// members by default, and how many private ones switching it on would share.
+// Only an owner of the organization reads it.
+func (a *api) orgSessionShare(w http.ResponseWriter, r *http.Request) {
+	if !sessionShareAllowed(w, r) {
+		return
+	}
+	o, err := a.st.OrgByRef(r.URL.Query().Get("org"))
+	if err != nil {
+		writeNotFound(w)
+		return
+	}
+	st, err := a.st.OrgSessionShareOf(principalOf(r).ID, o.ID)
+	if err != nil {
+		writeSessionShareError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+// orgSessionShareSet answers PUT /api/account/org-session-sharing
+// {org, default, confirm}. Switching on makes the private sessions of every
+// member in the organization's projects readable for the members, so it is the
+// owner's decision in a web session, never a token's, and it names the number it
+// shares (confirm). Switching off takes nothing back.
+func (a *api) orgSessionShareSet(w http.ResponseWriter, r *http.Request) {
+	if !sessionShareAllowed(w, r) {
+		return
+	}
+	var body struct {
+		Org     string `json:"org"`
+		Default bool   `json:"default"`
+		Confirm int    `json:"confirm"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeStoreError(w, http.StatusBadRequest, err)
+		return
+	}
+	if !sessionShareWebOnly(w, r) {
+		return
+	}
+	o, err := a.st.OrgByRef(body.Org)
+	if err != nil {
+		writeNotFound(w)
+		return
+	}
+	me := principalOf(r).ID
+	if body.Default {
+		cur, err := a.st.OrgSessionShareOf(me, o.ID)
+		if err != nil {
+			writeSessionShareError(w, err)
+			return
+		}
+		if cur.Private != body.Confirm {
+			writeCoded(w, http.StatusConflict, "confirm_count", "the number of private sessions changed; read it again and confirm the new number")
+			return
+		}
+	}
+	n, err := a.st.SetOrgSessionShare(me, o.ID, body.Default)
+	if err != nil {
+		writeSessionShareError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"org": o.Slug, "default": body.Default, "count": n})
 }
