@@ -32,6 +32,8 @@ type wfRunRow struct {
 // the idea.
 type wfTrigger struct {
 	EventKey, Label, Href string
+	// DryRun marks a run that wrote nothing (REQ-832).
+	DryRun bool
 }
 
 type workflowsView struct {
@@ -102,6 +104,9 @@ type workflowRunView struct {
 	Active bool
 	// Summary words how the results stand now (N-G), not as the run left them.
 	Summary string
+	// StartedBy names whoever started the run by hand (REQ-832); empty for a
+	// run an event caused.
+	StartedBy string
 }
 
 // wfToolRow is one tool call of the loop of an own prompt: the round, the
@@ -160,6 +165,13 @@ type wfResultRow struct {
 	Waiting bool
 	// State is the stored state, for the summary of the run.
 	State string
+	// Dry marks a result a dry run would have created (REQ-832): Title, Body and
+	// the quotes of the model, and whether every quote was found in the inputs.
+	Dry        bool
+	Title      string
+	Body       string
+	Quotes     []string
+	EvidenceOK bool
 }
 
 var wfStateLook = map[string]struct{ icon, tone, key string }{
@@ -255,7 +267,7 @@ func (a *app) wfRow(l lang, base string, run store.WorkflowRun) wfRunRow {
 }
 
 func wfTriggerOf(base string, run store.WorkflowRun) wfTrigger {
-	t := wfTrigger{EventKey: wfEventKeys[run.EventKind]}
+	t := wfTrigger{EventKey: wfEventKeys[run.EventKind], DryRun: run.DryRun}
 	switch run.SubjectKind {
 	case "pr":
 		t.Label, t.Href = "#"+run.SubjectID, base+"/pulls/"+run.SubjectID
@@ -346,7 +358,14 @@ func (a *app) workflowRunPage(w http.ResponseWriter, r *http.Request, remote, id
 		}
 		v.WorkflowHref = workflowHref(remote, run.Workflow)
 	}
-	v.Results, v.Token = a.wfResultRows(r, pa, remote, run.ID), csrfOf(r)
+	if run.DryRun {
+		v.Results, v.Token = a.wfDryResultRows(remote, run.ID), csrfOf(r)
+	} else {
+		v.Results, v.Token = a.wfResultRows(r, pa, remote, run.ID), csrfOf(r)
+	}
+	if run.Manual() {
+		v.StartedBy = a.wfStartedBy(run.StartedBy)
+	}
 	for _, res := range v.Results {
 		if res.Waiting {
 			v.Waiting++

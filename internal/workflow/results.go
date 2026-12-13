@@ -103,6 +103,15 @@ type GateReport struct {
 	Linked int
 }
 
+// Dry is the summary of a dry run: what would have happened.
+func (g GateReport) Dry() string {
+	s := fmt.Sprintf("dry run: %d would be proposed, %d would be applied, %d refused", g.Proposed, g.Auto, g.Rejected)
+	if g.Linked > 0 {
+		s += fmt.Sprintf(", %d already open", g.Linked)
+	}
+	return s
+}
+
 // String is the short, lasting summary for the run's result (no model text).
 func (g GateReport) String() string {
 	s := fmt.Sprintf("%d proposed, %d applied, %d refused", g.Proposed, g.Auto, g.Rejected)
@@ -113,51 +122,29 @@ func (g GateReport) String() string {
 }
 
 // Apply checks and writes the results. A result that is refused is recorded
-// with its reason, so that the run page says why.
+// with its reason, so that the run page says why. A dry run (REQ-832) goes
+// through the same checks, but every outcome is only noted (applyDry): the
+// gate is the one place where nothing is written for it, whatever the kind.
 func (g Gate) Apply(results []Result) (GateReport, error) {
-	var rep GateReport
-	// Only an account that still holds the right to act for the project
-	// (active, lead or owner there) lets the run write in its name: the rights
-	// the author had when saving the version may be gone by now.
-	account := g.Store.WorkflowRunActor(g.Run)
-	person := ""
-	if acc, err := g.Store.AccountByPrincipalID(fmt.Sprintf("person:%d", account)); err == nil && account > 0 {
-		person = acc.Name
+	if g.Run.DryRun {
+		return g.applyDry(results)
 	}
+	var rep GateReport
+	account, person := g.actor()
 	used := map[string]int{}
 	for _, r := range results {
 		rec := store.WorkflowResult{RunID: g.Run.ID, Project: g.Run.Project, Kind: r.Kind}
-		reason := ""
-		switch {
-		case g.Def == nil || g.Def.MaxOf(r.Kind) == 0:
-			reason = store.ResultNotDeclared
-		case used[r.Kind] >= g.Def.MaxOf(r.Kind):
-			reason = store.ResultOverMax
-		case slices.Contains(g.Policy.DenyKinds, r.Kind):
-			reason = store.ResultPolicy
-		case !hasEvidence(r.Evidence, g.Inputs):
-			reason = store.ResultNoEvidence
-		case r.Session != "" && !hasEvidence(r.Evidence, g.Sources[r.Session]):
-			// The quote has to be what a person typed in exactly that session.
-			reason = store.ResultNoEvidence
-		case account == 0 || person == "":
-			reason = store.ResultInvalid
-		case r.Kind == ResultIssue && r.SameAs > 0:
-			// The wish is already an open issue: the record points to it, and
-			// nothing is proposed a second time.
-			if openRequestIn(g.Store, g.Run.Project, r.SameAs) {
-				rec.State, rec.Reason, rec.Ref = store.ResultRejected, store.ResultExists, fmt.Sprintf("REQ-%d", r.SameAs)
-				if _, err := g.Store.RecordWorkflowResult(rec); err != nil {
-					return rep, err
-				}
-				rep.Linked++
-				continue
+		reason := g.verdict(r, used, account, person)
+		switch reason {
+		case "":
+		case store.ResultExists:
+			rec.State, rec.Reason, rec.Ref = store.ResultRejected, store.ResultExists, fmt.Sprintf("REQ-%d", r.SameAs)
+			if _, err := g.Store.RecordWorkflowResult(rec); err != nil {
+				return rep, err
 			}
-			reason = store.ResultBadTarget
+			rep.Linked++
+			continue
 		default:
-			reason = validResult(g.Store, g.Run.Project, r)
-		}
-		if reason != "" {
 			rec.State, rec.Reason = store.ResultRejected, reason
 			if _, err := g.Store.RecordWorkflowResult(rec); err != nil {
 				return rep, err
@@ -169,12 +156,7 @@ func (g Gate) Apply(results []Result) (GateReport, error) {
 		payload, _ := json.Marshal(r)
 		rec.Payload = string(payload)
 		w := writer{st: g.Store, run: g.Run, person: person, account: account}
-		// A comment and a requirement always wait for a person: they are words
-		// in a place people talk (and the policy does not offer them). The
-		// owner's automatic approval covers knowledge, issues, criteria and
-		// relations, including the link of an idea to a feature, which one
-		// click takes back.
-		if g.Policy.Auto(r.Kind) && (r.Kind == ResultKnowledge || g.trustedEvidence(r)) && (r.IdeaID == 0 || r.Kind == ResultRelation) {
+		if g.autoApplies(r) {
 			ref, err := w.apply(r, 0)
 			if err != nil {
 				rec.State, rec.Reason, rec.Payload = store.ResultRejected, store.ResultInvalid, ""
@@ -200,6 +182,94 @@ func (g Gate) Apply(results []Result) (GateReport, error) {
 		rep.Proposed++
 	}
 	return rep, nil
+}
+
+// applyDry runs every result through the checks of the gate and notes what
+// would have happened (store.WorkflowDryResult). It never applies, proposes or
+// records a real result: the writer is not even built.
+func (g Gate) applyDry(results []Result) (GateReport, error) {
+	var rep GateReport
+	account, person := g.actor()
+	used := map[string]int{}
+	for _, r := range results {
+		payload, _ := json.Marshal(r)
+		rec := store.WorkflowDryResult{RunID: g.Run.ID, Project: g.Run.Project, Kind: r.Kind, Payload: string(payload), EvidenceOK: g.evidenceFound(r)}
+		switch reason := g.verdict(r, used, account, person); {
+		case reason == store.ResultExists:
+			rec.Outcome, rec.Ref = store.DryLinked, fmt.Sprintf("REQ-%d", r.SameAs)
+			rep.Linked++
+		case reason != "":
+			rec.Outcome, rec.Reason = store.DryRefused, reason
+			rep.Rejected++
+		case g.autoApplies(r):
+			used[r.Kind]++
+			rec.Outcome = store.DryWouldApply
+			rep.Auto++
+		default:
+			used[r.Kind]++
+			rec.Outcome = store.DryWouldPropose
+			rep.Proposed++
+		}
+		if _, err := g.Store.RecordWorkflowDryResult(rec); err != nil {
+			return rep, err
+		}
+	}
+	return rep, nil
+}
+
+// evidenceFound says whether every quote of a result stands word for word in
+// the inputs (and, where the result names a session, in what was typed there).
+func (g Gate) evidenceFound(r Result) bool {
+	return hasEvidence(r.Evidence, g.Inputs) && (r.Session == "" || hasEvidence(r.Evidence, g.Sources[r.Session]))
+}
+
+// actor is the account the run acts for and its name. Only an account that
+// still holds the right to act for the project (active, lead or owner there)
+// lets the run write in its name: the rights the author had when saving the
+// version may be gone by now.
+func (g Gate) actor() (account int64, person string) {
+	account = g.Store.WorkflowRunActor(g.Run)
+	if acc, err := g.Store.AccountByPrincipalID(fmt.Sprintf("person:%d", account)); err == nil && account > 0 {
+		person = acc.Name
+	}
+	return account, person
+}
+
+// verdict is the reason the gate refuses a result, empty when it passes, or
+// store.ResultExists when the wish is already an open issue and the record only
+// points to it. It reads and never writes.
+func (g Gate) verdict(r Result, used map[string]int, account int64, person string) string {
+	switch {
+	case g.Def == nil || g.Def.MaxOf(r.Kind) == 0:
+		return store.ResultNotDeclared
+	case used[r.Kind] >= g.Def.MaxOf(r.Kind):
+		return store.ResultOverMax
+	case slices.Contains(g.Policy.DenyKinds, r.Kind):
+		return store.ResultPolicy
+	case !g.evidenceFound(r):
+		// The quotes have to stand in the inputs and, where a session is
+		// named, be what a person typed in exactly that session.
+		return store.ResultNoEvidence
+	case account == 0 || person == "":
+		return store.ResultInvalid
+	case r.Kind == ResultIssue && r.SameAs > 0:
+		// The wish is already an open issue: the record points to it, and
+		// nothing is proposed a second time.
+		if openRequestIn(g.Store, g.Run.Project, r.SameAs) {
+			return store.ResultExists
+		}
+		return store.ResultBadTarget
+	}
+	return validResult(g.Store, g.Run.Project, r)
+}
+
+// autoApplies says whether the owner's automatic approval applies a result at
+// once. A comment and a requirement always wait for a person: they are words
+// in a place people talk (and the policy does not offer them). The automatic
+// approval covers knowledge, issues, criteria and relations, including the link
+// of an idea to a feature, which one click takes back.
+func (g Gate) autoApplies(r Result) bool {
+	return g.Policy.Auto(r.Kind) && (r.Kind == ResultKnowledge || g.trustedEvidence(r)) && (r.IdeaID == 0 || r.Kind == ResultRelation)
 }
 
 // trustedEvidence says whether the quotes of a result stand in text that
@@ -271,6 +341,10 @@ func validResult(st *store.Store, project string, r Result) string {
 
 // writer writes on behalf of a run: everything carries the run's reference,
 // so that the chain guard sees the run as the origin of what follows.
+// errDryRunWrite: a dry run never writes; the gate keeps it from getting here,
+// this is the second line.
+var errDryRunWrite = errors.New("a dry run writes nothing")
+
 type writer struct {
 	st      *store.Store
 	run     store.WorkflowRun
@@ -307,6 +381,9 @@ func (w writer) actor() string { return w.person + " (" + w.ref() + ")" }
 // knowledge entry itself, or a note that stands for an issue, a criterion or a
 // relation.
 func (w writer) propose(r Result) (int64, error) {
+	if w.run.DryRun {
+		return 0, errDryRunWrite
+	}
 	return w.st.InsertKnowledge(w.note(r))
 }
 
@@ -349,6 +426,9 @@ func (w writer) note(r Result) store.Knowledge {
 // criterion or the relation. noteID is the accepted note, 0 for an automatic
 // approval.
 func (w writer) apply(r Result, noteID int64) (string, error) {
+	if w.run.DryRun {
+		return "", errDryRunWrite
+	}
 	switch r.Kind {
 	case ResultKnowledge:
 		if noteID > 0 {

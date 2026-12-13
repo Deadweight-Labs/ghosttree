@@ -178,6 +178,7 @@ func wfResultSummary(l lang, rows []wfResultRow) string {
 	var parts []string
 	for _, k := range []struct{ state, key string }{
 		{store.ResultProposed, "wf.sum.proposed"}, {store.ResultAccepted, "wf.sum.accepted"}, {store.ResultAuto, "wf.sum.auto"},
+		{store.DryWouldPropose, "wf.sum.would_propose"}, {store.DryWouldApply, "wf.sum.would_apply"},
 		{store.ResultUndone, "wf.sum.undone"}, {"linked", "wf.sum.linked"}, {store.ResultRejected, "wf.sum.rejected"},
 	} {
 		if n := count[k.state]; n > 0 {

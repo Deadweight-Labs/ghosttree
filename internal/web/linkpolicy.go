@@ -162,6 +162,7 @@ var linkRules = map[string]linkRule{
 	"POST /ui/workflows/template":           linkProof,
 	"POST /ui/workflows/undo":               linkProof,
 	"POST /ui/workflows/rerun":              linkProof,
+	"POST /ui/workflows/run":                linkProof,
 	"POST /ui/review/bulk":                  linkProof,
 	"POST /ui/review/held":                  linkProof,
 	"POST /ui/review/{id}/{verdict}":        linkProof,

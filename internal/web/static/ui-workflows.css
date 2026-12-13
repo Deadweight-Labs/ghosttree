@@ -127,3 +127,20 @@
 
 @keyframes wfspin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { :is(.g2.wf) .wfspin { animation: none; border-top-color: var(--accent-fg); } }
+
+/* Runs by hand (REQ-832): the form behind "Start run" and the marks of a dry run. */
+:is(.g2.wf) {
+  & .dact { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  & .wfstartf { display: grid; gap: 12px; min-width: 280px; padding: 12px 16px; }
+  & .wfstartf .pfield { display: grid; gap: 4px; font-size: 13px; }
+  & .wfstartf .pfield > span { font-weight: 600; }
+  & .wfstartf p { margin: 0; }
+  & .wfchk { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  & .wfdry { margin-right: 4px; }
+  & .wfrestitle { flex-basis: 100%; font-weight: 600; overflow-wrap: anywhere; }
+  & .wfresq { flex-basis: 100%; }
+  & .wfresq > summary { cursor: pointer; list-style: none; }
+  & .wfresq > summary::-webkit-details-marker { display: none; }
+  & .wfresq p { margin: 8px 0 0; color: var(--fg-muted); overflow-wrap: anywhere; }
+  & .wfquote { margin: 8px 0 0; padding-left: 12px; border-left: 2px solid var(--border-default); color: var(--fg-muted); overflow-wrap: anywhere; }
+}

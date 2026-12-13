@@ -20,6 +20,7 @@ var workflowRoutes = map[string]routeClass{
 	"GET /api/workflows/{name}":          classProject,
 	"PUT /api/workflows/{name}":          classProject,
 	"POST /api/workflows/{name}/enabled": classProject,
+	"POST /api/workflows/{name}/run":     classProject,
 }
 
 func init() {
@@ -34,6 +35,7 @@ func (a *api) registerWorkflowRoutes(mux *http.ServeMux) {
 	a.routeFunc(mux, "GET /api/workflows/{name}", a.getWorkflow)
 	a.routeFunc(mux, "PUT /api/workflows/{name}", a.saveWorkflow)
 	a.routeFunc(mux, "POST /api/workflows/{name}/enabled", a.enableWorkflow)
+	a.routeFunc(mux, "POST /api/workflows/{name}/run", a.runWorkflow)
 }
 
 // WorkflowDetail is a workflow with its versions, as GET /api/workflows/{name}
@@ -70,6 +72,8 @@ func writeWorkflowError(w http.ResponseWriter, err error) {
 		writeCoded(w, http.StatusConflict, "workflow_conflict", err.Error())
 	case errors.Is(err, store.ErrWorkflowDefExists):
 		writeCoded(w, http.StatusConflict, "workflow_exists", err.Error())
+	case errors.Is(err, store.ErrWorkflowStartRate):
+		writeCoded(w, http.StatusTooManyRequests, "rate_limited", err.Error())
 	case denyAccess(w, err):
 	default:
 		writeStoreError(w, http.StatusBadRequest, err)
@@ -188,4 +192,35 @@ func (a *api) enableWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"enabled": in.Enabled})
+}
+
+// WorkflowRunRequest is the body of POST /api/workflows/{name}/run (REQ-832):
+// start a run by hand against a merged pull request (PR) or an idea (Idea), or
+// with neither for a workflow on a schedule. DryRun calls the model and checks
+// the results, but writes nothing.
+type WorkflowRunRequest struct {
+	Project string `json:"project"`
+	PR      int64  `json:"pr,omitempty"`
+	Idea    int64  `json:"idea,omitempty"`
+	Event   string `json:"event,omitempty"`
+	DryRun  bool   `json:"dry_run,omitempty"`
+}
+
+// runWorkflow queues a run by hand. Whoever may change the project's workflows
+// may; a run's own token never starts one.
+func (a *api) runWorkflow(w http.ResponseWriter, r *http.Request) {
+	if !workflowWriter(w, r) {
+		return
+	}
+	var in WorkflowRunRequest
+	if err := readJSON(r, &in); err != nil {
+		writeCoded(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	run, err := a.access(r).StartWorkflowRun(store.WorkflowStartInput{Project: in.Project, Workflow: r.PathValue("name"), PR: in.PR, Idea: in.Idea, Event: in.Event, DryRun: in.DryRun})
+	if err != nil {
+		writeWorkflowError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, run)
 }
