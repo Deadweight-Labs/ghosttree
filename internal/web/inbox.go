@@ -25,8 +25,10 @@ type inboxAction struct {
 	AttentionID int64
 	// MentionID marks a mention in a text (comment, issue, pain) as read.
 	MentionID int64
-	ReadRoom  string
-	ReadSeq   int64
+	// ChronicleID takes a card of a subscription out of the inbox.
+	ChronicleID int64
+	ReadRoom    string
+	ReadSeq     int64
 	// ReadThreads: reading the room also reads the mentions in its threads.
 	ReadThreads bool
 	// Token is the CSRF token of the form behind a POST action.
@@ -279,6 +281,7 @@ func (a *app) inboxWaiting(r *http.Request, pa *store.ProjectAccess, who viewer,
 		rows = append(rows, bundles...)
 	}
 	rows = append(rows, a.inboxDecisions(l, pa, project, now)...)
+	rows = append(rows, a.inboxWatch(r, pa, l, project, now)...)
 	sortForYou(rows)
 	return rows, nil
 }
@@ -574,6 +577,8 @@ func sortInboxRows(rows []inboxRow) {
 func inboxCats(f forYouRow) []string {
 	var cats []string
 	switch {
+	case f.chronicleID != 0:
+		// A card of a subscription is under "All" only.
 	case f.taskID != 0:
 		cats = append(cats, "aufgaben")
 		if f.RequestID != 0 {
@@ -617,6 +622,11 @@ func (a *app) inboxRows(r *http.Request, forYou []forYouRow) []inboxRow {
 				row.Actions = append(row.Actions, inboxAction{Label: l.msg("inbox.act.done"), Short: l.msg("inbox.short.done"), AttentionID: f.attentionID})
 			} else {
 				row.Actions = []inboxAction{{Label: f.Action, Href: f.Href, Primary: true}}
+			}
+		case f.chronicleID != 0:
+			row.Actions = []inboxAction{{Label: f.Action, Href: f.Href, Primary: true}}
+			if forms {
+				row.Actions = append(row.Actions, inboxAction{Label: l.msg("inbox.act.seen"), Short: l.msg("inbox.short.seen"), ChronicleID: f.chronicleID})
 			}
 		case f.decisionID != 0:
 			// Answered with a variant (the buttons, set by inboxProposals) or on its page.

@@ -52,6 +52,8 @@ type Data struct {
 	// Balances is what an intake block tallied per session; the engine stores
 	// it with the run.
 	Balances []store.WorkflowBalance
+	// Chronicle is what the chronicle block decides on (REQ-836).
+	Chronicle *ChronicleData
 }
 
 // SessionText is what a person typed in one session.
@@ -375,6 +377,8 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 			b.WriteString("</session>\n")
 		}
 		return strings.TrimSpace(b.String()), true
+	case "chronicle.context", "chronicle.recent":
+		return a.chronicleValue(name)
 	case "requests.criteria":
 		list, err := a.st.OpenRequestCriteria(a.run.Project, 4*maxListLines)
 		if err != nil {

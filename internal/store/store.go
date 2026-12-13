@@ -1300,6 +1300,10 @@ func openWithOptions(path string, options OpenOptions, seed bool) (*Store, error
 		_ = db.Close()
 		return nil, err
 	}
+	if _, err := db.Exec(chronicleSchema); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if _, err := db.Exec(sessionShareSchema); err != nil {
 		_ = db.Close()
 		return nil, err

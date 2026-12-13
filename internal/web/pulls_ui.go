@@ -683,6 +683,7 @@ func (a *app) pullDetail(w http.ResponseWriter, r *http.Request, remote, id stri
 		v.Status = nil
 	}
 	v.Bar = a.pullSide(l, view, visible, d, v)
+	a.watchSide(r, l, v.Bar, pa, view.Project, store.WatchPull, v.N)
 	for _, k := range d.Brief.Knowledge {
 		if len(v.Know) >= pullKnowledgeMax {
 			v.KnowMore = len(d.Brief.Knowledge) - len(v.Know)

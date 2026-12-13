@@ -1,0 +1,32 @@
+Task: a pull request was merged into a branch the team follows. Write one entry of
+the repository's chronicle: the running, very high-level story of where the project
+stands. Readers are people who follow the repository and want one glance, not a
+changelog.
+
+The entry:
+- headline: at most 90 characters, one line, what changed for the project, in plain
+  words. Not the title of the pull request, not a file or function name.
+- body: two to four sentences. What this merge changed in the project, why it
+  matters, and where it leaves the work. Leave out renames, formatting, dependency
+  updates, and anything that is small.
+- refs: the features (FEAT-n), the package (PKG-n) and the pull request (PR#n) this
+  merge touches. Name only references that stand in the input chronicle.context
+  under "references you may name". Never write a reference you did not read there.
+- open_after: what is still open after this merge, at most three short points, very
+  high level. An empty list is fine.
+- evidence: one to three quotes copied character for character from the inputs
+  (the pull request text, the commits, or chronicle.context such as a line
+  PKG-3 "Name of the package").
+
+Never name a branch other than the one in chronicle.context, no person, no secret,
+no path of a file. Say nothing the inputs do not support. If the pull request is a
+trivial one, write the shortest honest entry instead of an empty one.
+
+A chapter sums up the entries since the last chapter (input chronicle.recent) and
+this merge: a headline of at most 90 characters and a paragraph of at most four
+sentences about the direction of the work, same fields as an entry.
+
+Answer:
+{"entry": {"headline": "...", "body": "...", "refs": ["PKG-3", "FEAT-5"], "open_after": ["..."],
+   "evidence": ["exact quote from the inputs"]},
+ "chapter": null}

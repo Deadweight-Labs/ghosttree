@@ -47,6 +47,12 @@ type Result struct {
 	// SameAs is the open issue that already carries a proposed issue: the run
 	// points to it instead of proposing a second one.
 	SameAs int64 `json:"same_as,omitempty"`
+	// Refs, Open, Branch and PR belong to a chronicle result (Title is the headline,
+	// Body the sentences, Type "entry" or "chapter"); see chronicle.go.
+	Refs   []string `json:"refs,omitempty"`
+	Open   []string `json:"open_after,omitempty"`
+	Branch string   `json:"branch,omitempty"`
+	PR     int64    `json:"pr,omitempty"`
 }
 
 // MinEvidenceRunes is the shortest quote that counts as evidence: a word or two
@@ -305,6 +311,8 @@ func validResult(st *store.Store, project string, r Result) string {
 			return store.ResultInvalid
 		}
 	case ResultIssue, ResultIdea, ResultPain:
+	case ResultChronicle:
+		return validChronicle(st, project, r)
 	case ResultCriterion:
 		if !inProject(r.RequestID) {
 			return store.ResultBadTarget
@@ -415,6 +423,8 @@ func (w writer) note(r Result) store.Knowledge {
 		k.Title = fmt.Sprintf("%sKommentar? IDEA-%d", ResultTitlePrefix, r.IdeaID)
 	case ResultRequirement:
 		k.Title = fmt.Sprintf("%sAnforderung? IDEA-%d: %s", ResultTitlePrefix, r.IdeaID, r.Title)
+	case ResultChronicle:
+		k.Title, k.Body = chronicleNote(r)
 	}
 	if k.Body == "" {
 		k.Body = r.Title
@@ -494,6 +504,8 @@ func (w writer) apply(r Result, noteID int64) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("IDEA-%d", r.IdeaID), nil
+	case ResultChronicle:
+		return w.applyChronicle(r, noteID)
 	case ResultRequirement:
 		pa := w.access()
 		cur, _, err := pa.IdeaConcept(r.IdeaID, 0)
@@ -660,6 +672,12 @@ func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 			return store.ErrWorkflowResult
 		}
 		err = st.SetCriterionState(id, "waived", requestdomain.Evidence{Kind: "session", Ref: store.WorkflowRunRefPrefix + strconv.FormatInt(res.RunID, 10), Person: person})
+	case ResultChronicle:
+		id, perr := strconv.ParseInt(strings.TrimPrefix(res.Ref, ChronicleRefPrefix), 10, 64)
+		if perr != nil {
+			return store.ErrWorkflowResult
+		}
+		err = st.RetireChronicle(id)
 	case ResultRelation:
 		if strings.HasPrefix(res.Ref, "FEAT-") {
 			err = undoIdeaLink(st, res)

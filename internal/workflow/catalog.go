@@ -25,10 +25,13 @@ const (
 	// a new idea of the project. ResultPain is a problem without a solution.
 	ResultIdea = "idea"
 	ResultPain = "pain"
+	// ResultChronicle is an entry or a chapter of the chronicle of a repository
+	// (REQ-836); chronicle.go says what it is checked against.
+	ResultChronicle = "chronicle"
 )
 
 // ResultKinds lists every kind of result, in the order the pages show them.
-var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultRequirement, ResultRelation, ResultComment, ResultDescription}
+var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultRequirement, ResultRelation, ResultComment, ResultDescription, ResultChronicle}
 
 // InputSpec is one input the machine puts together for a run: a fixed piece of
 // the event or of the project. Events lists the events that provide it; empty
@@ -76,6 +79,10 @@ var Inputs = []InputSpec{
 	{Name: "idea.decisions", Events: ideaEvents, Summary: "its decisions with outcome and reason", Assembled: true},
 	{Name: "idea.related", Events: ideaEvents, Summary: "other ideas of the project with words of its title", Assembled: true},
 	{Name: "features.related", Events: ideaEvents, Summary: "features of the project with words of its title", Assembled: true},
+	// The chronicle (REQ-836): what a merge touched, as far as every member reads it,
+	// and the entries since the last chapter (text an earlier run wrote from foreign text).
+	{Name: "chronicle.context", Events: []string{store.EventPRMerged}, Summary: "the target branch, the pull request, its package and the features it touches: the only references an entry may name", Assembled: true},
+	{Name: "chronicle.recent", Events: []string{store.EventPRMerged}, Summary: "the chronicle entries of the branch since its last chapter", Assembled: true, Foreign: true},
 }
 
 // prEvents are the events about a pull request: its merge and, while it is
@@ -180,6 +187,11 @@ func DefaultCatalog() Catalog {
 		{Name: PRWishesName, Version: "v1", Summary: "alias of ghosttree/intake, kept for workflows that name it: wishes not delivered become a proposed issue", Events: prEvents,
 			Inputs:  []string{"pr.sessions.user_messages", "pr.text", "pr.commits", "pr.diff", "requests.open"},
 			Results: []string{ResultIssue}, Model: true, Instruction: true, Alias: IntakeName, Run: Intake},
+		// The chronicle (REQ-836): one entry per merge into a followed branch and, when a
+		// package of three requests or more is merged or a person starts it, a chapter.
+		{Name: ChronicleName, Version: "v1", Summary: "after a merge: one chronicle entry with a headline, up to four sentences, the features, package and pull request it touches and what stays open; a chapter when a package of three requests or more is merged",
+			Events: []string{store.EventPRMerged}, Inputs: []string{"pr.text", "pr.commits", "pr.files", "pr.knowledge", "chronicle.context", "chronicle.recent"},
+			Results: []string{ResultChronicle}, Model: true, Instruction: true, Run: Chronicle},
 		{Name: IdeaMatchName, Version: "v1", Summary: "a new idea next to the ideas and features there are: a comment and links to features", Events: []string{store.EventIdeaCreated},
 			Inputs: []string{"idea.text", "idea.related", "features.related"}, Results: []string{ResultComment, ResultRelation}, Model: true, Instruction: true, Research: true, Run: IdeaMatch},
 		{Name: CriteriaName, Version: "v1", Summary: "a closed discussion: requirements for the concept, nothing while a decision is open", Events: []string{store.EventIdeaDiscussionClosed},

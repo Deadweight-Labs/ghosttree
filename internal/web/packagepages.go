@@ -364,6 +364,7 @@ func (a *app) packageDetail(w http.ResponseWriter, r *http.Request, remote, id s
 		v.Percent = v.Done * 100 / v.Total
 	}
 	v.Side = a.packageSide(r2, l, pa, remote, view.Href, full, v, owners)
+	a.watchSide(r2, l, v.Side, pa, remote, store.WatchPackage, full.ID)
 	v.Open = full.State == requestdomain.PackageOpen
 	v.StateOther = requestdomain.PackageClosed
 	if !v.Open {

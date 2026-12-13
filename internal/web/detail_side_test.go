@@ -63,8 +63,9 @@ func mustFollowTheOrder(t *testing.T, what, page string) string {
 		}
 		last = at
 	}
-	if strings.Contains(aside, `id="side-watch"`) {
-		t.Errorf("%s: the subscription shows although nothing is subscribed", what)
+	// The subscription is the switch, last: it says "Not subscribed" until somebody subscribes (REQ-836).
+	if g := sideGroupOf(aside, "watch"); g != "" && (!strings.Contains(g, "Not subscribed") || strings.Index(aside, g) < last) {
+		t.Errorf("%s: the subscription is not the last group or not off: %q", what, g)
 	}
 	return aside
 }

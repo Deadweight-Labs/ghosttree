@@ -1,6 +1,7 @@
 {{define "wfstart"}}<details class="dd wfstart"><summary class="gbtn">{{mi "play"}}{{t "wf.start"}}</summary><div class="pop r"><form class="wfstartf" method="post" action="/ui/workflows/run"><input type="hidden" name="csrf_token" value="{{.Token}}"><input type="hidden" name="project" value="{{.Project}}"><input type="hidden" name="name" value="{{.Name}}">
 {{if eq .Kind "pr"}}{{if .PRs}}<label class="pfield"><span>{{t "wf.start.pr"}}</span><select class="gfield" name="pr" required>{{range .PRs}}<option value="{{.Number}}">#{{.Number}} {{.Title}}</option>{{end}}</select></label>{{else}}<p class="muted">{{t "wf.start.no_pr"}}</p>{{end}}
 {{else if eq .Kind "idea"}}<label class="pfield"><span>{{t "wf.start.idea"}}</span><input class="gfield mono" name="idea" inputmode="numeric" required autocomplete="off"></label>{{end}}
+{{if .Chapter}}<label class="wfchk"><input type="checkbox" name="chapter" value="1"><span>{{t "repo.chron.start_chapter"}}</span></label>{{end}}
 <label class="wfchk"><input type="checkbox" name="dry_run" value="1" checked><span>{{t "wf.dry"}}</span></label>
 <button class="gbtn pri"{{if and (eq .Kind "pr") (not .PRs)}} disabled{{end}}>{{mi "play"}}{{t "wf.start.go"}}</button></form></div></details>{{end}}
 
