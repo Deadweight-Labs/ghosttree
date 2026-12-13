@@ -6,9 +6,36 @@
 /* Page frame */
 body.ui.gt { margin: 0; background: var(--canvas-default); color: var(--fg-default); font: 14px/1.5 var(--ui-font); -webkit-text-size-adjust: 100%; }
 body.ui.gt .shell { display: flex; flex-direction: column; min-height: 100vh; padding: 0; }
-.shell-main:has(> main.g2) { flex: 1; max-width: none; padding: 0; }
-.shell-main > main.g2 { max-width: none; padding: 0; background: var(--canvas-default); color: var(--fg-default); font: 14px/1.5 var(--ui-font); }
-.shell-main > main.g2 > .wrap { padding-top: 24px; padding-bottom: 48px; }
+.shell-main:has(> main.g2), .shell-main:has(> .rgrid) { flex: 1; max-width: none; padding: 0; }
+.shell-main > main.g2, .rbody > main.g2 { max-width: none; padding: 0; background: var(--canvas-default); color: var(--fg-default); font: 14px/1.5 var(--ui-font); }
+.shell-main > main.g2 > .wrap, .rbody > main.g2 > .wrap { padding-top: 24px; padding-bottom: 48px; }
+
+/* Sidebar of a repository tab (REQ-841): the pages of the tab that are not tabs themselves. It stands left of the
+   page, on the edge of the band, and does not scroll with the page. On a phone it becomes a row above the page that
+   scrolls sideways with the open page in view. */
+.rgrid { display: grid; grid-template-columns: 208px minmax(0, 1fr); align-items: start; flex: 1; }
+.rbody { min-width: 0; }
+.rside { position: sticky; top: 0; padding: 24px 0 24px 20px; font: 14px/1.5 var(--ui-font); }
+.rside-nav ul { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.rside-nav a { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; color: var(--fg-default); border-radius: 6px; white-space: nowrap; text-decoration: none; }
+.rside-nav a .i { flex: none; color: var(--fg-muted); }
+.rside-nav a > span:not(.counter):not(.band-wait) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rside-nav a:hover { background: var(--neutral-muted); text-decoration: none; }
+.rside-nav a.sel { background: var(--neutral-muted); font-weight: 600; }
+.rside-nav a.sel .i { color: var(--fg-default); }
+.rside-nav a.sel::before { content: ""; position: absolute; left: -12px; top: 6px; bottom: 6px; width: 3px; border-radius: 6px; background: var(--tab-accent); }
+.rside-nav .band-wait { display: inline-flex; align-items: center; }
+.rside-nav .band-wait .wdot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger-fg); }
+@media (max-width: 767px) {
+  .rgrid { display: block; }
+  .rside { position: static; padding: 0; border-bottom: 1px solid var(--border-default); background: var(--canvas-subtle); }
+  .rside-nav { overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .rside-nav::-webkit-scrollbar { display: none; }
+  .rside-nav ul { flex-direction: row; gap: 4px; padding: 6px 16px; width: max-content; }
+  .rside-nav a { min-height: 44px; padding: 0 12px; }
+  .rside-nav a.sel::before { left: 8px; right: 8px; top: auto; bottom: 0; width: auto; height: 3px; }
+  .rside-nav a > span:not(.counter):not(.band-wait) { flex: none; }
+}
 :is(.g2, .gh-header) .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 /* Header */

@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"html"
+	"html/template"
 	"net/http"
 	"net/url"
 	"slices"
@@ -38,6 +40,9 @@ type repoView struct {
 	External string
 	Project  string
 	Tabs     []repoTab
+	// Side is the sidebar of the open area (REQ-841): the pages of the tab that are not tabs themselves. Empty
+	// when the area has only one page.
+	Side []sideItem
 	// Waiting are the people the open tasks of the repository wait for; the band
 	// shows them as one stack that leads to the task list.
 	Waiting []string
@@ -48,27 +53,38 @@ type repoTab struct {
 	// Count is shown beside the label, "" shows nothing.
 	Count   string
 	Current bool
-	// More puts the tab into the second group of the band (behind the separator,
-	// as icon with number) instead of the row.
-	More bool
-	// Mentions is the number of unread mentions for the viewer behind the tab.
+	// Attention marks a tab with something in its sidebar that waits for the viewer (an unread mention, a task that
+	// waits for someone). It shows as a dot, never as a number.
+	Attention template.HTML
+}
+
+// MentionKey is the catalog key of the tooltip of the mention count.
+func (s sideItem) MentionKey() string {
+	if s.Mentions == 1 {
+		return "ui.band.mentions_one"
+	}
+	return "ui.band.mentions"
+}
+
+// sideItem is one page of the sidebar of a tab.
+type sideItem struct {
+	Key, Label, Href, Icon string
+	// Count is the number of open things, "" shows nothing. A total never stands here (it stands in the list head).
+	Count   string
+	Current bool
+	// Mentions is the number of unread mentions for the viewer behind the entry.
 	Mentions int
+	Waiting  []string
 }
 
 // repoTabIcons names the icon of each tab of the band.
-var repoTabIcons = map[string]string{"code": "code", "issues": "issue", "pulls": "pr", "knowledge": "book", "docs": "file", "runbooks": "play", "workflows": "sprout", "rooms": "chat", "sessions": "term", "commits": "commit", "tasks": "tasks", "packages": "list", "insights": "chart", "settings": "gear"}
+var repoTabIcons = map[string]string{"code": "code", "issues": "issue", "pulls": "pr", "knowledge": "book", "docs": "file", "runbooks": "play", "workflows": "sprout", "rooms": "chat", "sessions": "term", "commits": "commit", "tasks": "tasks", "packages": "list", "insights": "chart", "settings": "gear", "ideas": "idea", "pains": "pain", "branches": "branch", "features": "star", "review": "check", "context": "bot"}
 
-// Band is the tab band under the header: the row, and behind the separator the
-// tabs of the second group.
+// Band is the tab band under the header: one row of at most seven tabs in a fixed order.
 func (v *repoView) Band() *bandView {
 	b := &bandView{Label: "repo.tabs", Waiting: v.Waiting}
 	for _, t := range v.Tabs {
-		bt := bandTab{Key: t.Key, Label: t.Label, Href: t.Href, Icon: repoTabIcons[t.Key], Count: t.Count, Mentions: t.Mentions, Current: t.Current}
-		if t.More {
-			b.Extras = append(b.Extras, bt)
-		} else {
-			b.Tabs = append(b.Tabs, bt)
-		}
+		b.Tabs = append(b.Tabs, bandTab{Key: t.Key, Label: t.Label, Href: t.Href, Icon: repoTabIcons[t.Key], Count: t.Count, Dot: t.Attention, Current: t.Current})
 	}
 	return b
 }
@@ -323,7 +339,6 @@ func (a *app) repoRoute(w http.ResponseWriter, r *http.Request) {
 	case "branches":
 		// The list of branches is a page of the Code tab: the tab stays open.
 		h = a.branchesPage
-		tab = "code"
 	case "runbooks":
 		h = a.runbooksPage
 	case "workflows":
@@ -346,7 +361,6 @@ func (a *app) repoRoute(w http.ResponseWriter, r *http.Request) {
 		if tab == "context" {
 			h = a.contextPage
 		}
-		tab = "knowledge"
 	case "sessions":
 		h = a.sessionsPage
 	case "settings":
@@ -482,46 +496,173 @@ func (a *app) repoViewFor(r *http.Request, pa *store.ProjectAccess, kind viewerK
 	if org, ok := a.holdingOrg(r, remote); ok {
 		v.Org, v.Initials, v.OrgHref = org.Name, initialsOf(org.Name), "/ui/"+pathEscapeAll(org.Slug)
 	}
-	tab := func(key, label string, count string, more bool) {
-		href := base
-		if key != "code" {
-			href += "/" + key
+	return a.fillRepoTabs(r, v, pa, kind, remote, current)
+}
+
+// repoAreas groups the pages of a repository under the seven tabs of its band (REQ-841). The first page of an
+// area is the page its tab opens; the others stand in the sidebar of that tab. A page that is not listed is a tab
+// of its own (pulls, workflows, insights, settings).
+var repoAreas = []struct {
+	Tab   string
+	Pages []string
+}{
+	{"code", []string{"code", "commits", "branches"}},
+	{"issues", []string{"issues", "ideas", "pains", "packages", "tasks"}},
+	{"knowledge", []string{"knowledge", "review", "context", "docs", "features", "runbooks", "sessions", "rooms"}},
+}
+
+// repoPageLabels are the catalog keys of the names of the pages of a repository.
+var repoPageLabels = map[string]string{
+	"code": "repo.tab.code", "issues": "repo.tab.issues", "pulls": "repo.tab.pulls", "knowledge": "repo.tab.knowledge",
+	"workflows": "repo.tab.workflows", "insights": "repo.tab.insights", "settings": "repo.tab.settings",
+	"commits": "repo.tab.commits", "branches": "repo.tab.branches", "ideas": "repo.tab.ideas", "pains": "repo.tab.pains",
+	"packages": "repo.tab.packages", "tasks": "repo.tab.tasks", "review": "repo.tab.review", "context": "repo.tab.context",
+	"docs": "repo.tab.docs", "features": "repo.tab.features", "runbooks": "repo.tab.runbooks", "sessions": "repo.tab.sessions", "rooms": "repo.tab.rooms",
+}
+
+// tabHolding is the tab that holds a page.
+func tabHolding(page string) string {
+	for _, ar := range repoAreas {
+		if slices.Contains(ar.Pages, page) {
+			return ar.Tab
 		}
-		v.Tabs = append(v.Tabs, repoTab{Key: key, Label: label, Href: href, Count: count, Current: key == current, More: more})
 	}
-	mentions := func(key string) {
-		if r != nil && key == "rooms" {
-			v.Tabs[len(v.Tabs)-1].Mentions = a.roomMentions(r, remote)
+	return page
+}
+
+// repoPageHref is the address of a page of the repository with the given base address. Ideas and pains are
+// segments of the issue list; the address /ideas and /pains still works but redirects there.
+func repoPageHref(base, page string) string {
+	switch page {
+	case "code":
+		return base
+	case "ideas":
+		return base + "/issues?q=" + url.QueryEscape("is:idea is:open")
+	case "pains":
+		return base + "/issues?q=" + url.QueryEscape("is:pain is:open")
+	}
+	return base + "/" + page
+}
+
+// repoPage is the page the request stands on, finer than the tab: an idea or a pain stands in the issue area, but
+// it is the entry Ideas or Pains that is open, not Issues.
+func repoPage(r *http.Request, current string) string {
+	if r == nil || current != "issues" {
+		return current
+	}
+	if strings.Contains(r.URL.Path, "/ideas/") {
+		return "ideas"
+	}
+	if strings.Contains(r.URL.Path, "/pains/") {
+		return "pains"
+	}
+	if strings.HasSuffix(r.URL.Path, "/issues") {
+		switch parseIssueQuery(r.URL.Query().Get("q")).Segment {
+		case segIdea:
+			return "ideas"
+		case segPain:
+			return "pains"
 		}
 	}
-	tab("code", "repo.tab.code", "", false)
-	tab("issues", "repo.tab.issues", a.openIssues(pa, remote), false)
-	tab("pulls", "repo.tab.pulls", a.pullCount(pa, remote), false)
-	tab("knowledge", "repo.tab.knowledge", a.knowledgeCount(pa, remote), false)
-	// Documents: the tab shows once there is one the viewer may read.
-	if n := a.docCount(pa, remote); n > 0 || current == "docs" {
-		tab("docs", "repo.tab.docs", countText(n), false)
-	}
-	tab("runbooks", "repo.tab.runbooks", "", false)
-	if pa.CanSeeWorkflows(remote) {
-		tab("workflows", "repo.tab.workflows", "", false)
-	}
-	// Behind the separator, as in the mock: rooms, then the lists that show as icon
-	// with their number (sessions, features, commits), settings last.
-	if kind != viewerGuest {
-		tab("rooms", "repo.tab.rooms", "", true)
-		mentions("rooms")
-	}
-	tab("sessions", "repo.tab.sessions", a.sessionCount(pa, remote), true)
-	tab("features", "repo.tab.features", a.featureCount(pa, remote), true)
-	tab("commits", "repo.tab.commits", a.commitCount(pa, remote), true)
+	return current
+}
+
+// fillRepoTabs sets the tabs and the sidebar of the open area. At most seven tabs stand in a fixed order, and a
+// tab whose feature is not on for the viewer is missing, as on GitHub. Only the tabs of issues and pull requests
+// carry a number, and that number counts what is open.
+func (a *app) fillRepoTabs(r *http.Request, v *repoView, pa *store.ProjectAccess, kind viewerKind, remote, current string) *repoView {
+	base := v.Href
+	hrefOf := func(page string) string { return repoPageHref(base, page) }
+	page := repoPage(r, current)
+	open := tabHolding(page)
 	tasks := a.repoOpenTasks(pa, remote)
 	v.Waiting = waitersOf(tasks)
-	tab("tasks", "repo.tab.tasks", countText(len(tasks)), true)
-	tab("packages", "repo.tab.packages", a.packageCount(pa, remote), true)
-	tab("insights", "repo.tab.insights", "", true)
+	tab := func(key, count string, dot template.HTML) {
+		v.Tabs = append(v.Tabs, repoTab{Key: key, Label: repoPageLabels[key], Href: hrefOf(key), Count: count, Current: key == open, Attention: dot})
+	}
+	mentions := 0
+	if r != nil && kind != viewerGuest {
+		mentions = a.roomMentions(r, remote)
+	}
+	var l lang
+	if r != nil {
+		l = a.langFor(r)
+	}
+	var knowledgeDot template.HTML
+	if mentions > 0 {
+		key := "ui.band.mentions"
+		if mentions == 1 {
+			key = "ui.band.mentions_one"
+		}
+		tip := html.EscapeString(l.msg(key, mentions))
+		knowledgeDot = template.HTML(`<span class="band-wait" role="img" title="` + tip + `" aria-label="` + tip + `"><span class="wdot"></span></span>`)
+	}
+	var issuesDot template.HTML
+	if len(v.Waiting) > 0 {
+		issuesDot = waitDot(l, v.Waiting)
+	}
+	tab("code", "", "")
+	tab("issues", a.openIssues(pa, remote), issuesDot)
+	tab("pulls", a.pullCount(pa, remote), "")
+	tab("knowledge", "", knowledgeDot)
+	if pa.CanSeeWorkflows(remote) {
+		tab("workflows", "", "")
+	}
+	if pa == nil || pa.GateList(remote, store.ResRequest, true) == nil {
+		tab("insights", "", "")
+	}
 	if pa != nil && pa.Check(remote, store.ResLabel, store.ActEdit, store.Object{}) == nil {
-		tab("settings", "repo.tab.settings", "", true)
+		tab("settings", "", "")
+	}
+
+	// The sidebar of the open area.
+	var pages []string
+	for _, ar := range repoAreas {
+		if ar.Tab == open {
+			pages = ar.Pages
+		}
+	}
+	reviewer := r != nil && a.shellBaseFor(r).who.reviewer
+	has := func(p string) bool {
+		switch p {
+		case "review", "context":
+			return reviewer
+		case "rooms":
+			return kind != viewerGuest
+		case "docs":
+			return a.docCount(pa, remote) > 0 || page == "docs"
+		}
+		return true
+	}
+	var segs map[string]int
+	if open == "issues" {
+		segs = a.issueSegmentCounts(pa, remote)
+	}
+	for _, p := range pages {
+		if !has(p) {
+			continue
+		}
+		it := sideItem{Key: p, Label: repoPageLabels[p], Href: hrefOf(p), Icon: repoTabIcons[p], Current: p == page}
+		switch p {
+		case "issues":
+			it.Count = countText(segs[segIssue])
+		case "ideas":
+			it.Count = countText(segs[segIdea])
+		case "pains":
+			it.Count = countText(segs[segPain])
+		case "packages":
+			it.Count = a.packageCount(pa, remote)
+		case "tasks":
+			it.Count, it.Waiting = countText(len(tasks)), v.Waiting
+		case "review":
+			it.Count = countText(a.pendingFor(pa, remote))
+		case "rooms":
+			it.Mentions = mentions
+		}
+		v.Side = append(v.Side, it)
+	}
+	if len(v.Side) < 2 {
+		v.Side = nil
 	}
 	return v
 }
@@ -596,8 +737,6 @@ func countText(n int) string {
 	switch {
 	case n <= 0:
 		return ""
-	case n >= repoCountAt:
-		return strconv.Itoa(repoCountAt-1) + "+"
 	}
 	return strconv.Itoa(n)
 }
@@ -606,11 +745,11 @@ func countText(n int) string {
 // It asks the list's own query: the store's counter reads the branch axis of a
 // request differently and misses requests that have a branch.
 func (a *app) openIssueCount(pa *store.ProjectAccess, remote string) int {
-	page, err := a.store.SearchRequestsWith(pa.RequestFilter(requestdomain.SearchFilter{Scope: scope.Axes{Project: remote}, State: "open", Limit: repoCountAt}), store.SearchAuto)
+	n, err := pa.CountRequests(scope.Axes{Project: remote}, "open")
 	if err != nil {
 		return 0
 	}
-	return len(page.Results)
+	return n
 }
 
 func (a *app) openIssues(pa *store.ProjectAccess, remote string) string {

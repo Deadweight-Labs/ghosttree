@@ -101,11 +101,14 @@ type paletteView struct{ Groups []paletteGroup }
 type palettePageDef struct{ key, label, mark string }
 
 var paletteRepoPages = []palettePageDef{
+	// The tabs, in the order of the band, then the pages of the sidebars (see repoAreas).
 	{"code", "repo.tab.code", "code"}, {"issues", "repo.tab.issues", "issue"}, {"pulls", "repo.tab.pulls", "pr"},
-	{"knowledge", "repo.tab.knowledge", "book"}, {"packages", "repo.tab.packages", "list"}, {"docs", "repo.tab.docs", "file"},
-	{"runbooks", "repo.tab.runbooks", "play"}, {"workflows", "repo.tab.workflows", "sprout"}, {"rooms", "repo.tab.rooms", "chat"},
-	{"sessions", "repo.tab.sessions", "term"}, {"features", "repo.tab.features", "star"}, {"commits", "repo.tab.commits", "commit"},
-	{"tasks", "repo.tab.tasks", "tasks"}, {"settings", "repo.tab.settings", "gear"},
+	{"knowledge", "repo.tab.knowledge", "book"}, {"workflows", "repo.tab.workflows", "sprout"}, {"insights", "repo.tab.insights", "chart"},
+	{"settings", "repo.tab.settings", "gear"},
+	{"commits", "repo.tab.commits", "commit"}, {"branches", "repo.tab.branches", "branch"},
+	{"ideas", "repo.tab.ideas", "idea"}, {"pains", "repo.tab.pains", "pain"}, {"packages", "repo.tab.packages", "list"}, {"tasks", "repo.tab.tasks", "tasks"},
+	{"review", "repo.tab.review", "check"}, {"context", "repo.tab.context", "bot"}, {"docs", "repo.tab.docs", "file"},
+	{"features", "repo.tab.features", "star"}, {"runbooks", "repo.tab.runbooks", "play"}, {"sessions", "repo.tab.sessions", "term"}, {"rooms", "repo.tab.rooms", "chat"},
 }
 
 // paletteIDPrefix is how the number of an object of a kind of reference is written.
@@ -269,16 +272,24 @@ func (a *app) palettePages(r *http.Request, l lang, pa *store.ProjectAccess, bas
 				if guest {
 					continue
 				}
+			case "review", "context":
+				if !base.who.reviewer {
+					continue
+				}
+			case "insights":
+				if pa.GateList(here, store.ResRequest, true) != nil {
+					continue
+				}
+			case "docs":
+				if a.docCount(pa, here) == 0 {
+					continue
+				}
 			case "settings":
 				if pa.Check(here, store.ResLabel, store.ActEdit, store.Object{}) != nil {
 					continue
 				}
 			}
-			href := repo
-			if p.key != "code" {
-				href += "/" + p.key
-			}
-			offer(l.msg(p.label), lead, "", href, p.mark)
+			offer(l.msg(p.label), lead, "", repoPageHref(repo, p.key), p.mark)
 		}
 	}
 	offer(l.msg("nav.home"), "", "", "/ui/", "ghost")

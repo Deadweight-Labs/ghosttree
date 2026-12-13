@@ -691,6 +691,10 @@ func (a *app) knowledgeSegs(r *http.Request, pa *store.ProjectAccess, l lang, pr
 	if !a.shellBaseFor(r).who.reviewer {
 		return nil
 	}
+	// In a repository the sidebar of the Knowledge tab holds these pages (REQ-841).
+	if rv := repoFrom(r); rv != nil && len(rv.Side) > 0 {
+		return nil
+	}
 	pending := countText(a.pendingFor(pa, project))
 	segs := []knSeg{
 		{Kind: "entries", Label: l.msg("knowledge.seg.entries"), Href: knowledgeBase(r, project), Count: entries},
@@ -880,7 +884,7 @@ func (a *app) reviewPage(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	pa := a.access(r)
 	project := a.projectParam(r)
-	r = a.repoScopedChosen(r, project, "knowledge")
+	r = a.repoScopedChosen(r, project, "review")
 	hidden, stop := a.gateList(w, r, pa, project, store.ResKnowledge)
 	if stop {
 		return

@@ -255,6 +255,8 @@ type contextView struct {
 	Size    string
 	Waiting int
 	Segs    []knSeg
+	// EntriesHref is the list of entries, the next step of an empty page; "" when the viewer has no project to list.
+	EntriesHref string
 	// DeliveredHref and PreviewHref are the two views, Review the page behind "n to review".
 	DeliveredHref, PreviewHref, ReviewHref string
 	// Described are the newest descriptions of files and folders of the project (the ghosts an agent gets with a
@@ -301,7 +303,7 @@ func (a *app) describedPaths(r *http.Request, pa *store.ProjectAccess, project s
 func (a *app) contextPage(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	project := a.projectParam(r)
-	r = a.repoScopedChosen(r, project, "knowledge")
+	r = a.repoScopedChosen(r, project, "context")
 	preview := r.URL.Query().Get("preview") == "1"
 	view := &contextView{Project: project, Preview: preview}
 	if project == "" {
@@ -369,6 +371,9 @@ func (a *app) contextPage(w http.ResponseWriter, r *http.Request) {
 	view.PreviewHref = withQuery(r, map[string]string{"preview": "1"})
 	view.ReviewHref = knowledgeSub(r, project, "/ui/review", "/review")
 	view.Segs = a.knowledgeSegs(r, pa, l, project, "context", a.knowledgeCountText(pa, project))
+	if project != "" {
+		view.EntriesHref = knowledgeBase(r, project)
+	}
 	view.Described, view.DescribedN = a.describedPaths(r, pa, project)
 	view.CodeHref = repoHref(project)
 	a.renderBrowser(w, r, "context", pageData{Title: l.msg("context.title"), ContextV: view})

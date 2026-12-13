@@ -36,9 +36,10 @@
 </div></div>
 {{with .Repo}}{{template "uiband" .Band}}{{end}}{{with .OrgBand}}{{template "uiband" .}}{{end}}
 <div class="shell-main">
+{{with .Repo}}{{if .Side}}<div class="rgrid"><aside class="rside"><nav class="rside-nav" aria-label="{{t "repo.side"}}"><ul>{{range .Side}}<li><a data-side="{{.Key}}" href="{{.Href}}"{{if .Current}} aria-current="page" class="sel"{{end}}>{{mi .Icon}}<span>{{t .Label}}</span>{{if .Mentions}}<span class="counter att" title="{{t .MentionKey .Mentions}}">@{{.Mentions}}</span>{{else if .Count}}<span class="counter">{{.Count}}</span>{{end}}{{if .Waiting}}{{waitDot .Waiting}}{{end}}</a></li>{{end}}</ul></nav></aside><div class="rbody">{{end}}{{end}}
 {{end}}
 
-{{define "foot"}}</main>{{if .Shell.On}}</div>{{if not .Coord.Active}}{{template "uifoot" .}}{{end}}</div>{{end}}<script src="{{asset "localtime.js"}}"></script><script src="{{asset "bundle-base.js"}}" defer></script>{{range .Scripts}}<script src="{{asset .}}" defer></script>{{end}}<script src="{{asset "mentions.js"}}" defer></script></body></html>{{end}}
+{{define "foot"}}</main>{{if .Shell.On}}{{with .Repo}}{{if .Side}}</div></div>{{end}}{{end}}</div>{{if not .Coord.Active}}{{template "uifoot" .}}{{end}}</div>{{end}}<script src="{{asset "localtime.js"}}"></script><script src="{{asset "bundle-base.js"}}" defer></script>{{range .Scripts}}<script src="{{asset .}}" defer></script>{{end}}<script src="{{asset "mentions.js"}}" defer></script></body></html>{{end}}
 
 {{define "exfrom"}}{{with .}}<p class="ex-from ov-meta">{{if .Project}}<span class="ex-proj">{{.Project}}</span>{{end}}{{range .Items}}<span>{{if .Label}}<span class="ex-k">{{.Label}}</span> {{end}}{{if .Href}}<a class="kn-link" href="{{.Href}}"{{if .External}} rel="noopener noreferrer"{{end}}>{{.Text}}</a>{{else if .Code}}<code>{{.Text}}</code>{{else}}{{.Text}}{{end}}</span>{{end}}</p>{{end}}{{end}}
 

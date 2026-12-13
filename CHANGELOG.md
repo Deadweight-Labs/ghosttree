@@ -1014,6 +1014,15 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Changed
 
+- The tab row of a repository has at most seven tabs in a fixed order (Code,
+  Issues, Pull requests, Knowledge, Workflows, Insights, Settings) and no
+  "More" menu. The other pages stand in a sidebar of the tab they belong to:
+  Commits and Branches under Code; Ideas, Pains, Packages and Tasks under
+  Issues; Review, Agent context, Documents, Features, Runbooks, Sessions and
+  Rooms under Knowledge. A tab without its feature is missing. Only the Issues
+  and Pull requests tabs carry a number, and it counts what is open, in full
+  ("99+" is gone). Every old address still works, and the command palette
+  offers the same pages.
 - The account menu has two groups (profile, repositories, agents, organizations;
   settings, appearance, sign out) and no work numbers. Every number in the
   header now stands once.
