@@ -16,3 +16,4 @@
 @media (max-width: 900px) {
   :is(.g2.gt-garden) .gt-grid { grid-template-columns: 1fr; }
 }
+.gt-garden .gt-jobs { margin: 0 0 8px; padding-left: 18px; }
