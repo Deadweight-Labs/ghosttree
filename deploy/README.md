@@ -989,8 +989,14 @@ Until step 4 is done for an organization, its gardener runs as before on
 
 ## Gardener in the sandbox
 
-`ghosttree-garden.service` runs the gardener (`ctx garden check-knowledge`) as a
-Claude Code agent. Its entries are data an attacker may have written, so the
+`ghosttree-garden.service` runs the gardener as a Claude Code agent. Its
+`run.sh` must call `ctx garden run-due` and nothing else: only run-due asks the
+server for the switch, the schedule and the budget and records each run (the
+tab Workflows lists it as the system workflow "Gardener"). A `run.sh` that calls
+`ctx garden check-knowledge` directly ignores all three and leaves no recorded
+run; the tab then says "Runs outside the settings". `check-knowledge` called by
+hand warns on stderr when the switch is off for the project; `--force` silences
+it. Its entries are data an attacker may have written, so the
 session is treated as untrusted:
 
 - **No Bash.** The session gets Read, Grep and Glob (only below the checkout)

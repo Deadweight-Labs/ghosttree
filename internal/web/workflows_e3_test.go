@@ -210,7 +210,8 @@ func TestTemplateKnowledgeAfterMergeProposesWhatTheDiffTaught(t *testing.T) {
 	}
 	e.engine.Resolver = resolver
 	where := e.fromTemplate(t, "wissen-nach-merge")
-	if where != "/ui/x/shell/workflows/wissen-nach-merge?done=created" {
+	// No pull request reported a default branch here, so no branches are guessed.
+	if where != "/ui/x/shell/workflows/wissen-nach-merge?done=created&branches=unknown" {
 		t.Fatalf("lands on %s", where)
 	}
 	def, err := e.St.WorkflowDefByName(shellProject, "wissen-nach-merge")

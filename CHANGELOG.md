@@ -1059,6 +1059,21 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Changed
 
+- The Workflows tab is built like Actions: the workflows on the left, the
+  gardener and the distiller pinned and marked as system workflows, the runs on
+  the right with status, trigger, pull request, branch, duration, cost and age.
+  The runs filter by workflow, status, trigger and branch (parameters of the
+  address, so a link keeps the filter). The gardener's tab no longer keeps a
+  run list of its own but leads to the system workflows there, and says what
+  its one switch runs. Before a workflow is switched on, its page and "From
+  template" say when no AI connection or alias is reachable, and templates for
+  pr.merged propose the default and the development branch instead of firing on
+  the default branch only (and none when the default branch is not known).
+  The gardener shows "Running" only with a recorded run in the last 48 hours,
+  and "Runs outside the settings" when it wrote entries no recorded run covers.
+  `ctx garden check-knowledge` warns on stderr when the switch is off for the
+  project (`--force` silences it); a timer should call `ctx garden run-due`.
+
 - The tab row of a repository has at most seven tabs in a fixed order (Code,
   Issues, Pull requests, Knowledge, Workflows, Insights, Settings) and no
   "More" menu. The other pages stand in a sidebar of the tab they belong to:
