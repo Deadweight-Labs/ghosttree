@@ -292,16 +292,16 @@ func (s *Store) SetGardenSettings(actorPrincipal string, in GardenSettings) erro
 	if err != nil {
 		return err
 	}
-	// The gardener is a service: it works only where a project names it. The
-	// owner who picks repositories gives it the role member there, in a
-	// personal namespace as a guest of it (security review 16). Repositories
-	// the settings named before and no longer name (all of them when switched
-	// off) lose that role again; roles somebody granted by hand stay.
 	if _, err := tx.Exec(`INSERT INTO distill_settings(org_id,enabled,updated_by,updated_at) VALUES(?,?,?,?)
 		ON CONFLICT(org_id) DO UPDATE SET enabled=excluded.enabled, updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
 		in.OrgID, boolInt(in.Distill), actor, now()); err != nil {
 		return err
 	}
+	// The gardener is a service: it works only where a project names it. The
+	// owner who picks repositories gives it the role member there, in a
+	// personal namespace as a guest of it (security review 16). Repositories
+	// the settings named before and no longer name (all of them when switched
+	// off) lose that role again; roles somebody granted by hand stay.
 	if gardener := gardenerIDTx(tx); gardener > 0 {
 		var keep []string
 		if in.Enabled {

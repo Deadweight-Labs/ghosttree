@@ -25,8 +25,9 @@ func cmdDistillSessions(args []string, stdout io.Writer) int {
 	collect := fs.Bool("collect", false, "ingest results of finished batch jobs")
 	dryRun := fs.Bool("dry-run", false, "with --submit or --reprocess-version: report without changing anything")
 	reprocess := fs.String("reprocess-version", "", "put sessions distilled under this prompt version back in the queue")
+	budgetTotal := fs.Float64("budget-total", 0, "with --submit: most the batches of one pass may cost in total over all projects, in USD (0: no cap); a project whose batch would pass it is left for the next pass")
 	asWorkflow := fs.Bool("workflow", false, "run as the system workflow ghosttree/distill-sessions: only the projects of namespaces whose owner switched it on, one recorded run per project")
-	if fs.Parse(args) != nil || *idle <= 0 || *limit <= 0 {
+	if fs.Parse(args) != nil || *idle <= 0 || *limit <= 0 || *budgetTotal < 0 {
 		return 2
 	}
 	if *requests && *collect {
@@ -55,12 +56,15 @@ func cmdDistillSessions(args []string, stdout io.Writer) int {
 	filters := []scope.Axes{filter}
 	var rec *distillRecorder
 	if *asWorkflow {
-		rec = &distillRecorder{st: st, started: time.Now(), runs: map[string]*store.DistillRun{}}
+		rec = &distillRecorder{st: st, started: time.Now(), runs: map[string]*store.DistillRun{}, allowed: map[string]bool{}}
 		defer rec.flush(stdout)
 		projects, err := st.DistillProjects()
 		if err != nil {
 			fmt.Fprintf(stdout, "list projects: %v\n", err)
 			return 1
+		}
+		for _, p := range projects {
+			rec.allowed[p] = true
 		}
 		filters = filters[:0]
 		for _, p := range projects {
@@ -94,6 +98,10 @@ func cmdDistillSessions(args []string, stdout io.Writer) int {
 		return 1
 	}
 	if !*submit && !*collect {
+		if *budgetTotal > 0 {
+			fmt.Fprintln(stdout, "--budget-total needs --submit: the synchronous path reports no cost and cannot be capped")
+			return 2
+		}
 		code := 0
 		for _, f := range filters {
 			if c := distillSynchronously(st, model, f, cutoff, *limit, rec, stdout); c != 0 {
@@ -115,8 +123,23 @@ func cmdDistillSessions(args []string, stdout io.Writer) int {
 		}
 	}
 	if *submit {
-		code := 0
+		code, spent := 0, 0.0
 		for _, f := range filters {
+			if *budgetTotal > 0 {
+				// The batch is priced at its cap before it is sent; one that would
+				// pass the total of this pass waits for the next.
+				next, err := projectedBatchCost(st, batch, f, cutoff, cfg.Model, *limit, *requests)
+				if err != nil {
+					fmt.Fprintf(stdout, "submit: %v\n", err)
+					code = 1
+					continue
+				}
+				if !budgetAllows(*budgetTotal, spent, next) {
+					fmt.Fprintf(stdout, "%s: a batch of at most $%.2f would pass the total of $%.2f for this pass (spent so far $%.2f): left for the next pass\n", f.Project, next, *budgetTotal, spent)
+					continue
+				}
+				spent += next
+			}
 			if c := submitBatch(st, batch, f, cutoff, cfg.Model, *limit, *dryRun, *requests, rec, stdout); c != 0 {
 				code = c
 			}
@@ -151,6 +174,25 @@ func releaseForReprocessing(st *store.Store, version string, filter scope.Axes, 
 	fmt.Fprintf(stdout, "released %d sessions distilled under %q in %s; they will be resubmitted as %q\n",
 		affected, version, scopeLabel, sessiondistill.PromptVersion)
 	return 0
+}
+
+// budgetAllows says whether a batch that costs at most next still fits the
+// total of a pass; a total of 0 is no cap.
+func budgetAllows(total, spent, next float64) bool {
+	return total <= 0 || spent+next <= total
+}
+
+// projectedBatchCost is the most the batch of one project would cost, worked out
+// without sending it.
+func projectedBatchCost(st *store.Store, client llm.BatchClient, filter scope.Axes, cutoff, model string, limit int, requests bool) (float64, error) {
+	report, err := sessiondistill.SubmitBatch(context.Background(), st, client, sessiondistill.SubmitOptions{
+		Filter: filter, IdleBefore: cutoff, Limit: limit, Model: model,
+		Budget: sessiondistill.DefaultBudget, DryRun: true, Requests: requests,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return sessiondistill.BatchCostUSD(report.EstimatedTokens, report.Sessions*sessiondistill.MaxOutputTokens), nil
 }
 
 func submitBatch(st *store.Store, client llm.BatchClient, filter scope.Axes, cutoff, model string, limit int, dryRun, requests bool, rec *distillRecorder, stdout io.Writer) int {
@@ -306,11 +348,17 @@ type distillRecorder struct {
 	st      *store.Store
 	started time.Time
 	runs    map[string]*store.DistillRun
+	// allowed are the projects whose namespace switched the distiller on; the
+	// others are collected but leave no run.
+	allowed map[string]bool
 }
 
 // run is the run of a project, created on first use.
 func (d *distillRecorder) run(project string) *store.DistillRun {
 	if d == nil {
+		return &store.DistillRun{}
+	}
+	if !d.allowed[project] {
 		return &store.DistillRun{}
 	}
 	r := d.runs[project]

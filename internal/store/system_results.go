@@ -34,6 +34,22 @@ CREATE TABLE IF NOT EXISTS distill_settings(
   updated_at TEXT NOT NULL DEFAULT '');
 `
 
+// A result stands for an entry on the review page. Whatever ends the entry
+// (the review page, the API, ctx, a retire, a supersede, a newer distillation
+// that archives it) ends the result with it, so no result waits for an entry
+// that is gone (REQ-837). A result of a run outside the engine is also
+// accepted when the entry is confirmed by another way than the review page;
+// a result of the engine is not, because accepting it applies it.
+const workflowResultNoteTriggers = `
+CREATE TRIGGER IF NOT EXISTS workflow_result_note_ended AFTER UPDATE OF status ON knowledge
+  WHEN OLD.status='active' AND NEW.status<>'active'
+  BEGIN UPDATE workflow_run_results SET state='rejected' WHERE note_id=NEW.id AND state='proposed'; END;
+CREATE TRIGGER IF NOT EXISTS workflow_result_note_confirmed AFTER UPDATE OF confidence ON knowledge
+  WHEN NEW.status='active' AND NEW.confidence NOT IN ('staged','quarantined') AND OLD.confidence IN ('staged','quarantined')
+  BEGIN UPDATE workflow_run_results SET state='accepted' WHERE note_id=NEW.id AND state='proposed'
+    AND run_id IN (SELECT id FROM workflow_runs WHERE trigger_id<0); END;
+`
+
 // systemResultKind is the kind a filed entry counts as in the run's results.
 func systemResultKind(ref string) string {
 	switch {
@@ -56,8 +72,8 @@ func recordSystemResultsTx(tx *sql.Tx, runID int64, project, since, column, valu
 	if column == "origin" {
 		own = ` AND k.harness NOT IN ('workflow','gardener') AND k.session_ref LIKE 'session:%'`
 	}
-	rows, err := tx.Query(`SELECT k.id, k.session_ref, k.confidence FROM knowledge k
-		WHERE k.project=? AND k.`+column+`=? AND k.created_at>=? AND k.status='active'`+own+`
+	rows, err := tx.Query(`SELECT k.id, k.session_ref, k.confidence, k.status FROM knowledge k
+		WHERE k.project=? AND k.`+column+`=? AND k.created_at>=?`+own+`
 		AND NOT EXISTS (SELECT 1 FROM workflow_run_results r WHERE r.note_id=k.id)
 		ORDER BY k.id LIMIT 500`, project, value, since)
 	if err != nil {
@@ -65,12 +81,12 @@ func recordSystemResultsTx(tx *sql.Tx, runID int64, project, since, column, valu
 	}
 	type filed struct {
 		id          int64
-		ref, confid string
+		ref, confid, status string
 	}
 	var list []filed
 	for rows.Next() {
 		var f filed
-		if err := rows.Scan(&f.id, &f.ref, &f.confid); err != nil {
+		if err := rows.Scan(&f.id, &f.ref, &f.confid, &f.status); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -80,7 +96,11 @@ func recordSystemResultsTx(tx *sql.Tx, runID int64, project, since, column, valu
 	ts := now()
 	for _, f := range list {
 		state, ref := ResultProposed, knowledgeRef(f.id)
-		if f.confid != "quarantined" && f.confid != "staged" {
+		switch {
+		case f.status != "active" && f.status != "stale":
+			// Ended before the run was recorded (archived, deprecated, superseded).
+			state = ResultRejected
+		case f.status == "active" && f.confid != "quarantined" && f.confid != "staged":
 			// Approved already (by a rule, or by a person before the run ended).
 			state = ResultAuto
 			var undone string

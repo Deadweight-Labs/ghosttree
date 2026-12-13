@@ -132,10 +132,21 @@ func (a *app) wfGardenState(l lang, r *http.Request, org store.Org, remote strin
 	return key, tone, warn, 0
 }
 
+// wfDistillOn says whether the namespace the project belongs to switched the
+// distiller on.
+func (a *app) wfDistillOn(remote string) bool {
+	p, ok := a.store.ProjectByRemote(remote)
+	if !ok {
+		return false
+	}
+	g, _ := a.store.GardenSettingsFor(p.OrgID)
+	return g.Distill
+}
+
 // wfDistillRecent says whether a run of the distiller is recorded in the project
 // within the window the gardener's state uses.
 func (a *app) wfDistillRecent(r *http.Request, remote string) bool {
-	runs, err := a.access(r).WorkflowRuns(remote, store.WorkflowRunFilter{Workflow: wfSysDistill, Limit: 1})
+	runs, err := a.access(r).WorkflowRuns(remote, store.WorkflowRunFilter{Workflow: wfSysDistill, System: true, Limit: 1})
 	if err != nil || len(runs) == 0 {
 		return false
 	}
@@ -311,9 +322,8 @@ func (a *app) wfSystemSide(l lang, r *http.Request, base, remote string, f store
 				it.Warn = l.msg(key)
 			}
 		}
-		if k == wfSysDistill && hasOrg {
-			g, _ := a.store.GardenSettingsFor(org.ID)
-			it.Off = !g.Distill
+		if k == wfSysDistill {
+			it.Off = !a.wfDistillOn(remote)
 		}
 		out = append(out, it)
 	}
@@ -349,15 +359,16 @@ func (a *app) wfSystemHead(l lang, r *http.Request, remote, key string) *wfSyste
 	case wfSysDistill:
 		v.Jobs = []string{l.msg("wf.sys.job.sessions")}
 		v.StateKey, v.Tone = "wf.sys.state.off", "out"
-		org, ok := a.wfOrgOf(r, remote)
-		if !ok {
-			return v
-		}
-		if g, _ := a.store.GardenSettingsFor(org.ID); g.Distill {
+		// The switch belongs to the namespace of the project, whoever looks.
+		if a.wfDistillOn(remote) {
 			v.StateKey = "wf.sys.state.idle"
 			if a.wfDistillRecent(r, remote) {
 				v.StateKey, v.Tone = "wf.sys.state.on", "ok"
 			}
+		}
+		org, ok := a.wfOrgOf(r, remote)
+		if !ok {
+			return v
 		}
 		if store.OrgRoleHas(org.Role, store.RightOrgAI) {
 			v.SettingsHref = orgSettingsHref(org, "#gardener")

@@ -197,3 +197,77 @@ func TestAFindingThatAnOpenProposalAlreadyMakesIsADuplicate(t *testing.T) {
 		t.Error("a proposal of another project counts")
 	}
 }
+
+// An entry that ends by another way than the review page (archived by a newer
+// distillation, retired, deprecated, confirmed through the API) ends its result
+// with it, so no result waits for an entry that is gone; one that ended before
+// the run was recorded is recorded as it stands.
+func TestAResultFollowsItsEntryWhateverEndsIt(t *testing.T) {
+	st, o := gardenFixture(t)
+	g := DefaultGardenSettings(o.ID)
+	g.Enabled, g.Repos = true, []string{"github.com/alpha/one"}
+	if err := st.SetGardenSettings("person:1", g); err != nil {
+		t.Fatal(err)
+	}
+	proj := "github.com/alpha/one"
+	id, _ := st.StartGardenRun("person:3", o.ID, proj)
+	file := func(title string) int64 {
+		n, err := st.InsertKnowledge(Knowledge{Type: "note", Title: title, Body: "b", Scope: scope.Axes{Project: proj},
+			Person: "gardener", Harness: GardenerHarness, SessionRef: "gardener:check-knowledge:1", Confidence: "staged"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	archived, confirmed, early := file("a"), file("b"), file("c")
+	if _, err := st.db.Exec(`UPDATE knowledge SET status='archived' WHERE id=?`, early); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishGardenRun("person:3", id, "done", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	var wr int64
+	_ = st.db.QueryRow(`SELECT workflow_run_id FROM garden_runs WHERE id=?`, id).Scan(&wr)
+	state := func(note int64) string {
+		var s string
+		if err := st.db.QueryRow(`SELECT state FROM workflow_run_results WHERE run_id=? AND note_id=?`, wr, note).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if state(early) != ResultRejected || state(archived) != ResultProposed || st.WorkflowProposalsWaiting(proj) != 2 {
+		t.Fatalf("after the run: early=%s archived=%s waiting=%d", state(early), state(archived), st.WorkflowProposalsWaiting(proj))
+	}
+	if _, err := st.db.Exec(`UPDATE knowledge SET status='archived' WHERE id=?`, archived); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`UPDATE knowledge SET confidence='verified' WHERE id=?`, confirmed); err != nil {
+		t.Fatal(err)
+	}
+	if state(archived) != ResultRejected || state(confirmed) != ResultAccepted || st.WorkflowProposalsWaiting(proj) != 0 {
+		t.Fatalf("after the changes: archived=%s confirmed=%s waiting=%d", state(archived), state(confirmed), st.WorkflowProposalsWaiting(proj))
+	}
+}
+
+// A user's workflow may use the block of the distiller under its name; its runs
+// are no runs of the system workflow.
+func TestSystemFilterLeavesOutRunsOfTheEngine(t *testing.T) {
+	st, _ := gardenFixture(t)
+	proj := "github.com/alpha/one"
+	if _, err := st.RecordDistillRun(DistillRun{Project: proj, State: RunDone}); err != nil {
+		t.Fatal(err)
+	}
+	ev, err := st.db.Exec(`INSERT INTO workflow_events(kind,project,org_id,subject_kind,subject_id,data,origin_kind,origin_person,chain_depth,dedupe_key,created_at,dispatched_at)
+		VALUES('schedule',?,0,'x','1','{}','system','x',0,'k',?,?)`, proj, now(), now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	evID, _ := ev.LastInsertId()
+	if _, err := st.db.Exec(`INSERT INTO workflow_runs(org_id,project,workflow,trigger_id,event_id,state,created_at) VALUES(0,?,?,5,?,'done',?)`, proj, DistillBlock, evID, now()); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := st.WorkflowRunsIn(proj, WorkflowRunFilter{Workflow: DistillBlock, System: true, Limit: 10})
+	if err != nil || len(runs) != 1 || runs[0].TriggerID != -1 {
+		t.Fatalf("runs = %+v %v", runs, err)
+	}
+}

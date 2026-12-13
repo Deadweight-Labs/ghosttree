@@ -33,7 +33,7 @@ var messagesOwner = map[string]string{
 
 	"gardener.title":                 "Gardener",
 	"gardener.on":                    "Gardener works here (one switch for file descriptions, knowledge checks, ledger and idle work)",
-	"gardener.distill":               "Distiller works here (knowledge from finished sessions, every project of this namespace)",
+	"gardener.distill":               "Distiller works here (knowledge from finished sessions of every project of this namespace, private sessions included; only their owner sees what comes of them)",
 	"gardener.when":                  "How often",
 	"gardener.weekday":               "Weekday",
 	"gardener.at":                    "Time",
@@ -107,7 +107,7 @@ var messagesOwnerDE = map[string]string{
 
 	"gardener.title":                 "Gärtner",
 	"gardener.on":                    "Gärtner arbeitet hier (ein Schalter für Beschreibungen, Wissensprüfung, Ledger und Liegengebliebenes)",
-	"gardener.distill":               "Destillierer arbeitet hier (Wissen aus beendeten Sessions, alle Projekte dieses Namensraums)",
+	"gardener.distill":               "Destillierer arbeitet hier (Wissen aus beendeten Sessions aller Projekte dieses Namensraums, auch private Sessions; was daraus wird, sieht nur ihr Besitzer)",
 	"gardener.when":                  "Wie oft",
 	"gardener.weekday":               "Wochentag",
 	"gardener.at":                    "Uhrzeit",

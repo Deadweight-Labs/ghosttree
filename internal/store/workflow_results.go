@@ -100,7 +100,7 @@ CREATE INDEX IF NOT EXISTS workflow_run_results_note ON workflow_run_results(not
 `
 
 func ensureWorkflowResults(db *sql.DB) error {
-	if _, err := db.Exec(workflowResultSchema + workflowDryResultSchema + workflowBalanceSchema + workflowVerdictSchema); err != nil {
+	if _, err := db.Exec(workflowResultSchema + workflowDryResultSchema + workflowBalanceSchema + workflowVerdictSchema + workflowResultNoteTriggers); err != nil {
 		return err
 	}
 	return addColumnIfMissing(db, "workflow_settings", "policy", "TEXT NOT NULL DEFAULT ''")

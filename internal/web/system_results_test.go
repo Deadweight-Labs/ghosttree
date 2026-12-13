@@ -77,7 +77,7 @@ func TestGardenerResultsStandOnTheRunPageAndTheUndoWorksThere(t *testing.T) {
 	}
 
 	// A person adopting the other proposal accepts its result.
-	if err := a.confirmGardenNote(mustKnowledge(t, e.St, kept), "Lead"); err != nil {
+	if err := a.confirmGardenNote(mustKnowledge(t, e.St, kept), "Lead", 1); err != nil {
 		t.Fatal(err)
 	}
 	results, _ = e.St.WorkflowResultsOf(runs[0].ID)

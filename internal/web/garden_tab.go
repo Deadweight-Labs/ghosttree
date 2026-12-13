@@ -549,7 +549,7 @@ func (a *app) autoApprove(pa *store.ProjectAccess, g store.GardenSettings, note 
 		if err != nil {
 			return store.GardenAuto{}, false
 		}
-		_ = a.confirmGardenNote(note, by)
+		_ = a.confirmGardenNote(note, by, g.UpdatedBy)
 		return store.GardenAuto{Rule: store.GardenRuleProof, TargetKind: "criterion",
 			TargetID: strconv.FormatInt(criterion, 10) + ":" + strconv.FormatInt(evID, 10), After: evidence}, true
 	case strings.HasPrefix(note.SessionRef, gardenGhostRef) && g.HasRule(store.GardenRuleDescription):
@@ -567,7 +567,7 @@ func (a *app) autoApprove(pa *store.ProjectAccess, g store.GardenSettings, note 
 		}); err != nil {
 			return store.GardenAuto{}, false
 		}
-		_ = a.confirmGardenNote(note, by)
+		_ = a.confirmGardenNote(note, by, g.UpdatedBy)
 		return store.GardenAuto{Rule: store.GardenRuleDescription, TargetKind: "ghost", TargetID: plan.path, After: ellipsize(plan.facts.Description, 200)}, true
 	case strings.HasPrefix(note.SessionRef, gardenRegressionRef) && g.HasRule(store.GardenRuleTest):
 		plan, err := a.planCover(pa, note)
@@ -578,7 +578,7 @@ func (a *app) autoApprove(pa *store.ProjectAccess, g store.GardenSettings, note 
 		if err := a.store.SetRegressionCover(plan.pitfall.ID, plan.state, plan.test); err != nil {
 			return store.GardenAuto{}, false
 		}
-		_ = a.confirmGardenNote(note, by)
+		_ = a.confirmGardenNote(note, by, g.UpdatedBy)
 		return store.GardenAuto{Rule: store.GardenRuleTest, TargetKind: "regression", TargetID: strconv.FormatInt(plan.pitfall.ID, 10),
 			Before: strings.TrimSpace(before), After: plan.test}, true
 	}
