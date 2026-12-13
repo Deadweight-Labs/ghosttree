@@ -251,6 +251,9 @@ func Check(text string, env Env) (Def, CheckReport) {
 			}
 			itemf(KeyResults, r.Kind, "%s cannot create %s (%s)", block.Name, r.Kind, can)
 			continue
+		case own && isBranchKnowledgeKind(r.Kind):
+			errf(KeyResults, "verdicts on entries of a merged branch are the block %s's; an own prompt cannot create them", BranchKnowledgeName)
+			continue
 		case own && r.Kind == ResultDescription:
 			errf(KeyResults, "descriptions of files are the gardener's; an own prompt cannot create them")
 			continue

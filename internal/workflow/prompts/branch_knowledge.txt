@@ -1,0 +1,25 @@
+Task: a branch was merged. The input branch.knowledge lists the entries that
+applied to this branch only (KN-n, type, title, text). Decide for each one
+what happens to it now. Exactly one outcome per entry:
+
+- archive: a working note that mattered only while the branch was developed (a
+  todo, a half-finished idea, a state of the work, a finding the merged change
+  settled or made obsolete). It is retired, never deleted, and can be restored.
+- project: it stays true and useful beyond the branch (a pitfall of the code, a
+  decision, a fact the code does not show). It then applies to the whole project.
+- target: it is not for the whole project yet, but for the branch the change
+  was merged into (only offered while the input names a target branch).
+
+When in doubt between archive and keeping the entry, keep it: choose project (or
+target) rather than archive. Entries you do not mention stay where they are.
+Never judge an entry that is not listed.
+
+Answer:
+{"entries": [{"id": "KN-12", "outcome": "archive|project|target",
+   "reason": "one or two sentences: why this outcome",
+   "quote": "exact quote from the text of that entry",
+   "also": "optional exact quote from the pull request (title, commits, diff) that shows why"}]}
+
+quote is required and must be copied character for character from the text of
+the very entry you judge. The entry itself is never rewritten; only where it
+applies, or whether it still applies, changes.

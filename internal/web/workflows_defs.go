@@ -480,7 +480,7 @@ func (a *app) wfResultRows(r *http.Request, pa *store.ProjectAccess, remote stri
 		if strings.HasPrefix(res.Ref, "relation:") {
 			row.Ref = ""
 		}
-		row.CanUndo = canUndo && res.State == store.ResultAuto
+		row.CanUndo = canUndo && (res.State == store.ResultAuto || (res.State == store.ResultAccepted && (res.Kind == workflow.ResultKnowledgeRetire || res.Kind == workflow.ResultKnowledgePromote)))
 		row.Waiting = res.State == store.ResultProposed
 		row.State = res.State
 		if res.State == store.ResultRejected && res.Reason == store.ResultExists {
@@ -495,6 +495,7 @@ var wfKindKeys = map[string]string{
 	workflow.ResultKnowledge: "wf.kind.knowledge", workflow.ResultIssue: "wf.kind.issue", workflow.ResultCriterion: "wf.kind.criterion", workflow.ResultIdea: "wf.kind.idea", workflow.ResultPain: "wf.kind.pain",
 	workflow.ResultRelation: "wf.kind.relation", workflow.ResultDescription: "wf.kind.description",
 	workflow.ResultRequirement: "wf.kind.requirement", workflow.ResultComment: "wf.kind.comment",
+	workflow.ResultKnowledgeRetire: "wf.kind.knowledge_retire", workflow.ResultKnowledgePromote: "wf.kind.knowledge_promote",
 }
 
 // workflowUndo is POST /ui/workflows/undo: take back an automatic approval of

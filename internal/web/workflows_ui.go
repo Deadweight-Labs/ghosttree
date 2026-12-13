@@ -64,6 +64,7 @@ type workflowsView struct {
 var wfTemplateKeys = map[string]string{
 	"wissen-nach-merge": "wf.tpl.wissen_nach_merge", "wuensche-im-pr": "wf.tpl.wuensche_im_pr",
 	"idee-abgleich": "wf.tpl.idee_abgleich", "kriterien-aus-diskussion": "wf.tpl.kriterien_aus_diskussion",
+	"branch-wissen-nach-merge": "wf.tpl.branch_wissen_nach_merge",
 }
 
 // wfTemplateOption is one template in the choice "From template".

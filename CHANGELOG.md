@@ -234,6 +234,17 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   model and checks every result, but writes no proposal, note or automatic
   approval; its run page shows what would have been created. A run by hand
   names who started it and counts against the hourly cap of its trigger.
+- Branch knowledge after a merge: the workflow block `ghosttree/branch-knowledge`
+  (template "Branch knowledge after a merge") reviews, when a pull request is
+  merged, every entry that applied to its head branch alone and that members
+  read, and gives each one outcome with a reason and a quote from the entry:
+  archive it (retired with a reason, never deleted), lift it to the project, or
+  lift it to the branch the change was merged into. The results are the new
+  kinds `knowledge_retire` and `knowledge_promote`. By default a person
+  accepts each one; the owner may switch on the automatic approval per kind,
+  which applies only when the quotes are from the entry itself. Only where an
+  entry applies, or whether it still does, changes, never its text, and an
+  accepted or automatic verdict can be undone from the run page.
 
 - Docker: a `Dockerfile` (static `ctx` on a base without a shell, run as an
   unprivileged user, read-only file system), an image per release on
