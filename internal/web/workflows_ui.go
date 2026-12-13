@@ -85,9 +85,10 @@ type workflowsView struct {
 // wfTemplateKeys word the templates of workflow.TemplateNames.
 var wfTemplateKeys = map[string]string{
 	"wissen-nach-merge": "wf.tpl.wissen_nach_merge", "wuensche-im-pr": "wf.tpl.wuensche_im_pr",
+	"pr-review": "wf.tpl.pr_review", "pr-review-opened": "wf.tpl.pr_review_opened",
 	"idee-abgleich": "wf.tpl.idee_abgleich", "kriterien-aus-diskussion": "wf.tpl.kriterien_aus_diskussion", "merge-abschluss": "wf.tpl.merge_abschluss",
-	"branch-wissen-nach-merge": "wf.tpl.branch_wissen_nach_merge",
-	"wunsch-checkin":           "wf.tpl.wunsch_checkin", "wunsch-taeglich": "wf.tpl.wunsch_taeglich",
+	"branch-wissen-nach-merge": "wf.tpl.branch_wissen_nach_merge", "vorschlags-stau": "wf.tpl.vorschlags_stau",
+	"wunsch-checkin": "wf.tpl.wunsch_checkin", "wunsch-taeglich": "wf.tpl.wunsch_taeglich",
 }
 
 // wfTemplateOption is one template in the choice "From template".
@@ -113,6 +114,8 @@ type workflowRunView struct {
 	// Balance is the tally of an intake run per session (REQ-833), with the
 	// sum as its last row.
 	Balance []wfBalanceRow
+	// Review is the verdict of a run of ghosttree/pr-review (REQ-838).
+	Review *wfReviewView
 	// Verdicts are the judgements of a merge close on the open criteria of the
 	// package (REQ-834).
 	Verdicts []wfVerdictRow
@@ -218,6 +221,7 @@ var wfStateLook = map[string]struct{ icon, tone, key string }{
 var wfEventKeys = map[string]string{
 	store.EventPRMerged:             "wf.event.pr.merged",
 	store.EventPRPushed:             "wf.event.pr.pushed",
+	store.EventPROpened:             "wf.event.pr.opened",
 	store.EventIdeaCreated:          "wf.event.idea.created",
 	store.EventIdeaDiscussionClosed: "wf.event.idea.discussion_closed",
 	store.EventSchedule:             "wf.event.schedule",
@@ -427,6 +431,7 @@ func (a *app) workflowRunPage(w http.ResponseWriter, r *http.Request, remote, id
 		v.Results, v.Token = a.wfResultRows(r, pa, remote, run.ID), csrfOf(r)
 	}
 	v.Balance = a.wfBalanceRows(l, pa, run.ID)
+	v.Review = a.wfReviewOf(l, remote, run.ID)
 	v.Verdicts = a.wfVerdictRows(pa, remote, run.ID)
 	if run.Manual() {
 		v.StartedBy = a.wfStartedBy(run.StartedBy)

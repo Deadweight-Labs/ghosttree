@@ -178,6 +178,8 @@ type GateReport struct {
 	Proposed, Auto, Rejected int
 	// Linked counts results that point to what is already there.
 	Linked int
+	// Hints counts the notes written to the inbox (REQ-847).
+	Hints int
 }
 
 // Dry is the summary of a dry run: what would have happened.
@@ -194,6 +196,9 @@ func (g GateReport) String() string {
 	s := fmt.Sprintf("%d proposed, %d applied, %d refused", g.Proposed, g.Auto, g.Rejected)
 	if g.Linked > 0 {
 		s += fmt.Sprintf(", %d already open", g.Linked)
+	}
+	if g.Hints > 0 {
+		s += fmt.Sprintf(", %d noted", g.Hints)
 	}
 	return s
 }
@@ -230,6 +235,20 @@ func (g Gate) Apply(results []Result) (GateReport, error) {
 			continue
 		}
 		used[r.Kind]++
+		if r.Kind == ResultHint {
+			// A note for the inbox: no payload to accept later, nothing to undo.
+			if err := g.writeHint(r, used[r.Kind]); err != nil {
+				rec.State, rec.Reason = store.ResultRejected, store.ResultInvalid
+				rep.Rejected++
+			} else {
+				rec.State, rec.Ref = store.ResultAuto, "hint"
+				rep.Hints++
+			}
+			if _, err := g.Store.RecordWorkflowResult(rec); err != nil {
+				return rep, err
+			}
+			continue
+		}
 		payload, _ := json.Marshal(r)
 		rec.Payload = string(payload)
 		w := writer{st: g.Store, run: g.Run, person: person, account: account}
@@ -316,6 +335,9 @@ func (g Gate) actor() (account int64, person string) {
 // store.ResultExists when the wish is already an open issue and the record only
 // points to it. It reads and never writes.
 func (g Gate) verdict(r Result, used map[string]int, account int64, person string) string {
+	if r.Kind == ResultHint {
+		return g.hintVerdict(r, used, account, person)
+	}
 	switch {
 	case g.Def == nil || g.Def.MaxOf(r.Kind) == 0:
 		return store.ResultNotDeclared
@@ -355,6 +377,9 @@ func (g Gate) verdict(r Result, used map[string]int, account int64, person strin
 // approval covers knowledge, issues, criteria and relations, including the link
 // of an idea to a feature, which one click takes back.
 func (g Gate) autoApplies(r Result) bool {
+	if r.Kind == ResultHint {
+		return true
+	}
 	// A chronicle entry is model text written from foreign input (a pull request, commits): it
 	// never applies by itself, whatever the policy says. An owner accepts it, and only then
 	// does it reach those who follow the repository (REQ-836).

@@ -314,6 +314,8 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "POST /ui/inbox/mention-reply", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxMentionReply)))))
 	a.handle(mux, "POST /ui/inbox/reply", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxReply)))))
 	a.handle(mux, "POST /ui/inbox/done", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxDone)))))
+	a.handle(mux, "POST /ui/inbox/proposals", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxProposalsDecide)))))
+	a.handle(mux, "POST /ui/inbox/hint-read", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxHintRead)))))
 	a.handle(mux, "GET /ui/overview", a.requirePerson(http.HandlerFunc(a.overviewPage)))
 	a.handle(mux, "GET /ui/agents", a.requirePerson(http.HandlerFunc(a.agentsPage)))
 	a.handle(mux, "GET /ui/agents/{id}", a.requirePerson(http.HandlerFunc(a.agentPage)))
@@ -355,6 +357,7 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "POST /ui/workflows/undo", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowUndo)))))
 	a.handle(mux, "POST /ui/workflows/run", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowStart)))))
 	a.handle(mux, "POST /ui/workflows/rerun", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowRerun)))))
+	a.handle(mux, "POST /ui/pulls/override", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.pullGateOverride)))))
 	a.handle(mux, "POST /ui/labels/assign", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.labelAssign)))))
 	a.registerPainTaskPages(mux)
 	a.registerChroniclePages(mux)
@@ -875,6 +878,8 @@ var webRoutes = map[string]webClass{
 	"POST /ui/tasks/done":         webAdmin,
 	"POST /ui/inbox/answer":       webAdmin,
 	"POST /ui/inbox/bulk":         webAdmin,
+	"POST /ui/inbox/proposals":    webAdmin,
+	"POST /ui/inbox/hint-read":    webProject,
 	"GET /ui/pains":               webProject,
 	"GET /ui/pains/{id}":          webProject,
 	"POST /ui/pains/{id}/state":   webAdmin,
@@ -905,6 +910,7 @@ var webRoutes = map[string]webClass{
 	"POST /ui/workflows/undo":       webAdmin,
 	"POST /ui/workflows/rerun":      webAdmin,
 	"POST /ui/workflows/run":        webAdmin,
+	"POST /ui/pulls/override":       webAdmin,
 }
 
 // handle registriert eine Route und bricht ab, wenn sie nicht klassifiziert ist.

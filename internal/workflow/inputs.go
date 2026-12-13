@@ -59,6 +59,14 @@ type Data struct {
 	// Balances is what an intake block tallied per session; the engine stores
 	// it with the run.
 	Balances []store.WorkflowBalance
+	// ReviewScope are the criteria of the requests a pull request touches
+	// (pr.review_scope), ScopeTitles the titles of those requests, and Review
+	// what the review block concluded; the engine stores it (REQ-838).
+	ReviewScope []store.ReviewItem
+	ScopeTitles map[int64]string
+	Review      *ReviewOutcome
+	// ScopeErr is set when the touched requests could not be read.
+	ScopeErr string
 	// Chronicle is what the chronicle block decides on (REQ-836).
 	Chronicle *ChronicleData
 	// Package is the work package of the pull request as the merge close
@@ -304,7 +312,7 @@ func (a *assembler) sessions() []SessionText {
 			st.First = len(typed)
 		}
 		for _, c := range typed[st.First:] {
-			text := cut(strings.TrimSpace(c.Text), maxMessageChars)
+			text := neutralizeText(cut(strings.TrimSpace(c.Text), maxMessageChars))
 			if total+len(text) > maxMessagesChars {
 				break
 			}
@@ -348,7 +356,7 @@ func (a *assembler) assistantLines(chunks []store.Chunk, from int) []string {
 		if c.Role != "assistant" {
 			continue
 		}
-		text := cut(oneLine(c.Text), maxAssistantChars)
+		text := neutralizeText(cut(oneLine(c.Text), maxAssistantChars))
 		if text == "" {
 			continue
 		}
@@ -442,7 +450,7 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 		}
 		if a.prDiff != nil {
 			if d, err := a.prDiff(ctx, a.run.Project, pr.Number); err == nil && strings.TrimSpace(d) != "" {
-				return cut(d, maxDiffChars), true
+				return cutDiff(d, maxDiffChars), true
 			}
 		}
 		// Without a diff the changed files stand in; the commits are their own input.
@@ -506,6 +514,11 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 			b.WriteString("</session>\n")
 		}
 		return strings.TrimSpace(b.String()), true
+	case "pr.review_scope":
+		if a.pr() == nil {
+			return "", false
+		}
+		return a.reviewScopeText(), true
 	case "chronicle.context", "chronicle.recent":
 		return a.chronicleValue(name)
 	case "pr.package":

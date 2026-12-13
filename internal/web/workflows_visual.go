@@ -208,6 +208,7 @@ var wfBlockKeys = map[string]string{
 	"ghosttree/idea-match":       "wf.blk.idea_match",
 	"ghosttree/criteria":         "wf.blk.criteria",
 	"ghosttree/branch-knowledge": "wf.blk.branch_knowledge",
+	"ghosttree/proposal-queue":   "wf.blk.proposal_queue",
 }
 
 // wfInputKeys maps an input to its text: the text key is wf.in.<input>.

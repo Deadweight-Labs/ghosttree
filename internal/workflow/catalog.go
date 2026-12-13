@@ -25,6 +25,10 @@ const (
 	// a new idea of the project. ResultPain is a problem without a solution.
 	ResultIdea = "idea"
 	ResultPain = "pain"
+	// ResultReview is the verdict of a review on the criteria of a pull request
+	// (REQ-838): proven, open or contradicted, with a place in the diff. It is
+	// stored as a review, never written as a met criterion.
+	ResultReview = "review"
 	// ResultChronicle is an entry or a chapter of the chronicle of a repository
 	// (REQ-836); chronicle.go says what it is checked against.
 	ResultChronicle = "chronicle"
@@ -36,7 +40,7 @@ const (
 )
 
 // ResultKinds lists every kind of result, in the order the pages show them.
-var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultCriterionMet, ResultFollowUp, ResultRequirement, ResultRelation, ResultComment, ResultDescription, ResultKnowledgeRetire, ResultKnowledgePromote, ResultChronicle}
+var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultCriterionMet, ResultFollowUp, ResultRequirement, ResultRelation, ResultComment, ResultDescription, ResultKnowledgeRetire, ResultKnowledgePromote, ResultChronicle, ResultReview, ResultHint}
 
 // InputSpec is one input the machine puts together for a run: a fixed piece of
 // the event or of the project. Events lists the events that provide it; empty
@@ -76,6 +80,7 @@ var Inputs = []InputSpec{
 	{Name: "pr.sessions.user_messages", Events: prEvents, Summary: "what people typed in the sessions of its commits, nothing the agents wrote", Assembled: true},
 	{Name: "pr.sessions.writes", Events: prEvents, Summary: "what the agents recorded in those sessions: ideas, pains, issues, knowledge, met criteria", Assembled: true, Foreign: true},
 	{Name: "pr.sessions.assistant", Events: prEvents, Summary: "what the agents answered in those sessions, shortened: the context of a wish, never a wish", Assembled: true, Foreign: true},
+	{Name: "pr.review_scope", Events: reviewEvents, Summary: "the requests the pull request touches (its package, REQ-n in its texts and commits, the work of its sessions) with their criteria as AC-<issue>.<number>", Assembled: true, Foreign: true},
 	{Name: "branch.knowledge", Events: []string{store.EventPRMerged}, Summary: "the entries that applied to the merged branch only, as far as every member reads them", Assembled: true, Foreign: true},
 	{Name: "pr.sessions.changes", Events: prEvents, Summary: "the files the agents edited and the commands they ran in those sessions: evidence of what was done, never a wish", Assembled: true, Foreign: true},
 	{Name: "pr.sessions.agents", Events: prEvents, Summary: "what sub-agents reported back in those sessions: context only", Assembled: true, Foreign: true},
@@ -96,7 +101,10 @@ var Inputs = []InputSpec{
 
 // prEvents are the events about a pull request: its merge and, while it is
 // open, a push to it and the daily look at the open package (REQ-833).
-var prEvents = []string{store.EventPRMerged, store.EventPRPushed, store.EventSchedule}
+var prEvents = []string{store.EventPRMerged, store.EventPROpened, store.EventPRPushed, store.EventSchedule}
+
+// reviewEvents are the events of a pull request that is still open.
+var reviewEvents = []string{store.EventPROpened, store.EventPRPushed}
 
 // ideaEvents are the events about an idea.
 var ideaEvents = []string{store.EventIdeaCreated, store.EventIdeaDiscussionClosed}
@@ -200,6 +208,14 @@ func DefaultCatalog() Catalog {
 		{Name: PRWishesName, Version: "v1", Summary: "alias of ghosttree/intake, kept for workflows that name it: wishes not delivered become a proposed issue", Events: prEvents,
 			Inputs:  []string{"pr.sessions.user_messages", "pr.text", "pr.commits", "pr.diff", "requests.open"},
 			Results: []string{ResultIssue}, Model: true, Instruction: true, Alias: IntakeName, Run: Intake},
+		// The review (REQ-838): at the opening of a pull request and at its head
+		// commits, every criterion of the requests it touches is proven, open or
+		// contradicted by the diff. The verdict is stored as a review and shown
+		// as a check run; it never meets a criterion.
+		{Name: PRReviewName, Version: "v1", Summary: "at the opening of a pull request and at each push: for every criterion of the requests it touches, proven, open or contradicted by the diff, with the place in the diff; shown as the check run 'ghosttree Review'",
+			Events:  reviewEvents,
+			Inputs:  []string{"pr.text", "pr.commits", "pr.files", "pr.diff", "pr.review_scope"},
+			Results: []string{ResultReview, ResultComment}, Model: true, Instruction: true, Run: PRReview},
 		// The chronicle (REQ-836): one entry per merge into a followed branch and, when a
 		// package of three requests or more is merged or a person starts it, a chapter.
 		{Name: ChronicleName, Version: "v1", Summary: "after a merge: one chronicle entry with a headline, up to four sentences, the features, package and pull request it touches and what stays open; a chapter when a package of three requests or more is merged",
@@ -221,6 +237,10 @@ func DefaultCatalog() Catalog {
 			Events:  []string{store.EventPRMerged},
 			Inputs:  []string{"pr.package", "pr.text", "pr.commits", "pr.files", "pr.diff", "pr.knowledge", "pr.sessions.user_messages", "pr.sessions.writes", "pr.sessions.assistant"},
 			Results: []string{ResultCriterionMet, ResultFollowUp}, Model: true, Instruction: true, Run: PackageClose, After: afterPackageClose},
+		// The proposal queue (REQ-847): no model, on the clock. It bundles the open
+		// proposals about one object and sets aside those whose evidence is gone.
+		{Name: ProposalQueueName, Version: "v1", Summary: "on a schedule: bundles proposals about the same object and sets aside, never deletes, those whose evidence is gone or that are old; the numbers stand in the run",
+			Events: []string{store.EventSchedule}, Reads: []string{"waiting proposals", "issues", "pull requests", "files"}, Results: []string{ResultHint}, Run: ProposalQueue},
 		// The gardener and the distillers stay Go code and run where they run
 		// today (DEC-41): the gardener in its sandboxed unit, the distillers
 		// in their jobs. As blocks they have one place in the catalogue; their

@@ -82,6 +82,15 @@ type WorkflowResult struct {
 	// (REQ-833): only that account reads it until it is accepted. 0: everybody
 	// who may read the run.
 	Owner int64 `json:"-"`
+	// ParkedAt is when the proposal queue set it aside (REQ-847); ParkReason
+	// is a code, never text. A parked result is still proposed: it waits where
+	// it was, only the inbox leaves it out until somebody brings it back.
+	// RestoredAt says a person did, which the queue then leaves alone. Bundle
+	// names the object the queue found several proposals about.
+	ParkedAt   string `json:"parked_at,omitempty"`
+	ParkReason string `json:"park_reason,omitempty"`
+	RestoredAt string `json:"restored_at,omitempty"`
+	Bundle     string `json:"bundle,omitempty"`
 }
 
 const workflowResultSchema = `
@@ -116,7 +125,10 @@ func ensureWorkflowResults(db *sql.DB) error {
 	if err := ensureWorkflowPrivate(db); err != nil {
 		return err
 	}
-	return copyOldCheckins(db)
+	if err := copyOldCheckins(db); err != nil {
+		return err
+	}
+	return ensureWorkflowProposals(db)
 }
 
 // WorkflowPolicyFor is the policy of a namespace; the empty policy forbids
@@ -204,11 +216,11 @@ func (s *Store) RecordWorkflowResult(r WorkflowResult) (int64, error) {
 	return res.LastInsertId()
 }
 
-const workflowResultCols = `id, run_id, project, kind, state, reason, ref, note_id, payload, decided_by, created_at, undone_at, owner`
+const workflowResultCols = `id, run_id, project, kind, state, reason, ref, note_id, payload, decided_by, created_at, undone_at, owner, parked_at, park_reason, restored_at, bundle`
 
 func scanWorkflowResult(r rowScanner) (WorkflowResult, error) {
 	var w WorkflowResult
-	err := r.Scan(&w.ID, &w.RunID, &w.Project, &w.Kind, &w.State, &w.Reason, &w.Ref, &w.NoteID, &w.Payload, &w.DecidedBy, &w.CreatedAt, &w.UndoneAt, &w.Owner)
+	err := r.Scan(&w.ID, &w.RunID, &w.Project, &w.Kind, &w.State, &w.Reason, &w.Ref, &w.NoteID, &w.Payload, &w.DecidedBy, &w.CreatedAt, &w.UndoneAt, &w.Owner, &w.ParkedAt, &w.ParkReason, &w.RestoredAt, &w.Bundle)
 	return w, err
 }
 
@@ -238,7 +250,7 @@ func (s *Store) OpenWorkflowResultsOfKind(project, kind string) ([]WorkflowResul
 	if s.reader != nil {
 		return s.reader.OpenWorkflowResultsOfKind(project, kind)
 	}
-	rows, err := s.db.QueryContext(s.ctx(), `SELECT `+workflowResultCols+` FROM workflow_run_results WHERE project=? AND kind=? AND state=? ORDER BY id`, scopeNormalize(project), kind, ResultProposed)
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT `+workflowResultCols+` FROM workflow_run_results WHERE project=? AND kind=? AND state=? AND owner=0 ORDER BY id`, scopeNormalize(project), kind, ResultProposed)
 	if err != nil {
 		return nil, err
 	}

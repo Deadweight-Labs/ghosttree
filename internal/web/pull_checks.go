@@ -24,6 +24,8 @@ type statusPart struct {
 // required criteria of the package are still open, and the way to the merge.
 type pullStatus struct {
 	Checks, Criteria statusPart
+	// Gate is the verdict of the review of ghosttree on the merge (REQ-838); nil while there is none.
+	Gate *pullGate
 	// MergeHref leads to the pull request on GitHub, only while it is open.
 	MergeHref, MergeText string
 	// Done says the pull request is merged or closed; its word replaces the link.

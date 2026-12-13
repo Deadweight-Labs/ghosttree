@@ -30,6 +30,20 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   account go to the instance owner. A JSON plan (`--plan`) names the
   exceptions by the ids projects have before the migration; running it again
   with the same plan changes nothing.
+- What workflows propose is decided in the inbox: one entry per run with a
+  tick for each proposal, accepted or rejected in a batch with the same checks
+  as the review page. A new kind of entry, the hint, tells you something that
+  needs no decision (it leaves when read or after two weeks; a workflow may
+  write at most three per run and twenty per person and day). The new
+  template `vorschlags-stau` (block `ghosttree/proposal-queue`, no model)
+  bundles proposals about the same object and sets aside, never deletes, those
+  whose issue is closed, pull request dropped, file or entry gone, or that
+  waited over 30 days; "Bring back" restores them. Insights shows accepted,
+  rejected and unread proposals per workflow and the cost per accepted one,
+  from five runs with a verdict. Owners get a hint at 80 percent of a monthly
+  cap, and a suggestion to pause a workflow or sharpen its instruction when
+  under 30 percent of its judged proposals were accepted; nothing is switched
+  off automatically. The workflow names `system` and `ghosttree` are reserved.
 - A GitHub owner verified by GitHub has precedence over an unverified
   namespace of the same name: linking a login (a person's namespace takes the
   login as its address) or connecting an organization's GitHub source moves
@@ -164,6 +178,49 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Added
 
+- Review of a pull request by ghosttree: the workflow block
+  `ghosttree/pr-review` judges, at the opening of a pull request and at every
+  new head commit, each criterion of the requests the pull request touches (its
+  work package, `REQ-n` and `AC-n.m` in its text and commits, the work of the
+  sessions of its commits) as proven, open or contradicted by the diff. A verdict
+  of proven or contradicted stands only on a passage that is in the diff word for
+  word (for proven, in what the diff adds); a passage of a commit message or of
+  the text of the pull request, and a commit a message merely names, prove
+  nothing. The review is stored as a result of its own kind and never meets a
+  criterion. The new event `pr.opened` (opened, reopened) joins `pr.pushed`:
+  one event per head commit, at most one per pull request in ten minutes (it was
+  thirty for `pr.pushed` alone), and a push inside the window is kept, the
+  youngest head wins and becomes the event when the window has passed. Two
+  templates, "Review at every push" and "Review when opened", come with a
+  budget of 0.30 USD per run and 10 USD (3 USD) per month. The review shows as
+  the check run "ghosttree Review" at the head commit: running while the run
+  works, then success (every mandatory criterion proven, met or waived, nothing
+  contradicted) or failure, with the link to the run when `--check-public-url`
+  is set; a public repository gets numbers only, a private one references and
+  files, never the text of a criterion. A run that ends without a verdict (model,
+  budget, timeout, a run that died) and a head commit no run reviewed show as
+  "action required" with the reason and the link to ghosttree (a required check
+  must not be satisfied by a review that did not happen; without a link they
+  fail), and say that this is no verdict on the change; an owner releases them
+  in ghosttree, which turns the check to success. A pull request that touches no
+  request is neutral. Without the right Checks: write the run page and the
+  pull request say so, and the verdict is written once the right is there. A
+  review also never passes on a diff that is only a part of the change (cut by
+  the size bound or the pages of files, a file without a patch, also a removed
+  one), and only code of a file of a known source language counts as proof, with
+  its line, trailing and block comments taken out (a string literal still counts);
+  text of strangers in a prompt cannot close or open any tag of the machine. A
+  workflow that declares `results: comment` also writes one comment that every
+  push updates and, where the App holds Pull requests: write, a review that asks
+  for changes while the review blocks and otherwise only comments (the App never
+  approves). The pull request page shows "Released by
+  ghosttree" or "Blocked by ghosttree" with the open criteria in its status line,
+  and an owner can release a blocked or pending head commit with a reason, naming
+  the commit and the review the page showed (a push in between refuses it); the
+  override is
+  logged on the requests of the package, shown on the pull request and turns the
+  check run to success. A dry run writes no check run, no comment and no review.
+  A database of before learns the event `pr.opened`.
 - Repository chronicle and subscriptions (REQ-836). The new block
   `ghosttree/chronicle@v1` (template "repo-chronik") writes one short entry per
   merge into `dev` or `main`: a headline of at most 90 characters, up to four

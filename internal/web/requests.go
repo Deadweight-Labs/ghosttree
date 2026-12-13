@@ -728,6 +728,7 @@ var activityKinds = map[string]string{
 	"work.started": "requests.act.work_started", "work.resumed": "requests.act.work_resumed", "work.finished": "requests.act.work_finished",
 	"evidence.migrated": "requests.act.evidence_migrated",
 	"request.reopened":  "requests.act.request_reopened", "criterion.reopened": "requests.act.criterion_reopened",
+	"gate.overridden":     "requests.act.review_overridden",
 	"relation.taken_over": "requests.act.relation_taken_over", "pr.merged": "requests.act.pr_merged",
 	"package.added": "requests.act.package_added", "package.removed": "requests.act.package_removed", "package.role": "requests.act.package_role",
 	"pain.linked": "requests.act.pain_linked", "pain.unlinked": "requests.act.pain_unlinked",

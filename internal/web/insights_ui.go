@@ -56,6 +56,8 @@ type insightsView struct {
 	Charts  []insightsChart
 	Rows    []insightsRow
 	Flows   []insightsFlow
+	// Props is what became of the proposals of each workflow (REQ-847).
+	Props []insightsProp
 }
 
 // insightsPage ist /ui/{org}/{repo}/insights: oben der Rückblick der letzten 7
@@ -226,7 +228,56 @@ func (a *app) insightsPage(w http.ResponseWriter, r *http.Request) {
 	for _, f := range byFlow {
 		v.Flows = append(v.Flows, insightsFlow{Name: f.Workflow, Runs: itoa(f.Runs), Failed: itoa(f.Failed), Cost: fmt.Sprintf("$%.2f", f.CostUSD), Href: f.Href})
 	}
+	if pa.CanSeeWorkflows(project) {
+		v.Props = a.insightsProposals(l, project, time.Now().UTC())
+	}
 	a.renderBrowser(w, r, "insights", pageData{Title: l.msg("repo.tab.insights"), Project: project, InsightsV: v})
+}
+
+// insightsProp is what became of the proposals of one workflow: accepted,
+// rejected and unread, the rate and the cost per accepted one. Below the
+// minimum of runs with a verdict it holds no numbers, only how far it is.
+type insightsProp struct {
+	Name, Href                 string
+	Enough                     bool
+	Accepted, Rejected, Unread string
+	Rate, Cost, Parked, Wait   string
+	LowHref                    string
+}
+
+// insightsPropWindow is how far back the figures of proposals reach.
+const insightsPropWindow = 90 * 24 * time.Hour
+
+func (a *app) insightsProposals(l lang, project string, now time.Time) []insightsProp {
+	stats, err := a.store.WorkflowProposalStats([]string{project}, now.Add(-insightsPropWindow).Format(time.RFC3339))
+	if err != nil {
+		return nil
+	}
+	var out []insightsProp
+	for _, s := range stats {
+		p := insightsProp{Name: s.Workflow, Enough: s.Enough()}
+		if !strings.Contains(s.Workflow, "/") {
+			p.Href = workflowHref(project, s.Workflow)
+		}
+		if !p.Enough {
+			p.Wait = l.msg("insights.props.too_few", store.ProposalMinJudgedRuns) + " · " + l.msg("insights.props.so_far", s.JudgedRuns)
+			out = append(out, p)
+			continue
+		}
+		p.Accepted, p.Rejected, p.Unread = strconv.Itoa(s.Accepted), strconv.Itoa(s.Rejected), strconv.Itoa(s.Unread)
+		p.Rate = fmt.Sprintf("%d %%", int(math.Round(s.Rate()*100)))
+		if s.Accepted > 0 {
+			p.Cost = wfCost(l, s.CostPerAccepted())
+		}
+		if s.Parked > 0 {
+			p.Parked = l.msg("insights.props.parked", s.Parked)
+		}
+		if s.Low() && p.Href != "" {
+			p.LowHref = p.Href
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 func parseDay(s string) time.Time {

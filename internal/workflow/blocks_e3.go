@@ -41,6 +41,8 @@ var (
 	promptCommon string
 	//go:embed prompts/pr_knowledge.txt
 	promptPRKnowledge string
+	//go:embed prompts/pr_review.txt
+	promptPRReview string
 	//go:embed prompts/intake.txt
 	promptIntake string
 	//go:embed prompts/idea_match.txt
