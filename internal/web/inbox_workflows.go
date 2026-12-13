@@ -162,8 +162,13 @@ var propDoneKeys = map[string]string{
 }
 
 func hintSource(l lang, h store.InboxHint) string {
-	if h.Source == "" || h.Source == "system" {
+	// Only the server writes a hint with a code; a workflow cannot make its note
+	// look like the server's by choosing its name.
+	if h.Code != "" {
 		return l.msg("inbox.hint.system")
+	}
+	if h.Source == "" {
+		return "?"
 	}
 	return h.Source
 }

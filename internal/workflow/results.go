@@ -278,7 +278,7 @@ func (g Gate) actor() (account int64, person string) {
 // points to it. It reads and never writes.
 func (g Gate) verdict(r Result, used map[string]int, account int64, person string) string {
 	if r.Kind == ResultHint {
-		return g.hintVerdict(r, used)
+		return g.hintVerdict(r, used, account, person)
 	}
 	switch {
 	case g.Def == nil || g.Def.MaxOf(r.Kind) == 0:

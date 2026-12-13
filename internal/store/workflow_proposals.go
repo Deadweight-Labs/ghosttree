@@ -437,6 +437,9 @@ func (s *Store) WorkflowCapUsage(orgID int64) []CapUsage {
 // InboxHintDays is how long a hint stays in the inbox when nobody reads it.
 const InboxHintDays = 14
 
+// InboxHintDayMax is how many notes of workflows one person is sent in a day.
+const InboxHintDayMax = 20
+
 const inboxHintSchema = `
 CREATE TABLE IF NOT EXISTS inbox_hints(
   id INTEGER PRIMARY KEY,
@@ -492,9 +495,18 @@ func (s *Store) AddInboxHint(h InboxHint, accounts []int64) (int, error) {
 	}
 	args := strings.Join(h.Args, "\x1f")
 	n := 0
+	dayAgo := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339)
 	for _, account := range accounts {
 		if account <= 0 {
 			continue
+		}
+		if h.Code == "" {
+			// A note written by a workflow (it has no code): at most InboxHintDayMax a
+			// day for each person, so that no workflow can fill an inbox.
+			var today int
+			if s.db.QueryRow(`SELECT COUNT(*) FROM inbox_hints WHERE account=? AND code='' AND created_at>=?`, account, dayAgo).Scan(&today) == nil && today >= InboxHintDayMax {
+				continue
+			}
 		}
 		res, err := s.db.Exec(`INSERT OR IGNORE INTO inbox_hints(account,project,source,code,args,title,body,subject,dedupe,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 			account, scopeNormalize(h.Project), cutRunes(h.Source, 100), cutRunes(h.Code, 40), args, h.Title, h.Body, cutRunes(h.Subject, 200), cutRunes(h.Dedupe, 200), now())

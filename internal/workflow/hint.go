@@ -19,6 +19,9 @@ import (
 // proposals.
 const ResultHint = "hint"
 
+// HintRunMax is the most hints one run writes, however many its file declares.
+const HintRunMax = 3
+
 // Hint puts a note into the inbox of everyone who decides the proposals of the
 // project (its owners and every member who may verify knowledge there). A
 // second call with the same key writes nothing again.
@@ -28,12 +31,17 @@ func Hint(st *store.Store, project, source, title, body, key string) error {
 }
 
 // hintVerdict is the reason the gate refuses a hint, empty when it passes.
-func (g Gate) hintVerdict(r Result, used map[string]int) string {
+func (g Gate) hintVerdict(r Result, used map[string]int, account int64, person string) string {
 	switch {
 	case g.Def == nil || g.Def.MaxOf(ResultHint) == 0:
 		return store.ResultNotDeclared
-	case used[ResultHint] >= g.Def.MaxOf(ResultHint):
+	case used[ResultHint] >= min(g.Def.MaxOf(ResultHint), HintRunMax):
+		// Whatever the file declares, a run writes only a few notes: a hint
+		// reaches people unasked.
 		return store.ResultOverMax
+	case account == 0 || person == "":
+		// The author of the workflow no longer holds the right to act for the project.
+		return store.ResultInvalid
 	case slices.Contains(g.Policy.DenyKinds, ResultHint):
 		return store.ResultPolicy
 	case strings.TrimSpace(r.Title) == "":
