@@ -46,7 +46,7 @@ func TestInsightsStaysFastOnALargeProject(t *testing.T) {
 		start := time.Now()
 		f.expect(t, who, 200, "GET", path, nil)
 		t.Logf("%s: %v", who, time.Since(start))
-		if d := time.Since(start); d > time.Second {
+		if d := time.Since(start); d > time.Second && !raceEnabled {
 			t.Errorf("%s: insights took %v on a project with ~11000 objects", who, d)
 		}
 	}
