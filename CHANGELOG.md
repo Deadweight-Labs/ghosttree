@@ -164,6 +164,15 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Added
 
+- Issue, idea, pain, work package and pull request pages share one column of
+  facts in a fixed order (assignees, labels, work package, features, development),
+  each group with a short "None" when it is empty. Under "Development" an issue
+  lists the pull requests and branches tied to it, through its work package and
+  through mentions, as pills that say open, merged or closed. A pull request has a
+  tab "Checks" with the state GitHub reported for its latest commit and, above the
+  conversation, a status line with the checks, the open required criteria and a
+  link to merge on GitHub. Text from bots, workflows and GitHub shows as Markdown
+  and never with its HTML tags.
 - A command palette opens with Ctrl+K or `/` and jumps to recently visited pages,
   repositories, the pages of the current repository, objects by number (REQ-n,
   PKG-n, KN-n, IDEA-n, PAIN-n, TASK-n, #n; only what the viewer may read) and

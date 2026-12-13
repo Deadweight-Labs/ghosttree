@@ -17,7 +17,7 @@
 <div class="dmeta"><span class="state {{.Pill}}">{{mi .PillIcon}}{{.StateLabel}}</span>{{if .Author}}<span class="person">{{avatarOf .Author}}{{.Author}}</span>{{end}}<span>{{.Verb}}</span>{{.HeadChip}}{{if .BaseChip}}<span>{{.Into}}</span>{{.BaseChip}}{{end}}<span class="sp"></span>{{with .DoneHref}}<a class="gbtn" href="{{.}}">{{mi "check"}}<span>{{t "search.done_here"}}</span></a>{{end}}{{template "ghbtn" .}}</div>
 <div class="subnav" id="tabs"><nav class="utabs-nav" data-fit aria-label="{{t "pulls.tabs"}}"><ul class="utabs">{{range .Tabs}}<li data-tab="{{.Key}}"{{if .Current}} class="sel"{{end}}><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{mi .Icon}}<span>{{t .Label}}</span>{{if .Count}}<span class="counter">{{.Count}}</span>{{end}}</a></li>{{end}}</ul></nav></div></div>
 <div class="dgrid"><div class="dmain">
-{{if eq .Tab "talk"}}{{if .Blocks}}<div class="tlx tl0">{{template "firstopen" .First}}
+{{if eq .Tab "talk"}}{{with .Status}}{{template "pullstatus" .}}{{end}}{{if .Blocks}}<div class="tlx tl0">{{template "firstopen" .First}}
 <div class="cb prose">{{template "knbody" .Blocks}}</div>{{template "firstclose"}}
 {{template "uitlitems" .Items}}</div>{{else}}{{template "uitimeline" .Items}}{{end}}
 {{if .Checks}}<div class="box merge">{{range .Checks}}<div class="mrow"><span class="{{.Tone}}">{{mi .Icon}}</span><span><b>{{.Label}}</b> <span class="soft">{{.Text}}</span></span><a href="{{.LinkHref}}">{{.LinkLabel}}</a></div>
@@ -32,6 +32,7 @@
 {{if .Uncovered}}<div class="sec"><h2>{{t "pulls.uncovered"}}</h2><span class="counter">{{len .Uncovered}}</span></div><div class="box">{{range .Uncovered}}<div class="crit"><span class="cbx" role="img" aria-label="{{t "pulls.crit.open"}}"></span><div><div class="tx">{{md .Text}}</div><div class="pf">{{refPill "idea" .Idea .Href}}<span>{{.Title}}</span><span class="lb warn">{{if .Open}}{{t "pulls.uncovered.open"}}{{else}}{{t "pulls.uncovered.none"}}{{end}}</span></div></div></div>
 {{end}}</div>{{end}}
 {{if not (or .Members .Features .Uncovered)}}<div class="box"><div class="box-empty"><span>{{t "pulls.checklist_empty"}}</span></div></div>{{end}}
+{{else if eq .Tab "checks"}}{{template "pullchecks" .}}
 {{else if eq .Tab "knowledge"}}<div class="box">{{range .Know}}<div class="row k-row"><span class="lb {{.Class}}">{{t .TypeKey}}</span><div><div class="tt"><a href="{{.Href}}">{{.Title}}</a></div>{{if .Person}}<small>{{.Person}}</small>{{end}}</div></div>
 {{else}}<div class="box-empty"><span>{{t .KnowEmptyKey}}</span></div>{{end}}{{if .KnowMore}}<div class="row k-more muted">{{t "pulls.know_more" .KnowMore}}</div>{{end}}</div>
 {{template "sessbox" .Sess}}
@@ -42,10 +43,7 @@
 {{else}}<div class="box-empty"><span>{{t "pulls.commits_empty"}}</span></div>{{end}}</div>{{end}}
 </div>
 <aside class="side" aria-label="{{t "pulls.side"}}">
-{{if .Author}}<div class="sblk"><h3>{{t "pulls.side.author"}}</h3><div class="v"><span class="person">{{avatarOf .Author}}{{.Author}}</span></div></div>{{end}}
-{{if .Side.Package}}<div class="sblk"><h3>{{t "pulls.side.package"}}</h3><div class="v"><span>{{.Side.Package}}</span><span class="sub">{{.Side.PackageNote}}</span></div></div>{{end}}
-{{if .Side.Requests}}<div class="sblk"><h3>{{t "pulls.side.requests"}}</h3><div class="v">{{range .Side.Requests}}<span>{{refPill "request" .N .Href}}</span>{{end}}{{if .Side.RequestsMore}}<a href="{{.ChecklistHref}}">{{t "pulls.side.more" .Side.RequestsMore}}</a>{{end}}</div></div>{{end}}
-{{if .Side.Features}}<div class="sblk"><h3>{{t "pulls.side.features"}}</h3><div class="v">{{range .Side.Features}}<a href="{{.Href}}">{{.Title}}</a>{{end}}</div></div>{{end}}
+{{template "uisidebar" .Bar}}
 {{template "pullruns" .Runs}}
 {{if ne .Tab "knowledge"}}{{template "sessblock" .Sess}}{{end}}
 </aside></div>
@@ -82,3 +80,14 @@
 {{template "sessblock" .Sess}}
 </aside></div>
 {{end}}</div>{{template "foot" .}}{{end}}
+
+{{/* The line above the conversation: checks, open required criteria, the way to the merge on GitHub. */}}
+{{define "pullstatus"}}<div class="pstat" role="status">{{with .Checks}}<span class="ps {{.Tone}}">{{if .Icon}}{{mi .Icon}}{{end}}<span>{{.Text}}</span></span>{{end}}{{with .Criteria}}{{if .Text}}<span class="ps {{.Tone}}">{{if .Icon}}{{mi .Icon}}{{end}}<span>{{.Text}}</span></span>{{end}}{{end}}<span class="sp"></span>{{if .MergeHref}}<a class="gbtn" href="{{.MergeHref}}" rel="noopener noreferrer">{{mi "ext"}}<span>{{.MergeText}}</span></a>{{else if .Done.Text}}<span class="ps {{.Done.Tone}}">{{mi .Done.Icon}}<span>{{.Done.Text}}</span></span>{{end}}</div>{{end}}
+
+{{/* The tab Checks: the state GitHub reported for the latest commit, and what ghosttree knows from the package. */}}
+{{define "pullchecks"}}{{with .ChecksTab}}<div class="box pchk"><div class="box-h"><span class="t">{{t "pulls.checks.ci"}}</span></div>
+{{if .Commit}}<div class="mrow"><span class="{{.CI.Tone}}">{{if .CI.Icon}}{{mi .CI.Icon}}{{end}}</span><span><b>{{.CI.Text}}</b></span><span class="soft">{{t "pulls.checks.head"}} {{.Commit}}</span></div>
+{{if not .Known}}<div class="box-empty"><span>{{t "pulls.checks.empty"}}</span></div>{{end}}
+{{else}}<div class="box-empty"><span>{{t "pulls.checks.no_commit"}}</span></div>{{end}}</div>{{end}}
+{{if .Checks}}<div class="sec"><h2>{{t "pulls.checks.ghosttree"}}</h2></div><div class="box merge">{{range .Checks}}<div class="mrow"><span class="{{.Tone}}">{{mi .Icon}}</span><span><b>{{.Label}}</b> <span class="soft">{{.Text}}</span></span><a href="{{.LinkHref}}">{{.LinkLabel}}</a></div>
+{{end}}</div>{{end}}{{end}}

@@ -1239,8 +1239,6 @@ var messages = map[string]string{
 	"issues.add_requirement":        "Add a requirement",
 	"issues.side.parent":            "Parent issue",
 	"issues.side.blocked_by":        "Blocked by",
-	"issues.side.branch":            "Branch",
-	"issues.side.package":           "Work package",
 	"issues.side.sessions":          "Sessions",
 	"issues.side.discussion":        "Rooms",
 	"issues.side.sources":           "Sources",

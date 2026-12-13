@@ -1240,8 +1240,6 @@ var messagesDE = map[string]string{
 	"issues.add_requirement":        "Anforderung hinzufügen",
 	"issues.side.parent":            "Eltern-Issue",
 	"issues.side.blocked_by":        "Blockiert von",
-	"issues.side.branch":            "Branch",
-	"issues.side.package":           "Arbeitspaket",
 	"issues.side.sessions":          "Sessions",
 	"issues.side.discussion":        "Räume",
 	"issues.side.sources":           "Quellen",

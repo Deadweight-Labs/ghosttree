@@ -43,6 +43,7 @@ type ideaPageView struct {
 	LabelBox                *labelBoxView
 	Pains, Issues           []ideaFact
 	People                  []string
+	Side                    *sideBar
 	Base, Token, Viewer     string
 	Result                  *requestResult
 	Phase                   string
@@ -136,6 +137,24 @@ func (a *app) ideaInRepo(w http.ResponseWriter, r *http.Request, remote, id stri
 			v.People = append(v.People, p)
 		}
 	}
+	v.Side = newSideBar(l)
+	v.Side.set(sideAssignees, sidePeople(v.People))
+	v.Side.labels(v.LabelBox)
+	var derived []int64
+	for _, rid := range i.Requests {
+		if a.requestReadable(pa, rid) {
+			derived = append(derived, rid)
+		}
+	}
+	pkgs, feats, dev := a.requestsSide(r, l, pa, remote, view.Href, derived, nil)
+	if affects, err := pa.IdeaAffects(i.ID); err == nil {
+		for _, f := range affects {
+			feats = append(feats, sideItem{Text: f.Name, Href: view.Href + "/features/" + strconv.FormatInt(f.ID, 10)})
+		}
+	}
+	v.Side.set(sidePackage, pkgs)
+	v.Side.set(sideFeatures, dedupeSide(feats))
+	v.Side.set(sideDev, dev)
 	if pa.CheckIdea(i, store.ActEdit) == nil {
 		v.Edit = &editPanel{Open: r.URL.Query().Get("panel") == "edit", Close: view.Href + "/ideas/" + strconv.FormatInt(i.ID, 10),
 			Action: "/ui/ideas/" + strconv.FormatInt(i.ID, 10) + "/correct", Token: v.Token, Title: i.Title, Body: i.Body}

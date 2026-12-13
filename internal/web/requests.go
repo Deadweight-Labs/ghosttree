@@ -171,7 +171,9 @@ type requestView struct {
 	Blockers []blockerLine
 	Links    []issueLink
 	Branch   *branchLine
-	Base     string
+	// Side is the column of facts every detail page shares (sidebar.go).
+	Side *sideBar
+	Base string
 	// Events is the history as sentences; Panel the open action panel (edit,
 	// move, complete, drop), "" for none.
 	Events []issueEvent

@@ -50,6 +50,7 @@ type painView struct {
 	Labels        []rowLabel
 	LabelBox      *labelBoxView
 	People        []string
+	Side          *sideBar
 	Viewer, Base  string
 	StateTone     string
 	CanWork       bool
@@ -173,6 +174,19 @@ func (a *app) painPageIn(w http.ResponseWriter, r *http.Request, remote string) 
 		v.Labels = rowLabels(labels[p.ID], v.Base+"/issues")
 	}
 	v.LabelBox = a.labelBox(r, pa, p.Project, store.CommentOnPain, p.ID, v.Labels)
+	v.Side = newSideBar(l)
+	v.Side.set(sideAssignees, sidePeople(v.People))
+	v.Side.labels(v.LabelBox)
+	var motivated []int64
+	for _, m := range detail.Motivates {
+		if m.Kind == "request" && m.RequestID > 0 {
+			motivated = append(motivated, m.RequestID)
+		}
+	}
+	pkgs, feats, dev := a.requestsSide(r, l, pa, p.Project, v.Base, motivated, nil)
+	v.Side.set(sidePackage, pkgs)
+	v.Side.set(sideFeatures, feats)
+	v.Side.set(sideDev, dev)
 	v.Composer = a.painComposer(l, v, p.State, pa.Allow(p.Project, store.ResComment, store.ActCreate, store.Object{Own: true}))
 	switch {
 	case commentResult(r, l) != nil:
