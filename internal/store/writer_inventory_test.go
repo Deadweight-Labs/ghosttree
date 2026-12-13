@@ -112,6 +112,8 @@ var writerMethodClasses = map[string]string{
 	"SetPackageFollowUp":            "write",
 	"PackageCloseFollowUpOpen":      "read",
 	"CriterionIDOf":                 "read",
+	"OpenRequiredCriteria":          "read",
+	"PackageFollowUpProposed":       "read",
 	"OpenRequestCriteria":           "read",
 	"MergedPullRequestsIn":          "read",
 	"AbandonWorkflowRuns":           "write",

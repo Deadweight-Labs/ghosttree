@@ -69,3 +69,13 @@ func (p *ClosePackage) withMembers(m ...CloseMember) *ClosePackage {
 	b.Criteria = []CloseCriterion{{Number: 1, Text: "Board zeigt den Stand", State: "open"}}
 	return p
 }
+
+// What the package could not show is named in the follow-up by its number only.
+func TestFollowUpNamesWhatWasNotChecked(t *testing.T) {
+	pk := &ClosePackage{ID: 7, PR: 5, Hidden: 1, Truncated: 2}
+	m := CloseMember{RequestID: 3, Title: "T", Role: "pflicht"}
+	r := followUpOf(pk, []closeOpen{{m, CloseCriterion{Number: 1, Text: "Ein offenes Pflichtkriterium", State: "open"}}})
+	if !strings.Contains(r.Body, "Hinweis: 3 Issues oder Kriterien des Pakets konnten nicht geprüft werden.") {
+		t.Errorf("body: %q", r.Body)
+	}
+}

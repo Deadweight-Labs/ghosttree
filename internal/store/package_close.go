@@ -27,8 +27,8 @@ func markPackagesMergedTx(tx *sql.Tx, project string, pr int64) error {
 
 // SetPackageClose hält den Stand fest, den ein Lauf festgestellt hat; remainder
 // nennt den Folgeauftrag (followUp, null solange er auf Bestätigung wartet).
-// complete schließt auch ein Paket, das der Merge noch offen gelassen hat
-// (ein PR, den der Server nur als gemergt gemeldet bekam).
+// Offen oder geschlossen (state) rührt es nicht an: der Merge schließt das
+// Paket, und was eine Person danach wieder geöffnet hat, bleibt offen.
 func (s *Store) SetPackageClose(packageID int64, state string, followUp, run int64) error {
 	switch state {
 	case requestdomain.CloseUnchecked, requestdomain.CloseComplete, requestdomain.CloseRemainder:
@@ -52,11 +52,6 @@ func (s *Store) SetPackageClose(packageID int64, state string, followUp, run int
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return packageNotFound(packageID)
-	}
-	if state == requestdomain.CloseComplete {
-		if _, err := tx.Exec(`UPDATE work_packages SET state='closed' WHERE id=?`, packageID); err != nil {
-			return err
-		}
 	}
 	rows, err := tx.Query(`SELECT request_id FROM work_package_requests WHERE package_id=?`, packageID)
 	if err != nil {
@@ -133,6 +128,50 @@ func (s *Store) PackageCloseFollowUpOpen(packageID int64) (int64, bool) {
 	var id int64
 	err := s.db.QueryRow(`SELECT r.id FROM work_packages p JOIN requests r ON r.id=p.close_followup WHERE p.id=? AND r.state='open'`, packageID).Scan(&id)
 	return id, err == nil
+}
+
+// CriterionRef nennt ein Kriterium als Issue und Nummer.
+type CriterionRef struct {
+	RequestID int64
+	Number    int
+}
+
+// OpenRequiredCriteria sind die offenen Kriterien der Pflicht-Requests des
+// Pakets, soweit der Request selbst offen ist. Sie entscheiden, ob das Paket
+// erfüllt ist: sie werden im Store gelesen, nicht aus Urteilen geschlossen.
+func (s *Store) OpenRequiredCriteria(packageID int64) ([]CriterionRef, error) {
+	if s.reader != nil {
+		return s.reader.OpenRequiredCriteria(packageID)
+	}
+	rows, err := s.db.Query(`SELECT c.request_id, c.number FROM work_package_requests m
+		JOIN requests r ON r.id=m.request_id AND r.state='open'
+		JOIN request_criteria c ON c.request_id=m.request_id AND c.state='open'
+		WHERE m.package_id=? AND m.role='pflicht' ORDER BY c.request_id, c.number`, packageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CriterionRef
+	for rows.Next() {
+		var c CriterionRef
+		if err := rows.Scan(&c.RequestID, &c.Number); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// PackageFollowUpProposed sagt, ob für das Paket schon ein Vorschlag
+// Folgeauftrag auf eine Person wartet: ein weiterer Lauf macht keinen zweiten.
+func (s *Store) PackageFollowUpProposed(project string, packageID int64) bool {
+	if s.reader != nil {
+		return s.reader.PackageFollowUpProposed(project, packageID)
+	}
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM workflow_run_results WHERE project=? AND kind='followup' AND state='proposed'
+		AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.package_id') END = ?`, project, packageID).Scan(&n)
+	return err == nil && n > 0
 }
 
 // -------- Urteile je Kriterium

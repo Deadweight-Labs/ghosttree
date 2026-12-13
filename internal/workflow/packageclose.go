@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -53,6 +54,8 @@ type ClosePackage struct {
 	// Hidden counts required issues the members may not read: they are not
 	// judged, and a package with one is never called complete.
 	Hidden int
+	// FollowUpProposed: a proposal of a follow-up already waits for a person.
+	FollowUpProposed bool
 	// Truncated counts issues and criteria left out because the package is
 	// larger than the input may be; like Hidden, it keeps the package from being
 	// called complete.
@@ -126,10 +129,14 @@ func (o closeOpen) ref() string {
 // CloseOutcome is what the block found, for the step after the gate.
 type CloseOutcome struct {
 	PackageID int64
-	// State is the state the package gets: complete, remainder or unchecked.
-	State string
+	// Remainder: required criteria stayed open in the verdicts, or the package
+	// already has an open follow-up. Whether the package is complete is decided
+	// after the gate from the criteria in the store (afterPackageClose).
+	Remainder bool
 	// FollowUp is an open follow-up the package already had.
 	FollowUp int64
+	// Judged are the criteria the model judged in this run.
+	Judged map[store.CriterionRef]bool
 }
 
 // closePackage reads the package of the pull request of the event, as far as
@@ -151,6 +158,7 @@ func (a *assembler) closePackage() *ClosePackage {
 	if id, ok := a.st.PackageCloseFollowUpOpen(d.ID); ok {
 		p.FollowUp = id
 	}
+	p.FollowUpProposed = a.st.PackageFollowUpProposed(a.run.Project, d.ID)
 	for _, m := range d.Members {
 		if !a.membersReadRequest(m.RequestID) {
 			if m.Role == requestdomain.RolePflicht {
@@ -164,6 +172,8 @@ func (a *assembler) closePackage() *ClosePackage {
 		}
 		det, err := a.st.RequestByID(m.RequestID)
 		if err != nil {
+			// Not read, so not judged: the package is not called complete.
+			p.Truncated++
 			continue
 		}
 		cm := CloseMember{RequestID: m.RequestID, Title: det.Request.Title, Role: m.Role}
@@ -234,18 +244,9 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 		return done("", "", "no work package for this pull request"), nil
 	}
 	open := pk.open()
-	closed := func(remainder bool) string {
-		switch {
-		case remainder:
-			return requestdomain.CloseRemainder
-		case pk.Hidden > 0 || pk.Truncated > 0:
-			return requestdomain.CloseUnchecked
-		}
-		return requestdomain.CloseComplete
-	}
 	if len(open) == 0 {
 		// Nothing to judge: no call, no cost.
-		in.Data.Close = &CloseOutcome{PackageID: pk.ID, State: closed(false)}
+		in.Data.Close = &CloseOutcome{PackageID: pk.ID, Remainder: pk.FollowUp > 0, FollowUp: pk.FollowUp}
 		return done("", "", "no open criteria in the package"), nil
 	}
 	var ans struct {
@@ -270,8 +271,14 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 		}
 		byRef[ref] = v
 	}
-	shas, paths := changeAnchors(in.Values)
-	change := normalizeSpace(in.Values["pr.diff"] + "\n" + in.Values["pr.commits"])
+	shas, paths := changeAnchors(in.Data, in.Values)
+	// A quote for "met" comes from the diff, never from a commit message or the
+	// text of the pull request, which the author of the change writes freely.
+	diff := in.Values["pr.diff"]
+	if strings.HasPrefix(diff, "(no diff") {
+		diff = ""
+	}
+	change := normalizeSpace(diff)
 	var (
 		verdicts            []store.WorkflowVerdict
 		remain              []closeOpen
@@ -296,7 +303,7 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 			}
 			row.Proof = proof
 			in.Propose(Result{Kind: ResultCriterionMet, Title: o.Criterion.Text, Body: reason, Evidence: []string{o.Criterion.Line(o.Member.RequestID), v.Quote},
-				RequestID: o.Member.RequestID, Criterion: o.Criterion.Number, Proof: proof})
+				RequestID: o.Member.RequestID, Criterion: o.Criterion.Number, Proof: proof, PackageID: pk.ID})
 		case verdict == store.VerdictNotMet:
 		default:
 			verdict = store.VerdictUncertain
@@ -316,8 +323,13 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 		}
 	}
 	in.Data.Verdicts = verdicts
-	in.Data.Close = &CloseOutcome{PackageID: pk.ID, State: closed(len(remain) > 0), FollowUp: pk.FollowUp}
-	if len(remain) > 0 {
+	judged := map[store.CriterionRef]bool{}
+	for _, v := range verdicts {
+		judged[store.CriterionRef{RequestID: v.RequestID, Number: v.Number}] = true
+	}
+	in.Data.Close = &CloseOutcome{PackageID: pk.ID, Remainder: len(remain) > 0 || pk.FollowUp > 0, FollowUp: pk.FollowUp, Judged: judged}
+	// One follow-up per package: not while a proposal of one waits for a person.
+	if len(remain) > 0 && !pk.FollowUpProposed {
 		in.Propose(followUpOf(pk, remain))
 	}
 	return done(prompt, answer, fmt.Sprintf("%d open criteria: %d met with proof, %d not met, %d uncertain; %d answers discarded",
@@ -348,35 +360,87 @@ func followUpOf(pk *ClosePackage, remain []closeOpen) Result {
 	if len(r.Origins) > 1 {
 		title += fmt.Sprintf(" (+%d weitere)", len(r.Origins)-1)
 	}
+	if n := pk.Hidden + pk.Truncated; n > 0 {
+		fmt.Fprintf(&body, "\n\nHinweis: %d Issues oder Kriterien des Pakets konnten nicht geprüft werden.", n)
+	}
 	r.Title = fmt.Sprintf("Folgeauftrag zu PR #%d: %s", pk.PR, title)
 	r.Body = body.String()
 	return r
 }
 
 // afterPackageClose settles the state of the package once the gate has written
-// the results: complete, remainder with the follow-up when there is one, or
-// unchecked. A run that failed never gets here, so its package stays unchecked.
+// the results, from the criteria as the store has them now, not from the
+// verdicts: a proposal that nobody accepted, or that the gate refused, leaves
+// its criterion open.
+//   - remainder: a follow-up was made or exists, or a required criterion the
+//     model judged is still open and no proposal waits for it (the gate refused
+//     it); the follow-up is linked when there is one;
+//   - unchecked: a required criterion is open because a proposal waits for a
+//     person, or because nobody judged it (not read, truncated);
+//   - complete: no required criterion is open.
+//
+// A run that failed never gets here, so its package stays unchecked. Accepting
+// a proposal later settles an unchecked package again (settlePackage).
 func afterPackageClose(st *store.Store, run store.WorkflowRun, data *Data) error {
 	c := data.Close
 	if c == nil {
 		return nil
 	}
-	followUp := int64(0)
-	if c.State == requestdomain.CloseRemainder {
-		followUp = c.FollowUp
-		results, err := st.WorkflowResultsOf(run.ID)
-		if err != nil {
-			return err
-		}
-		for _, res := range results {
-			if res.Kind == ResultFollowUp && (res.State == store.ResultAuto || res.State == store.ResultAccepted) {
-				if id, err := strconv.ParseInt(strings.TrimPrefix(res.Ref, "REQ-"), 10, 64); err == nil {
-					followUp = id
-				}
+	results, err := st.WorkflowResultsOf(run.ID)
+	if err != nil {
+		return err
+	}
+	followUp := c.FollowUp
+	waiting := map[store.CriterionRef]bool{}
+	for _, res := range results {
+		switch {
+		case res.Kind == ResultFollowUp && (res.State == store.ResultAuto || res.State == store.ResultAccepted):
+			if id, err := strconv.ParseInt(strings.TrimPrefix(res.Ref, "REQ-"), 10, 64); err == nil {
+				followUp = id
+			}
+		case res.Kind == ResultCriterionMet && res.State == store.ResultProposed:
+			var r Result
+			if json.Unmarshal([]byte(res.Payload), &r) == nil {
+				waiting[store.CriterionRef{RequestID: r.RequestID, Number: r.Criterion}] = true
 			}
 		}
 	}
-	return st.SetPackageClose(c.PackageID, c.State, followUp, run.ID)
+	open, err := st.OpenRequiredCriteria(c.PackageID)
+	if err != nil {
+		return err
+	}
+	state := requestdomain.CloseComplete
+	switch {
+	case c.Remainder:
+		state = requestdomain.CloseRemainder
+	default:
+		for _, o := range open {
+			switch {
+			case waiting[o] || !c.Judged[o]:
+				if state == requestdomain.CloseComplete {
+					state = requestdomain.CloseUnchecked
+				}
+			default:
+				state = requestdomain.CloseRemainder
+			}
+		}
+	}
+	if state != requestdomain.CloseRemainder {
+		followUp = 0
+	}
+	return st.SetPackageClose(c.PackageID, state, followUp, run.ID)
+}
+
+// settlePackage moves an unchecked package to complete once its last required
+// criterion is met, which a person's click on a proposal can be.
+func (w writer) settlePackage(packageID int64) {
+	d, err := w.st.PackageByID(packageID)
+	if err != nil || d.CloseState != requestdomain.CloseUnchecked {
+		return
+	}
+	if open, err := w.st.OpenRequiredCriteria(packageID); err == nil && len(open) == 0 {
+		_ = w.st.SetPackageClose(packageID, requestdomain.CloseComplete, 0, d.CloseRun)
+	}
 }
 
 // validPackageClose checks what a follow-up or a met criterion is about.
@@ -423,6 +487,9 @@ func (w writer) applyCriterionMet(r Result) (string, error) {
 	if err := w.st.SetCriterionState(id, "met", requestdomain.Evidence{Kind: kind, Ref: ref, Person: w.actor()}); err != nil {
 		return "", err
 	}
+	if r.PackageID > 0 {
+		w.settlePackage(r.PackageID)
+	}
 	return fmt.Sprintf("REQ-%d#%d", r.RequestID, id), nil
 }
 
@@ -433,7 +500,9 @@ func (w writer) applyCriterionMet(r Result) (string, error) {
 // tells them now.
 func (w writer) applyFollowUp(r Result, noteID int64) (string, error) {
 	d, err := w.st.CreateRequest(requestdomain.CreateInput{Request: requestdomain.Request{Type: "change", Title: r.Title, Description: r.Body,
-		Scope: scope.Axes{Project: w.run.Project}, Person: w.person, SessionRef: w.ref()}, Criteria: r.Criteria, AuthorID: w.account})
+		Scope: scope.Axes{Project: w.run.Project}, Person: w.person, SessionRef: w.ref()}, Criteria: r.Criteria, AuthorID: w.account,
+		// A retry of a run that stopped half way finds the issue it made.
+		IdempotencyKey: fmt.Sprintf("workflow-run-%d-followup-%d", w.run.ID, r.PackageID)})
 	if err != nil {
 		return "", err
 	}
@@ -441,7 +510,16 @@ func (w writer) applyFollowUp(r Result, noteID int64) (string, error) {
 	if err := w.st.SetPackageFollowUp(r.PackageID, id, w.person); err != nil {
 		return "", err
 	}
+	have := map[int64]bool{}
+	for _, rel := range d.Relations {
+		if rel.Kind == "derived" {
+			have[rel.OtherRequestID] = true
+		}
+	}
 	for _, o := range r.Origins {
+		if have[o] {
+			continue
+		}
 		if _, err := w.st.AddRequestRelation(id, requestdomain.Relation{Kind: "derived", OtherRequestID: o}, w.actor()); err != nil {
 			return "", err
 		}
