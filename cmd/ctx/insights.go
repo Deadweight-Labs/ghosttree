@@ -85,6 +85,10 @@ func writeInsightsTable(stdout io.Writer, in store.Insights) {
 			fmt.Fprintf(stdout, "  %-28s %4d runs  %3d failed  $%.2f\n", w.Workflow, w.Runs, w.Failed, w.CostUSD)
 		}
 	}
+	if in.Total.Workflow != nil && in.Total.Workflow.Wishes.Wishes > 0 {
+		w := in.Total.Workflow.Wishes
+		fmt.Fprintf(stdout, "\nwishes judged by the intake: %d (captured %d, partly %d, done %d, new %d)\n", w.Wishes, w.Captured, w.Partial, w.Done, w.New)
+	}
 	fmt.Fprintln(stdout, "\nper kind (whole period):")
 	for _, k := range store.InsightKinds {
 		if _, shown := in.Total.Created[k]; !shown {

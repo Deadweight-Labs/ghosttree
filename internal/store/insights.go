@@ -88,6 +88,19 @@ type WorkflowSpan struct {
 	Runs    Count          `json:"runs"`
 	CostUSD float64        `json:"cost_usd"`
 	By      []WorkflowCell `json:"by_workflow"`
+	// Wishes is the tally of the intake runs (REQ-833): what people typed and
+	// how each wish was judged. Real runs only, never a dry run.
+	Wishes WishTally `json:"wishes"`
+}
+
+// WishTally sums the balances of intake runs: wishes found, and of them
+// captured already, partly captured, done, and new.
+type WishTally struct {
+	Wishes   int `json:"wishes"`
+	Captured int `json:"captured"`
+	Partial  int `json:"partial"`
+	Done     int `json:"done"`
+	New      int `json:"new"`
 }
 
 // InsightBucket ist eine Spanne (Woche, Monat oder der ganze Zeitraum). Start
@@ -288,6 +301,7 @@ type insightRun struct {
 	failed   bool
 	cost     float64
 	at       time.Time
+	wishes   WishTally
 }
 
 // loadInsightData liest die Zeitpunkte aller Objekte des Projekts, die den
@@ -473,7 +487,10 @@ func (s *Store) loadInsightData(f InsightsFilter) (*insightData, error) {
 	if !d.workflows {
 		return d, nil
 	}
-	rrows, err := s.db.Query(`SELECT workflow,state,cost_usd,created_at FROM workflow_runs WHERE project=?`, f.Project)
+	rrows, err := s.db.Query(`SELECT r.workflow,r.state,r.cost_usd,r.created_at,COALESCE(b.w,0),COALESCE(b.c,0),COALESCE(b.p,0),COALESCE(b.d,0),COALESCE(b.n,0)
+		FROM workflow_runs r LEFT JOIN (SELECT run_id, SUM(wishes) w, SUM(captured) c, SUM(partial) p, SUM(done) d, SUM(new_idea+new_pain+new_request+new_criterion) n
+			FROM workflow_run_balances GROUP BY run_id) b ON b.run_id=r.id AND r.dry_run=0
+		WHERE r.project=?`, f.Project)
 	if err != nil {
 		return nil, err
 	}
@@ -481,7 +498,7 @@ func (s *Store) loadInsightData(f InsightsFilter) (*insightData, error) {
 	for rrows.Next() {
 		var r insightRun
 		var state, at string
-		if err := rrows.Scan(&r.workflow, &state, &r.cost, &at); err != nil {
+		if err := rrows.Scan(&r.workflow, &state, &r.cost, &at, &r.wishes.Wishes, &r.wishes.Captured, &r.wishes.Partial, &r.wishes.Done, &r.wishes.New); err != nil {
 			return nil, err
 		}
 		r.failed = state == "failed" || state == "budget"
@@ -638,6 +655,11 @@ func (d *insightData) bucket(f InsightsFilter, lo, hi time.Time) InsightBucket {
 		}
 		total.Runs.N++
 		total.CostUSD += r.cost
+		total.Wishes.Wishes += r.wishes.Wishes
+		total.Wishes.Captured += r.wishes.Captured
+		total.Wishes.Partial += r.wishes.Partial
+		total.Wishes.Done += r.wishes.Done
+		total.Wishes.New += r.wishes.New
 	}
 	total.CostUSD = round6(total.CostUSD)
 	total.By = []WorkflowCell{}

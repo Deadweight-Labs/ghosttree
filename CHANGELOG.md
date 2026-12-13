@@ -173,7 +173,6 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   links to the list behind it (new search qualifier `closed:`). Only what the
   viewer may read is counted. `/metrics` gains workflow run, cost, open request
   and open proposal counters.
-||||||| parent of 19f6910d (feat(workflow): wish intake judges every typed wish of a pull request's sessions)
 
 - Wish intake: the workflow block `ghosttree/intake` judges every wish a person
   typed in the sessions of a pull request, once, with their own words as the
@@ -191,7 +190,7 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   intake, and `ctx distill-sessions --requests` is gone (`--requests
   --collect` still collects batches of the old mode that are running, and
   submits nothing). Check-ins compare a wish by session and passage, without a
-  limit on how far back they look. A database of before learns the new event
+  limit on how far back they look. The insights show the wishes judged per week or month (captured, partly, done, new), for whoever may read the workflow runs. A database of before learns the new event
   at start-up in one write transaction.
 
 - Workflows can be started by hand, like `workflow_dispatch` at GitHub: the
