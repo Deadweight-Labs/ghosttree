@@ -97,8 +97,12 @@ func TestThePullPageShowsTheGateAndAnOwnerOverridesItWithAReason(t *testing.T) {
 	_, memberPage := fetchPage(t, e.Member, pullURL)
 	mustContain(t, "member's pull page", memberPage, "Blocked by ghosttree: 1 criterion open")
 	mustNotContain(t, "member's pull page", memberPage, `action="/ui/pulls/override"`)
+	// The form carries what the page showed.
+	mustContain(t, "override form", page, `name="head" value="`+head+`"`, `name="review" value="`)
+	g0, _ := e.St.PRGateFor(shellProject, 50)
 	override := func(c *http.Client, reason string) *http.Response {
-		return postForm(t, e.shellEnv, c, "/ui/pulls/override", url.Values{"project": {shellProject}, "pr": {"50"}, "reason": {reason}})
+		return postForm(t, e.shellEnv, c, "/ui/pulls/override", url.Values{"project": {shellProject}, "pr": {"50"}, "reason": {reason},
+			"head": {head}, "review": {fmt.Sprint(g0.Review.ID)}})
 	}
 	if r := override(e.Member, "Ein ausreichend langer Grund"); r.StatusCode == http.StatusSeeOther {
 		t.Fatalf("a member overrode the gate: %d", r.StatusCode)
@@ -119,6 +123,14 @@ func TestThePullPageShowsTheGateAndAnOwnerOverridesItWithAReason(t *testing.T) {
 	// The override: refused without a reason, then given with one.
 	if r := override(e.Owner, "kurz"); r.StatusCode != http.StatusSeeOther || !strings.Contains(r.Header.Get("Location"), "gate=refused") {
 		t.Fatalf("a short reason: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	// A form of a page that was read before a push names another commit: refused.
+	if r := postForm(t, e.shellEnv, e.Owner, "/ui/pulls/override", url.Values{"project": {shellProject}, "pr": {"50"}, "head": {strings.Repeat("c3", 20)},
+		"review": {fmt.Sprint(g0.Review.ID)}, "reason": {"Ein ausreichend langer Grund"}}); !strings.Contains(r.Header.Get("Location"), "gate=refused") {
+		t.Fatalf("a stale form: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	if g, _ := e.St.PRGateFor(shellProject, 50); g.State != store.GateBlocked {
+		t.Fatalf("a stale form released the gate: %+v", g)
 	}
 	if r := override(e.Owner, "Hotfix, das Kriterium kommt im naechsten PR"); r.StatusCode != http.StatusSeeOther || strings.Contains(r.Header.Get("Location"), "refused") {
 		t.Fatalf("override: %d %s", r.StatusCode, r.Header.Get("Location"))

@@ -367,10 +367,10 @@ var ErrOverrideRefused = errors.New("override refused")
 // its own table and written as an activity on every request of the package, so
 // that it shows on the pull request and on the issues. A new commit needs a new
 // decision. It returns the override.
-func (s *Store) OverridePRGate(actorPrincipal, project string, pr int64, reason string) (PRReviewOverride, error) {
+func (s *Store) OverridePRGate(actorPrincipal, project string, pr int64, seenHead string, seenReview int64, reason string) (PRReviewOverride, error) {
 	if s.writer != nil {
-		return queueValue(s, []any{actorPrincipal, project, pr, reason}, func(d *Store, p []any) (PRReviewOverride, error) {
-			return d.OverridePRGate(p[0].(string), p[1].(string), p[2].(int64), p[3].(string))
+		return queueValue(s, []any{actorPrincipal, project, pr, seenHead, seenReview, reason}, func(d *Store, p []any) (PRReviewOverride, error) {
+			return d.OverridePRGate(p[0].(string), p[1].(string), p[2].(int64), p[3].(string), p[4].(int64), p[5].(string))
 		})
 	}
 	actor, err := parsePersonPrincipalID(actorPrincipal)
@@ -401,9 +401,18 @@ func (s *Store) OverridePRGate(actorPrincipal, project string, pr int64, reason 
 	if err := tx.QueryRow(`SELECT head_sha FROM git_pull_requests WHERE project=? AND number=? AND state='open'`, project, pr).Scan(&head); err != nil || head == "" {
 		return PRReviewOverride{}, fmt.Errorf("%w: no open pull request with a known head commit", ErrOverrideRefused)
 	}
+	// The owner decides on what the page showed: a push between reading the page
+	// and the click moved the head, and the new commit is not the one seen.
+	if seenHead == "" || seenHead != head {
+		return PRReviewOverride{}, fmt.Errorf("%w: the pull request has moved, please look at it again", ErrOverrideRefused)
+	}
 	var state string
-	if err := tx.QueryRow(`SELECT state FROM pr_reviews WHERE project=? AND pr=? AND head_sha=?`, project, pr, head).Scan(&state); err != nil {
+	var reviewID int64
+	if err := tx.QueryRow(`SELECT state, id FROM pr_reviews WHERE project=? AND pr=? AND head_sha=?`, project, pr, head).Scan(&state, &reviewID); err != nil {
 		return PRReviewOverride{}, fmt.Errorf("%w: the head commit has no review yet", ErrOverrideRefused)
+	}
+	if seenReview != reviewID {
+		return PRReviewOverride{}, fmt.Errorf("%w: the review has changed, please look at it again", ErrOverrideRefused)
 	}
 	if state == ReviewPass || state == ReviewRunning {
 		return PRReviewOverride{}, fmt.Errorf("%w: the review does not block", ErrOverrideRefused)
@@ -560,11 +569,11 @@ func (s *Store) RequestsWorkedBy(sessionIDs []int64) ([]int64, error) {
 
 // OverridePRGate is the override of a viewer: only who holds the right (an
 // owner of the project) may give it.
-func (a *ProjectAccess) OverridePRGate(project string, pr int64, reason string) (PRReviewOverride, error) {
+func (a *ProjectAccess) OverridePRGate(project string, pr int64, seenHead string, seenReview int64, reason string) (PRReviewOverride, error) {
 	if !a.Can(project, RightPRGateOverride) {
 		return PRReviewOverride{}, ErrAccessForbidden
 	}
-	return a.st.OverridePRGate(a.principal.ID, project, pr, reason)
+	return a.st.OverridePRGate(a.principal.ID, project, pr, seenHead, seenReview, reason)
 }
 
 // OpenPullRequestsIn lists the open pull requests of a project, newest first: what

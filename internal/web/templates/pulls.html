@@ -88,7 +88,7 @@
 {{define "pullgate"}}{{if or .Items .Override .Note .Form}}<div class="box pgate">{{range .Items}}<div class="mrow"><span class="bad">{{mi "drop"}}</span><span><a href="{{.Href}}"><b>{{.Ref}}</b></a>{{if .Verdict}} <span class="soft">{{.Verdict}}</span>{{end}} {{.Text}}</span></div>
 {{end}}{{if .Override}}<div class="mrow"><span class="warn">{{mi "tri"}}</span><span>{{.Override}}</span></div>
 {{end}}{{if .Note}}<div class="mrow"><span class="soft">{{mi "clock"}}</span><span class="soft">{{.Note}}</span></div>
-{{end}}{{with .Form}}<form class="mrow" method="post" action="/ui/pulls/override"><input type="hidden" name="csrf_token" value="{{.Token}}"><input type="hidden" name="project" value="{{.Project}}"><input type="hidden" name="pr" value="{{.PR}}"><input type="text" name="reason" required minlength="8" maxlength="1000" size="48" placeholder="{{t "pulls.gate.reason"}}" aria-label="{{t "pulls.gate.reason"}}"><button class="gbtn" type="submit">{{t "pulls.gate.override"}}</button></form>
+{{end}}{{with .Form}}<form class="mrow" method="post" action="/ui/pulls/override"><input type="hidden" name="csrf_token" value="{{.Token}}"><input type="hidden" name="project" value="{{.Project}}"><input type="hidden" name="pr" value="{{.PR}}"><input type="hidden" name="head" value="{{.Head}}"><input type="hidden" name="review" value="{{.Review}}"><input type="text" name="reason" required minlength="8" maxlength="1000" size="48" placeholder="{{t "pulls.gate.reason"}}" aria-label="{{t "pulls.gate.reason"}}"><button class="gbtn" type="submit">{{t "pulls.gate.override"}}</button></form>
 {{end}}</div>{{end}}{{end}}
 
 {{/* The tab Checks: the state GitHub reported for the latest commit, and what ghosttree knows from the package. */}}

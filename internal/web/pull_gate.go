@@ -32,8 +32,8 @@ type pullGateItem struct {
 }
 
 type pullGateForm struct {
-	Project, Token string
-	PR             int64
+	Project, Token, Head string
+	PR, Review           int64
 }
 
 var gateVerdictKeys = map[string]string{
@@ -87,7 +87,7 @@ func (a *app) pullGateOf(l lang, r *http.Request, pa *store.ProjectAccess, view 
 		gate.Note = l.msg(gateNoteKeys[g.Review.PublishNote])
 	}
 	if g.State == store.GateBlocked && pa.Can(remote, store.RightPRGateOverride) {
-		gate.Form = &pullGateForm{Project: remote, PR: n, Token: csrfOf(r)}
+		gate.Form = &pullGateForm{Project: remote, PR: n, Token: csrfOf(r), Head: g.Review.HeadSHA, Review: g.Review.ID}
 	}
 	st.Gate = gate
 }
@@ -103,7 +103,7 @@ func (a *app) pullGateOverride(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	back := repoHref(project) + "/pulls/" + strconv.FormatInt(n, 10)
-	if _, err := pa.OverridePRGate(project, n, r.FormValue("reason")); err != nil {
+	if _, err := pa.OverridePRGate(project, n, strings.TrimSpace(r.FormValue("head")), formInt(r.FormValue("review")), r.FormValue("reason")); err != nil {
 		if errors.Is(err, store.ErrOverrideRefused) {
 			http.Redirect(w, r, back+"?gate=refused", http.StatusSeeOther)
 			return
@@ -112,4 +112,9 @@ func (a *app) pullGateOverride(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+func formInt(s string) int64 {
+	n, _ := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	return n
 }

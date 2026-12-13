@@ -214,14 +214,14 @@ func TestTheGateFollowsTheReviewOfTheHeadAndAnOwnerCanOverrideIt(t *testing.T) {
 		t.Fatalf("counts: %+v", g.Review)
 	}
 	// A reason is needed; a person without the right is refused.
-	if _, err := st.OverridePRGate("person:1", prProject, 7, "kurz"); !errors.Is(err, ErrOverrideRefused) {
+	if _, err := st.OverridePRGate("person:1", prProject, 7, hdA, rv.ID, "kurz"); !errors.Is(err, ErrOverrideRefused) {
 		t.Fatalf("override without a reason: %v", err)
 	}
-	if _, err := st.OverridePRGate("person:99", prProject, 7, "Ein ausreichend langer Grund"); err == nil {
+	if _, err := st.OverridePRGate("person:99", prProject, 7, hdA, rv.ID, "Ein ausreichend langer Grund"); err == nil {
 		t.Fatal("a stranger overrode the gate")
 	}
 	// The request of the package gets the activity.
-	o, err := st.OverridePRGate("person:1", prProject, 7, "Ein ausreichend langer Grund")
+	o, err := st.OverridePRGate("person:1", prProject, 7, hdA, rv.ID, "Ein ausreichend langer Grund")
 	if err != nil || o.HeadSHA != hdA || o.Reason == "" {
 		t.Fatalf("override: %+v %v", o, err)
 	}
@@ -249,7 +249,7 @@ func TestTheGateFollowsTheReviewOfTheHeadAndAnOwnerCanOverrideIt(t *testing.T) {
 		t.Fatalf("released: %+v", g)
 	}
 	// Nothing to override on a review that passes.
-	if _, err := st.OverridePRGate("person:1", prProject, 7, "Ein ausreichend langer Grund"); !errors.Is(err, ErrOverrideRefused) {
+	if _, err := st.OverridePRGate("person:1", prProject, 7, hdB, rv2.ID, "Ein ausreichend langer Grund"); !errors.Is(err, ErrOverrideRefused) {
 		t.Fatalf("override of a passing review: %v", err)
 	}
 	// A review that did not run through blocks like a failure.
@@ -259,6 +259,31 @@ func TestTheGateFollowsTheReviewOfTheHeadAndAnOwnerCanOverrideIt(t *testing.T) {
 	}
 	if g, _ := st.PRGateFor(prProject, 7); g.State != GateBlocked {
 		t.Fatalf("failed review: %+v", g)
+	}
+	// The owner saw hdB; a push to hdC before the click moves the head, and
+	// the override of the commit nobody looked at is refused.
+	if _, err := st.RecordPullRequest(prEventAt(7, "synchronize", "open", "feat/x", hdC)); err != nil {
+		t.Fatal(err)
+	}
+	rv4, _ := st.BeginPRReview(prProject, 7, hdC, 4)
+	if _, err := st.FinishPRReview(rv4.ID, ReviewBlock, reviewItems()); err != nil {
+		t.Fatal(err)
+	}
+	const why = "Ein ausreichend langer Grund"
+	if _, err := st.OverridePRGate("person:1", prProject, 7, hdB, rv3.ID, why); !errors.Is(err, ErrOverrideRefused) || !strings.Contains(err.Error(), "moved") {
+		t.Fatalf("override of a head that was left: %v", err)
+	}
+	if _, err := st.OverridePRGate("person:1", prProject, 7, hdC, rv3.ID, why); !errors.Is(err, ErrOverrideRefused) {
+		t.Fatalf("override with another review: %v", err)
+	}
+	if _, err := st.OverridePRGate("person:1", prProject, 7, "", 0, why); !errors.Is(err, ErrOverrideRefused) {
+		t.Fatalf("override without what was seen: %v", err)
+	}
+	if g, _ := st.PRGateFor(prProject, 7); g.State != GateBlocked || g.Override != nil {
+		t.Fatalf("a refused override moved the gate: %+v", g)
+	}
+	if _, err := st.OverridePRGate("person:1", prProject, 7, hdC, rv4.ID, why); err != nil {
+		t.Fatalf("override of what was seen: %v", err)
 	}
 }
 
