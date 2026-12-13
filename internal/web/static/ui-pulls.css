@@ -29,6 +29,24 @@
   & .merge .mrow .warn { color: var(--attention-fg); }
   & .tlx + .box.merge { margin-top: 16px; }
 
+  /* the line above the conversation: checks, open criteria, the way to the merge */
+  & .pstat { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 0 0 16px; padding: 10px 16px; background: var(--canvas-subtle); border: 1px solid var(--border-default); border-radius: 6px; }
+  & .pstat .sp { flex: 1 1 0; }
+  & .pstat .ps { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+  & .ps.ok { color: var(--success-fg); }
+  & .ps.bad { color: var(--danger-fg); }
+  & .ps.wait, & .ps.warn { color: var(--attention-fg); }
+  & .ps.done { color: var(--done-fg); }
+  & .ps.mute { color: var(--fg-muted); font-weight: 400; }
+  /* the tab Checks */
+  & .pchk .mrow { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 16px; }
+  & .pchk .mrow .soft { color: var(--fg-muted); }
+  & .pchk .mrow > span:first-child { display: inline-flex; }
+  & .pchk .mrow .ok { color: var(--success-fg); }
+  & .pchk .mrow .bad { color: var(--danger-fg); }
+  & .pchk .mrow .wait { color: var(--attention-fg); }
+  & .pchk .box-empty { border-top: 1px solid var(--border-muted); }
+
   /* checklist tab */
   & details.rq > summary { display: grid; grid-template-columns: 16px 56px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 16px; min-height: 40px; cursor: pointer; list-style: none; background: var(--canvas-default); }
   & details.rq > summary::-webkit-details-marker { display: none; }
@@ -134,8 +152,11 @@
     & details.rq .inner .crit { padding-left: 16px; }
     & .crow { grid-template-columns: 20px minmax(0, 1fr) auto; }
     & .crow .chip { display: none; }
-    & .merge .mrow { grid-template-columns: 16px minmax(0, 1fr); }
-    & .merge .mrow > :last-child:not(:nth-child(2)) { grid-column: 2; }
+    & .merge .mrow, & .pchk .mrow { grid-template-columns: 16px minmax(0, 1fr); }
+    & .merge .mrow > :last-child:not(:nth-child(2)), & .pchk .mrow > :last-child:not(:nth-child(2)) { grid-column: 2; }
+    & .pstat { padding: 10px 12px; }
+    & .pstat .sp { display: none; }
+    & .pstat .gbtn { width: 100%; justify-content: center; }
     & .k-row { grid-template-columns: minmax(0, 1fr); }
     & .frow { grid-template-columns: minmax(0, 1fr) auto; }
     & .frow .dsc { display: none; }

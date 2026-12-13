@@ -67,9 +67,7 @@
 </div>
 <aside class="side" aria-label="{{t "packages.side.facts"}}">
 <div class="sblk"><h3>{{t "packages.side.state"}}</h3><div class="v"><span class="lb {{.Tone}}">{{.StateLabel}}</span></div></div>
-{{if .Branch}}<div class="sblk"><h3>{{t "packages.side.branch"}}</h3><div class="v">{{branchPill .Branch ""}}{{if .Inherited}}<span class="muted">{{t "packages.inherited" .Inherited}}</span>{{end}}</div></div>{{end}}
-{{if .PRText}}<div class="sblk"><h3>{{t "packages.side.pull"}}</h3><div class="v">{{.PRPill}}{{if .PRGitHub}}{{pillx "url" (t "packages.on_github") .PRGitHub (t "packages.on_github") .PRGitHub}}{{end}}</div></div>{{end}}
-{{if .Required}}<div class="sblk"><h3>{{t "packages.side.required"}}</h3><div class="v"><span>{{t "packages.required_open" .RequiredOpen .Required}}</span></div></div>{{end}}
+{{template "uisidebar" .Side}}
 <div class="sblk"><h3>{{t "packages.side.list"}}</h3><div class="v"><a href="{{.Base}}">{{t "packages.side.all"}}</a></div></div>
 </aside></div>
 {{end}}</div>{{template "foot" .}}{{end}}

@@ -18,10 +18,9 @@
 <aside class="side" aria-label="{{t "ideas.side.facts"}}">
 {{if eq .State "open"}}<a class="gbtn pri blk" href="{{.Base}}/issues/new?derived_from=IDEA-{{.ID}}">{{mi "issue"}}{{t "ideas.make_issue"}}</a>{{end}}
 <div class="sblk"><h3>{{t "pains.side.status"}}</h3><div class="v"><span class="lb {{.Tone}}">{{.StateLabel}}</span></div></div>
-{{with .LabelBox}}{{template "uilabelbox" .}}{{end}}
+{{template "uisidebar" .Side}}
 {{if .Pains}}<div class="sblk"><h3>{{t "ideas.side.pains"}}</h3><div class="v">{{range .Pains}}{{template "uihc" (hc .Num .Title .Brief .Href)}}{{end}}</div></div>{{end}}
 {{if .Issues}}<div class="sblk"><h3>{{t "ideas.side.issues"}}</h3><div class="v">{{range .Issues}}{{template "uihc" (hc .Num .Title .Brief .Href)}}{{end}}</div></div>{{end}}
-{{if .People}}<div class="sblk"><h3>{{t "pains.side.people"}}</h3><div class="v">{{range .People}}<span class="person">{{avatarOf .}}<span>{{.}}</span></span>{{end}}</div></div>{{end}}
 {{template "pullruns" .Runs}}
 </aside></div>
 {{end}}</div>{{template "foot" .}}{{end}}

@@ -50,6 +50,7 @@ type painView struct {
 	Labels        []rowLabel
 	LabelBox      *labelBoxView
 	People        []string
+	Side          *sideBar
 	Viewer, Base  string
 	StateTone     string
 	CanWork       bool
@@ -104,6 +105,9 @@ func (a *app) painPageIn(w http.ResponseWriter, r *http.Request, remote string) 
 		State: p.State, StateLabel: label(l, painStateKeys, p.State), Remaining: p.Remaining, Accepted: p.AcceptedReason, Age: longAge(l, overviewNow().UTC(), parseTime(p.CreatedAt)),
 		Blocks: bodyBlocks(p.Body, 0), Token: csrfOf(r), Back: "/ui/pains?project=" + url.QueryEscape(p.Project)}
 	v.Actor = a.actorViewOf(l, pa, actor.Pain, p.ID, p.Person, true)
+	if isBotAuthor(v.Actor, p.Person) {
+		v.Blocks = bodyBlocks(foreignMarkdown(p.Body), 0)
+	}
 	v.CanWork = pa.CheckPain(p, store.ActWork) == nil
 	v.CanIdea = v.CanWork && pa.Allow(p.Project, store.ResIdea, store.ActCreate, store.Object{Own: true})
 	v.Explain = a.explainFor(l, explain.KindPain, p.ID)
@@ -173,6 +177,19 @@ func (a *app) painPageIn(w http.ResponseWriter, r *http.Request, remote string) 
 		v.Labels = rowLabels(labels[p.ID], v.Base+"/issues")
 	}
 	v.LabelBox = a.labelBox(r, pa, p.Project, store.CommentOnPain, p.ID, v.Labels)
+	v.Side = newSideBar(l)
+	v.Side.set(sideAssignees, sidePeople(v.People))
+	v.Side.labels(v.LabelBox)
+	var motivated []int64
+	for _, m := range detail.Motivates {
+		if m.Kind == "request" && m.RequestID > 0 {
+			motivated = append(motivated, m.RequestID)
+		}
+	}
+	pkgs, feats, dev := a.requestsSide(r, l, pa, p.Project, v.Base, motivated, nil)
+	v.Side.set(sidePackage, pkgs)
+	v.Side.set(sideFeatures, feats)
+	v.Side.set(sideDev, dev)
 	v.Composer = a.painComposer(l, v, p.State, pa.Allow(p.Project, store.ResComment, store.ActCreate, store.Object{Own: true}))
 	switch {
 	case commentResult(r, l) != nil:

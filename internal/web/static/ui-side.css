@@ -1,0 +1,19 @@
+/* The column of facts every detail page shares (sidebar.go, template "uisidebar"):
+   one group under the other, the heading above its entries, "None" in the muted tone. */
+:is(.g2) {
+  & .side .sblk.sg .v { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
+  & .side .sblk.sg .si { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; }
+  & .side .sblk.sg .si > .sub { flex-basis: 100%; }
+  & .side .sblk.sg .v > .none { display: block; color: var(--fg-muted); }
+  & .side .sblk.sg .v > .sub { display: block; }
+
+  /* A pull request under "Development": the state is in its colour and in its word */
+  & .devp { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 1px 8px; font-size: 12px; font-weight: 600; line-height: 18px; white-space: nowrap; border: 1px solid transparent; border-radius: 2em; }
+  & .devp:hover { text-decoration: none; filter: brightness(.96); }
+  & .devp .i { width: 12px; height: 12px; }
+  & .devp .dvs { font-weight: 500; }
+  & .devp.open { color: var(--success-fg); background: var(--success-subtle); border-color: var(--success-muted); }
+  & .devp.merged { color: var(--done-fg); background: var(--done-subtle); border-color: var(--done-muted); }
+  & .devp.closed { color: var(--danger-fg); background: var(--danger-subtle); border-color: var(--danger-muted); }
+  & .dvt { flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; color: var(--fg-default); }
+}
