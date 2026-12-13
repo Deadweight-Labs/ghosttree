@@ -21,11 +21,24 @@ func cmdDistillSessions(args []string, stdout io.Writer) int {
 	limit := fs.Int("limit", 20, "maximum sessions per run")
 	project := fs.String("project", "", "restrict to one project (canonical remote)")
 	submit := fs.Bool("submit", false, "send pending sessions as one batch job")
-	requests := fs.Bool("requests", false, "read the person's messages for wishes instead of the transcript for knowledge")
+	requests := fs.Bool("requests", false, "removed: wishes are read by the workflow block ghosttree/intake")
 	collect := fs.Bool("collect", false, "ingest results of finished batch jobs")
 	dryRun := fs.Bool("dry-run", false, "with --submit or --reprocess-version: report without changing anything")
 	reprocess := fs.String("reprocess-version", "", "put sessions distilled under this prompt version back in the queue")
 	if fs.Parse(args) != nil || *idle <= 0 || *limit <= 0 {
+		return 2
+	}
+	if *requests && *collect {
+		// Batches of the old mode may still be running: collecting them goes on,
+		// and nothing new is submitted.
+		fmt.Fprintln(stdout, "distill-sessions --requests is gone (wishes are read by the workflow block ghosttree/intake): only collecting finished batches, nothing is submitted")
+		*requests, *submit = false, false
+	}
+	if *requests {
+		// The wishes of a session are read by the workflow block
+		// ghosttree/intake now (REQ-833): it judges each wish against what the
+		// session itself recorded and the open work, which this mode never saw.
+		fmt.Fprintln(stdout, "distill-sessions --requests is gone: wishes are read by the workflow block ghosttree/intake (workflow template \"Wünsche im PR\", or start it by hand on a pull request)")
 		return 2
 	}
 	st, err := store.Open(*db)
