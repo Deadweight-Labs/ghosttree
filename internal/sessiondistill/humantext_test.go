@@ -53,3 +53,16 @@ func TestUserChunksCutInjectedBlocksFromTypedTurns(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+// REQ-833, KN-5665: the first "user" turn of a worker is the task an
+// orchestrator wrote for it, in the worker's own thread (isSidechain). A person
+// did not type it, so it is no wish; the same words in a turn of the main
+// thread are.
+func TestUserChunksLeaveOutTheTaskAnAgentWroteForASubAgent(t *testing.T) {
+	task := store.Chunk{Seq: 1, Role: "user", Text: "Du baust REQ-833. Lies zuerst die Falle KN-5624.", Raw: `{"type":"user","isSidechain":true,"message":{"role":"user","content":"x"}}`}
+	typed := store.Chunk{Seq: 2, Role: "user", Text: "Mach das bitte schneller.", Raw: `{"type":"user","isSidechain":false,"message":{"role":"user","content":"x"}}`}
+	got := UserChunks([]store.Chunk{task, typed})
+	if len(got) != 1 || got[0].Seq != 2 {
+		t.Fatalf("typed turns: %+v", got)
+	}
+}

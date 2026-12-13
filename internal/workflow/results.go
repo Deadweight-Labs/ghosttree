@@ -113,6 +113,43 @@ type Gate struct {
 	// Sources are the texts a result may name as its source (Result.Session),
 	// by name: what a person typed in one session.
 	Sources map[string]string
+	// Owners is, per session, the account whose private session it is (REQ-833:
+	// workflows read every session, and what comes out of a private one is its
+	// owner's until it is accepted). A session that is not in the map was
+	// shared.
+	Owners map[string]int64
+	// Shared is the text typed in the sessions that were shared; it finds the
+	// owner of a result that names no session.
+	Shared string
+	// Used counts what the results of the run have used of each kind's cap; a
+	// run that passes the gate several times shares one (the daily look at
+	// several packages). Nil: a count of its own.
+	Used map[string]int
+}
+
+func (g Gate) usedCount() map[string]int {
+	if g.Used != nil {
+		return g.Used
+	}
+	return map[string]int{}
+}
+
+// ownerOf is the account whose private session a result was taken from: the
+// session it names, or, for a result without one, the private session that
+// holds its quote when no shared text holds it. 0: nobody's in particular.
+func (g Gate) ownerOf(r Result) int64 {
+	if r.Session != "" {
+		return g.Owners[r.Session]
+	}
+	if len(g.Owners) == 0 || len(r.Evidence) == 0 || hasEvidence(r.Evidence, g.Shared) {
+		return 0
+	}
+	for session, owner := range g.Owners {
+		if hasEvidence(r.Evidence, g.Sources[session]) {
+			return owner
+		}
+	}
+	return 0
 }
 
 // GateReport counts what the gate did.
@@ -150,9 +187,9 @@ func (g Gate) Apply(results []Result) (GateReport, error) {
 	}
 	var rep GateReport
 	account, person := g.actor()
-	used := map[string]int{}
+	used := g.usedCount()
 	for _, r := range results {
-		rec := store.WorkflowResult{RunID: g.Run.ID, Project: g.Run.Project, Kind: r.Kind}
+		rec := store.WorkflowResult{RunID: g.Run.ID, Project: g.Run.Project, Kind: r.Kind, Owner: g.ownerOf(r)}
 		reason := g.verdict(r, used, account, person)
 		switch reason {
 		case "":
@@ -209,10 +246,10 @@ func (g Gate) Apply(results []Result) (GateReport, error) {
 func (g Gate) applyDry(results []Result) (GateReport, error) {
 	var rep GateReport
 	account, person := g.actor()
-	used := map[string]int{}
+	used := g.usedCount()
 	for _, r := range results {
 		payload, _ := json.Marshal(r)
-		rec := store.WorkflowDryResult{RunID: g.Run.ID, Project: g.Run.Project, Kind: r.Kind, Payload: string(payload), EvidenceOK: g.evidenceFound(r)}
+		rec := store.WorkflowDryResult{RunID: g.Run.ID, Project: g.Run.Project, Kind: r.Kind, Payload: string(payload), EvidenceOK: g.evidenceFound(r), Owner: g.ownerOf(r)}
 		switch reason := g.verdict(r, used, account, person); {
 		case reason == store.ResultExists:
 			rec.Outcome, rec.Ref = store.DryLinked, fmt.Sprintf("REQ-%d", r.SameAs)
@@ -298,6 +335,11 @@ func (g Gate) autoApplies(r Result) bool {
 	// says: its quote comes from an entry an agent may have written, and lifting
 	// widens who reads it (REQ-101, KN-5651).
 	if isBranchKnowledgeKind(r.Kind) {
+		return false
+	}
+	if g.ownerOf(r) != 0 {
+		// A result from a private session waits for its owner: an automatic
+		// approval would make it public without them (REQ-833).
 		return false
 	}
 	return g.Policy.Auto(r.Kind) && (r.Kind == ResultKnowledge || g.trustedEvidence(r)) && (r.IdeaID == 0 || r.Kind == ResultRelation)
@@ -602,6 +644,10 @@ func AcceptProposal(st *store.Store, noteID, by int64) (string, error) {
 	}
 	var r Result
 	if res.Payload == "" || json.Unmarshal([]byte(res.Payload), &r) != nil {
+		return "", ErrNotProposal
+	}
+	// A proposal from a private session is accepted by its owner alone.
+	if res.Owner != 0 && res.Owner != by {
 		return "", ErrNotProposal
 	}
 	run, _, err := st.WorkflowRunByID(res.RunID)

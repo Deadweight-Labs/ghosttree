@@ -73,6 +73,11 @@
 <div class="box"><form class="gform" method="post" action="/ui/orgs/workflows">{{template "orgs_hidden" $}}
 <div class="row prow wfret"><label for="wf-retention">{{t "wf.retention"}}</label><span class="gfield"><input id="wf-retention" type="number" name="retention_days" min="1" max="3650" step="1" value="{{.Orgs.Retention}}" required></span><span class="muted">{{t "wf.retention.days"}}</span><button class="gbtn pri">{{t "wf.retention.save"}}</button></div>
 </form></div>
+{{with .Orgs.SessionShare}}<h3 class="aih">{{t "orgs.sessions.title"}}</h3>
+<div class="box"><form class="gform" method="post" action="/ui/orgs/session-sharing">{{template "orgs_hidden" $}}
+<div class="row prow"><span>{{t "orgs.sessions.line"}}</span>{{if .On}}<input type="hidden" name="on" value="0"><span class="lb ok">{{t "orgs.sessions.on"}}</span><button class="gbtn">{{t "orgs.sessions.disable"}}</button>{{else}}<input type="hidden" name="on" value="1"><input type="hidden" name="confirm" value="{{.Private}}"><span class="lb out">{{t "orgs.sessions.off"}}</span><button class="gbtn pri">{{t "orgs.sessions.enable" .Private}}</button>{{end}}</div>
+{{if not .On}}<div class="row prow"><span class="muted">{{t "orgs.sessions.confirm" .Private}}</span></div>{{end}}
+</form></div>{{end}}
 {{with .Orgs.Policy}}<h3 class="aih">{{t "wf.policy.title"}}</h3>
 <form class="wfpol" method="post" action="/ui/orgs/workflow-policy">{{template "orgs_hidden" $}}
 <div class="wfcards">

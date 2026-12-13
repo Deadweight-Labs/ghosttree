@@ -228,7 +228,7 @@ func (s *Store) ShareOwnSessions(principal, remote string) (int, error) {
 // Ein Fehler lässt die Session privat; der Upload gilt.
 func applyShareDefault(db *sql.DB, id, acct int64, project string) error {
 	project = strings.TrimSpace(project)
-	if project == "" || !sessionShareDefaultTx(db, acct, project) || !memberOfProjectTx(db, project, acct) {
+	if project == "" || !(sessionShareDefaultTx(db, acct, project) || orgShareOnForProject(db, project)) || !memberOfProjectTx(db, project, acct) {
 		return nil
 	}
 	tx, err := db.Begin()

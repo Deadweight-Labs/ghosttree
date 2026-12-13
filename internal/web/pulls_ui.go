@@ -677,6 +677,9 @@ func (a *app) pullDetail(w http.ResponseWriter, r *http.Request, remote, id stri
 	v.HasPackage = d.Checklist.HasPackage
 	a.pullChecklist(l, pa, view, d, v)
 	v.Checks = pullChecks(l, d, v)
+	if row := a.pullIntakeCheck(l, pa, remote, n, view.Href); row != nil {
+		v.Checks = append(v.Checks, *row)
+	}
 	pullStatusOf(l, view, d, cl.Items, v)
 	if !a.seesAllBranches(pa, remote) {
 		// The state of the checks is not told to a guest (it belongs to the code), so the line stays away.

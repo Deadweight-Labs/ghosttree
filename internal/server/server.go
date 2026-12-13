@@ -177,6 +177,8 @@ func (a *api) registerRoutes(mux *http.ServeMux) {
 	a.routeFunc(mux, "GET /api/account/session-sharing", a.sessionShareList)
 	a.routeFunc(mux, "PUT /api/account/session-sharing", a.sessionShareSet)
 	a.routeFunc(mux, "POST /api/account/session-sharing/backfill", a.sessionShareBackfill)
+	a.routeFunc(mux, "GET /api/account/org-session-sharing", a.orgSessionShare)
+	a.routeFunc(mux, "PUT /api/account/org-session-sharing", a.orgSessionShareSet)
 	a.routeFunc(mux, "GET /api/sessions/{id}", a.readSession)
 	a.routeFunc(mux, "POST /api/requests", a.createRequest)
 	a.routeFunc(mux, "GET /api/requests", a.searchRequests)

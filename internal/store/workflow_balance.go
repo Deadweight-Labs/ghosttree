@@ -41,6 +41,9 @@ type WorkflowBalance struct {
 	// NewCriterion counts new wishes that became a criterion of an existing issue.
 	NewCriterion int `json:"new_criterion"`
 	Discarded    int `json:"discarded"`
+	// Owner is the account whose private session this row tallies (0: a shared
+	// one): the row, which names the session, is read by that account alone.
+	Owner int64 `json:"-"`
 }
 
 // New is the number of wishes judged new, of any kind.
@@ -75,9 +78,9 @@ func (s *Store) SetWorkflowBalance(runID int64, rows []WorkflowBalance) error {
 		return err
 	}
 	for _, b := range rows {
-		if _, err := tx.Exec(`INSERT INTO workflow_run_balances(run_id,session,wishes,captured,partial,done,new_idea,new_pain,new_request,new_criterion,discarded)
-			SELECT id,?,?,?,?,?,?,?,?,?,? FROM workflow_runs WHERE id=?`,
-			b.Session, b.Wishes, b.Captured, b.Partial, b.Done, b.NewIdea, b.NewPain, b.NewRequest, b.NewCriterion, b.Discarded, runID); err != nil {
+		if _, err := tx.Exec(`INSERT INTO workflow_run_balances(run_id,session,wishes,captured,partial,done,new_idea,new_pain,new_request,new_criterion,discarded,owner)
+			SELECT id,?,?,?,?,?,?,?,?,?,?,? FROM workflow_runs WHERE id=?`,
+			b.Session, b.Wishes, b.Captured, b.Partial, b.Done, b.NewIdea, b.NewPain, b.NewRequest, b.NewCriterion, b.Discarded, b.Owner, runID); err != nil {
 			return err
 		}
 	}
@@ -89,7 +92,7 @@ func (s *Store) WorkflowBalanceOf(runID int64) ([]WorkflowBalance, error) {
 	if s.reader != nil {
 		return s.reader.WorkflowBalanceOf(runID)
 	}
-	rows, err := s.db.QueryContext(s.ctx(), `SELECT run_id,session,wishes,captured,partial,done,new_idea,new_pain,new_request,new_criterion,discarded
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT run_id,session,wishes,captured,partial,done,new_idea,new_pain,new_request,new_criterion,discarded,owner
 		FROM workflow_run_balances WHERE run_id=? ORDER BY session`, runID)
 	if err != nil {
 		return nil, err
@@ -102,7 +105,7 @@ func scanBalances(rows *sql.Rows) ([]WorkflowBalance, error) {
 	var out []WorkflowBalance
 	for rows.Next() {
 		var b WorkflowBalance
-		if err := rows.Scan(&b.RunID, &b.Session, &b.Wishes, &b.Captured, &b.Partial, &b.Done, &b.NewIdea, &b.NewPain, &b.NewRequest, &b.NewCriterion, &b.Discarded); err != nil {
+		if err := rows.Scan(&b.RunID, &b.Session, &b.Wishes, &b.Captured, &b.Partial, &b.Done, &b.NewIdea, &b.NewPain, &b.NewRequest, &b.NewCriterion, &b.Discarded, &b.Owner); err != nil {
 			return nil, err
 		}
 		out = append(out, b)

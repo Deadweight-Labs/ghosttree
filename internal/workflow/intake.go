@@ -151,6 +151,14 @@ func changeAnchors(data *Data, values map[string]string) (shas, paths []string) 
 		}
 		paths = append(paths, prFiles(data.PR)...)
 	}
+	if data != nil {
+		// A file the agent of a session edited shows work that no commit shows
+		// (local directories, AC-833.8); the agent's word, but only a verdict
+		// "done" rests on it, which proposes nothing.
+		for _, s := range data.Sessions {
+			paths = append(paths, changedFiles(s.Changes)...)
+		}
+	}
 	for _, m := range diffPath.FindAllStringSubmatch(values["pr.diff"], -1) {
 		for _, g := range m[1:] {
 			if g != "" {
@@ -226,7 +234,12 @@ var Intake = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOut
 	}
 	for _, s := range in.Data.Sessions {
 		typed[s.Ref] = normalizeSpace(strings.Join(s.Messages, "\n"))
-		row(s.Ref)
+		if s.Private {
+			// The row names the session: it is its owner's (REQ-833).
+			row(s.Ref).Owner = s.Owner
+		} else {
+			row(s.Ref)
+		}
 	}
 	declared := func(kind string) bool { return in.Def.MaxOf(kind) > 0 }
 	seen := map[string]bool{}

@@ -308,8 +308,9 @@ func TestTemplateWishesProposesOneIssuePerOpenWishFromTypedMessagesOnly(t *testi
 		t.Fatal(err)
 	}
 	sess, _ := e.St.SessionByID(sid)
-	// Anna's session at the same commit stays private: alice as owner may
-	// read it, but the run's text and proposals are for every member.
+	// Anna's session at the same commit stays private: the run reads it too
+	// (workflows read every session, REQ-833), but what comes out of it is
+	// hers alone (see workflows_private_test.go).
 	private, err := e.St.UpsertSession(store.Session{Harness: "claude-code", ExternalID: "s-private", AccountID: 2, Scope: scope.Axes{Project: shellProject}})
 	if err != nil {
 		t.Fatal(err)
@@ -341,7 +342,7 @@ func TestTemplateWishesProposesOneIssuePerOpenWishFromTypedMessagesOnly(t *testi
 			}
 			typed = user[:i] + user[i+j:]
 		}
-		if !strings.Contains(user, `<session ref="`+sess.PublicID+`"`) || strings.Contains(typed, "Export als PDF") || strings.Contains(user, "Gehaltsliste") {
+		if !strings.Contains(user, `<session ref="`+sess.PublicID+`"`) || strings.Contains(typed, "Export als PDF") || !strings.Contains(user, "Gehaltsliste") {
 			t.Errorf("the model got more or less than the typed messages: %s", user)
 		}
 		return jsonText(map[string]any{"wishes": []map[string]any{

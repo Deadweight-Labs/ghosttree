@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
+	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -97,12 +99,25 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 	if r.Store.WorkflowRunAccount(run) > 0 && r.Store.WorkflowRunActor(run) == 0 {
 		return nil, version, Skip(SkipAuthorRights)
 	}
-	return BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOutcome, error) {
+	isIntake := spec.Alias == IntakeName || spec.Name == IntakeName
+	// once is one reading of the inputs, one model call and one pass through the
+	// gate. A schedule of the intake looks at several open packages, each in its
+	// own pass; they share what counts against the caps of the run (used) and
+	// hand their tallies on (balances) instead of each writing its own.
+	once := func(ctx context.Context, in Input, pkg *requestdomain.Package, used map[string]int, balances *[]store.WorkflowBalance) (store.WorkflowRunOutcome, error) {
 		// The inputs of the run: what the definition declares and what the
 		// block always reads, assembled with the rights of the account the
 		// run acts for.
+		d := d
 		d.Inputs = mergeNames(d.Inputs, spec.Inputs)
 		asm := newAssembler(r.Store, run, in.Event, r.Store.WorkflowRunActor(run), r.PRDiff)
+		asm.pkg = pkg
+		// A look at an open pull request or package reads what came after the last one.
+		subjectKind, subjectID := checkinSubject(in.Event, pkg)
+		checkin := isIntake && subjectID != "" && (in.Event.Kind == store.EventPRPushed || in.Event.Kind == store.EventSchedule)
+		if checkin {
+			asm.seen = r.Store.WorkflowCheckinSeen(run.Project, subjectKind, subjectID)
+		}
 		if d.Research && spec.Research && r.Research != nil {
 			if q := researchQuery(asm); q != "" {
 				if found, err := r.Research(ctx, q); err == nil && strings.TrimSpace(found) != "" {
@@ -124,7 +139,21 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 			}
 		}
 		in.Data = &asm.data
-		if spec.Alias == IntakeName || spec.Name == IntakeName {
+		// The run read the sessions of the project, private ones too: whose they
+		// are decides who reads what comes out of them (REQ-833, KN-5650). Set
+		// before the model is called, so that the text the run keeps is hidden
+		// from the first moment.
+		owners, sharedText := privateOwners(asm.data.Sessions)
+		if len(owners) > 0 {
+			ids := make([]int64, 0, len(owners))
+			for _, o := range owners {
+				ids = append(ids, o)
+			}
+			if err := r.Store.SetWorkflowRunPrivate(run.ID, append(r.Store.WorkflowRunPrivateOwners(run.ID), ids...)); err != nil {
+				return store.WorkflowRunOutcome{}, err
+			}
+		}
+		if isIntake {
 			// A check-in does not propose again what an earlier run proposed.
 			var refs []string
 			for _, s := range asm.data.Sessions {
@@ -142,9 +171,11 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		in.Propose = func(r Result) { results = append(results, r) }
 		out, err := inner.Run(ctx, in)
 		if err == nil && len(asm.data.Balances) > 0 {
-			// The tally is data on the run, also for a dry run: it is what the
-			// run found, and writes nothing into the project.
-			if berr := r.Store.SetWorkflowBalance(run.ID, asm.data.Balances); berr != nil {
+			if balances != nil {
+				*balances = append(*balances, asm.data.Balances...)
+			} else if berr := r.Store.SetWorkflowBalance(run.ID, asm.data.Balances); berr != nil {
+				// The tally is data on the run, also for a dry run: it is what the
+				// run found, and writes nothing into the project.
 				return out, berr
 			}
 		}
@@ -157,7 +188,15 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		// What a block settles beside its results (the state of a package) is
 		// written once the gate has written them, never for a dry run.
 		after := func() error {
-			if spec.After == nil || run.DryRun || ctx.Err() != nil {
+			if run.DryRun || ctx.Err() != nil {
+				return nil
+			}
+			if checkin && len(asm.data.Sessions) > 0 {
+				if cerr := recordCheckin(r.Store, run, subjectKind, subjectID, &asm.data); cerr != nil {
+					return cerr
+				}
+			}
+			if spec.After == nil {
 				return nil
 			}
 			return spec.After(r.Store, run, &asm.data)
@@ -172,7 +211,8 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		// or the instruction around them.
 		// What the read tools returned counts as input as well: the model
 		// may quote it, and it was read with the run's rights.
-		g := Gate{Store: r.Store, Run: run, Def: &d, Policy: policy, Trusted: trustedText(&d, in.Values, in.Tools.TrustedEvidence()), Inputs: inputsText(&d, in.Values) + in.Tools.Evidence(), Sources: asm.sources()}
+		g := Gate{Store: r.Store, Run: run, Def: &d, Policy: policy, Trusted: trustedText(&d, in.Values, in.Tools.TrustedEvidence()), Inputs: inputsText(&d, in.Values) + in.Tools.Evidence(), Sources: asm.sources(),
+			Owners: owners, Shared: sharedText, Used: used}
 		grep, gerr := g.Apply(results)
 		if gerr != nil {
 			return out, gerr
@@ -186,7 +226,64 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 			out.Result += grep.String()
 		}
 		return out, after()
+	}
+	return BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOutcome, error) {
+		if isIntake && in.Event.Kind == store.EventSchedule {
+			return r.dailyIntake(ctx, in, run, once)
+		}
+		return once(ctx, in, nil, nil, nil)
 	}), version, nil
+}
+
+// maxDailyPackages bounds how many open packages one daily run looks at.
+const maxDailyPackages = 5
+
+// dailyIntake is the intake on a schedule (REQ-833, AC-833.8): while a package
+// of the project is open, each of them is looked at once a day, reading only
+// the sessions' messages since the last look. A project without an open
+// package has nothing to look at, and the run is skipped without a model call.
+func (r DefResolver) dailyIntake(ctx context.Context, in Input, run store.WorkflowRun,
+	once func(context.Context, Input, *requestdomain.Package, map[string]int, *[]store.WorkflowBalance) (store.WorkflowRunOutcome, error)) (store.WorkflowRunOutcome, error) {
+	pkgs, err := r.Store.OpenWorkPackages(run.Project)
+	if err != nil {
+		return store.WorkflowRunOutcome{}, err
+	}
+	if len(pkgs) == 0 {
+		return store.WorkflowRunOutcome{State: store.RunSkipped, Reason: "no_open_package"}, nil
+	}
+	if len(pkgs) > maxDailyPackages {
+		pkgs = pkgs[:maxDailyPackages]
+	}
+	var total store.WorkflowRunOutcome
+	var balances []store.WorkflowBalance
+	var parts []string
+	used := map[string]int{}
+	for _, p := range pkgs {
+		p := p
+		ev := in.Event
+		ev.SubjectKind, ev.SubjectID = "package", strconv.FormatInt(p.ID, 10)
+		ev.Data = map[string]string{"title": p.Name, "head": p.Branch, "pr": strconv.FormatInt(p.PR, 10)}
+		sub := in
+		sub.Event = ev
+		out, err := once(ctx, sub, &p, used, &balances)
+		total.Inputs += out.Inputs + "\n"
+		total.Output += out.Output + "\n"
+		if out.Result != "" {
+			parts = append(parts, fmt.Sprintf("package %d: %s", p.ID, out.Result))
+		}
+		if err != nil {
+			total.Result = strings.Join(parts, "; ")
+			total.State, total.Reason = store.RunFailed, err.Error()
+			return total, err
+		}
+	}
+	if len(balances) > 0 {
+		if err := r.Store.SetWorkflowBalance(run.ID, balances); err != nil {
+			return total, err
+		}
+	}
+	total.State, total.Result = store.RunDone, strings.Join(parts, "; ")
+	return total, nil
 }
 
 // SkipExternal: the block runs outside the engine (the gardener's unit) and

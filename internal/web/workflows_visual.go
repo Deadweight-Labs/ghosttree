@@ -184,6 +184,8 @@ var wfInputTexts = []string{
 	"wf.in.pr.sessions.user_messages",
 	"wf.in.pr.sessions.writes",
 	"wf.in.pr.sessions.assistant",
+	"wf.in.pr.sessions.changes",
+	"wf.in.pr.sessions.agents",
 	"wf.in.pr.package",
 	"wf.in.requests.criteria",
 	"wf.in.branch.knowledge",

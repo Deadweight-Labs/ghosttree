@@ -1,0 +1,153 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+)
+
+// Check-ins of the intake (REQ-833, AC-833.7): a run that looks at a pull
+// request while it is open (a push, the daily schedule, a start by hand) reads
+// only what came after the last look, and writes its result into ONE note per
+// pull request or package that is carried forward, not into new proposals per
+// run. The note lives here, in ghosttree; nothing is written to GitHub.
+//
+// workflow_checkin_seen remembers per session how many of the typed messages
+// were examined; the next check-in starts after them. workflow_checkins holds
+// the sums the note shows. A dry run records neither.
+
+const workflowCheckinSchema = `
+CREATE TABLE IF NOT EXISTS workflow_checkins(
+  project TEXT NOT NULL,
+  subject_kind TEXT NOT NULL,
+  subject_id TEXT NOT NULL,
+  checkins INTEGER NOT NULL DEFAULT 0,
+  captured INTEGER NOT NULL DEFAULT 0,
+  done INTEGER NOT NULL DEFAULT 0,
+  new_wishes INTEGER NOT NULL DEFAULT 0,
+  last_run INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(project, subject_kind, subject_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS workflow_checkin_seen(
+  project TEXT NOT NULL,
+  subject_kind TEXT NOT NULL,
+  subject_id TEXT NOT NULL,
+  session TEXT NOT NULL,
+  messages INTEGER NOT NULL DEFAULT 0,
+  at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(project, subject_kind, subject_id, session)) WITHOUT ROWID;
+`
+
+// Subjects a check-in is kept for.
+const (
+	CheckinPR      = "pr"
+	CheckinPackage = "package"
+)
+
+// WorkflowCheckin is the note of a pull request or package: what the intake
+// found over all its check-ins. Open is what still waits for a person among
+// the proposals the viewer may read.
+type WorkflowCheckin struct {
+	Project     string `json:"project"`
+	SubjectKind string `json:"subject_kind"`
+	SubjectID   string `json:"subject_id"`
+	Checkins    int    `json:"checkins"`
+	// Captured counts the wishes that were already recorded (also in part),
+	// Done those the change delivered, New those that became a proposal.
+	Captured  int    `json:"captured"`
+	Done      int    `json:"done"`
+	New       int    `json:"new"`
+	Open      int    `json:"open"`
+	LastRun   int64  `json:"last_run"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// WorkflowCheckinInput is what one check-in adds.
+type WorkflowCheckinInput struct {
+	Project, SubjectKind, SubjectID string
+	RunID                           int64
+	// Seen is, per session (public address), how many typed messages the run
+	// has now examined (a slice: the writer queue takes no map of numbers).
+	Seen                []CheckinSeen
+	Captured, Done, New int
+}
+
+// CheckinSeen is how many typed messages of a session a check-in examined.
+type CheckinSeen struct {
+	Session  string
+	Messages int
+}
+
+// WorkflowCheckinSeen is, per session, how many typed messages earlier
+// check-ins examined.
+func (s *Store) WorkflowCheckinSeen(project, kind, id string) map[string]int {
+	if s.reader != nil {
+		return s.reader.WorkflowCheckinSeen(project, kind, id)
+	}
+	out := map[string]int{}
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT session, messages FROM workflow_checkin_seen WHERE project=? AND subject_kind=? AND subject_id=?`, scopeNormalize(project), kind, id)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ses string
+		var n int
+		if rows.Scan(&ses, &n) == nil {
+			out[ses] = n
+		}
+	}
+	return out
+}
+
+// RecordWorkflowCheckin carries the note of a subject forward by one check-in.
+// What was examined only grows: a session never goes back to a smaller count.
+func (s *Store) RecordWorkflowCheckin(in WorkflowCheckinInput) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{in}, func(d *Store, p []any) error { return d.RecordWorkflowCheckin(p[0].(WorkflowCheckinInput)) })
+	}
+	project := scopeNormalize(in.Project)
+	if project == "" || in.SubjectKind == "" || in.SubjectID == "" {
+		return ErrInvalidInput
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	ts := now()
+	if _, err := tx.Exec(`INSERT INTO workflow_checkins(project,subject_kind,subject_id,checkins,captured,done,new_wishes,last_run,updated_at) VALUES(?,?,?,1,?,?,?,?,?)
+		ON CONFLICT(project,subject_kind,subject_id) DO UPDATE SET checkins=checkins+1, captured=captured+excluded.captured, done=done+excluded.done,
+		new_wishes=new_wishes+excluded.new_wishes, last_run=excluded.last_run, updated_at=excluded.updated_at`,
+		project, in.SubjectKind, in.SubjectID, in.Captured, in.Done, in.New, in.RunID, ts); err != nil {
+		return err
+	}
+	for _, seen := range in.Seen {
+		if _, err := tx.Exec(`INSERT INTO workflow_checkin_seen(project,subject_kind,subject_id,session,messages,at) VALUES(?,?,?,?,?,?)
+			ON CONFLICT(project,subject_kind,subject_id,session) DO UPDATE SET messages=MAX(messages, excluded.messages), at=excluded.at`,
+			project, in.SubjectKind, in.SubjectID, seen.Session, seen.Messages, ts); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// WorkflowCheckinOf reads the note of a subject for a viewer; ok is false
+// without a check-in. Open counts the proposals of the examined sessions that
+// still wait and that the viewer may read: a proposal from somebody's private
+// session is counted for its owner only.
+func (s *Store) WorkflowCheckinOf(project, kind, id string, viewer int64) (WorkflowCheckin, bool) {
+	if s.reader != nil {
+		return s.reader.WorkflowCheckinOf(project, kind, id, viewer)
+	}
+	project = scopeNormalize(project)
+	c := WorkflowCheckin{Project: project, SubjectKind: kind, SubjectID: id}
+	err := s.db.QueryRowContext(s.ctx(), `SELECT checkins,captured,done,new_wishes,last_run,updated_at FROM workflow_checkins WHERE project=? AND subject_kind=? AND subject_id=?`,
+		project, kind, id).Scan(&c.Checkins, &c.Captured, &c.Done, &c.New, &c.LastRun, &c.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) || err != nil {
+		return WorkflowCheckin{}, false
+	}
+	_ = s.db.QueryRowContext(s.ctx(), `SELECT COUNT(*) FROM workflow_run_results r WHERE r.project=? AND r.state='proposed' AND (r.owner=0 OR r.owner=?)
+		AND json_valid(r.payload) AND json_extract(r.payload,'$.session') IN (SELECT session FROM workflow_checkin_seen WHERE project=? AND subject_kind=? AND subject_id=?)`,
+		project, viewer, project, kind, id).Scan(&c.Open)
+	return c, true
+}

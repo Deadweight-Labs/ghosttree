@@ -106,6 +106,7 @@
 <div class="box wftools">{{range .Tools}}<details class="wftool{{if .Refused}} is-refused{{end}}"{{if .Refused}} open{{end}}><summary><span class="lb {{.Tone}}">{{t .StateKey}}</span><span class="muted wfround">{{t "wf.tool.round" .Round}}</span><span class="mono wftn">{{.Tool}}</span>{{if .ReasonKey}}<span class="muted wfreswhy">{{t .ReasonKey}}</span>{{end}}</summary>
 <div class="wftoolbody"><div class="wftoolh">{{t "wf.tool.input"}}</div><pre class="wftext">{{.Input}}</pre><div class="wftoolh">{{if .Submit}}{{t "wf.tool.answer"}}{{else}}{{t "wf.tool.result"}}{{end}}</div><pre class="wftext">{{.Result}}</pre></div></details>{{end}}</div>{{end}}
 {{if .Purged}}<div class="box"><div class="box-empty">{{t "wf.purged" .Purged}}</div></div>
+{{else if .Private}}<div class="box"><div class="box-empty">{{mi "lock"}} {{t "wf.private"}}</div></div>
 {{else if not .NoText}}<div class="sec"><h2>{{t "wf.output"}}</h2></div><div class="box">{{if .Output}}<pre class="wftext">{{.Output}}</pre>{{else}}<div class="box-empty">{{t "wf.output.none"}}</div>{{end}}</div>
 {{if .Inputs}}<details class="box wfin"><summary class="box-h lh"><span class="car">{{mi "chevr"}}</span><span class="t">{{t "wf.inputs"}}</span></summary><pre class="wftext">{{.Inputs}}</pre></details>{{end}}{{end}}
 </div>

@@ -442,6 +442,11 @@ func (a *app) settleWorkflowProposal(r *http.Request, k store.Knowledge, plan re
 	}
 	by := a.accountNumber(r)
 	switch plan.done {
+	case "released":
+		// The owner of the private session shows the proposal to the reviewers.
+		if res, err := a.store.WorkflowResultOfNote(k.ID); err == nil && res.Owner == by {
+			return a.store.ReleaseWorkflowResult(res.ID)
+		}
 	case "approved":
 		_, err := workflow.AcceptProposal(a.store, k.ID, by)
 		if errors.Is(err, workflow.ErrNotProposal) {
@@ -484,6 +489,10 @@ func (a *app) wfResultRows(r *http.Request, pa *store.ProjectAccess, remote stri
 	canUndo := reviews(pa.Role(remote))
 	var out []wfResultRow
 	for _, res := range results {
+		if !pa.SeesOwned(res.Owner) {
+			// From a private session of somebody else: theirs alone until accepted (REQ-833).
+			continue
+		}
 		st := wfResultStates[res.State]
 		row := wfResultRow{ID: res.ID, KindKey: wfKindKeys[res.Kind], StateKey: st.key, Tone: st.tone, Ref: res.Ref}
 		if row.KindKey == "" {
