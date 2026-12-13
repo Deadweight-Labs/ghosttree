@@ -682,6 +682,9 @@ func (a *app) pullDetail(w http.ResponseWriter, r *http.Request, remote, id stri
 		// The state of the checks is not told to a guest (it belongs to the code), so the line stays away.
 		v.Status = nil
 	}
+	if d.State == store.PullOpen {
+		a.pullGateOf(l, r, pa, view, remote, n, v.Status)
+	}
 	v.Bar = a.pullSide(l, view, visible, d, v)
 	for _, k := range d.Brief.Knowledge {
 		if len(v.Know) >= pullKnowledgeMax {

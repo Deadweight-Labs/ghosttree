@@ -1,0 +1,167 @@
+package workflow
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
+)
+
+// The requests a pull request touches (REQ-838): the ones its work package
+// carries, the ones its texts and commit messages name (REQ-n, AC-n.m), and the
+// ones the sessions of its commits worked on (request_start_work) or met a
+// criterion of. The text of the pull request and its commits come from GitHub
+// and may name anything, so a request counts only where the run's account may
+// read it (membersReadRequest), and only the package makes its criteria
+// mandatory.
+
+// Bounds of the scope: a review judges a known amount.
+const (
+	maxScopeRequests = 12
+	maxScopeCriteria = 60
+)
+
+var scopeRefs = regexp.MustCompile(`(?i)\b(?:REQ|AC)-(\d{1,9})\b`)
+
+// Sources of a touched request.
+const (
+	scopePackage = "package"
+	scopeText    = "text"
+	scopeSession = "session"
+)
+
+// reviewScope puts the criteria of the touched requests together, in the order
+// package, text, session; each request once, in the source that named it first.
+func (a *assembler) reviewScope() []store.ReviewItem {
+	if a.loaded["review_scope"] {
+		return a.data.ReviewScope
+	}
+	a.loaded["review_scope"] = true
+	pr := a.pr()
+	if pr == nil || a.pa == nil {
+		return nil
+	}
+	type touched struct {
+		id       int64
+		source   string
+		required bool
+	}
+	var order []touched
+	seen := map[int64]bool{}
+	add := func(id int64, source string, required bool) {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			order = append(order, touched{id, source, required})
+		}
+	}
+	pkg, err := a.st.PackageForPR(a.run.Project, pr.Number)
+	if err != nil && pr.Head != "" {
+		pkg, err = a.st.PackageForBranch(a.run.Project, pr.Head, nil)
+	}
+	if err == nil {
+		for _, m := range pkg.Members {
+			add(m.RequestID, scopePackage, m.Role == requestdomain.RolePflicht)
+		}
+	}
+	text := pr.Title + "\n" + pr.Body
+	for _, c := range pr.Commits {
+		text += "\n" + c.Message
+	}
+	var named []int64
+	for _, m := range scopeRefs.FindAllStringSubmatch(text, -1) {
+		if n, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+			named = append(named, n)
+		}
+	}
+	sort.Slice(named, func(i, j int) bool { return named[i] < named[j] })
+	for _, id := range named {
+		add(id, scopeText, false)
+	}
+	// What the sessions of the commits worked on, as far as they are shared
+	// with the project, like every other input made from sessions.
+	if len(pr.Sessions) > 0 {
+		if owners, err := a.st.SessionsWithOwners(pr.Sessions); err == nil {
+			var shared []int64
+			for _, id := range pr.Sessions {
+				if sess, ok := owners[id]; ok && sess.Scope.Project == a.run.Project && sharedWithProject(sess) && a.pa.CanSeeTranscript(sess) {
+					shared = append(shared, id)
+					if res, err := a.st.SessionResults(sess); err == nil {
+						for _, c := range res.Criteria {
+							add(c.RequestID, scopeSession, false)
+						}
+					}
+				}
+			}
+			if worked, err := a.st.RequestsWorkedBy(shared); err == nil {
+				for _, id := range worked {
+					add(id, scopeSession, false)
+				}
+			}
+		}
+	}
+	var out []store.ReviewItem
+	requests := 0
+	for _, t := range order {
+		if requests >= maxScopeRequests || len(out) >= maxScopeCriteria {
+			break
+		}
+		if !a.membersReadRequest(t.id) {
+			continue
+		}
+		d, err := a.st.RequestByID(t.id)
+		if err != nil || d.Request.State == "dropped" {
+			continue
+		}
+		requests++
+		a.scopeTitles()[t.id] = d.Request.Title
+		for _, c := range d.Criteria {
+			if len(out) >= maxScopeCriteria {
+				break
+			}
+			out = append(out, store.ReviewItem{
+				Ref: fmt.Sprintf("AC-%d.%d", t.id, c.Number), RequestID: t.id, Number: c.Number, Text: cut(oneLine(c.Description), 400),
+				State: c.State, Required: t.required, Source: t.source,
+			})
+		}
+	}
+	a.data.ReviewScope = out
+	return out
+}
+
+// scopeTitles are the titles of the touched requests, by number.
+func (a *assembler) scopeTitles() map[int64]string {
+	if a.data.ScopeTitles == nil {
+		a.data.ScopeTitles = map[int64]string{}
+	}
+	return a.data.ScopeTitles
+}
+
+// reviewScopeText is the input pr.review_scope.
+func (a *assembler) reviewScopeText() string {
+	items := a.reviewScope()
+	if len(items) == 0 {
+		return "(the pull request touches no request)"
+	}
+	var b strings.Builder
+	last := int64(0)
+	for _, i := range items {
+		if i.RequestID != last {
+			if last != 0 {
+				b.WriteString("</request>\n")
+			}
+			role := "not mandatory"
+			if i.Required {
+				role = "mandatory"
+			}
+			fmt.Fprintf(&b, "<request ref=\"REQ-%d\" title=%q source=%q role=%q>\n", i.RequestID, cut(oneLine(a.scopeTitles()[i.RequestID]), 200), i.Source, role)
+			last = i.RequestID
+		}
+		fmt.Fprintf(&b, "%s [%s] %s\n", i.Ref, i.State, i.Text)
+	}
+	b.WriteString("</request>")
+	return b.String()
+}

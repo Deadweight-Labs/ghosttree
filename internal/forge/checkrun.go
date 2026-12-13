@@ -20,6 +20,9 @@ const (
 	CheckSuccess = "success"
 	CheckFailure = "failure"
 	CheckNeutral = "neutral"
+	// CheckInProgress is no conclusion: the check run is written as running
+	// (status in_progress) and gets its conclusion with a later call (REQ-838).
+	CheckInProgress = "in_progress"
 )
 
 // CheckRun ist, was ghosttree an einen Commit schreibt. Name und Titel sind kurz,
@@ -46,9 +49,9 @@ func (g *GitHubApp) PublishCheckRun(ctx context.Context, installationID int64, r
 		return 0, fmt.Errorf("check run: repo must look like github.com/owner/repo and the sha must be hexadecimal")
 	}
 	switch run.Conclusion {
-	case CheckSuccess, CheckFailure, CheckNeutral:
+	case CheckSuccess, CheckFailure, CheckNeutral, CheckInProgress:
 	default:
-		return 0, fmt.Errorf("check run: conclusion must be success, failure or neutral")
+		return 0, fmt.Errorf("check run: conclusion must be success, failure, neutral or in_progress")
 	}
 	tok, err := g.installationToken(ctx, installationID, map[string]string{"checks": "write"})
 	if err != nil {
@@ -61,6 +64,10 @@ func (g *GitHubApp) PublishCheckRun(ctx context.Context, installationID int64, r
 	payload := map[string]any{
 		"name": run.Name, "status": "completed", "conclusion": run.Conclusion,
 		"output": map[string]string{"title": run.Title, "summary": summary},
+	}
+	if run.Conclusion == CheckInProgress {
+		payload["status"] = CheckInProgress
+		delete(payload, "conclusion")
 	}
 	if run.DetailsURL != "" {
 		payload["details_url"] = run.DetailsURL

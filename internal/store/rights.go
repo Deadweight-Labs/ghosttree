@@ -96,6 +96,9 @@ const (
 
 	RightWorkflowRead Right = "workflow.read"
 	RightWorkflowEdit Right = "workflow.edit"
+	// RightPRGateOverride: release a pull request that the review of ghosttree
+	// blocks (REQ-838).
+	RightPRGateOverride Right = "pr.gate_override"
 
 	RightSnapshotUse Right = "snapshot.use"
 
@@ -221,6 +224,8 @@ var rightCatalog = []RightInfo{
 
 	{RightWorkflowRead, ScopeProject, RoleMember, false, "Workflows und Läufe sehen", "See workflows and runs"},
 	{RightWorkflowEdit, ScopeProject, RoleLead, false, "Workflows anlegen, ändern, schalten und erneut ausführen", "Create, change, switch and rerun workflows"},
+
+	{RightPRGateOverride, ScopeProject, RoleOwner, true, "Merge-Sperre der ghosttree-Prüfung am PR übersteuern", "Override the merge block of the ghosttree review on a pull request"},
 
 	{RightSnapshotUse, ScopeProject, RoleMember, false, "Kontext-Snapshots anlegen und lesen", "Create and read context snapshots"},
 

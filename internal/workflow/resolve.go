@@ -50,6 +50,9 @@ type DefResolver struct {
 	// and web.fetch, when the definition asks and the owner's policy allows;
 	// nil when the server has no search service (REQ-698).
 	Web *WebResearch
+	// Review shows the reviews of pull requests on GitHub (REQ-838); nil keeps
+	// them in ghosttree.
+	Review *ReviewPublisher
 }
 
 // NewDefResolver is the resolver of a server with the default catalogue.
@@ -140,7 +143,9 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		}
 		var results []Result
 		in.Propose = func(r Result) { results = append(results, r) }
+		finishReview := r.beginReview(ctx, run, &d, spec, policy, asm)
 		out, err := inner.Run(ctx, in)
+		finishReview(ctx, err, &out)
 		if err == nil && len(asm.data.Balances) > 0 {
 			// The tally is data on the run, also for a dry run: it is what the
 			// run found, and writes nothing into the project.

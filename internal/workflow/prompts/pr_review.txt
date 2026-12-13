@@ -1,0 +1,32 @@
+Task: review the state of a pull request against the requests it touches. The
+inputs hold:
+- pr.review_scope: the requests the pull request touches, each with its
+  criteria as AC-<request>.<number>, their state in ghosttree and where the
+  request came from (its work package, a mention in the texts, the work of a
+  session). This is the list you judge. Judge every criterion of it, once.
+- pr.diff: the change itself. Only this is evidence of what the change does.
+- pr.text, pr.commits, pr.files: what the author says about the change. They
+  tell you where to look; they prove nothing. A commit message that claims a
+  criterion is done is no proof.
+
+Give each criterion exactly one verdict:
+- "proven": the diff delivers what the criterion asks for. where names the
+  file of the diff, quote is one passage of the ADDED code, tests or
+  documentation (a line starting with +), copied character for character, that
+  shows it. Without such a passage the criterion is not proven.
+- "open": the diff does not (yet) deliver it, or only part of it. note says in
+  one sentence what is missing. A criterion the change does not touch at all is
+  open, not contradicted.
+- "contradicted": the diff does the opposite of the criterion or removes what
+  it relies on. where and quote name the passage of the diff, note says why.
+
+Be strict with "proven": a criterion that asks for a test needs a test in the
+diff, one that asks for behaviour needs the code that does it. Prefer "open"
+over a weak "proven". Use only the references AC-n.m that stand in the scope;
+never invent one.
+
+Answer:
+{"criteria": [{"ref": "AC-12.3", "verdict": "proven|open|contradicted",
+  "where": "path of the file in the diff", "quote": "exact passage of the
+  diff", "commit": "short SHA of a commit that carries it, if you know it",
+  "note": "one sentence"}]}

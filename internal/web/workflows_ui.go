@@ -64,6 +64,7 @@ type workflowsView struct {
 var wfTemplateKeys = map[string]string{
 	"wissen-nach-merge": "wf.tpl.wissen_nach_merge", "wuensche-im-pr": "wf.tpl.wuensche_im_pr",
 	"idee-abgleich": "wf.tpl.idee_abgleich", "kriterien-aus-diskussion": "wf.tpl.kriterien_aus_diskussion",
+	"pr-review": "wf.tpl.pr_review", "pr-review-opened": "wf.tpl.pr_review_opened",
 }
 
 // wfTemplateOption is one template in the choice "From template".
@@ -87,7 +88,9 @@ type workflowRunView struct {
 	// Balance is the tally of an intake run per session (REQ-833), with the
 	// sum as its last row.
 	Balance []wfBalanceRow
-	Token   string
+	// Review is the verdict of a run of ghosttree/pr-review (REQ-838).
+	Review *wfReviewView
+	Token  string
 	// Tools are the tool calls of an own prompt (REQ-698), from the full text.
 	Tools []wfToolRow
 	// Why says in words how a run that has no result ended (S02).
@@ -189,6 +192,7 @@ var wfStateLook = map[string]struct{ icon, tone, key string }{
 var wfEventKeys = map[string]string{
 	store.EventPRMerged:             "wf.event.pr.merged",
 	store.EventPRPushed:             "wf.event.pr.pushed",
+	store.EventPROpened:             "wf.event.pr.opened",
 	store.EventIdeaCreated:          "wf.event.idea.created",
 	store.EventIdeaDiscussionClosed: "wf.event.idea.discussion_closed",
 	store.EventSchedule:             "wf.event.schedule",
@@ -368,6 +372,7 @@ func (a *app) workflowRunPage(w http.ResponseWriter, r *http.Request, remote, id
 		v.Results, v.Token = a.wfResultRows(r, pa, remote, run.ID), csrfOf(r)
 	}
 	v.Balance = a.wfBalanceRows(l, run.ID)
+	v.Review = a.wfReviewOf(l, remote, run.ID)
 	if run.Manual() {
 		v.StartedBy = a.wfStartedBy(run.StartedBy)
 	}

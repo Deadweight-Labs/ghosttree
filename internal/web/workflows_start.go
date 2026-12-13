@@ -37,6 +37,10 @@ func (a *app) wfStartFor(pa *store.ProjectAccess, r *http.Request, remote, name,
 	case store.EventPRMerged:
 		v.Kind = "pr"
 		v.PRs, _ = pa.MergedPullRequests(remote, wfStartPRs)
+	case store.EventPROpened, store.EventPRPushed:
+		// A run by hand on a pull request that is still open (REQ-833, REQ-838).
+		v.Kind = "pr"
+		v.PRs, _ = pa.OpenPullRequests(remote, wfStartPRs)
 	case store.EventIdeaCreated, store.EventIdeaDiscussionClosed:
 		v.Kind = "idea"
 	case store.EventSchedule:

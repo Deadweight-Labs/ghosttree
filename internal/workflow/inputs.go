@@ -52,6 +52,12 @@ type Data struct {
 	// Balances is what an intake block tallied per session; the engine stores
 	// it with the run.
 	Balances []store.WorkflowBalance
+	// ReviewScope are the criteria of the requests a pull request touches
+	// (pr.review_scope), ScopeTitles the titles of those requests, and Review
+	// what the review block concluded; the engine stores it (REQ-838).
+	ReviewScope []store.ReviewItem
+	ScopeTitles map[int64]string
+	Review      *ReviewOutcome
 }
 
 // SessionText is what a person typed in one session.
@@ -375,6 +381,11 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 			b.WriteString("</session>\n")
 		}
 		return strings.TrimSpace(b.String()), true
+	case "pr.review_scope":
+		if a.pr() == nil {
+			return "", false
+		}
+		return a.reviewScopeText(), true
 	case "requests.criteria":
 		list, err := a.st.OpenRequestCriteria(a.run.Project, 4*maxListLines)
 		if err != nil {

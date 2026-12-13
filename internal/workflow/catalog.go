@@ -25,10 +25,14 @@ const (
 	// a new idea of the project. ResultPain is a problem without a solution.
 	ResultIdea = "idea"
 	ResultPain = "pain"
+	// ResultReview is the verdict of a review on the criteria of a pull request
+	// (REQ-838): proven, open or contradicted, with a place in the diff. It is
+	// stored as a review, never written as a met criterion.
+	ResultReview = "review"
 )
 
 // ResultKinds lists every kind of result, in the order the pages show them.
-var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultRequirement, ResultRelation, ResultComment, ResultDescription}
+var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultRequirement, ResultRelation, ResultComment, ResultDescription, ResultReview}
 
 // InputSpec is one input the machine puts together for a run: a fixed piece of
 // the event or of the project. Events lists the events that provide it; empty
@@ -68,6 +72,7 @@ var Inputs = []InputSpec{
 	{Name: "pr.sessions.user_messages", Events: prEvents, Summary: "what people typed in the sessions of its commits, nothing the agents wrote", Assembled: true},
 	{Name: "pr.sessions.writes", Events: prEvents, Summary: "what the agents recorded in those sessions: ideas, pains, issues, knowledge, met criteria", Assembled: true, Foreign: true},
 	{Name: "pr.sessions.assistant", Events: prEvents, Summary: "what the agents answered in those sessions, shortened: the context of a wish, never a wish", Assembled: true, Foreign: true},
+	{Name: "pr.review_scope", Events: reviewEvents, Summary: "the requests the pull request touches (its package, REQ-n in its texts and commits, the work of its sessions) with their criteria as AC-<issue>.<number>", Assembled: true, Foreign: true},
 	{Name: "knowledge.related", Events: prEvents, Summary: "knowledge of the project its title finds", Assembled: true},
 	{Name: "requests.open", Summary: "the open issues of the project", Assembled: true},
 	{Name: "requests.criteria", Summary: "the open issues of the project with their criteria, as AC-<issue>.<number>", Assembled: true},
@@ -80,7 +85,10 @@ var Inputs = []InputSpec{
 
 // prEvents are the events about a pull request: its merge and, while it is
 // open, a push to it (REQ-833).
-var prEvents = []string{store.EventPRMerged, store.EventPRPushed}
+var prEvents = []string{store.EventPRMerged, store.EventPROpened, store.EventPRPushed}
+
+// reviewEvents are the events of a pull request that is still open.
+var reviewEvents = []string{store.EventPROpened, store.EventPRPushed}
 
 // ideaEvents are the events about an idea.
 var ideaEvents = []string{store.EventIdeaCreated, store.EventIdeaDiscussionClosed}
@@ -180,6 +188,14 @@ func DefaultCatalog() Catalog {
 		{Name: PRWishesName, Version: "v1", Summary: "alias of ghosttree/intake, kept for workflows that name it: wishes not delivered become a proposed issue", Events: prEvents,
 			Inputs:  []string{"pr.sessions.user_messages", "pr.text", "pr.commits", "pr.diff", "requests.open"},
 			Results: []string{ResultIssue}, Model: true, Instruction: true, Alias: IntakeName, Run: Intake},
+		// The review (REQ-838): at the opening of a pull request and at its head
+		// commits, every criterion of the requests it touches is proven, open or
+		// contradicted by the diff. The verdict is stored as a review and shown
+		// as a check run; it never meets a criterion.
+		{Name: PRReviewName, Version: "v1", Summary: "at the opening of a pull request and at each push: for every criterion of the requests it touches, proven, open or contradicted by the diff, with the place in the diff; shown as the check run 'ghosttree Review'",
+			Events:  reviewEvents,
+			Inputs:  []string{"pr.text", "pr.commits", "pr.files", "pr.diff", "pr.review_scope"},
+			Results: []string{ResultReview}, Model: true, Instruction: true, Run: PRReview},
 		{Name: IdeaMatchName, Version: "v1", Summary: "a new idea next to the ideas and features there are: a comment and links to features", Events: []string{store.EventIdeaCreated},
 			Inputs: []string{"idea.text", "idea.related", "features.related"}, Results: []string{ResultComment, ResultRelation}, Model: true, Instruction: true, Research: true, Run: IdeaMatch},
 		{Name: CriteriaName, Version: "v1", Summary: "a closed discussion: requirements for the concept, nothing while a decision is open", Events: []string{store.EventIdeaDiscussionClosed},

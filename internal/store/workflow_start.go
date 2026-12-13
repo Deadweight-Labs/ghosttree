@@ -148,9 +148,9 @@ func manualSubjectTx(tx *sql.Tx, in WorkflowStartInput) (kinds []string, subject
 	case in.PR > 0 && in.Idea > 0:
 		return nil, "", "", nil, fmt.Errorf("%w: name a pull request or an idea, not both", ErrWorkflowStart)
 	case in.PR > 0:
-		var title, state, head, base, def, sha string
-		err := tx.QueryRow(`SELECT title, state, head_ref, base_ref, default_branch, merge_sha FROM git_pull_requests WHERE project=? AND number=?`, in.Project, in.PR).
-			Scan(&title, &state, &head, &base, &def, &sha)
+		var title, state, head, base, def, sha, headSHA string
+		err := tx.QueryRow(`SELECT title, state, head_ref, base_ref, default_branch, merge_sha, head_sha FROM git_pull_requests WHERE project=? AND number=?`, in.Project, in.PR).
+			Scan(&title, &state, &head, &base, &def, &sha, &headSHA)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && state != "merged" && state != "open") {
 			return nil, "", "", nil, fmt.Errorf("%w: PR #%d is not a merged pull request of this project", ErrWorkflowStart, in.PR)
 		}
@@ -164,7 +164,10 @@ func manualSubjectTx(tx *sql.Tx, in WorkflowStartInput) (kinds []string, subject
 		if state == "open" {
 			// A pull request that is still open: a check-in on it by hand (REQ-833).
 			delete(data, "merge_sha")
-			return []string{EventPRPushed}, "pr", strconv.FormatInt(in.PR, 10), data, nil
+			if headSHA != "" {
+				data["head_sha"] = headSHA
+			}
+			return []string{EventPRPushed, EventPROpened}, "pr", strconv.FormatInt(in.PR, 10), data, nil
 		}
 		return []string{EventPRMerged}, "pr", strconv.FormatInt(in.PR, 10), data, nil
 	case in.Idea > 0:

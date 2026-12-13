@@ -164,6 +164,36 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Added
 
+- Review of a pull request by ghosttree: the workflow block
+  `ghosttree/pr-review` judges, at the opening of a pull request and at every
+  new head commit, each criterion of the requests the pull request touches (its
+  work package, `REQ-n` and `AC-n.m` in its text and commits, the work of the
+  sessions of its commits) as proven, open or contradicted by the diff. A verdict
+  of proven or contradicted stands only on a passage that is in the diff word for
+  word (for proven, in what the diff adds); a passage of a commit message or of
+  the text of the pull request, and a commit a message merely names, prove
+  nothing. The review is stored as a result of its own kind and never meets a
+  criterion. The new event `pr.opened` (opened, reopened) joins `pr.pushed`:
+  one event per head commit, at most one per pull request in ten minutes (it was
+  thirty for `pr.pushed` alone), and a push inside the window is kept, the
+  youngest head wins and becomes the event when the window has passed. Two
+  templates, "Review at every push" and "Review when opened", come with a
+  budget of 0.30 USD per run and 10 USD (3 USD) per month. The review shows as
+  the check run "ghosttree Review" at the head commit: running while the run
+  works, then success (every mandatory criterion proven, met or waived, nothing
+  contradicted) or failure, with the link to the run when `--check-public-url`
+  is set; a public repository gets numbers only, a private one references and
+  files, never the text of a criterion. Without the right Checks: write the run
+  page and the pull request say so, and the verdict is written once the right is
+  there. Where the GitHub App also holds Pull requests: write the review writes
+  one comment that every push updates and a review that approves or requests
+  changes (`GHOSTTREE_REVIEW_BOT=0` switches that off; without the right it is
+  skipped). The pull request page shows "Released by
+  ghosttree" or "Blocked by ghosttree" with the open criteria in its status line,
+  and an owner can release a blocked head commit with a reason; the override is
+  logged on the requests of the package, shown on the pull request and turns the
+  check run to success. A dry run writes no check run, no comment and no review.
+  A database of before learns the event `pr.opened`.
 - Issue, idea, pain, work package and pull request pages share one column of
   facts in a fixed order (assignees, labels, work package, features, development),
   each group with a short "None" when it is empty. Under "Development" an issue

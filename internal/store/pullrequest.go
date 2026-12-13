@@ -361,8 +361,18 @@ func (s *Store) RecordPullRequest(c PullRequestChange) (PullRequestResult, error
 			return res, err
 		}
 	}
-	if c.Action == "synchronize" && state == "open" {
-		if err := recordPRPushedTx(tx, remote, c.Number, base, head, title, ts); err != nil {
+	if state == "open" {
+		// The head commit the review reads is the one just stored, not the one
+		// the webhook happened to carry (a late delivery must not move it back).
+		var storedHead string
+		_ = tx.QueryRow(`SELECT head_sha FROM git_pull_requests WHERE project=? AND number=?`, remote, c.Number).Scan(&storedHead)
+		switch c.Action {
+		case "synchronize":
+			err = recordPREventTx(tx, EventPRPushed, remote, c.Number, base, head, title, storedHead, ts)
+		case "opened", "reopened":
+			err = recordPREventTx(tx, EventPROpened, remote, c.Number, base, head, title, storedHead, ts)
+		}
+		if err != nil {
 			return res, err
 		}
 	}
