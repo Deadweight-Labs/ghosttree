@@ -26,7 +26,11 @@ func TestAFileWithoutAPatchMakesTheDiffIncomplete(t *testing.T) {
 		"counts but no hunk":      {"--- big.go (modified, +40 -2)\n--- a.go (added, +1 -0)\n" + hunk, true},
 		"only deletions, no hunk": {"--- big.go (modified, +0 -7)\n--- a.go (added, +1 -0)\n" + hunk, true},
 		"binary file":             {"--- logo.png (added, +0 -0)\n--- a.go (added, +1 -0)\n" + hunk, false},
-		"removed file":            {"--- old.go (removed, +0 -30)\n--- a.go (added, +1 -0)\n" + hunk, false},
+		"removed file, no patch":  {"--- old_test.go (removed, +0 -30)\n--- a.go (added, +1 -0)\n" + hunk, true},
+		"removed, marked":         {"--- old_test.go (removed, +0 -30)\n" + forge.NoPatchMarker + "\n--- a.go (added, +1 -0)\n" + hunk, true},
+		"removed file, patch":     {"--- old.go (removed, +0 -1)\n@@ -1 +0,0 @@\n-gone\n--- a.go (added, +1 -0)\n" + hunk, false},
+		"removed, cut patch":      {"--- old.go (removed, +0 -3)\n@@ -1,3 +0,0 @@\n-gone\n--- a.go (added, +1 -0)\n" + hunk, true},
+		"removed, empty":          {"--- old.go (removed, +0 -0)\n--- a.go (added, +1 -0)\n" + hunk, false},
 		"rename without change":   {"--- new.go (renamed, +0 -0)\n--- a.go (added, +1 -0)\n" + hunk, false},
 		"complete":                {"--- a.go (added, +1 -0)\n" + hunk, false},
 		// The mark as content of a hunk is content, not a mark.
@@ -72,8 +76,16 @@ func TestTheAppMarksAFileWithoutAPatch(t *testing.T) {
 	if !diffIncomplete(d, parseDiff(d)) {
 		t.Fatal("a diff with a file without patch is whole")
 	}
-	whole := strings.Replace(d, "--- big.go (modified, +4000 -3)\n"+forge.NoPatchMarker+"\n", "", 1)
+	// The removed file without a patch is incomplete as well: a deleted test may
+	// contradict a criterion.
+	for _, gone := range []string{"--- big.go (modified, +4000 -3)\n" + forge.NoPatchMarker + "\n", "--- old.go (removed, +0 -9)\n" + forge.NoPatchMarker + "\n"} {
+		only := strings.Replace(d, gone, "", 1)
+		if !diffIncomplete(only, parseDiff(only)) {
+			t.Fatalf("with one patchless file left the diff is whole:\n%s", only)
+		}
+	}
+	whole := strings.Replace(strings.Replace(d, "--- big.go (modified, +4000 -3)\n"+forge.NoPatchMarker+"\n", "", 1), "--- old.go (removed, +0 -9)\n"+forge.NoPatchMarker+"\n", "", 1)
 	if diffIncomplete(whole, parseDiff(whole)) {
-		t.Fatal("a removed file and a binary file made the diff incomplete")
+		t.Fatal("a binary file made the diff incomplete")
 	}
 }

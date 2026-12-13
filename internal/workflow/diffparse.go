@@ -45,14 +45,16 @@ type diffSection struct {
 // is cut in the middle. A removed file and a rename without changes are no
 // exception to what they show, so they do not count.
 func (s diffSection) incomplete() bool {
-	if s.status == "removed" {
-		return false
-	}
 	if s.noPatch {
+		// What a removal took away may contradict a criterion (a deleted test), so
+		// a removed file without its patch is no exception.
 		return true
 	}
 	if s.wantAdd < 0 {
 		return false
+	}
+	if s.status == "removed" {
+		return s.wantDel > 0 && s.gotDel < s.wantDel
 	}
 	return s.gotAdd < s.wantAdd || s.gotDel < s.wantDel
 }
