@@ -51,17 +51,26 @@ func ensureWorkPackages(db *sql.DB) error {
 	if _, err := db.Exec(workPackageSchema); err != nil {
 		return err
 	}
-	return ensureColumn(db, "request_relations", "package_id", `INTEGER REFERENCES work_packages(id)`)
+	if err := ensureColumn(db, "request_relations", "package_id", `INTEGER REFERENCES work_packages(id)`); err != nil {
+		return err
+	}
+	// Der Stand nach dem Merge-Abschluss (REQ-834), siehe package_close.go.
+	for _, c := range [][2]string{{"close_state", "TEXT NOT NULL DEFAULT ''"}, {"close_followup", "INTEGER NOT NULL DEFAULT 0"}, {"close_run", "INTEGER NOT NULL DEFAULT 0"}} {
+		if err := ensureColumn(db, "work_packages", c[0], c[1]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func packageNotFound(id int64) error {
 	return requestdomain.NewRuleError("package_not_found", fmt.Sprintf("no work package PKG-%d", id), "list the packages of the branch to find its id", nil)
 }
 
-const packageCols = `id,project,branch,name,state,COALESCE(pr,0),created_by,created_at,updated_at`
+const packageCols = `id,project,branch,name,state,COALESCE(pr,0),created_by,created_at,updated_at,close_state,close_followup,close_run`
 
 func scanPackage(row interface{ Scan(...any) error }, p *requestdomain.Package) error {
-	return row.Scan(&p.ID, &p.Project, &p.Branch, &p.Name, &p.State, &p.PR, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt)
+	return row.Scan(&p.ID, &p.Project, &p.Branch, &p.Name, &p.State, &p.PR, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &p.CloseState, &p.CloseFollowUp, &p.CloseRun)
 }
 
 // PackageRef nennt das Projekt eines Pakets für die Zugriffsprüfung, ohne die

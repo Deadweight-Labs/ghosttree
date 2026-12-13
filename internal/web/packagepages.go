@@ -91,7 +91,21 @@ func (a *app) packageSide(r *http.Request, l lang, pa *store.ProjectAccess, remo
 	if v.Required > 0 {
 		note = l.msg("packages.required_open", v.RequiredOpen, v.Required)
 	}
-	s.set(sidePackage, []factItem{{Text: v.Name, Href: repo + "/packages/" + strconv.FormatInt(full.ID, 10), Sub: note}})
+	pkg := []factItem{{Text: v.Name, Href: repo + "/packages/" + strconv.FormatInt(full.ID, 10), Sub: note}}
+	// The state after the merge (REQ-834): its word on the package, the follow-up and the run as links.
+	if cv, ok := packageCloseOf(l, repo, full.Package, func(id int64) bool { return a.requestReadable(pa, id) }); ok {
+		pkg[0].Sub = strings.TrimPrefix(note+" · "+cv.Label, " · ")
+		switch {
+		case cv.FollowUp != "":
+			pkg = append(pkg, factItem{Text: cv.FollowUp, Href: cv.FollowUpHref})
+		case cv.Waiting:
+			pkg = append(pkg, factItem{Text: l.msg("packages.close.waiting")})
+		}
+		if cv.RunHref != "" {
+			pkg = append(pkg, factItem{Text: cv.RunLabel, Href: cv.RunHref})
+		}
+	}
+	s.set(sidePackage, pkg)
 	var ids []int64
 	for _, m := range full.Members {
 		ids = append(ids, m.RequestID)
@@ -244,6 +258,9 @@ func packageRowOf(l lang, pa *store.ProjectAccess, view *repoView, p requestdoma
 	row := uiRow{Icon: "list", Tone: packageRowTone[p.State], StateLabel: label(l, packageStateKeys, p.State), Num: "#" + strconv.FormatInt(p.ID, 10), Title: packageName(l, p.Package),
 		Href:    view.Href + "/packages/" + strconv.FormatInt(p.ID, 10),
 		Excerpt: l.msg("packages.line", l.msg("packages.n_issues", p.Requests), l.msg("packages.n_criteria", p.OpenCriteria))}
+	if p.CloseState != "" {
+		row.Excerpt += " · " + label(l, packageCloseKeys, p.CloseState)
+	}
 	if at := parseTime(p.UpdatedAt); !at.IsZero() {
 		now := overviewNow().UTC()
 		row.setAge(l, now, at)

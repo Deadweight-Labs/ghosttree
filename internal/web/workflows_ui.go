@@ -85,7 +85,7 @@ type workflowsView struct {
 // wfTemplateKeys word the templates of workflow.TemplateNames.
 var wfTemplateKeys = map[string]string{
 	"wissen-nach-merge": "wf.tpl.wissen_nach_merge", "wuensche-im-pr": "wf.tpl.wuensche_im_pr",
-	"idee-abgleich": "wf.tpl.idee_abgleich", "kriterien-aus-diskussion": "wf.tpl.kriterien_aus_diskussion",
+	"idee-abgleich": "wf.tpl.idee_abgleich", "kriterien-aus-diskussion": "wf.tpl.kriterien_aus_diskussion", "merge-abschluss": "wf.tpl.merge_abschluss",
 }
 
 // wfTemplateOption is one template in the choice "From template".
@@ -109,7 +109,10 @@ type workflowRunView struct {
 	// Balance is the tally of an intake run per session (REQ-833), with the
 	// sum as its last row.
 	Balance []wfBalanceRow
-	Token   string
+	// Verdicts are the judgements of a merge close on the open criteria of the
+	// package (REQ-834).
+	Verdicts []wfVerdictRow
+	Token    string
 	// Tools are the tool calls of an own prompt (REQ-698), from the full text.
 	Tools []wfToolRow
 	// Why says in words how a run that has no result ended (S02).
@@ -420,6 +423,7 @@ func (a *app) workflowRunPage(w http.ResponseWriter, r *http.Request, remote, id
 		v.Results, v.Token = a.wfResultRows(r, pa, remote, run.ID), csrfOf(r)
 	}
 	v.Balance = a.wfBalanceRows(l, run.ID)
+	v.Verdicts = a.wfVerdictRows(pa, remote, run.ID)
 	if run.Manual() {
 		v.StartedBy = a.wfStartedBy(run.StartedBy)
 	}

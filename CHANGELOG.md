@@ -193,6 +193,24 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   viewer may read is counted. `/metrics` gains workflow run, cost, open request
   and open proposal counters.
 
+- Merge close: the workflow block `ghosttree/package-close` (template "Merge
+  close") runs when a pull request with a work package is merged and judges
+  every open criterion of the package once against the change: met (with a
+  commit or file of the change and a passage of the diff or commits that was
+  checked, otherwise the verdict stays "uncertain"), not met, or uncertain,
+  each with a reason shown on the run page. Required criteria that stay open
+  become one follow-up issue with exactly those criteria, derived from every
+  issue they came from and added to the package, plus a message in the inbox of
+  whoever made the package. The owner decides: the new result kind `followup`
+  is a proposal that waits for one click on the run page or the review page, or
+  applies at once where the owner's policy allows it (one click takes it back);
+  a criterion proposed as met is always confirmed by a person. A package now
+  shows its state after the merge on the package board, in the package list and
+  on the pull request page: complete, merged with rest (with a link to the
+  follow-up), or merged and not checked (workflow off or run failed). A dry run
+  by hand against a merged pull request shows the verdicts and writes nothing
+  into the project.
+
 - Wish intake: the workflow block `ghosttree/intake` judges every wish a person
   typed in the sessions of a pull request, once, with their own words as the
   quote: already captured (naming the criterion, idea or pain that carries it),
