@@ -57,10 +57,28 @@ func (a *app) workflowStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := store.WorkflowStartInput{Project: project, Workflow: name, DryRun: r.FormValue("dry_run") == "1"}
-	in.PR, _ = strconv.ParseInt(strings.TrimPrefix(strings.TrimSpace(r.FormValue("pr")), "#"), 10, 64)
-	in.Idea, _ = strconv.ParseInt(strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(r.FormValue("idea"))), "IDEA-"), 10, 64)
+	var badNumber bool
+	number := func(raw, prefix string) int64 {
+		raw = strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(raw)), prefix)
+		if raw == "" {
+			return 0
+		}
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n <= 0 {
+			badNumber = true
+		}
+		return n
+	}
+	in.PR, in.Idea = number(r.FormValue("pr"), "#"), number(r.FormValue("idea"), "IDEA-")
+	if badNumber {
+		http.Redirect(w, r, workflowHref(project, name)+"?start=subject", http.StatusSeeOther)
+		return
+	}
 	run, err := pa.StartWorkflowRun(in)
 	switch {
+	case errors.Is(err, store.ErrWorkflowStartOff):
+		http.Redirect(w, r, workflowHref(project, name)+"?start=off", http.StatusSeeOther)
+		return
 	case errors.Is(err, store.ErrWorkflowStartRate):
 		http.Redirect(w, r, workflowHref(project, name)+"?start=rate", http.StatusSeeOther)
 		return
@@ -92,7 +110,10 @@ var wfDryOutcomes = map[string]struct{ key, tone, state string }{
 }
 
 // wfDryResultRows are what a dry run would have created, for its page.
-func (a *app) wfDryResultRows(remote string, runID int64) []wfResultRow {
+// Title, body and quotes are model text from the inputs, shown only to whoever
+// sees the review page (withText), as for real results; everyone else sees kind,
+// outcome and reason.
+func (a *app) wfDryResultRows(remote string, runID int64, withText bool) []wfResultRow {
 	results, err := a.store.WorkflowDryResultsOf(runID)
 	if err != nil {
 		return nil
@@ -115,10 +136,10 @@ func (a *app) wfDryResultRows(remote string, runID int64) []wfResultRow {
 			row.RefHref = repoHref(remote) + "/issues/" + n
 		}
 		var r workflow.Result
-		if json.Unmarshal([]byte(res.Payload), &r) == nil {
+		if withText && json.Unmarshal([]byte(res.Payload), &r) == nil {
 			row.Title, row.Body, row.Quotes = r.Title, r.Body, r.Evidence
 		}
-		row.EvidenceOK = res.EvidenceOK
+		row.EvidenceOK = res.EvidenceOK && withText
 		out = append(out, row)
 	}
 	return out

@@ -67,6 +67,15 @@ func TestWorkflowRunStartsARunByHandOverTheAPI(t *testing.T) {
 	if code, out = run("abgleich", "--project", wtProject, "--pr", "99"); code != 1 || !strings.Contains(out, "not a merged pull request") {
 		t.Fatalf("unknown PR: %d %s", code, out)
 	}
+	if code, out = run("abgleich", "--project", wtProject, "--pr", "-2"); code != 1 || !strings.Contains(out, "positive") {
+		t.Fatalf("negative PR: %d %s", code, out)
+	}
+	if err := e.st.SetWorkflowDefEnabled("person:1", wtProject, "abgleich", false); err != nil {
+		t.Fatal(err)
+	}
+	if code, out = run("abgleich", "--project", wtProject, "--pr", "8"); code != 1 || !strings.Contains(out, "switched off") {
+		t.Fatalf("switched off: %d %s", code, out)
+	}
 	if code, out = run("--project", wtProject, "--pr", "8"); code != 2 || !strings.Contains(out, "usage: ctx workflow run") {
 		t.Fatalf("no name: %d %s", code, out)
 	}

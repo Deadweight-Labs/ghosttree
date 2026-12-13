@@ -27,6 +27,9 @@ var (
 	ErrWorkflowStart = fmt.Errorf("%w: the run cannot be started", ErrInvalidInput)
 	// ErrWorkflowStartRate: the trigger already started WorkflowTriggerHourlyCap
 	// runs in the last hour; a run by hand counts like any other.
+	// ErrWorkflowStartOff: the workflow's trigger is switched off; a run by hand
+	// would only end skipped and still count against the cap.
+	ErrWorkflowStartOff  = errors.New("this workflow is switched off")
 	ErrWorkflowStartRate = fmt.Errorf("%w: the hourly cap of this workflow is reached", ErrInvalidInput)
 )
 
@@ -95,6 +98,9 @@ func (s *Store) StartWorkflowRun(actorPrincipal string, in WorkflowStartInput) (
 	if trig == nil {
 		return WorkflowRun{}, fmt.Errorf("%w: %s does not run on this kind of subject", ErrWorkflowStart, name)
 	}
+	if !trig.Enabled {
+		return WorkflowRun{}, fmt.Errorf("%w: switch %s on first", ErrWorkflowStartOff, name)
+	}
 	if trig.EventKind == EventSchedule {
 		subjectID = strconv.FormatInt(trig.ID, 10)
 		data["slot"] = time.Now().UTC().Format(time.RFC3339)
@@ -137,6 +143,8 @@ func (s *Store) StartWorkflowRun(actorPrincipal string, in WorkflowStartInput) (
 func manualSubjectTx(tx *sql.Tx, in WorkflowStartInput) (kinds []string, subjectKind, subjectID string, data map[string]string, err error) {
 	data = map[string]string{}
 	switch {
+	case in.PR < 0 || in.Idea < 0:
+		return nil, "", "", nil, fmt.Errorf("%w: a pull request or idea number is positive", ErrWorkflowStart)
 	case in.PR > 0 && in.Idea > 0:
 		return nil, "", "", nil, fmt.Errorf("%w: name a pull request or an idea, not both", ErrWorkflowStart)
 	case in.PR > 0:

@@ -72,6 +72,8 @@ func writeWorkflowError(w http.ResponseWriter, err error) {
 		writeCoded(w, http.StatusConflict, "workflow_conflict", err.Error())
 	case errors.Is(err, store.ErrWorkflowDefExists):
 		writeCoded(w, http.StatusConflict, "workflow_exists", err.Error())
+	case errors.Is(err, store.ErrWorkflowStartOff):
+		writeCoded(w, http.StatusConflict, "workflow_disabled", err.Error())
 	case errors.Is(err, store.ErrWorkflowStartRate):
 		writeCoded(w, http.StatusTooManyRequests, "rate_limited", err.Error())
 	case denyAccess(w, err):

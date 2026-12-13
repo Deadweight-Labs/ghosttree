@@ -12,6 +12,7 @@ func init() {
 		{"wf.start.no_pr", "No merged pull requests yet.", "Noch kein gemergter Pull Request."},
 		{"wf.start.rate", "This workflow already ran 30 times in the last hour. Try again later.", "Dieser Workflow lief in der letzten Stunde schon 30-mal. Später noch einmal versuchen."},
 		{"wf.start.subject", "That pull request or idea does not exist in this repository.", "Diesen Pull Request oder diese Idee gibt es in diesem Repo nicht."},
+		{"wf.start.off", "This workflow is switched off. Switch it on to start a run.", "Dieser Workflow ist abgeschaltet. Zum Starten erst anschalten."},
 		{"wf.started_by", "Started by %s", "Gestartet von %s"},
 		{"wf.dry", "Dry run", "Trockenlauf"},
 		{"wf.dry.would_propose", "Would be proposed", "Würde vorgeschlagen"},

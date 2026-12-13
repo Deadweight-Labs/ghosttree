@@ -236,6 +236,8 @@ func (a *app) workflowDefPage(w http.ResponseWriter, r *http.Request, remote, na
 	switch q.Get("start") {
 	case "rate":
 		v.Result = &requestResult{Text: l.msg("wf.start.rate"), Kind: "fail", Fail: true}
+	case "off":
+		v.Result = &requestResult{Text: l.msg("wf.start.off"), Kind: "fail", Fail: true}
 	case "subject":
 		v.Result = &requestResult{Text: l.msg("wf.start.subject"), Kind: "fail", Fail: true}
 	}

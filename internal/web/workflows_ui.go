@@ -359,7 +359,7 @@ func (a *app) workflowRunPage(w http.ResponseWriter, r *http.Request, remote, id
 		v.WorkflowHref = workflowHref(remote, run.Workflow)
 	}
 	if run.DryRun {
-		v.Results, v.Token = a.wfDryResultRows(remote, run.ID), csrfOf(r)
+		v.Results, v.Token = a.wfDryResultRows(remote, run.ID, reviews(pa.Role(remote))), csrfOf(r)
 	} else {
 		v.Results, v.Token = a.wfResultRows(r, pa, remote, run.ID), csrfOf(r)
 	}
