@@ -160,13 +160,13 @@ func (s *Store) WaitingQuestions(project, askedBefore string, now time.Time) ([]
 	}
 	since := now.UTC().AddDate(0, 0, -7).Format(time.RFC3339)
 	rows, err := s.db.Query(`SELECT at.id, CAST(substr(at.recipient_principal_id,8) AS INTEGER), at.reason, COALESCE(NULLIF(a.display_name,''),a.external_id), a.session_id, at.created_at,
-			COALESCE((SELECT w.request_id FROM request_work w JOIN sessions s ON s.id=w.session_id WHERE s.external_id=a.session_id AND w.state='active' ORDER BY (w.role='primary') DESC, w.id LIMIT 1),0)
+			COALESCE((SELECT w.request_id FROM request_work w JOIN sessions s ON s.id=w.session_id JOIN requests rq ON rq.id=w.request_id AND rq.project=? WHERE s.external_id=a.session_id AND w.state='active' ORDER BY (w.role='primary') DESC, w.id LIMIT 1),0)
 		FROM coord_attention at
 		JOIN coord_messages m ON m.id=at.message_id AND m.destination_kind='room' AND m.destination_id=? AND m.author_kind='agent'
 		JOIN coord_agents a ON a.external_id=m.sender_external_id AND a.ended_at=''
 		WHERE at.state='open' AND at.reason IN ('question','approval','blocker') AND at.recipient_principal_id LIKE 'person:%'
 			AND at.created_at<=? AND at.created_at>=?
-		ORDER BY at.id`, RoomKeyForProject(scopeNormalize(project)), askedBefore, since)
+		ORDER BY at.id`, scopeNormalize(project), RoomKeyForProject(scopeNormalize(project)), askedBefore, since)
 	if err != nil {
 		return nil, err
 	}
@@ -340,23 +340,23 @@ func (s *Store) UnconfirmedTasks(project, doneBefore string) ([]UnconfirmedTask,
 
 // CountOldWorkNotes says how many status lines of agents were set before the
 // given time.
-func (s *Store) CountOldWorkNotes(setBefore string) (int, error) {
+func (s *Store) CountOldWorkNotes(project, setBefore string) (int, error) {
 	if s.reader != nil {
-		return s.reader.CountOldWorkNotes(setBefore)
+		return s.reader.CountOldWorkNotes(project, setBefore)
 	}
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM coord_agents WHERE work_note<>'' AND work_note_at<>'' AND work_note_at<?`, setBefore).Scan(&n)
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM coord_agents WHERE work_note<>'' AND work_note_at<>'' AND work_note_at<? AND (room_key=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.external_id=coord_agents.session_id AND s.project=?))`, setBefore, RoomKeyForProject(scopeNormalize(project)), scopeNormalize(project)).Scan(&n)
 	return n, err
 }
 
 // ClearOldWorkNotes empties the status lines of agents that were set before
 // the given time and returns how many it emptied. A status line is a
 // self-report that nobody keeps true: it stops saying what an agent did days ago.
-func (s *Store) ClearOldWorkNotes(setBefore string) (int, error) {
+func (s *Store) ClearOldWorkNotes(project, setBefore string) (int, error) {
 	if s.writer != nil {
-		return queueValue(s, []any{setBefore}, func(d *Store, p []any) (int, error) { return d.ClearOldWorkNotes(p[0].(string)) })
+		return queueValue(s, []any{project, setBefore}, func(d *Store, p []any) (int, error) { return d.ClearOldWorkNotes(p[0].(string), p[1].(string)) })
 	}
-	res, err := s.db.Exec(`UPDATE coord_agents SET work_note='', work_note_at='' WHERE work_note<>'' AND work_note_at<>'' AND work_note_at<?`, setBefore)
+	res, err := s.db.Exec(`UPDATE coord_agents SET work_note='', work_note_at='' WHERE work_note<>'' AND work_note_at<>'' AND work_note_at<? AND (room_key=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.external_id=coord_agents.session_id AND s.project=?))`, setBefore, RoomKeyForProject(scopeNormalize(project)), scopeNormalize(project))
 	if err != nil {
 		return 0, err
 	}

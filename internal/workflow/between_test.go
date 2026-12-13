@@ -592,3 +592,66 @@ func TestTheBlocksOfTheWorkflowsBetweenMergesTakeTheirEventsOnly(t *testing.T) {
 		}
 	}
 }
+
+// What a run of one project does and reads stays in that project: its tidier
+// empties no status line of another project's agents, and its watchdog names
+// no issue of another project.
+func TestTheTidierAndTheWatchdogStayInTheirProject(t *testing.T) {
+	w := betweenWorld(t)
+	const other = "github.com/alpha/other"
+	if _, err := w.st.ClaimProject("person:1", other, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	old := now.Add(-72 * time.Hour).Format(time.RFC3339)
+	for _, a := range []struct{ id, room string }{{"claude:mine", project}, {"claude:theirs", other}} {
+		if _, err := w.st.RegisterCoordAgent(store.CoordAgent{ExternalID: a.id, Provider: "claude", RoomKey: store.RoomKeyForProject(a.room), DisplayName: a.id,
+			PrincipalID: "person:1", Role: "member"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.st.SetCoordWorkNote(a.id, "person:1", "arbeite"); err != nil {
+			t.Fatal(err)
+		}
+		w.sql(t, `UPDATE coord_agents SET work_note_at=? WHERE external_id=?`, old, a.id)
+	}
+	got, err := TidyUp(context.Background(), w.st, project, "aufraeumer", now, true)
+	if err != nil || got.Notes != 1 {
+		t.Fatalf("tally: %+v %v", got, err)
+	}
+	notes := map[string]string{}
+	rows, err := w.st.DB().Query(`SELECT external_id, work_note FROM coord_agents`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id, n string
+		_ = rows.Scan(&id, &n)
+		notes[id] = n
+	}
+	rows.Close()
+	if notes["claude:mine"] != "" || notes["claude:theirs"] != "arbeite" {
+		t.Fatalf("status lines: %v", notes)
+	}
+	// A question in this project from a session that works on an issue of the other one names no issue.
+	d, err := w.st.CreateRequest(requestdomain.CreateInput{Request: requestdomain.Request{Type: "feature", Title: "Fremd", Scope: scope.Axes{Project: other}, Person: "robin"}, AuthorID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, err := w.st.UpsertSession(store.Session{Harness: "claude", ExternalID: "sess-x", AccountID: 1, Scope: scope.Axes{Project: project}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.st.StartRequestWork(d.Request.ID, sid, "primary", "robin"); err != nil {
+		t.Fatal(err)
+	}
+	w.sql(t, `UPDATE coord_agents SET session_id='sess-x' WHERE external_id='claude:mine'`)
+	w.ask(t, "claude:mine", "person:1", 2*time.Hour)
+	if n := Watch(context.Background(), w.st, project, "festhaenger-waechter", now, true).Questions; n != 1 {
+		t.Fatalf("questions: %d", n)
+	}
+	for _, h := range w.hints(t, 1) {
+		if h.Code == "watch_question" && h.Subject != "" {
+			t.Fatalf("the hint names an issue of another project: %+v", h)
+		}
+	}
+}

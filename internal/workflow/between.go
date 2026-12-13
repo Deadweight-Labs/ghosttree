@@ -423,9 +423,9 @@ func TidyUp(ctx context.Context, st *store.Store, project, source string, now ti
 	before := stamp(now.Add(-StatusClearAfter))
 	var n int
 	if write {
-		n, err = st.ClearOldWorkNotes(before)
+		n, err = st.ClearOldWorkNotes(project, before)
 	} else {
-		n, err = st.CountOldWorkNotes(before)
+		n, err = st.CountOldWorkNotes(project, before)
 	}
 	if err != nil {
 		return t, err
