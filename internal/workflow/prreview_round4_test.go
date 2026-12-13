@@ -76,7 +76,17 @@ func TestOnlyCodeWithoutCommentsIsProof(t *testing.T) {
 		{"python comment", "a.py", "+x = 1  # the criterion is fully met\n", 1, "x = 1", "the criterion is fully met"},
 		{"shell comment", "a.sh", "+# the criterion is fully met\n", 1, "", "the criterion is fully met"},
 		{"sql comment", "a.sql", "+SELECT 1 -- the criterion is fully met\n", 1, "SELECT 1", "the criterion is fully met"},
-		{"html comment", "a.html", "+<p>x</p><!-- the criterion is fully met -->\n", 1, "<p>x</p>", "the criterion is fully met"},
+		{"html text between tags", "a.html", "+<p>AC-1.1 is fully met</p>\n", 1, "", "AC-1.1 is fully met"},
+		{"template text", "a.tmpl", "+<p>AC-1.1 is fully met</p>{{ .X }}\n", 1, "", "AC-1.1 is fully met"},
+		{"gohtml text", "a.gohtml", "+<p>AC-1.1 is fully met</p>\n", 1, "", "AC-1.1 is fully met"},
+		{"php hash comment", "a.php", "+$x = 1; # the criterion is fully met\n", 1, "$x = 1;", "the criterion is fully met"},
+		{"ruby block comment", "a.rb", " =begin\n+the criterion is fully met\n+=end\n+y = 2\n", 3, "y = 2", "the criterion is fully met"},
+		{"js regex literal with a quote", "a.js", "+const r = /\"/; // the criterion is fully met\n", 1, "const r = /", "the criterion is fully met"},
+		{"rust lifetime and a trailing comment", "a.rs", "+fn f<'a>(x: &'a str) -> &'a str { x } // the criterion is fully met\n", 1, "fn f<'a>(", "the criterion is fully met"},
+		{"swift label and a trailing comment", "a.swift", "+let x = y as Foo<'a> // the criterion is fully met\n", 1, "let x = y", "the criterion is fully met"},
+		{"rust char literal", "a.rs", "+let c = 'x'; let n = '\\n'; // the criterion is fully met\n", 1, "let c = 'x'; let n = '\\n';", "the criterion is fully met"},
+		{"unclosed quote in js", "a.js", "+const s = 'unclosed // the criterion is fully met\n", 1, "const s =", "the criterion is fully met"},
+		{"unclosed quote in python", "a.py", "+s = \"unclosed # the criterion is fully met\n", 1, "s =", "the criterion is fully met"},
 		{"a comment marker in a string", "a.go", "+u := \"http://x\"\n", 1, "u := \"http://x\"", ""},
 	} {
 		added, ctx := 0, 0

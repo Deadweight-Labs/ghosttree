@@ -3,6 +3,7 @@ package workflow
 import (
 	"path"
 	"strings"
+	"unicode/utf8"
 )
 
 // What counts as code in a diff. A review proves a criterion with a line the diff
@@ -21,21 +22,25 @@ import (
 type lang int
 
 const (
-	langNone   lang = iota // not code
-	langSlash              // // and /* */
-	langHash               // #
-	langPython             // # and """ """ / ''' '''
-	langSQL                // -- and /* */
-	langMarkup             // <!-- --> and {{/* */}}
+	langNone      lang = iota // not code
+	langSlash                 // // and /* */; " and ' make strings
+	langSlashChar             // the same, but ' is only a character literal (Go, Rust, Swift, C, Java ...)
+	langHash                  // #
+	langPython                // # and """ """ / ''' '''
+	langPHP                   // //, # and /* */; strings with " and '
+	langSQL                   // -- and /* */
+	langMarkup                // <!-- --> and {{/* */}}
 )
 
 var sourceExt = map[string]lang{
-	".go": langSlash, ".js": langSlash, ".mjs": langSlash, ".cjs": langSlash, ".ts": langSlash, ".tsx": langSlash, ".jsx": langSlash,
-	".java": langSlash, ".kt": langSlash, ".kts": langSlash, ".swift": langSlash, ".c": langSlash, ".h": langSlash, ".cc": langSlash,
-	".cpp": langSlash, ".hpp": langSlash, ".cs": langSlash, ".rs": langSlash, ".css": langSlash, ".scss": langSlash, ".php": langSlash,
+	".js": langSlash, ".mjs": langSlash, ".cjs": langSlash, ".ts": langSlash, ".tsx": langSlash, ".jsx": langSlash, ".css": langSlash, ".scss": langSlash,
+	".php": langPHP,
+	".go":  langSlashChar, ".java": langSlashChar, ".kt": langSlashChar, ".kts": langSlashChar, ".swift": langSlashChar, ".c": langSlashChar, ".h": langSlashChar,
+	".cc": langSlashChar, ".cpp": langSlashChar, ".hpp": langSlashChar, ".cs": langSlashChar, ".rs": langSlashChar,
 	".py": langPython, ".rb": langHash, ".sh": langHash, ".bash": langHash,
-	".sql":  langSQL,
-	".html": langMarkup, ".tmpl": langMarkup, ".gohtml": langMarkup,
+	".sql": langSQL,
+	// Markup (.html, .tmpl, .gohtml) is not here on purpose: the visible text
+	// between its tags is prose, and a page can say anything in it.
 }
 
 // proseDirs hold text and examples, not what the program does: a file there
@@ -65,6 +70,7 @@ type commentState struct{ closer string }
 func stripComments(line string, l lang, st *commentState) string {
 	var out strings.Builder
 	var quote byte
+	quoteAt := 0
 	for i := 0; i < len(line); {
 		if st.closer != "" {
 			j := strings.Index(line[i:], st.closer)
@@ -91,11 +97,16 @@ func stripComments(line string, l lang, st *commentState) string {
 			continue
 		}
 		switch {
-		case l == langSlash && strings.HasPrefix(rest, "//"),
-			(l == langHash || l == langPython) && c == '#',
+		case (l == langSlash || l == langSlashChar || l == langPHP) && strings.HasPrefix(rest, "//"),
+			(l == langHash || l == langPython || l == langPHP) && c == '#',
 			l == langSQL && strings.HasPrefix(rest, "--"):
 			return out.String()
-		case (l == langSlash || l == langSQL) && strings.HasPrefix(rest, "/*"):
+		case l == langHash && i == 0 && strings.HasPrefix(rest, "=begin"):
+			// A block comment of Ruby: from =begin at the start of a line to =end.
+			st.closer = "=end"
+			i += 6
+			continue
+		case (l == langSlash || l == langSlashChar || l == langPHP || l == langSQL) && strings.HasPrefix(rest, "/*"):
 			st.closer = "*/"
 			i += 2
 			continue
@@ -111,11 +122,48 @@ func stripComments(line string, l lang, st *commentState) string {
 			st.closer = rest[:3]
 			i += 3
 			continue
+		case l == langSlashChar && c == '\'':
+			// A character literal ('x', '\n') is code and stays; any other ' (a
+			// Rust lifetime, a Swift label) is just a character and opens no string.
+			if n := charLiteralLen(rest); n > 0 {
+				out.WriteString(rest[:n])
+				i += n
+				continue
+			}
 		case l != langMarkup && (c == '"' || c == '\'' || c == '`'):
 			quote = c
+			quoteAt = out.Len()
 		}
 		out.WriteByte(c)
 		i++
 	}
+	if quote != 0 {
+		// A quote that the line does not close is not read as a string that goes
+		// on: what follows it (a comment after a lifetime, say) is not known to be
+		// code, so it is dropped, fail-closed.
+		return out.String()[:quoteAt]
+	}
 	return out.String()
+}
+
+// charLiteralLen is the length of the character literal that rest starts with
+// ('x' or an escape such as '\n' or '\u{1F600}'), 0 when it starts none.
+func charLiteralLen(rest string) int {
+	if len(rest) < 3 || rest[0] != '\'' {
+		return 0
+	}
+	if rest[1] == '\\' {
+		if j := strings.IndexByte(rest[2:], '\''); j >= 0 && j < 12 {
+			return 2 + j + 1
+		}
+		return 0
+	}
+	if rest[1] == '\'' {
+		return 0
+	}
+	_, w := utf8.DecodeRuneInString(rest[1:])
+	if 1+w < len(rest) && rest[1+w] == '\'' {
+		return 2 + w
+	}
+	return 0
 }
