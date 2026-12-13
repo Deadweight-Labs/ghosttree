@@ -130,9 +130,9 @@ func TestOrgSettingsAreInGroupsWithoutTwinNamesAndOnlyForWhoMayUseThem(t *testin
 			t.Errorf("the group %q is empty", g)
 		}
 	}
-	// The instance admin sees four groups: every one of them has an entry.
+	// The owner sees the four groups, in this order.
 	if want := []string{"General", "Members and permissions", "AI and automation", "Integrations"}; strings.Join(groups, "|") != strings.Join(want, "|") {
-		t.Logf("the owner of alpha sees the groups %v", groups)
+		t.Errorf("the owner of alpha sees the groups %v, want %v", groups, want)
 	}
 
 	// A member sees the connections of the organization (what there is and what it costs)
@@ -141,6 +141,12 @@ func TestOrgSettingsAreInGroupsWithoutTwinNamesAndOnlyForWhoMayUseThem(t *testin
 	_, me := settingsNav(t, member)
 	if got := me["AI and automation"]; len(got) > 1 {
 		t.Errorf("a member sees the entries %v of the group AI and automation", got)
+	}
+	// The sections are not in the body of the page either, not only out of the navigation.
+	for _, id := range []string{"ai-server", "models", "gardener", "garden", "assign", "guests", "transcripts", "workflows", "explain"} {
+		if strings.Contains(member, `id="`+id+`"`) {
+			t.Errorf("the page of a member carries the section %q", id)
+		}
 	}
 	for _, id := range []string{`href="#workflows"`, `href="#explain"`, `href="#ai-server"`, `href="#models"`, `href="#gardener"`, `href="#garden"`, `href="#assign"`, `href="#guests"`, `href="#transcripts"`} {
 		if strings.Contains(part(t, member, `<nav class="box snav"`, "</nav>"), id) {

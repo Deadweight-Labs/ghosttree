@@ -11,24 +11,37 @@ import (
 	"testing"
 )
 
-var (
-	headerNameRE = regexp.MustCompile(`^[A-Z][a-z]+(-[A-Za-z]+)+$`)
-	sentenceRE   = regexp.MustCompile(`^[A-ZÄÖÜ][a-zäöüß]+(?:[ -][A-Za-zäöüß0-9.,'’()#/:%-]+)+[.!?…]?$`)
-)
+var sentenceRE = regexp.MustCompile(`^[A-ZÄÖÜ][a-zäöüß]+(?:[ -][A-Za-zäöüß0-9.,'’()#/:%-]+)+[.!?…]?$`)
 
-// goCodeAllowed are the sentences Go code may carry: names, formats and texts that are not shown as the page's own words.
+// shownFields are the fields of view structs that a template prints to a person.
+var shownFields = map[string]bool{"Title": true, "Label": true, "Text": true, "Notice": true, "Err": true, "Msg": true,
+	"Hint": true, "Summary": true, "Placeholder": true, "Heading": true, "Empty": true, "Aria": true}
+
+// goCodeAllowed are sentences a shown field may carry without the catalog.
 var goCodeAllowed = map[string]string{
-	"Mutual wait:":   "the English line the store writes for a system message; coordSystemText maps it to the catalog",
-	"Mon 2 Jan":      "a time layout",
-	"Mon 2 Jan 2006": "a time layout",
-	"Claude Code":    "the name of a product",
-	"Gärtner-Vorschlag %s, bestätigt von %s": "the reason stored with a replaced entry (review_garden_actions.go); stored text, not page text",
+	"Mutual wait:": "the English line the store writes for a system message; coordSystemText maps it to the catalog",
 }
 
-// REQ-715 AC-5: a sentence in Go code that is not a catalog text is text that goes past the catalog. The
-// texts of http.Error are replies to a request of a script or a form without a page, and stay English (the API
-// is English); every other sentence in the Go code of the interface has to be a catalog text or be named above.
-func TestGoCodeCarriesNoSentenceOutsideTheCatalog(t *testing.T) {
+// shownLiteral reports whether a sentence is a literal of Go code that a person reads: a string assigned to a
+// field of a view struct that a template prints (Title, Label, Text, ...). Texts of http.Error answer a script
+// and stay English; log and error texts are for developers; names and acronyms (MIT, Claude Code) are no sentences.
+func shownLiteral(s string, inCatalog map[string]bool) bool {
+	if len(s) <= 6 || !sentenceRE.MatchString(s) || inCatalog[s] {
+		return false
+	}
+	words := strings.Fields(s)
+	allCaps := true
+	for _, w := range words[1:] {
+		if w != strings.ToUpper(w) && (w[0] < 'A' || w[0] > 'Z') {
+			allCaps = false
+		}
+	}
+	return !allCaps || len(words) < 3
+}
+
+// REQ-715 AC-5: a sentence that goes into a field a template prints, and is not a catalog text, is text that
+// goes past the catalog.
+func TestGoCodeCarriesNoShownSentenceOutsideTheCatalog(t *testing.T) {
 	inCatalog := map[string]bool{}
 	for _, c := range []map[string]string{messages, messagesDE} {
 		for _, v := range c {
@@ -48,19 +61,28 @@ func TestGoCodeCarriesNoSentenceOutsideTheCatalog(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			if c, ok := n.(*ast.CallExpr); ok {
-				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Error" {
-					if id, ok := sel.X.(*ast.Ident); ok && id.Name == "http" {
-						return false
-					}
+		check := func(name string, v ast.Expr) {
+			bl, ok := v.(*ast.BasicLit)
+			if !ok || bl.Kind != token.STRING || !shownFields[name] {
+				return
+			}
+			s, err := strconv.Unquote(bl.Value)
+			if err == nil && shownLiteral(s, inCatalog) {
+				if _, ok := goCodeAllowed[s]; !ok {
+					t.Errorf("%s: %q goes into the field %s of a view; it belongs in the catalog", fset.Position(bl.Pos()), s, name)
 				}
 			}
-			if bl, ok := n.(*ast.BasicLit); ok && bl.Kind == token.STRING {
-				s, err := strconv.Unquote(bl.Value)
-				if err == nil && len(s) > 6 && sentenceRE.MatchString(s) && !inCatalog[s] && !headerNameRE.MatchString(s) {
-					if _, ok := goCodeAllowed[s]; !ok {
-						t.Errorf("%s: %q is a sentence in Go code; it belongs in the catalog", fset.Position(bl.Pos()), s)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.KeyValueExpr:
+				if id, ok := x.Key.(*ast.Ident); ok {
+					check(id.Name, x.Value)
+				}
+			case *ast.AssignStmt:
+				if len(x.Lhs) == 1 && len(x.Rhs) == 1 {
+					if sel, ok := x.Lhs[0].(*ast.SelectorExpr); ok {
+						check(sel.Sel.Name, x.Rhs[0])
 					}
 				}
 			}
