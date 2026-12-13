@@ -260,8 +260,9 @@ func (a *app) inboxWaiting(r *http.Request, pa *store.ProjectAccess, who viewer,
 		return nil, err
 	}
 	var rows []forYouRow
+	hidden, _ := a.store.HiddenTasks(me)
 	for _, t := range tasks {
-		if (t.person == 0 || t.person == me) && t.canDone {
+		if (t.person == 0 || t.person == me) && t.canDone && !hidden[t.row.taskID] {
 			rows = append(rows, t.row)
 		}
 	}

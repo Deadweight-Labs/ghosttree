@@ -1300,6 +1300,10 @@ func openWithOptions(path string, options OpenOptions, seed bool) (*Store, error
 		_ = db.Close()
 		return nil, err
 	}
+	if err := ensureHumanTaskHidden(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if err := allowDerivedRelation(db); err != nil {
 		_ = db.Close()
 		return nil, err

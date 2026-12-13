@@ -191,7 +191,8 @@ func (a *app) inboxBulk(w http.ResponseWriter, r *http.Request) {
 	// One by one: a card that cannot be cleared (it was done elsewhere in the
 	// meantime) must not hold back the others.
 	for _, id := range tasks {
-		if err := pa.DiscardTask(id, inboxDroppedNote, actor); err == nil {
+		// A task of the person's own is dropped; any other only leaves this inbox.
+		if _, err := pa.DiscardTask(id, inboxDroppedNote, actor); err == nil {
 			done++
 		}
 	}
