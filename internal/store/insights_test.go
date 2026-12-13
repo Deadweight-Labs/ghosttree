@@ -133,7 +133,7 @@ func insightsFixture(t *testing.T) *Store {
 	insightsExec(t, s, `INSERT INTO pains(id,project,title,state,created_at,updated_at) VALUES(1,?,'p','resolved','2026-11-03T10:00:00Z','2026-11-04T10:00:00Z')`, insightsProject)
 	insightsExec(t, s, `INSERT INTO workflow_events(id,kind,project,origin_kind,dedupe_key,created_at) VALUES(1,'pr.merged',?,'system','k1','2026-11-03T00:00:00Z'),(2,'pr.merged',?,'system','k2','2026-11-10T00:00:00Z'),(3,'pr.merged',?,'system','k3','2026-11-10T00:00:00Z')`, insightsProject, insightsProject, insightsProject)
 	insightsExec(t, s, `INSERT INTO workflow_runs(id,project,workflow,event_id,state,cost_usd,created_at) VALUES
-		(1,?,'review',1,'done',0.25,'2026-11-03T10:00:00Z'),(2,?,'review',2,'failed',0.5,'2026-11-10T10:00:00Z'),(3,?,'garden',3,'done',1.0,'2026-11-10T11:00:00Z')`, insightsProject, insightsProject, insightsProject)
+		(1,?,'review',1,'done',0.25,'2026-11-03T10:00:00Z'),(2,?,'review',2,'budget',0.5,'2026-11-10T10:00:00Z'),(3,?,'garden',3,'done',1.0,'2026-11-10T11:00:00Z')`, insightsProject, insightsProject, insightsProject)
 	return s
 }
 
@@ -175,7 +175,7 @@ func TestInsightsSeries(t *testing.T) {
 	check("w2 open", w2.Open.N, 1)
 	check("w2 accepted idea", w2.Done["idea"].N, 1)
 	check("w2 runs", w2.Workflow.Runs.N, 2)
-	if w2.Workflow.CostUSD != 1.5 || len(w2.Workflow.By) != 2 || w2.Workflow.By[1].Workflow != "review" || w2.Workflow.By[1].Failed != 1 {
+	if w2.Workflow.CostUSD != 1.5 || len(w2.Workflow.By) != 2 || w2.Workflow.By[1].Workflow != "review" || w2.Workflow.By[1].Failed != 1 || w2.Workflow.By[1].Budget != 1 || w2.Workflow.By[0].Budget != 0 {
 		t.Errorf("w2 workflows = %+v", w2.Workflow)
 	}
 	check("total done requests", in.Total.Done["request"].N, 3)

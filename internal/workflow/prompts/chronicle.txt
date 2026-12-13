@@ -17,7 +17,7 @@ The entry:
 - open_after: what is still open after this merge, at most three short points, very
   high level. An empty list is fine.
 - evidence: one to three quotes copied character for character from the inputs
-  (the pull request text, the commits, or chronicle.context such as a line
+  (a line the diff adds in pr.diff, or chronicle.context such as a line
   PKG-3 "Name of the package").
 
 Never name a branch other than the one in chronicle.context, no person, no secret,

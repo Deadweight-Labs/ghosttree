@@ -126,7 +126,7 @@ func (w *chronicleEnv) flush(t *testing.T) {
 func (w *chronicleEnv) merge(t *testing.T) store.WorkflowRun {
 	t.Helper()
 	if _, _, err := w.st.RecordWorkflowEvent(store.WorkflowEventInput{Kind: store.EventPRMerged, Project: project, SubjectKind: "pr", SubjectID: "1",
-		Data: map[string]string{"base": "main", "head": "feat/chronik", "title": "Chronik für Repos"}, Origin: store.EventOrigin{Kind: store.OriginSystem, Person: "github"},
+		Data: map[string]string{"base": "main", "head": "feat/chronik", "title": "PR#1 merged into main"}, Origin: store.EventOrigin{Kind: store.OriginSystem, Person: "github"},
 		DedupeKey: store.EventPRMerged + ":" + project + "#1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestTheChronicleBlockDropsInventedReferencesAndWaitsForAPerson(t *testing.T
 	long := strings.Repeat("Schlagzeile ", 12)
 	w.model.set(map[string]any{"entry": map[string]any{"headline": long, "body": "Eins. Zwei. Drei. Vier. Fünf. Sechs.",
 		"refs":       []string{fmt.Sprintf("FEAT-%d", w.feature), "FEAT-999", "PKG-77", "REQ-5", "PR#42", fmt.Sprintf("PKG-%d", w.pkg)},
-		"open_after": []string{"a", "b", "c", "d", "e"}, "evidence": []string{"Chronik für Repos"}}})
+		"open_after": []string{"a", "b", "c", "d", "e"}, "evidence": []string{"PR#1 merged into main"}}})
 	run := w.merge(t)
 	if !strings.Contains(run.Result, "invented references dropped") || !strings.Contains(run.Result, "1 proposed") {
 		t.Fatalf("run result: %q", run.Result)
@@ -275,7 +275,7 @@ func TestTheEntryNamesObjectsByNumberNotByTitle(t *testing.T) {
 	w := chronicleWorld(t, 1)
 	w.model.set(map[string]any{"entry": map[string]any{
 		"headline": "Die repo-chronik ist da", "body": "Das Feature Repo-Chronik ist fertig. Mehr dazu später.", "open_after": []string{"REPO-CHRONIK prüfen"},
-		"evidence": []string{"Chronik für Repos"}}})
+		"evidence": []string{"PR#1 merged into main"}}})
 	run := w.merge(t)
 	results, _ := w.st.WorkflowResultsOf(run.ID)
 	if _, err := AcceptProposal(w.st, results[0].NoteID, 1); err != nil {
@@ -292,12 +292,14 @@ func TestTheEntryNamesObjectsByNumberNotByTitle(t *testing.T) {
 	}
 }
 
-// A quote from the text of the pull request waits for a person.
-func TestAChronicleEntryQuotingAPullRequestWaitsForAPerson(t *testing.T) {
+// A quote from the text of the pull request is no evidence any more (REQ-846,
+// AC-846.2): the entry is refused.
+func TestAChronicleEntryQuotingAPullRequestIsRefused(t *testing.T) {
 	w := chronicleWorld(t, 1)
 	w.model.set(map[string]any{"entry": map[string]any{"headline": "x", "evidence": []string{"Chronik für Repos"}}})
 	run := w.merge(t)
-	if results, _ := w.st.WorkflowResultsOf(run.ID); len(results) != 1 || results[0].State != store.ResultProposed {
+	results, _ := w.st.WorkflowResultsOf(run.ID)
+	if len(results) != 1 || results[0].State != store.ResultRejected || results[0].Reason != store.ResultNoEvidence {
 		t.Fatalf("results: %+v", results)
 	}
 }
@@ -307,8 +309,8 @@ func TestAChronicleEntryQuotingAPullRequestWaitsForAPerson(t *testing.T) {
 func TestAPackageOfThreeRequestsMakesAChapter(t *testing.T) {
 	w := chronicleWorld(t, 3)
 	w.model.set(map[string]any{"entry": map[string]any{"headline": "Drei Anforderungen sind drin", "body": "Das Paket ist durch.", "refs": []string{fmt.Sprintf("FEAT-%d", w.feature)},
-		"evidence": []string{"Chronik für Repos"}},
-		"chapter": map[string]any{"headline": "Kapitel: die Chronik", "body": "Die Geschichte des Repos beginnt.", "evidence": []string{"Chronik für Repos"}}})
+		"evidence": []string{"PR#1 merged into main"}},
+		"chapter": map[string]any{"headline": "Kapitel: die Chronik", "body": "Die Geschichte des Repos beginnt.", "evidence": []string{"PR#1 merged into main"}}})
 	run := w.merge(t)
 	if !strings.Contains(run.Result, "and a chapter") || !strings.Contains(run.Result, "2 proposed") {
 		t.Fatalf("run result: %q", run.Result)
@@ -350,8 +352,8 @@ func TestAPackageOfThreeRequestsMakesAChapter(t *testing.T) {
 // A package with fewer requests makes no chapter, and the prompt says so.
 func TestAPackageOfOneRequestMakesNoChapter(t *testing.T) {
 	w := chronicleWorld(t, 1)
-	w.model.set(map[string]any{"entry": map[string]any{"headline": "Klein", "evidence": []string{"Chronik für Repos"}},
-		"chapter": map[string]any{"headline": "Kapitel, das keiner wollte", "evidence": []string{"Chronik für Repos"}}})
+	w.model.set(map[string]any{"entry": map[string]any{"headline": "Klein", "evidence": []string{"PR#1 merged into main"}},
+		"chapter": map[string]any{"headline": "Kapitel, das keiner wollte", "evidence": []string{"PR#1 merged into main"}}})
 	run := w.merge(t)
 	if strings.Contains(run.Result, "chapter") {
 		t.Fatalf("run result: %q", run.Result)
@@ -365,7 +367,7 @@ func TestAPackageOfOneRequestMakesNoChapter(t *testing.T) {
 func TestADryRunOfTheChronicleWritesNothing(t *testing.T) {
 	w := chronicleWorld(t, 3)
 	w.flush(t)
-	w.model.set(map[string]any{"entry": map[string]any{"headline": "Probe", "refs": []string{"FEAT-999"}, "evidence": []string{"Chronik für Repos"}}})
+	w.model.set(map[string]any{"entry": map[string]any{"headline": "Probe", "refs": []string{"FEAT-999"}, "evidence": []string{"PR#1 merged into main"}}})
 	run, err := w.st.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: project, Workflow: "repo-chronik", PR: 1, DryRun: true, Chapter: true})
 	if err != nil {
 		t.Fatal(err)
@@ -392,8 +394,8 @@ func TestADryRunOfTheChronicleWritesNothing(t *testing.T) {
 func TestAChapterByHandAsksForAChapter(t *testing.T) {
 	w := chronicleWorld(t, 1)
 	w.flush(t)
-	w.model.set(map[string]any{"entry": map[string]any{"headline": "Eintrag", "evidence": []string{"Chronik für Repos"}},
-		"chapter": map[string]any{"headline": "Kapitel zur Version", "evidence": []string{"Chronik für Repos"}}})
+	w.model.set(map[string]any{"entry": map[string]any{"headline": "Eintrag", "evidence": []string{"PR#1 merged into main"}},
+		"chapter": map[string]any{"headline": "Kapitel zur Version", "evidence": []string{"PR#1 merged into main"}}})
 	run, err := w.st.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: project, Workflow: "repo-chronik", PR: 1, Chapter: true})
 	if err != nil {
 		t.Fatal(err)
@@ -414,7 +416,7 @@ func TestAChapterByHandAsksForAChapter(t *testing.T) {
 // only when the name is not the branch, and never the title of the pull request in the context.
 func TestTheContextNamesOnlyWhatMembersRead(t *testing.T) {
 	w := chronicleWorld(t, 1)
-	w.model.set(map[string]any{"entry": map[string]any{"headline": "x", "evidence": []string{"Chronik für Repos"}}})
+	w.model.set(map[string]any{"entry": map[string]any{"headline": "x", "evidence": []string{"PR#1 merged into main"}}})
 	w.merge(t)
 	if !strings.Contains(w.model.prompt, `chronicle.context`) || !strings.Contains(w.model.prompt, "references you may name: PR#1,") {
 		t.Fatalf("the prompt lacks the context: %s", w.model.prompt)

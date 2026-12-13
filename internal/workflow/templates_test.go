@@ -13,7 +13,7 @@ func TestTemplatesPassTheCheckWithAliasMittelAndASmallBudget(t *testing.T) {
 		t.Fatalf("templates: %d", len(Templates()))
 	}
 	for _, tpl := range Templates() {
-		d, rep := Check(tpl.Text, Env{Alias: func(name string) bool { return name == "mittel" }})
+		d, rep := Check(tpl.Text, Env{Alias: func(name string) bool { return name == "mittel" || name == "klein" }})
 		if !rep.OK() {
 			t.Fatalf("%s: %v", tpl.Name, rep.Errors)
 		}
@@ -25,7 +25,7 @@ func TestTemplatesPassTheCheckWithAliasMittelAndASmallBudget(t *testing.T) {
 			}
 			continue
 		}
-		if d.Model != "mittel" || d.RunUSD <= 0 || d.RunUSD > 0.5 || d.MonthUSD > 10 || d.Stage() != StageBlock || len(d.Results) == 0 {
+		if (d.Model != "mittel" && d.Model != "klein") || d.RunUSD <= 0 || d.RunUSD > 0.5 || d.MonthUSD > 10 || d.Stage() != StageBlock || len(d.Results) == 0 {
 			t.Fatalf("%s: %+v", tpl.Name, d)
 		}
 		if !strings.HasPrefix(d.Uses, BlockPrefix) {

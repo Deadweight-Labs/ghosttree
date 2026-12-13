@@ -728,6 +728,9 @@ func (s *Store) DispatchWorkflowEvents(limit int) (WorkflowDispatchReport, error
 		if err != nil {
 			return rep, err
 		}
+		// The runs of a merge are made in the order of its steps; the executor
+		// takes them oldest first (workflow_mergeorder.go).
+		triggers = orderMergeTriggers(tx, ev, triggers)
 		for _, t := range triggers {
 			if !triggerMatches(t, ev) {
 				continue

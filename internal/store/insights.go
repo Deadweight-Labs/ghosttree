@@ -76,11 +76,14 @@ type LeadTime struct {
 
 // WorkflowCell sind die Läufe und Kosten eines Bausteins in einer Spanne.
 type WorkflowCell struct {
-	Workflow string  `json:"workflow"`
-	Runs     int     `json:"runs"`
-	Failed   int     `json:"failed"`
-	CostUSD  float64 `json:"cost_usd"`
-	Href     string  `json:"href,omitempty"`
+	Workflow string `json:"workflow"`
+	Runs     int    `json:"runs"`
+	Failed   int    `json:"failed"`
+	// Budget counts the runs a cap stopped (also counted in Failed): a run that
+	// ends there is a warning, not silence (REQ-846).
+	Budget  int     `json:"budget,omitempty"`
+	CostUSD float64 `json:"cost_usd"`
+	Href    string  `json:"href,omitempty"`
 }
 
 // WorkflowSpan fasst die Workflow-Läufe einer Spanne zusammen.
@@ -299,6 +302,7 @@ type insightData struct {
 type insightRun struct {
 	workflow string
 	failed   bool
+	budget   bool
 	cost     float64
 	at       time.Time
 	wishes   WishTally
@@ -502,6 +506,7 @@ func (s *Store) loadInsightData(f InsightsFilter) (*insightData, error) {
 			return nil, err
 		}
 		r.failed = state == "failed" || state == "budget"
+		r.budget = state == "budget"
 		r.at = parseStamp(at)
 		d.runs = append(d.runs, r)
 	}
@@ -652,6 +657,9 @@ func (d *insightData) bucket(f InsightsFilter, lo, hi time.Time) InsightBucket {
 		c.CostUSD += r.cost
 		if r.failed {
 			c.Failed++
+		}
+		if r.budget {
+			c.Budget++
 		}
 		total.Runs.N++
 		total.CostUSD += r.cost

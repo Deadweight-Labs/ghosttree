@@ -43,6 +43,10 @@ type Input struct {
 	// Store is the server's store, for a block that reads and settles what the
 	// store holds and needs no model (the proposal queue, REQ-847).
 	Store *store.Store
+	// Budget says whether the budget of the merge the run belongs to can pay for
+	// one more model call (REQ-846); nil: no budget limits the run, other than
+	// the caps of the proxy.
+	Budget func() bool
 }
 
 // Block is one thing a workflow can do. It reports how the run ended; the

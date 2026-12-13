@@ -154,6 +154,7 @@ func (a *app) inboxHintRows(r *http.Request, project string) []inboxRow {
 var hintKeys = map[string]string{
 	"queue_parked": "inbox.hint.queue_parked", "cap80": "inbox.hint.cap80",
 	"cap80_workflow": "inbox.hint.cap80_workflow", "rate_low": "inbox.hint.rate_low",
+	"merge_budget": "inbox.hint.merge_budget",
 }
 
 // propDoneKeys are the lines after a batch, by verdict.

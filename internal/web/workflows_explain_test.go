@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/feature"
 	"github.com/Deadweight-Labs/ghosttree/internal/idea"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
+	"github.com/Deadweight-Labs/ghosttree/internal/workflow"
 )
 
 // Usability run 5, WP-R5-1 (REQ-703): a run that has no result says in words
@@ -177,6 +179,12 @@ func TestIdeaMatchProposalLeadsToReviewAndAutoApprovalIsUndone(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.fromTemplate(t, "wissen-nach-merge")
+	// Evidence of a merge comes from the lines the diff adds (REQ-846).
+	resolver := e.engine.Resolver.(workflow.DefResolver)
+	resolver.PRDiff = func(context.Context, string, int64) (string, error) {
+		return "--- internal/hook.go (modified, +1 -0)\n@@ -1,0 +1,1 @@\n+\tif seen(key) { return nil } // Der Webhook kommt manchmal doppelt\n", nil
+	}
+	e.engine.Resolver = resolver
 	e.provider.answer = func(system, user string) string {
 		return jsonText(map[string]any{"known": []string{}, "proposals": []map[string]any{
 			{"type": "pitfall", "title": "GitHub stellt Webhooks doppelt zu", "body": "Ohne Schlüssel entstünden zwei Läufe.", "evidence": []string{"Der Webhook kommt manchmal doppelt"}}}})

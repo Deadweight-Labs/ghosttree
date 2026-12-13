@@ -46,3 +46,15 @@ func TestBarChartScalesAndLinksBars(t *testing.T) {
 		t.Errorf("niceMax: %v %v %v %v", niceMax(12), niceMax(0), niceMax(5), niceMax(0.3))
 	}
 }
+
+// REQ-846: a run a cap stopped is told next to the failed runs, not hidden in them.
+func TestInsightsBudgetWordsRunsACapStopped(t *testing.T) {
+	for _, l := range []lang{langEN, langDE} {
+		if got := insightsBudget(l, 0); got != "" {
+			t.Errorf("no stopped run: %q", got)
+		}
+		if got := insightsBudget(l, 3); !strings.Contains(got, "3") {
+			t.Errorf("three stopped runs: %q", got)
+		}
+	}
+}

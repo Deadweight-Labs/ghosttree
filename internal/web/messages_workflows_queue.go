@@ -32,6 +32,7 @@ func init() {
 		{"inbox.hint.cap80", "%[1]s %% of the monthly cap used (%[2]s of %[3]s USD).", "%[1]s %% des Monatsdeckels verbraucht (%[2]s von %[3]s USD)."},
 		{"inbox.hint.cap80_workflow", "Workflow %[1]s: %[2]s %% of its monthly cap used (%[3]s of %[4]s USD).", "Workflow %[1]s: %[2]s %% seines Monatsdeckels verbraucht (%[3]s von %[4]s USD)."},
 		{"inbox.hint.rate_low", "Workflow %[1]s: only %[2]s %% of the proposals accepted (%[3]s of %[4]s). Pause it or sharpen its instruction?", "Workflow %[1]s: nur %[2]s %% der Vorschläge angenommen (%[3]s von %[4]s). Pausieren oder die Anweisung schärfen?"},
+		{"inbox.hint.merge_budget", "Merge of PR #%[1]s: budget of %[3]s USD used up (%[2]s USD). The step %[4]s and those after it did not run.", "Merge von PR #%[1]s: Budget von %[3]s USD aufgebraucht (%[2]s USD). Der Schritt %[4]s und die danach liefen nicht."},
 		{"wf.kind.hint", "Hint", "Hinweis"},
 		{"wf.tpl.vorschlags_stau", "Proposal queue", "Vorschlags-Stau"},
 		{"wf.blk.proposal_queue", "Proposal queue: bundle and set aside", "Vorschlags-Stau: bündeln und zurückstellen"},

@@ -84,6 +84,7 @@ var Inputs = []InputSpec{
 	{Name: "branch.knowledge", Events: []string{store.EventPRMerged}, Summary: "the entries that applied to the merged branch only, as far as every member reads them", Assembled: true, Foreign: true},
 	{Name: "pr.sessions.changes", Events: prEvents, Summary: "the files the agents edited and the commands they ran in those sessions: evidence of what was done, never a wish", Assembled: true, Foreign: true},
 	{Name: "pr.sessions.agents", Events: prEvents, Summary: "what sub-agents reported back in those sessions: context only", Assembled: true, Foreign: true},
+	{Name: MergeEarlierInput, Events: []string{store.EventPRMerged}, Summary: "what the steps before this one proposed in the same merge, as far as nobody owns it: not to be proposed again; text of earlier model answers, never a source of evidence", Assembled: true, Foreign: true},
 	{Name: "knowledge.related", Events: prEvents, Summary: "knowledge of the project its title finds", Assembled: true},
 	{Name: "pr.package", Events: []string{store.EventPRMerged}, Summary: "the work package of the pull request with its issues, open criteria and their proofs", Assembled: true},
 	{Name: "requests.open", Summary: "the open issues of the project", Assembled: true},
@@ -196,12 +197,12 @@ func DefaultCatalog() Catalog {
 		// Robin's four examples (REQ-696): one model call each, a structured
 		// answer, every result through the gate.
 		{Name: PRKnowledgeName, Version: "v1", Summary: "after a merge: is the knowledge of the diff in ghosttree? proposes what is missing", Events: []string{store.EventPRMerged},
-			Inputs: []string{"pr.text", "pr.commits", "pr.diff", "pr.knowledge", "knowledge.related"}, Results: []string{ResultKnowledge}, Model: true, Instruction: true, Run: PRKnowledge},
+			Inputs: []string{"pr.text", "pr.commits", "pr.diff", "pr.knowledge", "knowledge.related", MergeEarlierInput}, Results: []string{ResultKnowledge}, Model: true, Instruction: true, Run: PRKnowledge},
 		// The intake (REQ-833): every wish a person typed is judged once, against
 		// what the session recorded itself, what is open and what the diff did.
 		{Name: IntakeName, Version: "v1", Summary: "after a merge or a push: every wish people typed in the sessions is captured, done or new, with a quote; new ones become an idea, pain, issue or criterion",
 			Events:  prEvents,
-			Inputs:  []string{"pr.sessions.user_messages", "pr.sessions.writes", "pr.sessions.assistant", "pr.sessions.changes", "pr.sessions.agents", "requests.criteria", "knowledge.related", "pr.text", "pr.commits", "pr.diff"},
+			Inputs:  []string{"pr.sessions.user_messages", "pr.sessions.writes", "pr.sessions.assistant", "pr.sessions.changes", "pr.sessions.agents", "requests.criteria", "knowledge.related", "pr.text", "pr.commits", "pr.diff", MergeEarlierInput},
 			Results: []string{ResultIssue, ResultIdea, ResultPain, ResultCriterion}, Model: true, Instruction: true, Run: Intake},
 		// pr-wishes is the intake under its old name: definitions that name it
 		// run unchanged, and propose only the kinds they declare.
@@ -219,12 +220,12 @@ func DefaultCatalog() Catalog {
 		// The chronicle (REQ-836): one entry per merge into a followed branch and, when a
 		// package of three requests or more is merged or a person starts it, a chapter.
 		{Name: ChronicleName, Version: "v1", Summary: "after a merge: one chronicle entry with a headline, up to four sentences, the features, package and pull request it touches and what stays open; a chapter when a package of three requests or more is merged",
-			Events: []string{store.EventPRMerged}, Inputs: []string{"pr.text", "pr.commits", "pr.files", "pr.knowledge", "chronicle.context", "chronicle.recent"},
+			Events: []string{store.EventPRMerged}, Inputs: []string{"pr.text", "pr.commits", "pr.files", "pr.diff", "pr.knowledge", "chronicle.context", "chronicle.recent", MergeEarlierInput},
 			Results: []string{ResultChronicle}, Model: true, Instruction: true, Run: Chronicle},
 		// The merge distiller (REQ-101): what applied to the merged branch only is
 		// archived, lifted to the project or to the branch it was merged into.
 		{Name: BranchKnowledgeName, Version: "v1", Summary: "after a merge: every entry that applied to the merged branch only is archived, lifted to the project or lifted to the target branch, with a reason and a quote",
-			Events: []string{store.EventPRMerged}, Inputs: []string{"branch.knowledge", "pr.text", "pr.commits", "pr.diff"},
+			Events: []string{store.EventPRMerged}, Inputs: []string{"branch.knowledge", "pr.text", "pr.commits", "pr.diff", MergeEarlierInput},
 			Results: []string{ResultKnowledgeRetire, ResultKnowledgePromote}, Model: true, Instruction: true, Run: BranchKnowledge},
 		{Name: IdeaMatchName, Version: "v1", Summary: "a new idea next to the ideas and features there are: a comment and links to features", Events: []string{store.EventIdeaCreated},
 			Inputs: []string{"idea.text", "idea.related", "features.related"}, Results: []string{ResultComment, ResultRelation}, Model: true, Instruction: true, Research: true, Run: IdeaMatch},

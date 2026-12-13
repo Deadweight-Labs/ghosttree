@@ -82,6 +82,7 @@ var messagesAI = map[string]string{
 	"wf.reason.cap.connection": "Monthly cap of the connection reached",
 	"wf.reason.cap.server":     "Monthly cap of the server release reached",
 	"wf.reason.cap.loan":       "Monthly cap of the loan reached",
+	"wf.reason.cap.merge":      "Budget of the merge reached: the steps before it used it up",
 }
 
 var messagesAIDE = map[string]string{
@@ -163,6 +164,7 @@ var messagesAIDE = map[string]string{
 	"wf.reason.cap.connection": "Monatsdeckel der Anbindung erreicht",
 	"wf.reason.cap.server":     "Monatsdeckel der Server-Freigabe erreicht",
 	"wf.reason.cap.loan":       "Monatsdeckel der Leihgabe erreicht",
+	"wf.reason.cap.merge":      "Budget des Merges erreicht: die Schritte davor haben es aufgebraucht",
 }
 
 func init() {

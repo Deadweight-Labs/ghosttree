@@ -1213,6 +1213,21 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Changed
 
+- A merge is one ordered run. The steps that hang on a merge run in a fixed
+  order: merge close, branch knowledge, knowledge after a merge, intake,
+  chronicle. A later step reads what the earlier ones proposed (the input
+  `merge.earlier`; nothing from a private session) and does not propose it
+  again. One rule of evidence holds for all of them: of a pull request only
+  the lines its diff adds count as a quote, never its text or its commit
+  messages. The steps of one merge share a budget (1 USD by default); a step
+  that finds it used up calls no model, ends as "budget" with the reason
+  "Budget of the merge reached", and tells the people who decide in the inbox.
+  Insights counts such runs beside the failed ones. An answer cut off by the
+  model's length limit is asked again once with half of every long input. The
+  alias `klein` of a new server on Anthropic points to `claude-haiku-5-5`, and
+  the templates `repo-chronik`, `branch-wissen-nach-merge` and `idee-abgleich`
+  use it; a server that already has the alias keeps what is set. Intake and
+  review on a pull request share one debounce window.
 - One name for one thing: "Work package" and "Arbeitspaket" are "Package" and
   "Paket", "Request" in German is "Issue", "Review" and "Reviewer" in German are
   "Prüfung" and "Prüfer", and an agent Session is a "Session" where the German

@@ -6,7 +6,7 @@ uses: ghosttree/branch-knowledge@v1
 results:
   knowledge_retire: 50
   knowledge_promote: 50
-model: mittel
+model: klein
 budget:
   run_usd: 0.30
   month_usd: 5

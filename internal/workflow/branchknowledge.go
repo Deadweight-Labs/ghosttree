@@ -208,7 +208,10 @@ var BranchKnowledge = BlockFunc(func(ctx context.Context, in Input) (store.Workf
 			continue
 		}
 		r := Result{Title: e.Title, Body: reason, Evidence: []string{quote}, KnowledgeID: id, FromBranch: bi.Head}
-		if also := strings.TrimSpace(v.Also); utf8.RuneCountInString(also) >= MinEvidenceRunes {
+		// The one rule of evidence of a merge (mergepipeline.go): a quote from the
+		// change counts only from a line its diff adds. One that does not is left
+		// out; the verdict stands on the quote from the entry.
+		if also := strings.TrimSpace(v.Also); inAddedLines(also, in.Values["pr.diff"]) {
 			r.Evidence = append(r.Evidence, also)
 		}
 		switch outcome := strings.ToLower(strings.TrimSpace(v.Outcome)); {
