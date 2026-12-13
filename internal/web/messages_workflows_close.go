@@ -7,7 +7,7 @@ func init() {
 	for _, m := range [][3]string{
 		{"wf.blk.package_close", "Merge close: every open criterion of the package judged", "Merge-Abschluss: jedes offene Kriterium des Pakets beurteilt"},
 		{"wf.tpl.merge_abschluss", "Merge close", "Merge-Abschluss"},
-		{"wf.in.pr.package", "Work package with criteria", "Arbeitspaket mit Kriterien"},
+		{"wf.in.pr.package", "Package with criteria", "Paket mit Kriterien"},
 		{"wf.kind.followup", "Follow-up issue", "Folgeauftrag"},
 		{"wf.kind.criterion_met", "Criterion met", "Kriterium erfüllt"},
 		{"wf.verdicts", "Verdicts on the open criteria", "Urteile über die offenen Kriterien"},

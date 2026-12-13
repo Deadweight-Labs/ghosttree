@@ -144,7 +144,7 @@ func TestNewIssuePageAndCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/issues/new")
-	for _, want := range []string{"New issue", `action="/ui/issues/create"`, `name="criterion"`, "Requirements", "Work package", "New work package", "Create another afterwards", "Create issue", "agenten-ux"} {
+	for _, want := range []string{"New issue", `action="/ui/issues/create"`, `name="criterion"`, "Requirements", "Package", "New package", "Create another afterwards", "Create issue", "agenten-ux"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("new issue page lacks %q", want)
 		}
@@ -211,7 +211,7 @@ func readAll(t *testing.T, resp *http.Response) string {
 func TestNewIdeaAndNewPainCreateTheirOwnKind(t *testing.T) {
 	e, _ := listEnv(t)
 	_, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/issues/new?kind=idea")
-	if !strings.Contains(page, "New idea") || strings.Contains(page, `name="criterion"`) || strings.Contains(page, "Work package") {
+	if !strings.Contains(page, "New idea") || strings.Contains(page, `name="criterion"`) || strings.Contains(page, "New package") {
 		t.Errorf("the idea form shows issue parts: %s", page)
 	}
 	resp := newIssuePost(t, e, url.Values{"kind": {"idea"}, "title": {"Voice in the inbox"}, "body": {"Answer by voice."}})

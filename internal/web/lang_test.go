@@ -168,7 +168,7 @@ func TestGermanServerTranslatesPublicAndAccountPages(t *testing.T) {
 	deClient, enClient := login(t, de, token), login(t, en, enToken)
 	for _, path := range []string{
 		"/join/x", "/join/pair", "/ui/login/code", "/ui/device", "/ui/account/tokens",
-		"/ui/profile?view=settings", "/ui/sessions", "/ui/agents", "/ui/inbox",
+		"/ui/settings", "/ui/sessions", "/ui/agents", "/ui/inbox",
 	} {
 		deResp := getURL(t, deClient, de.URL+path)
 		enResp := getURL(t, enClient, en.URL+path)

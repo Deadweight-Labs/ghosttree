@@ -33,8 +33,8 @@ func init() {
 		{"wf.duration.seconds", "%d s", "%d s"},
 		{"wf.duration.minutes", "%d min", "%d min"},
 		{"wf.cost.none", "No model call", "Kein Modellaufruf"},
-		{"wf.review.waiting", "%d proposals wait in review", "%d Vorschläge warten im Review"},
-		{"wf.review.waiting_one", "1 proposal waits in review", "1 Vorschlag wartet im Review"},
+		{"wf.review.waiting", "%d proposals wait in review", "%d Vorschläge warten in der Prüfung"},
+		{"wf.review.waiting_one", "1 proposal waits in review", "1 Vorschlag wartet in der Prüfung"},
 		{"wf.review.open", "Review", "Prüfen"},
 	} {
 		messages[m[0]] = m[1]

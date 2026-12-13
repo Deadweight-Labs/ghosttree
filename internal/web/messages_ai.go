@@ -5,7 +5,7 @@ package web
 
 var messagesAI = map[string]string{
 	"ai.title":                 "AI connections",
-	"ai.server.title":          "AI connections of the server",
+	"ai.server.title":          "Server AI release",
 	"ai.via.loan":              "Lent",
 	"ai.via.server":            "Server",
 	"ai.from_file":             "llm.json",
@@ -86,7 +86,7 @@ var messagesAI = map[string]string{
 
 var messagesAIDE = map[string]string{
 	"ai.title":                 "KI-Anbindungen",
-	"ai.server.title":          "KI-Anbindungen des Servers",
+	"ai.server.title":          "Freigabe der Server-KI",
 	"ai.via.loan":              "Geliehen",
 	"ai.via.server":            "Server",
 	"ai.from_file":             "llm.json",
@@ -147,7 +147,7 @@ var messagesAIDE = map[string]string{
 	"ai.saved":                 "Gespeichert",
 	"models.title":             "Sprachmodell des Servers",
 	"models.allow":             "Das Sprachmodell des Servers darf die Texte dieser Organisation lesen",
-	"models.covers":            "Betrifft Kurz erklärt, die Auswertung von Sitzungen und die Suche nach Bedeutung.",
+	"models.covers":            "Betrifft Kurz erklärt, die Auswertung von Sessions und die Suche nach Bedeutung.",
 	"ai.err.no_secret":         "Der Server hat keinen Server-Schlüssel, darum lässt sich kein Schlüssel speichern.",
 	"ai.err.name_taken":        "Eine Anbindung mit diesem Namen gibt es schon.",
 	"ai.err.from_file":         "Adresse und Schlüssel dieser Anbindung stehen in llm.json.",
@@ -159,7 +159,7 @@ var messagesAIDE = map[string]string{
 	"ai.err.release_cap":       "Für alle Organisationen braucht es einen Deckel je Organisation.",
 	"wf.reason.cap.run":        "Deckel des Laufs erreicht",
 	"wf.reason.cap.workflow":   "Monatsdeckel des Workflows erreicht",
-	"wf.reason.cap.owner":      "Monatsdeckel des Besitzers erreicht",
+	"wf.reason.cap.owner":      "Monatsdeckel des Owners erreicht",
 	"wf.reason.cap.connection": "Monatsdeckel der Anbindung erreicht",
 	"wf.reason.cap.server":     "Monatsdeckel der Server-Freigabe erreicht",
 	"wf.reason.cap.loan":       "Monatsdeckel der Leihgabe erreicht",

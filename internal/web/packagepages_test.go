@@ -81,7 +81,7 @@ func TestPackageBranchFilterAndGuestRule(t *testing.T) {
 	_, byBranch := fetchPage(t, e.Member, e.Base+"/ui/x/shell/packages?branch=feat%2Fx")
 	mustContain(t, "package list by branch", byBranch, "Git-native", "Show all packages")
 	_, none := fetchPage(t, e.Member, e.Base+"/ui/x/shell/packages?branch=feat%2Fnone")
-	mustContain(t, "package list by an unknown branch", none, "No work package holds for this branch.")
+	mustContain(t, "package list by an unknown branch", none, "No package holds for this branch.")
 	// A guest gets no branch name, neither in the list nor on the board nor through the filter.
 	path := "/ui/x/shell/packages/" + itoa(pkg.ID)
 	for _, p := range []string{"/ui/x/shell/packages", path, "/ui/x/shell/packages?branch=feat%2Fx"} {
