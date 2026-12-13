@@ -241,11 +241,6 @@ func (l lang) weekdayYearDate(t time.Time) string {
 	return weekdaysDE[t.Weekday()] + " " + l.date(t, true)
 }
 
-// dateTime schreibt Datum und Uhrzeit: "2 Jan 15:04" bzw. "2. Jan 15:04".
-func (l lang) dateTime(t time.Time) string {
-	return l.date(t, false) + " " + t.Format("15:04")
-}
-
 // templates parst alle Vorlagen einmal je Sprache; die Hilfsfunktionen der
 // Vorlagen sind an ihre Sprache gebunden.
 func parseTemplates(l lang) *template.Template {

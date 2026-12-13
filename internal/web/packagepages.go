@@ -98,10 +98,7 @@ func (a *app) repoPackagesPage(w http.ResponseWriter, r *http.Request) {
 	if _, stop := a.gateList(w, r, pa, project, store.ResRequest); stop {
 		return
 	}
-	line := strings.TrimSpace(r.URL.Query().Get("q"))
-	if len(line) > 200 {
-		line = line[:200]
-	}
+	line := cutRunes(strings.TrimSpace(r.URL.Query().Get("q")), 200)
 	// The old parameters of the tab and of a branch link are folded into the text.
 	if r.URL.Query().Get("state") == requestdomain.PackageClosed && !strings.Contains(line, "is:") {
 		line = strings.TrimSpace(line + " is:closed")

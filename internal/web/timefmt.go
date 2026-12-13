@@ -57,6 +57,16 @@ func fullStamp(_ lang, t time.Time) string { return t.UTC().Format("2006-01-02 1
 // rfcStamp is a time as RFC 3339 in UTC, the value of datetime.
 func rfcStamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
+// clockText is an absolute time for a line of text: the time of day for today,
+// the date and the time within this year, with the year for any other year.
+func clockText(l lang, t, now time.Time) string {
+	t, now = t.In(time.Local), now.In(time.Local)
+	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
+		return t.Format("15:04")
+	}
+	return l.date(t, t.Year() != now.Year()) + " " + t.Format("15:04")
+}
+
 // ageParts are what a list row needs of a time: the short text, the tooltip and
 // the stamp of the <time> element; a zero time has none of them.
 func ageParts(l lang, now, t time.Time) (text, title, stamp string) {

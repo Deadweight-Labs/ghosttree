@@ -889,31 +889,11 @@ func ownMachines(l lang, tokens []store.TokenInfo, now time.Time) []machineRow {
 	for _, m := range list {
 		row := machineRow{Name: m.name, Href: machineHrefOf(m.name), State: "active", StateText: l.msg("machine.connected"), Age: shortAge(l, now, m.at)}
 		if now.Sub(m.at) > agentActiveWithin {
-			row.State, row.StateText = "idle", l.msg("machine.last_seen", shortAgo(l, now, m.at))
+			row.State, row.StateText = "idle", l.msg("machine.last_seen", longAge(l, now, m.at))
 		}
 		rows = append(rows, row)
 	}
 	return rows
-}
-
-// shortAgo writes a time as "2 min ago" for a sentence.
-func shortAgo(l lang, now, t time.Time) string {
-	d := now.Sub(t)
-	switch {
-	case d < time.Minute:
-		return l.msg("age.just_now")
-	case d < time.Hour:
-		return l.msg("age.min_ago", int(d/time.Minute))
-	case d < 48*time.Hour:
-		return l.msg("age.hours_ago", int(d/time.Hour))
-	case d < 2*week:
-		return l.msg("age.days_ago", int(d/day))
-	case d < 8*week:
-		return l.msg("age.weeks_ago", int(d/week))
-	case d < year:
-		return l.msg("age.months_ago", int(d/month))
-	}
-	return l.msg("age.years_ago", int(d/year))
 }
 
 func recentMachine(tokens []store.TokenInfo, now time.Time) (string, bool) {

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/feature"
 	"github.com/Deadweight-Labs/ghosttree/internal/garden"
@@ -480,5 +481,62 @@ func TestEveryListsStateTabsKeepTheOtherWordsOfTheText(t *testing.T) {
 				t.Errorf("%s: the tab %q lost %q: %s", c.name, tab.Label, c.q, tab.Href)
 			}
 		}
+	}
+}
+
+// ---- review round -------------------------------------------------------------
+
+// is:open and is:closed hold for a transcript search too, and a search that names no
+// state looks through all sessions.
+func TestTranscriptSearchKeepsTheStateOfTheText(t *testing.T) {
+	e := seedSessions(t)
+	ageSession(t, e.St, e.id["alice-private"], "2026-11-01T10:00:00Z")
+	_, all := e.get(t, e.Owner, "/ui/sessions?q=zebrafish")
+	_, closed := e.get(t, e.Owner, "/ui/sessions?q="+url.QueryEscape("zebrafish is:closed"))
+	_, open := e.get(t, e.Owner, "/ui/sessions?q="+url.QueryEscape("zebrafish is:open"))
+	id := e.pid["alice-private"]
+	if !strings.Contains(all, id) || !strings.Contains(closed, id) || strings.Contains(open, id) {
+		t.Errorf("state in a search: all=%v closed=%v open=%v", strings.Contains(all, id), strings.Contains(closed, id), strings.Contains(open, id))
+	}
+	if strings.Contains(closed, e.pid["anna-project"]) {
+		t.Error("a running session shows in the ended search")
+	}
+}
+
+// Old parameters with a space are folded in quoted, not dropped; "today" is midnight.
+func TestOldParametersWithSpacesAndTodayAreFoldedIn(t *testing.T) {
+	w := newKnowledgeWorld(t)
+	_, page := fetchPage(t, w.Owner, w.list+"?author="+url.QueryEscape("Max Muster"))
+	if !strings.Contains(page, `author:&#34;Max Muster&#34;`) {
+		t.Errorf("the author with a space is not in the field: %.300s", page)
+	}
+	e := seedSessions(t)
+	_, p := e.get(t, e.Owner, "/ui/sessions?period=today")
+	if want := "since:" + sessionsToday(time.Now()); !strings.Contains(p, strings.ReplaceAll(want, "+", "&#43;")) {
+		t.Errorf("period=today should read %s: %s", want, regexp.MustCompile(`id="sess-q"[^>]*>`).FindString(p))
+	}
+	if got := sessionsToday(time.Date(2026, 12, 13, 15, 4, 5, 0, time.Local)); !strings.HasPrefix(got, "2026-12-13T00:00:00") {
+		t.Errorf("midnight = %s", got)
+	}
+}
+
+// A long text is cut at a character, never in the middle of one.
+func TestLongSearchTextIsCutAtACharacter(t *testing.T) {
+	w := newKnowledgeWorld(t)
+	_, page := fetchPage(t, w.Owner, w.list+"?q="+url.QueryEscape(strings.Repeat("ä", 700)))
+	if strings.Contains(page, "�") {
+		t.Error("the text was cut inside a character")
+	}
+	if got := cutRunes(strings.Repeat("ä", 300), 200); len([]rune(got)) != 200 {
+		t.Errorf("cut to %d", len([]rune(got)))
+	}
+}
+
+// An excerpt that repeats the title is left out.
+func TestKnowledgeRowDropsAnExcerptThatRepeatsTheTitle(t *testing.T) {
+	row := knowledgeUIRow(langEN, KnowledgeRow{ID: "9", Title: "DEC-2: Who may release the concept?", Excerpt: "Question (DEC-2): Who may release the concept?", TypeLabel: "Decision", Type: "decision"},
+		store.Knowledge{Status: "active"}, "/x", parseListLine("", knowledgeListSpec, overviewNow()))
+	if row.Excerpt != "" {
+		t.Errorf("excerpt = %q", row.Excerpt)
 	}
 }

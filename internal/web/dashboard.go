@@ -111,7 +111,7 @@ func (a *app) dashboardPage(w http.ResponseWriter, r *http.Request) {
 		}
 		row := dashRepo{Name: repoFullName(p.Remote), Href: repoHref(p.Remote), More: i >= dashRepoRows}
 		if at := activity[p.Remote]; at != "" {
-			row.Ago = shortAgo(l, now, parseTime(at))
+			row.Ago = longAge(l, now, parseTime(at))
 		}
 		v.Repos = append(v.Repos, row)
 	}
@@ -213,7 +213,7 @@ func (a *app) dashMergesOf(r *http.Request, pa *store.ProjectAccess, remote stri
 	var out []dashMerge
 	for _, p := range list.Items {
 		at := firstNonEmpty(p.MergedAt, p.UpdatedAt)
-		out = append(out, dashMerge{Title: p.Title, Num: "#" + strconv.FormatInt(p.Number, 10), Href: repoHref(remote) + "/pulls/" + strconv.FormatInt(p.Number, 10), Repo: repoFullName(remote), Ago: shortAgo(l, now, parseTime(at)), at: at})
+		out = append(out, dashMerge{Title: p.Title, Num: "#" + strconv.FormatInt(p.Number, 10), Href: repoHref(remote) + "/pulls/" + strconv.FormatInt(p.Number, 10), Repo: repoFullName(remote), Ago: longAge(l, now, parseTime(at)), at: at})
 	}
 	return out
 }

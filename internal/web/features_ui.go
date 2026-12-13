@@ -135,10 +135,7 @@ func (a *app) featuresPage(w http.ResponseWriter, r *http.Request) {
 	if _, stop := a.gateList(w, r, pa, project, store.ResFeature); stop {
 		return
 	}
-	line := strings.TrimSpace(r.URL.Query().Get("q"))
-	if len(line) > 200 {
-		line = line[:200]
-	}
+	line := cutRunes(strings.TrimSpace(r.URL.Query().Get("q")), 200)
 	// The old parameter of the tab is folded into the text.
 	if r.URL.Query().Get("state") == feature.Retired && !strings.Contains(line, "is:") {
 		line = strings.TrimSpace(line + " is:retired")
@@ -323,7 +320,7 @@ func (a *app) featureDetail(w http.ResponseWriter, r *http.Request, remote, id s
 	r2 = r2.WithContext(context.WithValue(r2.Context(), repoCtxKey{}, view))
 	now := overviewNow().UTC()
 	v := &featureView{ID: f.ID, Name: f.Name, Summary: f.Summary, State: f.State, StateLabel: label(l, featureStateKeys, f.State),
-		Tone: featureStateTone[f.State], Revision: f.Revision, Person: f.Person, Age: shortAgo(l, now, parseTime(f.UpdatedAt)),
+		Tone: featureStateTone[f.State], Revision: f.Revision, Person: f.Person, Age: longAge(l, now, parseTime(f.UpdatedAt)),
 		Blocks: bodyBlocks(f.Behavior, 0), Limits: bodyBlocks(f.Limits, 0), Reason: f.Reason}
 	for _, u := range featureUsage {
 		text := map[string]string{"cli": f.CLI, "mcp": f.MCP, "api": f.API, "ui": f.UI}[u.Key]
@@ -389,7 +386,7 @@ func (a *app) featureDetail(w http.ResponseWriter, r *http.Request, remote, id s
 	}
 	makerView := a.actorViewOf(l, pa, actor.Feature, f.ID, maker, true)
 	v.Items = a.featureItems(l, pa, view, versions, f, now, makerView)
-	v.First = firstOf(l, makerView, maker, l.msg("features.described_ch"), shortAgo(l, now, parseTime(madeAt)), l.msg("features.rev", f.Revision), "")
+	v.First = firstOf(l, makerView, maker, l.msg("features.described_ch"), longAge(l, now, parseTime(madeAt)), l.msg("features.rev", f.Revision), "")
 	seen := map[string]bool{}
 	for _, ver := range versions {
 		if ver.Person != "" && !seen[ver.Person] {
@@ -440,7 +437,7 @@ func (a *app) featureItems(l lang, pa *store.ProjectAccess, view *repoView, vers
 	var items []tlItem
 	for _, ver := range versions {
 		it := tlItem{ID: "version-" + strconv.Itoa(ver.Revision), Act: "feature.version", Who: ver.Person, Icon: "pencil",
-			Age: shortAgo(l, now, parseTime(ver.CreatedAt)), Body: mdText(ver.Message),
+			Age: longAge(l, now, parseTime(ver.CreatedAt)), Body: mdText(ver.Message),
 			Git: anchorViewOf(pa, view.Project, ver.GitAnchor, originVia(ver.OriginContext))}
 		if ver.Revision <= 1 {
 			if ver.Person == maker.Person {
@@ -462,7 +459,7 @@ func (a *app) featureItems(l lang, pa *store.ProjectAccess, view *repoView, vers
 	}
 	if f.State == feature.Retired {
 		items = append(items, tlItem{ID: "retired", Act: "feature.retired", Icon: "drop", Head: template.HTML(html.EscapeString(l.msg("features.ev.retired"))),
-			Age: shortAgo(l, now, parseTime(f.UpdatedAt)), Body: mdText(f.Reason)})
+			Age: longAge(l, now, parseTime(f.UpdatedAt)), Body: mdText(f.Reason)})
 	}
 	return items
 }

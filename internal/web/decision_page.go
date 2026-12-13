@@ -66,7 +66,7 @@ func (a *app) decisionInRepo(w http.ResponseWriter, r *http.Request, remote, id 
 	closes := pa.CanCloseDecision(d) && (d.Way != idea.WayHuman || browserPrincipal(r).May(store.RightDecideHuman))
 	wd := decisionViewOf(l, r, d, now, pa.CanWorkDecision(d), closes)
 	v := &decisionPageView{ID: d.ID, Question: d.Question, Num: d.HumanID(), Decision: wd, Token: csrfOf(r), Viewer: browserPrincipal(r).Label,
-		Base: view.Href, Asked: d.Person, Age: shortAgo(l, now, parseTime(d.CreatedAt))}
+		Base: view.Href, Asked: d.Person, Age: longAge(l, now, parseTime(d.CreatedAt))}
 	if d.Subject == idea.SubjectRequest {
 		sub := &ideaFact{Num: "#" + strconv.FormatInt(d.SubjectID, 10), Brief: l.msg("ref.kind.issue"), Href: view.Href + "/issues/" + strconv.FormatInt(d.SubjectID, 10)}
 		if det, err := a.store.RequestByID(d.SubjectID); err == nil {

@@ -181,6 +181,24 @@ func (ll listLine) keyHref(base, key, value string) string {
 	return listHref(base, withQualifier(ll.Raw, dropKey(key), add))
 }
 
+// cutRunes cuts a text to n characters without splitting one.
+func cutRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
+// foldParam adds an old URL parameter to the search text as key:value (quoted
+// when it has a space), unless the text already has the key.
+func foldParam(line, key, val string) string {
+	val = strings.TrimSpace(val)
+	if val == "" || strings.ContainsAny(val, "\"\n\r") || strings.Contains(" "+strings.ToLower(line), " "+key+":") || strings.Contains(strings.ToLower(line), " -"+key+":") {
+		return line
+	}
+	return strings.TrimSpace(line + " " + key + ":" + quoteQualifier(val))
+}
+
 // quoteQualifier quotes a value that has a space, as the language wants it.
 func quoteQualifier(v string) string {
 	if strings.ContainsAny(v, " \t") {

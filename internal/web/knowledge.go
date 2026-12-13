@@ -455,21 +455,10 @@ func isProposal(k store.Knowledge) bool {
 // the text, so an old link shows the same list and the field shows why.
 func knowledgeLine(r *http.Request) string {
 	q := r.URL.Query()
-	line := strings.TrimSpace(q.Get("q"))
-	if len(line) > 500 {
-		line = line[:500]
-	}
-	has := func(key string) bool {
-		return strings.Contains(" "+strings.ToLower(line), " "+key+":") || strings.Contains(strings.ToLower(line), " -"+key+":")
-	}
-	add := func(key, val string) {
-		if val = strings.TrimSpace(val); val != "" && !strings.ContainsAny(val, " \t") && !has(key) {
-			line = strings.TrimSpace(line + " " + key + ":" + val)
-		}
-	}
-	add("type", q.Get("type"))
-	add("author", q.Get("author"))
-	add("area", q.Get("area"))
+	line := cutRunes(strings.TrimSpace(q.Get("q")), 500)
+	line = foldParam(line, "type", q.Get("type"))
+	line = foldParam(line, "author", q.Get("author"))
+	line = foldParam(line, "area", q.Get("area"))
 	if lv := q.Get("level"); lv != "" && !strings.Contains(" "+line, " is:"+lv) {
 		line = strings.TrimSpace(line + " is:" + lv)
 	}
@@ -641,6 +630,11 @@ func knowledgeUIRow(l lang, k KnowledgeRow, raw store.Knowledge, base string, ll
 	row := uiRow{Icon: "book", Tone: "open", StateLabel: l.msg("knowledge.state.open"), Num: "KN-" + k.ID, Title: k.Title, Href: k.Href,
 		Labels:  []rowLabel{{Text: k.TypeLabel, Href: ll.keyHref(base, query.KeyType, k.Type), Class: k.Tone}},
 		Excerpt: k.Excerpt, Person: k.Person, Git: k.Git}
+	// An excerpt that only says the title again ("DEC-2: Who may release?" and
+	// "Question (DEC-2): Who may release?") is left out.
+	if _, tail, ok := strings.Cut(k.Title, ": "); ok && len(tail) > 8 && strings.Contains(k.Excerpt, tail) {
+		row.Excerpt = ""
+	}
 	if closed {
 		word := knowledgeStateWord(raw.Status)
 		row.Icon, row.Tone, row.StateLabel = "drop", "closed", label(l, knowledgeStateKeys, word)

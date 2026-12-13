@@ -318,10 +318,10 @@ func (a *app) taskDetail(w http.ResponseWriter, r *http.Request, remote, id stri
 		Blocks: bodyBlocks(t.Description, 0), Reason: t.StateNote, DoneBy: t.DoneBy, DoneNote: t.DoneNote, Base: view.Href + "/tasks", Token: csrfOf(r)}
 	v.SameAsker = v.Assignee != "" && strings.EqualFold(store.NormalizeAccountName(t.CreatedBy), v.Assignee)
 	if at := parseTime(t.CreatedAt); !at.IsZero() {
-		v.Age = shortAgo(l, now, at)
+		v.Age = longAge(l, now, at)
 	}
 	if at := parseTime(t.DoneAt); !at.IsZero() {
-		v.DoneAge = shortAgo(l, now, at)
+		v.DoneAge = longAge(l, now, at)
 	}
 	if t.RequestID != 0 && a.requestReadable(pa, t.RequestID) {
 		if d, err := a.store.RequestByID(t.RequestID); err == nil {
@@ -348,7 +348,7 @@ func (a *app) taskDetail(w http.ResponseWriter, r *http.Request, remote, id stri
 	for _, n := range t.Notes {
 		view := taskNoteView{By: n.By, Text: n.Text}
 		if at := parseTime(n.At); !at.IsZero() {
-			view.Age = shortAgo(l, now, at)
+			view.Age = longAge(l, now, at)
 		}
 		v.Notes = append(v.Notes, view)
 	}
@@ -368,7 +368,7 @@ func (a *app) taskSteps(r *http.Request, l lang, pa *store.ProjectAccess, t huma
 		if m, ok := marks[i+1]; ok {
 			step.Done, step.By = true, store.NormalizeAccountName(m.By)
 			if at := parseTime(m.At); !at.IsZero() {
-				step.Age = shortAgo(l, now, at)
+				step.Age = longAge(l, now, at)
 			}
 			v.StepsDone++
 		}

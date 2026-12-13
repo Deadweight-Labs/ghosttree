@@ -326,7 +326,7 @@ func (a *app) fillKnowledgeComments(r *http.Request, l lang, pa *store.ProjectAc
 		return
 	}
 	now := overviewNow().UTC()
-	ago := func(at string) string { return shortAgo(l, now, parseTime(at)) }
+	ago := func(at string) string { return longAge(l, now, parseTime(at)) }
 	base := knowledgeHref(project, k.ID)
 	v.Comments = a.commentTimeline(r, l, pa, store.CommentOnKnowledge, k.ID, k.Person, base, editingComment(r), ago)
 	for _, it := range v.Comments {

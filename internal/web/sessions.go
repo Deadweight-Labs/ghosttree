@@ -489,25 +489,25 @@ func sessionsLine(r *http.Request) string {
 	if utf8.RuneCountInString(line) > maxQueryRunes {
 		line = string([]rune(line)[:maxQueryRunes])
 	}
-	add := func(key, val string) {
-		val = strings.TrimSpace(val)
-		if val == "" || strings.ContainsAny(val, " \t:") || strings.Contains(" "+strings.ToLower(line), " "+key+":") {
-			return
-		}
-		line = strings.TrimSpace(line + " " + key + ":" + val)
-	}
-	add("harness", q.Get("agent"))
-	add("machine", q.Get("machine"))
+	line = foldParam(line, "harness", q.Get("agent"))
+	line = foldParam(line, "machine", q.Get("machine"))
 	if q.Get("owner") == "mine" {
-		add("author", "me")
+		line = foldParam(line, "author", "me")
 	}
 	switch q.Get("period") {
 	case "today":
-		add("since", "1d")
+		line = foldParam(line, "since", sessionsToday(time.Now()))
 	case "7d", "30d":
-		add("since", q.Get("period"))
+		line = foldParam(line, "since", q.Get("period"))
 	}
 	return line
+}
+
+// sessionsToday is midnight of the day as a time with its zone: "today" means
+// since midnight, not the last 24 hours.
+func sessionsToday(now time.Time) string {
+	now = now.In(time.Local)
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local).Format(time.RFC3339)
 }
 
 // sessionFilterOf is the filter of the store for a read search text.
@@ -594,6 +594,9 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "the server is busy with other searches, try again in a moment", http.StatusServiceUnavailable)
 			}
 			return
+		}
+		if ll.namesState() {
+			filter.LiveWithin, filter.State = liveWindow, ll.State
 		}
 		page, err := a.store.SearchTranscripts(pa, store.SearchQuery{Q: text, Kind: kind, Filter: filter, Sort: sortBy, Cursor: cursor, Limit: pageSize})
 		release()
@@ -707,7 +710,7 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Menus = append(v.Menus, ll.keyMenu(base, query.KeyHarness, l.msg("sessions.menu.agent"), l.msg("sessions.any_agent"), facetChoices(facets.Harnesses, agentName, !guest)))
 	v.Menus = append(v.Menus, ll.keyMenu(base, query.KeySince, l.msg("sessions.menu.period"), l.msg("sessions.any_time"), []listChoice{
-		{Value: "1d", Label: l.msg("sessions.period.today")}, {Value: "7d", Label: l.msg("sessions.period.7d")}, {Value: "30d", Label: l.msg("sessions.period.30d")}}))
+		{Value: sessionsToday(now), Label: l.msg("sessions.period.today")}, {Value: "7d", Label: l.msg("sessions.period.7d")}, {Value: "30d", Label: l.msg("sessions.period.30d")}}))
 	if !guest {
 		v.Menus = append(v.Menus, ll.keyMenu(base, query.KeyAuthor, l.msg("sessions.menu.owner"), l.msg("sessions.everyone"), []listChoice{{Value: "me", Label: l.msg("sessions.mine")}}))
 	}
@@ -1268,7 +1271,7 @@ func detailMeta(l lang, s store.Session) template.HTML {
 	if t.IsZero() {
 		return ""
 	}
-	return template.HTML(`<time datetime="` + html.EscapeString(t.UTC().Format(time.RFC3339)) + `" data-local="datetime">` + html.EscapeString(l.dateTime(t)) + `</time>`)
+	return template.HTML(`<time datetime="` + html.EscapeString(t.UTC().Format(time.RFC3339)) + `" data-local="datetime">` + html.EscapeString(clockText(l, t, time.Now())) + `</time>`)
 }
 
 // sessionShare stellt die Freigabestufe ein (POST, CSRF; eine Token-Sitzung darf, was ihr Token darf).

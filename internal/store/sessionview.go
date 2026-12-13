@@ -38,6 +38,9 @@ type SessionFilter struct {
 	// ones that ended; "" is both. The counts of both come back with the page.
 	State      string
 	LiveWithin time.Duration
+	// excluded are the sessions of the other half, set by the search so that
+	// matchFilter keeps the state in a transcript search too.
+	excluded map[int64]bool
 }
 
 type FacetOption struct {
@@ -78,6 +81,9 @@ const (
 )
 
 func (a *ProjectAccess) matchFilter(s Session, f SessionFilter, skip int) bool {
+	if f.excluded[s.ID] {
+		return false
+	}
 	if skip != dimProject && f.Project != "" && s.Scope.Project != f.Project {
 		return false
 	}
@@ -536,6 +542,20 @@ func (s *Store) SearchTranscripts(pa *ProjectAccess, q SearchQuery) (SearchPage,
 	}
 	if len(readable) == 0 {
 		return SearchPage{}, nil
+	}
+	if q.Filter.State != "" && q.Filter.LiveWithin > 0 {
+		// The state of the list (running or ended) holds for a search as well.
+		keepHalf, _, _ := s.splitByState(readable, q.Filter)
+		in := map[int64]bool{}
+		for _, sess := range keepHalf {
+			in[sess.ID] = true
+		}
+		q.Filter.excluded = map[int64]bool{}
+		for _, sess := range readable {
+			if !in[sess.ID] {
+				q.Filter.excluded[sess.ID] = true
+			}
+		}
 	}
 	ctx := q.ctx()
 	queryVec := s.transcriptQueryVector(q)

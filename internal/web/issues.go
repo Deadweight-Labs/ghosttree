@@ -244,7 +244,7 @@ func (a *app) issuesPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	q := strings.TrimSpace(query.Get("q"))
 	if len(q) > 500 {
-		q = q[:500]
+		q = cutRunes(q, 500)
 	}
 	iq := parseIssueQuery(q)
 	pa := a.access(r)

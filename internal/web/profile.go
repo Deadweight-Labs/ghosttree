@@ -93,7 +93,7 @@ func (a *app) renderProfile(w http.ResponseWriter, r *http.Request, status int, 
 				if at.IsZero() {
 					at = parseTime(t.CreatedAt)
 				}
-				v.Devices = append(v.Devices, profileDevice{Name: name, Href: href, Seen: shortAgo(l, now, at)})
+				v.Devices = append(v.Devices, profileDevice{Name: name, Href: href, Seen: longAge(l, now, at)})
 			}
 		}
 	}

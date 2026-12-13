@@ -287,7 +287,7 @@ func (a *app) machinePage(w http.ResponseWriter, r *http.Request, m store.Machin
 	now := overviewNow().UTC()
 	manage := m.Relation == store.RelOwner || m.Relation == store.RelMaintainer
 	v := &machinePageView{Name: m.Name, Base: "/ui/m/" + url.PathEscape(m.Name), Token: csrfOf(r), Relation: m.Relation, RelationLabel: label(l, machineRelationKeys, m.Relation), RelationTone: machineRelationTone[m.Relation],
-		Owner: m.Owner, OwnerOrg: m.OwnerOrg, FirstSeen: shortAgo(l, now, parseTime(m.FirstSeen)), LastSeen: shortAgo(l, now, parseTime(m.LastSeen)),
+		Owner: m.Owner, OwnerOrg: m.OwnerOrg, FirstSeen: longAge(l, now, parseTime(m.FirstSeen)), LastSeen: longAge(l, now, parseTime(m.LastSeen)),
 		CanManage: manage && browserPrincipal(r).May(store.RightOrgMachines), PersonOwned: m.OwnerOrg == ""}
 	if m.OwnerOrg != "" {
 		v.OwnerOrgHref = "/ui/" + url.PathEscape(m.OwnerOrg)
@@ -428,7 +428,7 @@ func machineItems(l lang, m store.Machine, now time.Time) []tlItem {
 			body = html.EscapeString(machineEventDetail(l, e))
 		}
 		items = append(items, tlItem{ID: "event-" + strconv.Itoa(len(m.Events)-i), Act: "machine." + e.Action, Who: e.Actor, Icon: machineEventIcons[e.Action],
-			Head: template.HTML(head), Age: shortAgo(l, now, parseTime(e.CreatedAt)), Body: template.HTML(body)})
+			Head: template.HTML(head), Age: longAge(l, now, parseTime(e.CreatedAt)), Body: template.HTML(body)})
 	}
 	return items
 }
