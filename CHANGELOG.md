@@ -184,10 +184,12 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   contradicted) or failure, with the link to the run when `--check-public-url`
   is set; a public repository gets numbers only, a private one references and
   files, never the text of a criterion. A run that ends without a verdict (model,
-  budget, timeout, a run that died), a head commit no run reviewed and a pull
-  request that touches no request are neutral with the reason, never a failure
-  of the change; ghosttree holds the merge for the first two until a new run or
-  an owner releases it. Without the right Checks: write the run page and the
+  budget, timeout, a run that died) and a head commit no run reviewed show as
+  "action required" with the reason and the link to ghosttree (a required check
+  must not be satisfied by a review that did not happen; without a link they
+  fail), and say that this is no verdict on the change; an owner releases them
+  in ghosttree, which turns the check to success. A pull request that touches no
+  request is neutral. Without the right Checks: write the run page and the
   pull request say so, and the verdict is written once the right is there. A
   workflow that declares `results: comment` also writes one comment that every
   push updates and, where the App holds Pull requests: write, a review that asks
@@ -288,6 +290,19 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   model and checks every result, but writes no proposal, note or automatic
   approval; its run page shows what would have been created. A run by hand
   names who started it and counts against the hourly cap of its trigger.
+- Branch knowledge after a merge: the workflow block `ghosttree/branch-knowledge`
+  (template "Branch knowledge after a merge") reviews, when a pull request is
+  merged, every entry that applied to its head branch alone and that members
+  read, and gives each one outcome with a reason and a quote from the entry:
+  archive it (retired with a reason, never deleted), lift it to the project, or
+  lift it to the branch the change was merged into. The results are the new
+  kinds `knowledge_retire` and `knowledge_promote`. Every verdict is a
+  proposal that a person with the right to edit the entry accepts; none
+  applies by itself, since an entry's text may come from an agent. Only where
+  an entry applies, or whether it still does, changes, never its text, and an
+  accepted verdict can be undone from the run page. Only entries written since
+  the last merge of the same branch are judged, and default or development
+  branches (such as dev into main) are not.
 
 - Docker: a `Dockerfile` (static `ctx` on a base without a shell, run as an
   unprivileged user, read-only file system), an image per release on

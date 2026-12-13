@@ -33,6 +33,7 @@ func init() {
 		"wf.review.skipped":              {"Skipped", "Übersprungen"},
 		"wf.review.empty":                {"Nothing to review", "Nichts zu prüfen"},
 		"wf.review.check_neutral":        {"Neutral", "Neutral"},
+		"wf.review.check_action":         {"Action required", "Handlung nötig"},
 		"wf.review.counts":               {"%[1]d proven, %[2]d open, %[3]d contradicted; %[4]d hold the merge", "%[1]d belegt, %[2]d offen, %[3]d widersprochen; %[4]d halten den Merge an"},
 		"wf.review.pull":                 {"Pull request", "Pull Request"},
 		"wf.review.check":                {"Check run ghosttree Review on GitHub", "Check-Run ghosttree Review auf GitHub"},

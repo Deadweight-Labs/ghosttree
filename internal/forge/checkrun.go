@@ -20,6 +20,9 @@ const (
 	CheckSuccess = "success"
 	CheckFailure = "failure"
 	CheckNeutral = "neutral"
+	// CheckActionRequired holds a required check until somebody acts: a review that
+	// has no verdict must never let a pull request through (REQ-838).
+	CheckActionRequired = "action_required"
 	// CheckInProgress is no conclusion: the check run is written as running
 	// (status in_progress) and gets its conclusion with a later call (REQ-838).
 	CheckInProgress = "in_progress"
@@ -49,7 +52,7 @@ func (g *GitHubApp) PublishCheckRun(ctx context.Context, installationID int64, r
 		return 0, fmt.Errorf("check run: repo must look like github.com/owner/repo and the sha must be hexadecimal")
 	}
 	switch run.Conclusion {
-	case CheckSuccess, CheckFailure, CheckNeutral, CheckInProgress:
+	case CheckSuccess, CheckFailure, CheckNeutral, CheckActionRequired, CheckInProgress:
 	default:
 		return 0, fmt.Errorf("check run: conclusion must be success, failure, neutral or in_progress")
 	}

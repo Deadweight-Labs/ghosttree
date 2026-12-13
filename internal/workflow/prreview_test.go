@@ -473,7 +473,7 @@ func TestAFailedReviewEndsTheCheckRunAsNeutral(t *testing.T) {
 	}
 	rv := e.review(headOne)
 	last := e.fg.checks[len(e.fg.checks)-1]
-	if rv.State != store.ReviewFailed || last.run.Conclusion != forge.CheckNeutral || !strings.Contains(last.run.Title, "did not run to its end") || !strings.Contains(last.run.Summary, "no verdict on the change") {
+	if rv.State != store.ReviewFailed || last.run.Conclusion != forge.CheckActionRequired || !strings.Contains(last.run.Title, "did not run to its end") || !strings.Contains(last.run.Summary, "no verdict on the change") {
 		t.Fatalf("review %+v, check %+v", rv, last.run)
 	}
 	if g, _ := e.st.PRGateFor(project, 7); g.State != store.GateBlocked {

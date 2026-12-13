@@ -97,11 +97,17 @@ func (p *ReviewPublisher) rest(key string, until time.Time) {
 
 func restKey(kind string, installation int64) string { return fmt.Sprintf("%s:%d", kind, installation) }
 
-func (p *ReviewPublisher) link(project string, runID int64) string {
-	if p.BaseURL == "" || runID <= 0 {
+func (p *ReviewPublisher) link(project string, runID, pr int64) string {
+	if p.BaseURL == "" {
 		return ""
 	}
-	return fmt.Sprintf("%s/ui/%s/workflows/runs/%d", strings.TrimRight(p.BaseURL, "/"), strings.TrimPrefix(project, "github.com/"), runID)
+	base := fmt.Sprintf("%s/ui/%s", strings.TrimRight(p.BaseURL, "/"), strings.TrimPrefix(project, "github.com/"))
+	if runID > 0 {
+		return fmt.Sprintf("%s/workflows/runs/%d", base, runID)
+	}
+	// A commit no run reviewed has no run page: the pull request page says why and
+	// offers the release.
+	return fmt.Sprintf("%s/pulls/%d", base, pr)
 }
 
 // Begin stores a review of a head commit as running and shows it as running on
@@ -197,7 +203,7 @@ func (p *ReviewPublisher) publish(ctx context.Context, rv store.PRReview) (store
 		return rv, err
 	}
 	overridden := p.Store.PRReviewOverridden(rv.Project, rv.PR, rv.HeadSHA)
-	run := renderReviewCheck(rv, private, overridden, p.link(rv.Project, rv.RunID))
+	run := renderReviewCheck(rv, private, overridden, p.link(rv.Project, rv.RunID, rv.PR))
 	id, err := p.Forge.PublishCheckRun(ctx, inst, rv.Project, rv.HeadSHA, run, rv.CheckRunID)
 	var rl *forge.RateLimitError
 	switch {
@@ -225,6 +231,8 @@ func (p *ReviewPublisher) publish(ctx context.Context, rv store.PRReview) (store
 		state = store.CheckStateFailure
 	case forge.CheckNeutral:
 		state = store.CheckStateNeutral
+	case forge.CheckActionRequired:
+		state = store.CheckStateActionRequired
 	}
 	rv, err = note(id, state, "")
 	// Comment and review of the bot only where the workflow asked for them.
@@ -261,7 +269,7 @@ func (p *ReviewPublisher) bot(ctx context.Context, inst int64, rv store.PRReview
 		}
 		return true
 	}
-	body := renderReviewBody(rv, private, overridden, p.link(rv.Project, rv.RunID))
+	body := renderReviewBody(rv, private, overridden, p.link(rv.Project, rv.RunID, rv.PR))
 	id, err := p.Forge.UpsertPullComment(ctx, inst, rv.Project, rv.PR, body, commentID)
 	if handle(err) {
 		return
@@ -331,11 +339,19 @@ func renderReviewCheck(rv store.PRReview, private, overridden bool, link string)
 		run.Conclusion = forge.CheckSuccess
 	case rv.State == store.ReviewBlock:
 		run.Conclusion = forge.CheckFailure
-	default:
-		// No verdict (failed, skipped) or nothing to judge (empty): neutral, with
-		// the reason, so that an infrastructure failure never reads as a verdict
-		// on the change.
+	case rv.State == store.ReviewEmpty:
+		// Nothing to judge: neutral is right, there is nothing to hold.
 		run.Conclusion = forge.CheckNeutral
+	default:
+		// No verdict (failed, skipped, a run that died): neutral would satisfy a
+		// required check and let the pull request through unreviewed, so the check
+		// asks for action, with the link to the run in ghosttree. Without a link
+		// (no public address set) it fails instead of asking. The text says that
+		// this is no verdict on the change.
+		run.Conclusion = forge.CheckFailure
+		if link != "" {
+			run.Conclusion = forge.CheckActionRequired
+		}
 	}
 	run.Summary = renderReviewBody(rv, private, overridden, link)
 	return run
@@ -354,7 +370,7 @@ func renderReviewBody(rv store.PRReview, private, overridden bool, link string) 
 		if private && rv.Reason != "" {
 			fmt.Fprintf(&b, "Reason: %s.\n", mdText(rv.Reason))
 		}
-		b.WriteString("This is no verdict on the change.\n")
+		b.WriteString("This is no verdict on the change. An owner of the project can release the commit in ghosttree (the pull request page), or a new run gives a verdict.\n")
 	}
 	if overridden && rv.State != store.ReviewPass {
 		b.WriteString("\nAn owner released this commit with a reason that is recorded in ghosttree.\n")

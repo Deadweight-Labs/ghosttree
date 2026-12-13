@@ -35,7 +35,7 @@ var wfReviewStates = map[string]struct{ key, tone string }{
 
 var wfCheckStates = map[string]struct{ key, tone string }{
 	store.CheckStateInProgress: {"wf.review.check_running", "wait"}, store.CheckStateSuccess: {"wf.review.check_success", "ok"},
-	store.CheckStateFailure: {"wf.review.check_failure", "bad"}, store.CheckStateNeutral: {"wf.review.check_neutral", "wait"},
+	store.CheckStateFailure: {"wf.review.check_failure", "bad"}, store.CheckStateNeutral: {"wf.review.check_neutral", "wait"}, store.CheckStateActionRequired: {"wf.review.check_action", "bad"},
 }
 
 func (a *app) wfReviewOf(l lang, remote string, runID int64) *wfReviewView {

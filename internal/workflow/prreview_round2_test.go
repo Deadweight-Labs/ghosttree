@@ -122,7 +122,7 @@ func TestARunningReviewThatDiedIsEndedAndPublishedAsNeutral(t *testing.T) {
 	e.pub.Sweep(context.Background())
 	got := e.review(headOne)
 	last := e.fg.checks[len(e.fg.checks)-1]
-	if got.State != store.ReviewFailed || got.Reason == "" || last.run.Conclusion != forge.CheckNeutral || last.existing != e.fg.checks[0].id || got.CheckState != store.CheckStateNeutral {
+	if got.State != store.ReviewFailed || got.Reason == "" || last.run.Conclusion != forge.CheckActionRequired || last.existing != e.fg.checks[0].id || got.CheckState != store.CheckStateActionRequired {
 		t.Fatalf("after the sweep: %+v %+v", got, last)
 	}
 	// The ghosttree side blocks and offers the override; the owner releases it.
@@ -152,12 +152,12 @@ func TestACommitNobodyReviewedGetsASkippedReviewAndAnOverrideWorksWhilePending(t
 	}
 	e.pub.Sweep(context.Background())
 	all, _ := e.st.PRReviewsOf(project, 9)
-	if len(all) != 1 || all[0].State != store.ReviewSkipped || all[0].Reason == "" || all[0].CheckState != store.CheckStateNeutral {
+	if len(all) != 1 || all[0].State != store.ReviewSkipped || all[0].Reason == "" || all[0].CheckState != store.CheckStateActionRequired {
 		t.Fatalf("skipped review: %+v", all)
 	}
 	var found bool
 	for _, c := range e.fg.checks {
-		if c.sha == headTwo && c.run.Conclusion == forge.CheckNeutral && strings.Contains(c.run.Title, "No review ran") {
+		if c.sha == headTwo && c.run.Conclusion == forge.CheckActionRequired && strings.Contains(c.run.Title, "No review ran") {
 			found = true
 		}
 	}
@@ -243,7 +243,7 @@ func TestTheBotNeverApprovesAndCommentsOnlyWhereAsked(t *testing.T) {
 		t.Fatalf("a failed review wrote a review: %+v", e.fg.reviews)
 	}
 	last := e.fg.checks[len(e.fg.checks)-1]
-	if last.sha != headTwo || last.run.Conclusion != forge.CheckNeutral {
+	if last.sha != headTwo || last.run.Conclusion != forge.CheckActionRequired {
 		t.Fatalf("check of the failed run: %+v", last)
 	}
 	// Without `results: comment` nothing of the bot is written (see the other tests too).
@@ -275,8 +275,36 @@ func TestAPushDuringTheReviewEndsItAsNeutral(t *testing.T) {
 	if rv.State != store.ReviewFailed || !strings.Contains(rv.Reason, "moved") {
 		t.Fatalf("review of the old head: %+v", rv)
 	}
-	if last := e.fg.checks[len(e.fg.checks)-1]; last.sha != headOne || last.run.Conclusion != forge.CheckNeutral {
+	if last := e.fg.checks[len(e.fg.checks)-1]; last.sha != headOne || last.run.Conclusion != forge.CheckActionRequired {
 		t.Fatalf("check: %+v", last)
+	}
+}
+
+// A review without a verdict never lets a required check through: neutral would
+// satisfy it, so the check asks for action; only nothing-to-judge is neutral, and
+// without a link to ghosttree the check fails instead.
+func TestAReviewWithoutVerdictIsNeverNeutral(t *testing.T) {
+	for _, c := range []struct {
+		state, link, want string
+	}{
+		{store.ReviewFailed, "https://x/run", forge.CheckActionRequired},
+		{store.ReviewSkipped, "https://x/run", forge.CheckActionRequired},
+		{store.ReviewFailed, "", forge.CheckFailure},
+		{store.ReviewEmpty, "https://x/run", forge.CheckNeutral},
+		{store.ReviewBlock, "https://x/run", forge.CheckFailure},
+		{store.ReviewPass, "https://x/run", forge.CheckSuccess},
+	} {
+		run := renderReviewCheck(store.PRReview{State: c.state, Reason: "x"}, true, false, c.link)
+		if run.Conclusion != c.want || run.DetailsURL != c.link {
+			t.Errorf("%s with link %q: %s, want %s", c.state, c.link, run.Conclusion, c.want)
+		}
+		// An owner's override releases every one of them.
+		if o := renderReviewCheck(store.PRReview{State: c.state}, true, true, c.link); o.Conclusion != forge.CheckSuccess {
+			t.Errorf("%s overridden: %s", c.state, o.Conclusion)
+		}
+	}
+	if run := renderReviewCheck(store.PRReview{State: store.ReviewFailed}, true, false, "https://x"); !strings.Contains(run.Summary, "no verdict on the change") || !strings.Contains(run.Summary, "owner") {
+		t.Fatalf("summary: %s", run.Summary)
 	}
 }
 

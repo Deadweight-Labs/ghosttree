@@ -41,11 +41,12 @@ const (
 
 // What the check run on GitHub shows for a review (PRReview.CheckState).
 const (
-	CheckStateNone       = ""
-	CheckStateInProgress = "in_progress"
-	CheckStateSuccess    = "success"
-	CheckStateFailure    = "failure"
-	CheckStateNeutral    = "neutral"
+	CheckStateNone           = ""
+	CheckStateInProgress     = "in_progress"
+	CheckStateSuccess        = "success"
+	CheckStateFailure        = "failure"
+	CheckStateNeutral        = "neutral"
+	CheckStateActionRequired = "action_required"
 )
 
 // Why nothing is on GitHub (PRReview.PublishNote); the run page and the pull
@@ -631,8 +632,8 @@ func (s *Store) PRReviewsToSync(limit int) ([]PRReview, error) {
 		return s.reader.PRReviewsToSync(limit)
 	}
 	rows, err := s.db.Query(`SELECT `+prReviewCols+` FROM pr_reviews r WHERE r.state IN ('pass','block','failed','skipped','empty') AND r.publish_note NOT IN ('no_app','commit_gone')
-		AND (r.check_state NOT IN ('success','failure','neutral') OR
-		     (r.check_state IN ('failure','neutral') AND EXISTS(SELECT 1 FROM pr_review_overrides o WHERE o.project=r.project AND o.pr=r.pr AND o.head_sha=r.head_sha)))
+		AND (r.check_state NOT IN ('success','failure','neutral','action_required') OR
+		     (r.check_state IN ('failure','neutral','action_required') AND EXISTS(SELECT 1 FROM pr_review_overrides o WHERE o.project=r.project AND o.pr=r.pr AND o.head_sha=r.head_sha)))
 		AND r.finished_at>=? ORDER BY r.id LIMIT ?`, time.Now().UTC().Add(-24*time.Hour).Format(time.RFC3339), limit)
 	if err != nil {
 		return nil, err
