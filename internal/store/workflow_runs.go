@@ -503,7 +503,8 @@ func (s *Store) WorkflowWorkPending() (events, runs bool) {
 // digits, '-', '_', '.', '/' and '@', up to 100 bytes.
 func cleanWorkflowName(name string) (string, bool) {
 	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 100 {
+	if name == "" || len(name) > 100 || name == "system" || name == "ghosttree" {
+		// The two names the server signs its own notes with.
 		return "", false
 	}
 	for _, r := range name {

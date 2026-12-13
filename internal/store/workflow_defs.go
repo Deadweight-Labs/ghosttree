@@ -147,7 +147,7 @@ func WorkflowDefHash(text string) string {
 func CleanWorkflowDefName(name string) (string, bool) {
 	name = strings.TrimSpace(name)
 	// "new" and "runs" are addresses of the tab (the form, the pages of runs).
-	if len(name) < 2 || len(name) > 64 || name == "new" || name == "runs" {
+	if len(name) < 2 || len(name) > 64 || name == "new" || name == "runs" || name == "system" || name == "ghosttree" {
 		return "", false
 	}
 	for _, r := range name {

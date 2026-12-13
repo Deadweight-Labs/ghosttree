@@ -24,7 +24,7 @@ type Template struct {
 }
 
 // TemplateNames lists the templates in the order the tab offers them.
-var TemplateNames = []string{"wissen-nach-merge", "wuensche-im-pr", "idee-abgleich", "kriterien-aus-diskussion", "merge-abschluss", "branch-wissen-nach-merge", "repo-chronik", "pr-review", "pr-review-opened"}
+var TemplateNames = []string{"wissen-nach-merge", "wuensche-im-pr", "idee-abgleich", "kriterien-aus-diskussion", "merge-abschluss", "branch-wissen-nach-merge", "repo-chronik", "pr-review", "pr-review-opened", "vorschlags-stau"}
 
 // TemplateByName finds a template.
 func TemplateByName(name string) (Template, bool) {

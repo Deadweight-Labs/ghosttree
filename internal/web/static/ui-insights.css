@@ -45,6 +45,13 @@ a:focus-visible > .ins-bar { outline: 2px solid var(--accent-fg); }
 .ins-table td { color: var(--fg-muted); }
 .ins-table b { color: var(--fg-default); font-weight: 600; }
 
+/* The proposals of workflows (REQ-847): a table with a head; below the minimum of judged runs a row says how far it is. */
+.ins-props thead th { width: auto; font-size: 12px; font-weight: 400; color: var(--fg-muted); border-top: 0; }
+.ins-props thead th:first-child { width: 28%; }
+.ins-props tbody th a + a { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--accent-fg); }
+.ins-props .ins-sub { display: block; font-size: 12px; color: var(--fg-muted); }
+.ins-props .ins-wait { font-size: 13px; }
+
 @media (max-width: 820px) {
   .ins-pulses, .ins-charts { grid-template-columns: minmax(0, 1fr); }
 }
@@ -57,4 +64,8 @@ a:focus-visible > .ins-bar { outline: 2px solid var(--accent-fg); }
   .ins-table tr:first-child { border-top: 0; }
   .ins-table th { grid-column: 1 / -1; width: auto; border: 0; padding-bottom: 0; }
   .ins-table td { border: 0; padding: 2px 12px; }
+  .ins-props thead { display: none; }
+  .ins-props tbody tr { grid-template-columns: repeat(3, 1fr); }
+  .ins-props td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--fg-muted); }
+  .ins-props td.ins-wait { grid-column: 1 / -1; }
 }

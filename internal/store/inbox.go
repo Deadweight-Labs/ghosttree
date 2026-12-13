@@ -36,6 +36,11 @@ const (
 	InboxTask      = "task"
 	InboxDecision  = "decision"
 	InboxAttention = "attention"
+	// InboxProposals is what one run of a workflow proposes and waits for a
+	// person to decide, decided in a batch (REQ-847); InboxHintKind is a note
+	// that asks for nothing and leaves when it is read or after two weeks.
+	InboxProposals = "proposals"
+	InboxHintKind  = "hint"
 )
 
 // Zustände eines Eintrags: offen oder erledigt.
@@ -84,6 +89,12 @@ type InboxEntry struct {
 	// QuickAnswer steht an einem erledigten Eintrag, der mit einem Vorschlag
 	// beantwortet wurde.
 	QuickAnswer *QuickAnswer `json:"quick_answer,omitempty"`
+	// Count and Items belong to a run's proposals (InboxProposals): how many
+	// wait and what each one is. Source is the workflow of a proposal or the
+	// author of a hint.
+	Count  int            `json:"count,omitempty"`
+	Items  []ProposalItem `json:"items,omitempty"`
+	Source string         `json:"source,omitempty"`
 	// sender ist die Kennung des fragenden Agenten einer Frage im Raum.
 	sender string
 }
@@ -205,6 +216,29 @@ func (a *ProjectAccess) Inbox(ca CoordAccess, f InboxFilter) ([]InboxEntry, erro
 				if e := decisionEntry(d, InboxDone); e.At >= since {
 					done = append(done, e)
 				}
+			}
+		}
+	}
+
+	if wantOpen {
+		groups, err := a.WorkflowProposalGroups(f.Project)
+		if err != nil {
+			return nil, err
+		}
+		for _, g := range groups {
+			if len(g.Items) > 0 {
+				open = append(open, proposalsEntry(g))
+			}
+		}
+		if hints, err := a.st.InboxHintsOf(a.account, limit); err == nil {
+			for _, h := range hints {
+				if p := scope.NormalizeRemote(strings.TrimSpace(f.Project)); p != "" && h.Project != "" && h.Project != p {
+					continue
+				}
+				if h.Project != "" && !slices.Contains(a.Projects(), h.Project) {
+					continue
+				}
+				open = append(open, hintEntry(h))
 			}
 		}
 	}
