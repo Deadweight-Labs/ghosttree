@@ -423,7 +423,7 @@ const taskListMax = 200
 // tasksTabCount ist die Zahl der offenen Aufgaben, die der Betrachter am Projekt
 // lesen darf, für den Reiter.
 func (a *app) tasksTabCount(pa *store.ProjectAccess, remote string) string {
-	return countText(len(a.repoOpenTasks(pa, remote)))
+	return scanCount(len(a.repoOpenTasks(pa, remote)), scanTasks)
 }
 
 // HasFirst says whether the page opens with the bubble: the text, where, the

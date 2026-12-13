@@ -62,7 +62,7 @@ var table = []Core{
 		Lead:    "Search what ghosttree knows before you write or re-derive it: knowledge (pitfalls, decisions, notes, plans), file descriptions and the ledger. The default search leaves out session transcripts: ask for them with kind=sessions or action=sessions. Defaults to this project, branch and machine; project or all_projects looks further.",
 		Default: "search",
 		Actions: []Action{
-			{Name: "search", Tool: "context_search", Line: "words and/or qualifiers in query; knowledge_id reads one entry in full (plans, specs); kind narrows to knowledge, requests, sessions, files"},
+			{Name: "search", Tool: "context_search", Line: "words and/or qualifiers in query; knowledge_id reads one entry in full; kind narrows to knowledge, requests, sessions, files"},
 			{Name: "sessions", Tool: "context_sessions", Line: "list or search past sessions (query), or read one transcript (session_id or session_ref)"},
 			{Name: "file_history", Tool: "context_file_history", Line: "how the description of a path changed, as a diff (path; full for old wording)"},
 			{Name: "preset_list", Tool: "search_preset", Inner: "list", Line: "saved searches"},
@@ -78,7 +78,7 @@ var table = []Core{
 		Default: "context",
 		Actions: []Action{
 			{Name: "context", Tool: "context_get", Line: "with paths: the descriptions of those paths and their directories; without: the briefing of this project, branch and machine"},
-			{Name: "link", Tool: "open_link", Line: "web link and short card for REQ-n, TASK-n, PAIN-n, IDEA-n, KN-n, pr:n or preset:name (ref), for the human"},
+			{Name: "link", Tool: "open_link", Line: "web link and short card for REQ-n, TASK-n, PAIN-n, IDEA-n, KN-n, pr:n or preset:name (ref)"},
 			{Name: "commit", Tool: "commit_get", Line: "what was said about a commit (commit: 7+ hex characters)"},
 			{Name: "pull", Tool: "pull_get", Line: "one pull request with package, checklist and anchored knowledge (pr)"},
 			{Name: "pulls", Rare: true, Tool: "pull_list", Line: "pull requests (state, branch, author)"},
@@ -86,6 +86,7 @@ var table = []Core{
 			{Name: "machine", Rare: true, Tool: "machine_get", Line: "a machine and its sharing (name; none lists yours)"},
 			{Name: "snapshot_list", Rare: true, Tool: "context_snapshot_list", Line: "named snapshots"},
 			{Name: "snapshot_get", Rare: true, Tool: "context_snapshot_get", Line: "one snapshot (name; domain, key)"},
+			{Name: "session_share", Rare: true, Tool: "session_share", Line: "my sessions shared with the project? (project)"},
 		},
 	},
 	{
@@ -95,7 +96,7 @@ var table = []Core{
 		Default: "remember",
 		Actions: []Action{
 			{Name: "remember", Tool: "context_remember", Line: "store an entry (type, title, body, scope_hint; explanation for reviewers; supersedes with supersede_reason replaces older ones). A decision says why, which alternatives were rejected, the tradeoffs. Repo knowledge about a host gets scope_hint project plus machine"},
-			{Name: "describe_file", Tool: "context_describe_file", Line: "what a file or directory does that the code does not show (intent, limits, connections), instead of an explanatory comment (path, description; nothing_to_say when the code says it all). The gardener describes new and changed files after the merge"},
+			{Name: "describe_file", Tool: "context_describe_file", Line: "what a file or directory does that the code does not show (intent, limits, connections), instead of an explanatory comment (path, description; nothing_to_say when the code says it all)."},
 			{Name: "retire", Tool: "context_retire", Line: "an entry whose subject no longer exists (id, reason)"},
 			{Name: "supersede", Tool: "context_supersede", Line: "mark an existing entry as the replacement of older ones (id, supersedes, reason)"},
 			{Name: "move", Rare: true, Tool: "context_move", Line: "move an entry to another project, machine or global (id)"},

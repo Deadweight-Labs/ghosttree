@@ -55,7 +55,7 @@ func bandOf(t *testing.T, page string) []string {
 // page of the repository: same tabs, same order, nothing moves when one opens.
 func TestRepoTabsCarryTheirNameAndKeepOneOrderOnEveryPage(t *testing.T) {
 	e := ovEnv(t)
-	pages := []string{"", "/issues", "/pulls", "/knowledge", "/runbooks", "/sessions", "/features", "/commits", "/tasks", "/packages", "/settings"}
+	pages := []string{"", "/issues", "/pulls", "/knowledge", "/runbooks", "/sessions", "/features", "/commits", "/branches", "/tasks", "/packages", "/issues?q=is%3Aidea+is%3Aopen", "/review", "/context", "/docs", "/insights", "/settings"}
 	var want []string
 	for _, p := range pages {
 		status, page := fetchPage(t, e.Lead, e.Base+"/ui/x/shell"+p)
@@ -65,15 +65,15 @@ func TestRepoTabsCarryTheirNameAndKeepOneOrderOnEveryPage(t *testing.T) {
 		got := bandOf(t, page)
 		if want == nil {
 			want = got
-			if len(want) < 11 {
-				t.Fatalf("the band of a lead lacks tabs: %v", want)
+			if len(want) < 6 || len(want) > 7 {
+				t.Fatalf("the band of a lead has %d tabs, want six or seven: %v", len(want), want)
 			}
 			for _, tab := range want {
 				if _, label, _ := strings.Cut(tab, ":"); strings.TrimSpace(label) == "" {
 					t.Errorf("tab %q has no name", tab)
 				}
 			}
-			for _, key := range []string{"rooms", "sessions", "features", "commits", "tasks", "packages", "settings"} {
+			for _, key := range []string{"code", "issues", "pulls", "knowledge", "insights", "settings"} {
 				if !strings.Contains(strings.Join(want, " "), key+":") {
 					t.Errorf("the band lacks %s: %v", key, want)
 				}

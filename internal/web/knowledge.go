@@ -662,10 +662,11 @@ func knowledgeUIRow(l lang, k KnowledgeRow, raw store.Knowledge, base string, ll
 }
 
 // stateCount is the number beside a state tab: the real number, "0" included,
-// and "n+" when the list was cut there.
+// and none when the list was cut there.
 func stateCount(n int, more bool) string {
 	if more {
-		return strconv.Itoa(n) + "+"
+		// The list was cut: the real number is not known, so none is shown.
+		return ""
 	}
 	return strconv.Itoa(n)
 }
@@ -691,7 +692,14 @@ func (a *app) knowledgeSegs(r *http.Request, pa *store.ProjectAccess, l lang, pr
 	if !a.shellBaseFor(r).who.reviewer {
 		return nil
 	}
-	pending := countText(a.pendingFor(pa, project))
+	// In a repository the sidebar of the Knowledge tab holds these pages (REQ-841).
+	if rv := repoFrom(r); rv != nil && len(rv.Side) > 0 {
+		return nil
+	}
+	pending := ""
+	if n, ok := a.pendingCount(pa, project); ok {
+		pending = countText(n)
+	}
 	segs := []knSeg{
 		{Kind: "entries", Label: l.msg("knowledge.seg.entries"), Href: knowledgeBase(r, project), Count: entries},
 		{Kind: "review", Label: l.msg("knowledge.seg.review"), Href: knowledgeSub(r, project, "/ui/review", "/review"), Count: pending},
@@ -880,7 +888,7 @@ func (a *app) reviewPage(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	pa := a.access(r)
 	project := a.projectParam(r)
-	r = a.repoScopedChosen(r, project, "knowledge")
+	r = a.repoScopedChosen(r, project, "review")
 	hidden, stop := a.gateList(w, r, pa, project, store.ResKnowledge)
 	if stop {
 		return

@@ -185,4 +185,17 @@
     addEventListener("resize", () => { clearTimeout(waiting); waiting = setTimeout(start, 60); });
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(start);
   }
+
+  // The sidebar of a tab is a row on a phone: the open page is brought into view.
+  const side = () => {
+    for (const nav of document.querySelectorAll(".rside-nav")) {
+      const on = nav.querySelector("a.sel");
+      if (!on || nav.scrollWidth <= nav.clientWidth) continue;
+      const box = nav.getBoundingClientRect();
+      const at = on.getBoundingClientRect();
+      nav.scrollLeft += at.left - box.left - (box.width - at.width) / 2;
+    }
+  };
+  side();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(side);
 })();

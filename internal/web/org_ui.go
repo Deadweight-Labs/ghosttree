@@ -191,7 +191,7 @@ func (a *app) orgPage(w http.ResponseWriter, r *http.Request, org store.Org, tab
 		for _, p := range projects {
 			pa := a.access(r)
 			row := orgRepoRow{Name: names[p.Remote], Href: repoHref(p.Remote), Shared: p.Shared, Remote: p.Remote, User: org.IsUser(),
-				Issues: orZero(a.openIssues(pa, p.Remote)), Knowledge: orZero(a.knowledgeCount(pa, p.Remote))}
+				Issues: orZero(a.openIssues(pa, p.Remote)), Knowledge: a.knowledgeCount(pa, p.Remote)}
 			if row.User {
 				row.Collaborators = a.store.ProjectCollaborators(p.Remote)
 			}

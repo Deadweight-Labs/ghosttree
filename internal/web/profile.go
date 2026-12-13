@@ -23,6 +23,8 @@ type profileView struct {
 	GitHub *profileGitHub
 	// Notify are the switches of the block "Notifications".
 	Notify []profileNotify
+	// Sessions are the repos with the switch "share my sessions with the project".
+	Sessions []profileSessionShare
 }
 
 // profileDevice is a machine the account signed in on: the name of ctx login
@@ -35,6 +37,7 @@ const (
 	profileMailSection     = "mail"
 	profilePasswordSection = "password"
 	profileGitHubSection   = "github"
+	profileSessionsSection = "sessions"
 )
 
 // profileNote is an answer shown at its form; Bad is a refusal.
@@ -98,6 +101,7 @@ func (a *app) renderProfile(w http.ResponseWriter, r *http.Request, status int, 
 		}
 	}
 	v.Notify = a.profileNotifyRows(r, l)
+	v.Sessions = a.profileSessionShareRows(r, l)
 	if gh, ok := a.githubBlock(r); ok {
 		v.GitHub = &gh
 	}
@@ -106,6 +110,8 @@ func (a *app) renderProfile(w http.ResponseWriter, r *http.Request, status int, 
 		v.Notice, v.NoticeAt = l.msg("profile.saved"), profileName
 	case "renamed":
 		v.Notice, v.NoticeAt = l.msg("profile.saved_as", v.Name), profileName
+	case "sessions_shared":
+		v.Notice, v.NoticeAt = l.msg("profile.sessions.done", r.URL.Query().Get("n")), profileSessionsSection
 	case "github_linked":
 		v.Notice, v.NoticeAt = l.msg("profile.gh.linked"), profileGitHubSection
 	case "github_unlinked":
