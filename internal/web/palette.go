@@ -424,15 +424,19 @@ func (a *app) newPickPage(w http.ResponseWriter, r *http.Request) {
 	extra := r.URL.Query()
 	extra.Del("kind")
 	form := func(remote string) string {
-		href := newFormHref(repoHref(remote), kind)
-		if len(extra) == 0 {
-			return href
+		u, err := url.Parse(newFormHref(repoHref(remote), kind))
+		if err != nil {
+			return repoHref(remote)
 		}
-		sep := "?"
-		if strings.Contains(href, "?") {
-			sep = "&"
+		q := u.Query()
+		for k, vs := range extra {
+			for _, v := range vs {
+				q.Add(k, v)
+			}
 		}
-		return href + sep + extra.Encode()
+		// Scheme and host stay empty: the address is a path on this site,
+		// and what the request brought only goes into the query.
+		return (&url.URL{Path: u.Path, RawQuery: q.Encode()}).String()
 	}
 	if len(remotes) == 1 {
 		http.Redirect(w, r, form(remotes[0]), http.StatusFound)

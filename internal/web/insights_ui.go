@@ -183,6 +183,25 @@ func (a *app) insightsPage(w http.ResponseWriter, r *http.Request) {
 		}, nil, func(f float64) string { return "$" + strconv.FormatFloat(math.Round(f*100)/100, 'f', -1, 64) })})
 	}
 
+	if in.Total.Workflow != nil && in.Total.Workflow.Wishes.Wishes > 0 {
+		captured := make([]float64, len(in.Buckets))
+		fresh := make([]float64, len(in.Buckets))
+		for i, b := range in.Buckets {
+			if b.Workflow != nil {
+				captured[i] = float64(b.Workflow.Wishes.Captured + b.Workflow.Wishes.Partial + b.Workflow.Wishes.Done)
+				fresh[i] = float64(b.Workflow.Wishes.New)
+			}
+		}
+		whole := func(f float64) string { return fmt.Sprintf("%.0f", f) }
+		v.Charts = append(v.Charts, insightsChart{Title: l.msg("insights.chart.wishes"), Key: []insightsKey{{"lead", l.msg("insights.wishes.captured")}, {"open", l.msg("insights.wishes.new")}},
+			SVG: barChart(l.msg("insights.chart.wishes"), cats, []barSeries{
+				{Class: "lead", Vals: captured, Tips: tips(l.msg("insights.wishes.captured"), func(b store.InsightBucket) string {
+					return itoa(b.Workflow.Wishes.Captured + b.Workflow.Wishes.Partial + b.Workflow.Wishes.Done)
+				})},
+				{Class: "open", Vals: fresh, Tips: tips(l.msg("insights.wishes.new"), func(b store.InsightBucket) string { return itoa(b.Workflow.Wishes.New) })},
+			}, nil, whole)})
+	}
+
 	for _, kind := range store.InsightKinds {
 		if _, shown := in.Total.Created[kind]; !shown {
 			continue

@@ -472,6 +472,8 @@ func (a *app) wfResultRows(r *http.Request, pa *store.ProjectAccess, remote stri
 			row.RefHref = repoHref(remote) + "/issues/" + n
 		case strings.HasPrefix(res.Ref, "IDEA-"):
 			row.RefHref = repoHref(remote) + "/ideas/" + strings.TrimPrefix(res.Ref, "IDEA-")
+		case strings.HasPrefix(res.Ref, "PAIN-"):
+			row.RefHref = repoHref(remote) + "/pains/" + strings.TrimPrefix(res.Ref, "PAIN-")
 		case strings.HasPrefix(res.Ref, "FEAT-"):
 			row.RefHref = repoHref(remote) + "/features/" + strings.TrimPrefix(res.Ref, "FEAT-")
 		}
@@ -490,7 +492,7 @@ func (a *app) wfResultRows(r *http.Request, pa *store.ProjectAccess, remote stri
 }
 
 var wfKindKeys = map[string]string{
-	workflow.ResultKnowledge: "wf.kind.knowledge", workflow.ResultIssue: "wf.kind.issue", workflow.ResultCriterion: "wf.kind.criterion",
+	workflow.ResultKnowledge: "wf.kind.knowledge", workflow.ResultIssue: "wf.kind.issue", workflow.ResultCriterion: "wf.kind.criterion", workflow.ResultIdea: "wf.kind.idea", workflow.ResultPain: "wf.kind.pain",
 	workflow.ResultRelation: "wf.kind.relation", workflow.ResultDescription: "wf.kind.description",
 	workflow.ResultRequirement: "wf.kind.requirement", workflow.ResultComment: "wf.kind.comment",
 }

@@ -64,6 +64,10 @@
   & .wfresrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 16px; }
   & .wfresrow + .wfresrow { border-top: 1px solid var(--border-muted); }
   & .wfresrow form { margin: 0; }
+  & .wfbalrow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(6, 5.5rem); gap: 4px 12px; padding: 8px 16px; align-items: center; font-variant-numeric: tabular-nums; }
+  & .wfbalrow + .wfbalrow { border-top: 1px solid var(--border-muted); }
+  & .wfbalrow > span + span { text-align: right; }
+  & .wfbaltotal { font-weight: 600; }
   & .wftool + .wftool { border-top: 1px solid var(--border-muted); }
   & .wftool > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 16px; cursor: pointer; list-style: none; }
   & .wftool > summary::-webkit-details-marker { display: none; }

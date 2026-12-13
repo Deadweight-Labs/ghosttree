@@ -135,6 +135,53 @@ func (s *Store) OpenRequestTitles(project string, limit int) ([]RequestTitle, er
 	return out, rows.Err()
 }
 
+// RequestCriteria is an open issue with its criteria, as a run reads it.
+type RequestCriteria struct {
+	ID       int64
+	Title    string
+	Criteria []RequestCriterionLine
+}
+
+// RequestCriterionLine is one criterion of an issue: AC-<request>.<Number>.
+type RequestCriterionLine struct {
+	Number int
+	Text   string
+	State  string
+}
+
+// OpenRequestCriteria lists the open issues of a project with their
+// criteria, newest first, at most limit issues. Like OpenRequestTitles it
+// reads no rights; the caller drops what the audience may not read.
+func (s *Store) OpenRequestCriteria(project string, limit int) ([]RequestCriteria, error) {
+	if s.reader != nil {
+		return s.reader.OpenRequestCriteria(project, limit)
+	}
+	rows, err := s.db.Query(`SELECT r.id, r.title, COALESCE(c.number,0), COALESCE(c.description,''), COALESCE(c.state,'')
+		FROM (SELECT id, title FROM requests WHERE project=? AND state='open' ORDER BY id DESC LIMIT ?) r
+		LEFT JOIN request_criteria c ON c.request_id=r.id ORDER BY r.id DESC, c.number`, scopeNormalize(project), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RequestCriteria
+	for rows.Next() {
+		var id int64
+		var title string
+		var l RequestCriterionLine
+		if err := rows.Scan(&id, &title, &l.Number, &l.Text, &l.State); err != nil {
+			return nil, err
+		}
+		if len(out) == 0 || out[len(out)-1].ID != id {
+			out = append(out, RequestCriteria{ID: id, Title: title})
+		}
+		if l.Number > 0 {
+			last := &out[len(out)-1]
+			last.Criteria = append(last.Criteria, l)
+		}
+	}
+	return out, rows.Err()
+}
+
 // FeatureProjectOf is the project of an active feature, for the check of a
 // proposed relation; an unknown or retired feature has none.
 func (s *Store) FeatureProjectOf(id int64) (string, bool) {

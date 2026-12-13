@@ -70,8 +70,26 @@ type SessionRequest struct {
 	Project string
 }
 
+// SessionIdea is an idea the session recorded.
+type SessionIdea struct {
+	At      string
+	ID      int64
+	Title   string
+	Project string
+}
+
+// SessionPain is a pain the session recorded.
+type SessionPain struct {
+	At      string
+	ID      int64
+	Title   string
+	Project string
+}
+
 // SessionResults is everything above for one session, each list newest first.
 type SessionResults struct {
+	Ideas     []SessionIdea
+	Pains     []SessionPain
 	Criteria  []SessionCriterion
 	Knowledge []SessionKnowledgeEntry
 	Tasks     []SessionTask
@@ -193,6 +211,38 @@ func (s *Store) SessionResults(sess Session) (SessionResults, error) {
 			return out, err
 		}
 		out.Requests = append(out.Requests, q)
+	}
+	if err := closeRows(rows); err != nil {
+		return out, err
+	}
+
+	rows, err = s.stampedRows(sess, owner, "idea", `SELECT ea.at, i.id, i.title, i.project FROM ea JOIN ideas i ON i.id=ea.entry_id ORDER BY ea.at DESC, i.id DESC`)
+	if err != nil {
+		return out, err
+	}
+	for rows.Next() {
+		var q SessionIdea
+		if err := rows.Scan(&q.At, &q.ID, &q.Title, &q.Project); err != nil {
+			rows.Close()
+			return out, err
+		}
+		out.Ideas = append(out.Ideas, q)
+	}
+	if err := closeRows(rows); err != nil {
+		return out, err
+	}
+
+	rows, err = s.stampedRows(sess, owner, "pain", `SELECT ea.at, p.id, p.title, p.project FROM ea JOIN pains p ON p.id=ea.entry_id ORDER BY ea.at DESC, p.id DESC`)
+	if err != nil {
+		return out, err
+	}
+	for rows.Next() {
+		var q SessionPain
+		if err := rows.Scan(&q.At, &q.ID, &q.Title, &q.Project); err != nil {
+			rows.Close()
+			return out, err
+		}
+		out.Pains = append(out.Pains, q)
 	}
 	if err := closeRows(rows); err != nil {
 		return out, err
