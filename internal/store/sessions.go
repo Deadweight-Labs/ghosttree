@@ -123,6 +123,10 @@ func (s *Store) UpsertSession(sess Session) (int64, error) {
 	// dasselbe Konto und dieselbe Maschine (eine leere gespeicherte Maschine
 	// darf gesetzt werden). Sonst liefert RETURNING keine Zeile.
 	var id int64
+	// Ob die Session neu ist oder zum ersten Mal diesem Projekt zugeordnet wird,
+	// entscheidet, ob die Einstellung "Sessions teilen" greift (REQ-833).
+	var prevProject sql.NullString
+	_ = s.db.QueryRow(`SELECT project FROM sessions WHERE harness=? AND external_id=?`, sess.Harness, sess.ExternalID).Scan(&prevProject)
 	publicID, err := newPublicID()
 	if err != nil {
 		return 0, err
@@ -146,6 +150,9 @@ func (s *Store) UpsertSession(sess Session) (int64, error) {
 	// Stempel, die vor dem ersten Upload geschrieben wurden (REQ-620), bekommen
 	// jetzt ihre Session. Ein Fehler hier lässt sie offen, der Upload gilt.
 	_ = bindPendingActorsTx(s.db, id, account, sess.ExternalID, sess.Harness, sess.Scope.Machine)
+	if sess.Scope.Project != "" && (!prevProject.Valid || prevProject.String != sess.Scope.Project) {
+		_ = applyShareDefault(s.db, id, account, sess.Scope.Project)
+	}
 	return id, nil
 }
 

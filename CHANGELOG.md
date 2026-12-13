@@ -193,6 +193,22 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   limit on how far back they look. The insights show the wishes judged per week or month (captured, partly, done, new), for whoever may read the workflow runs. A database of before learns the new event
   at start-up in one write transaction.
 
+- A setting per person and repository, "Share my sessions with the project":
+  while it is on, new sessions of that person in the repository are shared
+  with its members, guests included, from the moment they arrive. "Share
+  existing" shares the sessions made before (the count first, then a
+  confirmation); switching the setting off leaves what is already shared
+  shared. It is in the profile (block Sessions, linked from the repository
+  settings). Switching it on and sharing existing sessions are done by the
+  person in the web page: the API refuses a token for them (403
+  `web_session_required`), and `ctx session share --default on|--backfill`
+  only prints the page (the backfill with the count). Switching off,
+  `ctx session share --default off --project <remote>` and reading the state
+  (`session_share` action of `context_get`, read only) work with a token. It is the owner's own, for
+  repositories they belong to; a token bound to a project and to reading
+  (the gardener's) reaches none of it. Workflows that read what people typed
+  (such as the pull request wishes) only read shared sessions, so this is
+  what lets them see a person's messages.
 - Workflows can be started by hand, like `workflow_dispatch` at GitHub: the
   button "Start run" on the page of a workflow, `ctx workflow run <name> --pr N
   [--idea N] [--dry-run]` and the MCP tool `workflow_run`. A dry run calls the

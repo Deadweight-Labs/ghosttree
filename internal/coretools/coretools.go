@@ -86,6 +86,7 @@ var table = []Core{
 			{Name: "machine", Rare: true, Tool: "machine_get", Line: "a machine and its sharing (name; none lists yours)"},
 			{Name: "snapshot_list", Rare: true, Tool: "context_snapshot_list", Line: "named snapshots"},
 			{Name: "snapshot_get", Rare: true, Tool: "context_snapshot_get", Line: "one snapshot (name; domain, key)"},
+			{Name: "session_share", Rare: true, Tool: "session_share", Line: "are my sessions shared with the project (project)"},
 		},
 	},
 	{

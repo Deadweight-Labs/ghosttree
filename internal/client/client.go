@@ -606,6 +606,29 @@ func (c *Client) ShareSession(id int64, shared bool) error {
 	return c.do("PUT", "/api/sessions/"+strconv.FormatInt(id, 10)+"/share", nil, map[string]bool{"shared": shared}, nil)
 }
 
+// SessionShareSettings lists, per project, whether the account shares new
+// sessions by default and how many of its sessions are still private.
+func (c *Client) SessionShareSettings() ([]store.SessionShareSetting, error) {
+	var out []store.SessionShareSetting
+	err := c.do("GET", "/api/account/session-sharing", nil, nil, &out)
+	return out, err
+}
+
+// SetSessionShareDefault turns "share my new sessions with the project" on or off.
+func (c *Client) SetSessionShareDefault(project string, on bool) error {
+	return c.do("PUT", "/api/account/session-sharing", nil, map[string]any{"project": project, "default": on}, nil)
+}
+
+// BackfillSessionShare shares the account's existing private sessions of a
+// project. Without confirm it only counts them.
+func (c *Client) BackfillSessionShare(project string, confirm bool) (int, error) {
+	var out struct {
+		Count int `json:"count"`
+	}
+	err := c.do("POST", "/api/account/session-sharing/backfill", nil, map[string]any{"project": project, "confirm": confirm}, &out)
+	return out.Count, err
+}
+
 func (c *Client) Sessions(filter scope.Axes, limit int) ([]store.Session, error) {
 	q := axesQuery(filter)
 	if limit > 0 {
