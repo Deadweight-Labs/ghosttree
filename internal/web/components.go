@@ -34,7 +34,9 @@ import (
 type bandTab struct {
 	Key, Label, Href, Icon, Count string
 	Mentions                      int
-	Current                       bool
+	// Dot is a mark behind the label (something in the sidebar waits for the viewer), never a number.
+	Dot     template.HTML
+	Current bool
 }
 
 // bandView is the band under the header: Tabs are the row, Extras the second

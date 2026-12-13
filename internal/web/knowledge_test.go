@@ -52,10 +52,12 @@ func TestKnowledgeTabSegmentAndListCountTheSameEntries(t *testing.T) {
 	knInsert(t, e.St, store.Knowledge{Type: "decision", Title: "Counted two", Confidence: "trusted"})
 	knInsert(t, e.St, store.Knowledge{Type: "note", Title: "Counted three", Confidence: "staged"})
 	_, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/knowledge")
-	tab := regexp.MustCompile(`data-tab="knowledge"[^>]*>.*?<span class="counter">(\d+)</span>`).FindStringSubmatch(page)
-	seg := regexp.MustCompile(`data-seg="entries"[^>]*>.*?<span class="counter">(\d+)</span>`).FindStringSubmatch(page)
-	if tab == nil || seg == nil || tab[1] != seg[1] || tab[1] != "3" {
-		t.Errorf("tab %v and segment %v should both count the three entries", tab, seg)
+	// The tab carries no number (a total belongs in the list head); the list counts the three entries, proposals
+	// waiting for review among them.
+	tab := regexp.MustCompile(`(?s)<li data-tab="knowledge".*?</li>`).FindString(page)
+	open := regexp.MustCompile(`<span class="n">(\d+)</span> Open`).FindStringSubmatch(page)
+	if strings.Contains(tab, `class="counter"`) || open == nil || open[1] != "3" {
+		t.Errorf("the tab %q has a number, or the list head %v does not count the three entries", tab, open)
 	}
 }
 

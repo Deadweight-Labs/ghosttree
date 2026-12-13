@@ -28,7 +28,8 @@ func TestRepoPageShowsBreadcrumbAndTabs(t *testing.T) {
 				t.Errorf("%s: repo page lacks %q", name, want)
 			}
 		}
-		if hasRooms := strings.Contains(page, `data-ic="rooms"`) || strings.Contains(page, `data-tab="rooms"`); hasRooms == (name == "guest") {
+		_, knowledge := fetchPage(t, c, e.Base+"/ui/x/shell/knowledge")
+		if hasRooms := strings.Contains(knowledge, `data-side="rooms"`) || strings.Contains(page, `data-tab="rooms"`); hasRooms == (name == "guest") {
 			t.Errorf("%s: rooms tab present=%v", name, hasRooms)
 		}
 	}
@@ -42,13 +43,13 @@ func TestRepoTabsRenderTheExistingPagesForThatProject(t *testing.T) {
 	e := ovEnv(t)
 	rqMake(t, e.St, rqSpec{Title: "Visible request"})
 	rqMake(t, e.St, rqSpec{Title: "SECRET-REQ", Project: shellHiddenProject})
-	for tab, current := range map[string]string{"issues": "issues", "knowledge": "knowledge", "sessions": "sessions"} {
+	for tab, current := range map[string]string{"issues": "issues", "knowledge": "knowledge", "sessions": "knowledge"} {
 		status, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/"+tab)
 		if status != http.StatusOK {
 			t.Errorf("tab %s status=%d", tab, status)
 			continue
 		}
-		if !strings.Contains(page, `data-tab="`+current+`"`) || !strings.Contains(page, `<a href="/ui/x/shell/`+current+`" aria-current="page"`) {
+		if !strings.Contains(page, `<li data-tab="`+current+`" class="sel"><a href="/ui/x/shell/`+current+`" aria-current="page"`) || !strings.Contains(page, `data-side="`+tab+`" href="/ui/x/shell/`+tab) {
 			t.Errorf("tab %s is not marked current", tab)
 		}
 		if strings.Contains(page, `class="g-tabs"`) {

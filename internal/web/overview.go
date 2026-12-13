@@ -37,7 +37,7 @@ const (
 	connectedShownFor = 15 * time.Minute
 
 	// overviewMaxProposals: how far the count of proposals waiting for review
-	// is taken; beyond it the row says "100+".
+	// is taken; beyond it the row says "many", without a number.
 	overviewMaxProposals = 100
 	overviewMaxAgents    = 10
 	overviewMaxRequests  = 6

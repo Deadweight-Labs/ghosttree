@@ -2,7 +2,7 @@
 
 
 {{define "issues"}}{{template "head" .}}{{template "nav" .}}<main class="g2 is"{{with .IssuesV}}{{if .LiveIDs}} data-live-ids="{{.LiveIDs}}"{{end}}{{end}}><div class="wrap">
-{{with .IssuesV}}<div class="segrow"><nav class="gseg seg" aria-label="{{t "issues.segments"}}">{{range .Segments}}<a data-seg="{{.Kind}}" href="{{.Href}}"{{if .Current}} class="on" aria-current="page"{{end}}>{{mi .Kind}}{{t .Label}}<span class="counter">{{.Count}}</span></a>{{end}}</nav></div>
+{{with .IssuesV}}{{if or (not $.Repo) (not $.Repo.Side)}}<div class="segrow"><nav class="gseg seg" aria-label="{{t "issues.segments"}}">{{range .Segments}}<a data-seg="{{.Kind}}" href="{{.Href}}"{{if .Current}} class="on" aria-current="page"{{end}}>{{mi .Kind}}{{t .Label}}<span class="counter">{{.Count}}</span></a>{{end}}</nav></div>{{end}}
 <div class="ilayout{{if .HasAside}} with-aside{{end}}">
 {{if .HasAside}}<aside class="box saved" aria-labelledby="saved-h"><div class="box-h"><h2 class="t" id="saved-h">{{t "issues.saved"}}</h2></div>
 {{range .Presets}}<a class="srow" href="{{.Href}}">{{mi "filter"}}<span class="nm">{{.Name}}</span></a>{{end}}
