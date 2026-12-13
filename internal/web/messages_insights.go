@@ -1,0 +1,66 @@
+package web
+
+// Texte des Reiters Insights (REQ-835): nur Beschriftungen der Zahlen, kein Erklärtext.
+
+var messagesInsights = map[string]string{
+	"repo.tab.insights":       "Insights",
+	"insights.pulse":          "Last %d days",
+	"insights.done":           "Done",
+	"insights.new":            "New",
+	"insights.dropped":        "Dropped",
+	"insights.open":           "open",
+	"insights.open_packages":  "Open packages",
+	"insights.merged_prs":     "Merged PRs",
+	"insights.agents":         "Active agents",
+	"insights.bucket.week":    "Weeks",
+	"insights.bucket.month":   "Months",
+	"insights.chart.flow":     "New and done",
+	"insights.chart.lead":     "Lead time, days",
+	"insights.chart.open":     "Open requests",
+	"insights.chart.cost":     "Workflow cost",
+	"insights.days_median":    "days, median",
+	"insights.median":         "median",
+	"insights.runs":           "%d runs",
+	"insights.runs_short":     "runs",
+	"insights.failed":         "failed",
+	"insights.kind.request":   "Requests",
+	"insights.kind.idea":      "Ideas",
+	"insights.kind.pain":      "Pains",
+	"insights.kind.knowledge": "Knowledge",
+}
+
+var messagesInsightsDE = map[string]string{
+	"repo.tab.insights":       "Insights",
+	"insights.pulse":          "Letzte %d Tage",
+	"insights.done":           "Erledigt",
+	"insights.new":            "Neu",
+	"insights.dropped":        "Verworfen",
+	"insights.open":           "offen",
+	"insights.open_packages":  "Offene Pakete",
+	"insights.merged_prs":     "Gemergte PRs",
+	"insights.agents":         "Aktive Agenten",
+	"insights.bucket.week":    "Wochen",
+	"insights.bucket.month":   "Monate",
+	"insights.chart.flow":     "Neu und erledigt",
+	"insights.chart.lead":     "Durchlaufzeit, Tage",
+	"insights.chart.open":     "Offene Requests",
+	"insights.chart.cost":     "Workflow-Kosten",
+	"insights.days_median":    "Tage, Median",
+	"insights.median":         "Median",
+	"insights.runs":           "%d Läufe",
+	"insights.runs_short":     "Läufe",
+	"insights.failed":         "fehlgeschlagen",
+	"insights.kind.request":   "Requests",
+	"insights.kind.idea":      "Ideen",
+	"insights.kind.pain":      "Pains",
+	"insights.kind.knowledge": "Wissen",
+}
+
+func init() {
+	for k, v := range messagesInsights {
+		messages[k] = v
+	}
+	for k, v := range messagesInsightsDE {
+		messagesDE[k] = v
+	}
+}

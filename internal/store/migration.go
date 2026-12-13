@@ -436,8 +436,9 @@ func insertMigratedRequest(tx *sql.Tx, in MigratedEntry, k Knowledge) (MigratedR
 		return MigratedResult{}, fmt.Errorf("state done requires evidence_ref")
 	}
 	ts := now()
-	res, err := tx.Exec(`INSERT INTO requests(type,title,description,state,project,branch,machine,origin,person,session_ref,idempotency_key,created_at,updated_at)
-		VALUES('feature',?,?,?,?,?,?,'distilled',?,?,?, ?,?)`, k.Title, k.Body, state, k.Scope.Project, k.Scope.Branch, k.Scope.Machine, k.Person, k.SessionRef, in.ItemKey, ts, ts)
+	res, err := tx.Exec(`INSERT INTO requests(type,title,description,state,project,branch,machine,origin,person,session_ref,idempotency_key,created_at,updated_at,done_at,dropped_at)
+		VALUES('feature',?,?,?,?,?,?,'distilled',?,?,?, ?,?, CASE WHEN ?='done' THEN ? ELSE '' END, CASE WHEN ?='dropped' THEN ? ELSE '' END)`,
+		k.Title, k.Body, state, k.Scope.Project, k.Scope.Branch, k.Scope.Machine, k.Person, k.SessionRef, in.ItemKey, ts, ts, state, ts, state, ts)
 	if err != nil {
 		return MigratedResult{}, err
 	}

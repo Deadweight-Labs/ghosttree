@@ -603,7 +603,7 @@ func (a *app) searchRequests(ctx context.Context, l lang, st *store.Store, pa *s
 		of := facts[h.Request.ID]
 		of.Parents, of.Blocks = readable(of.Parents), readable(of.Blocks)
 		facts[h.Request.ID] = of
-		if sl.qualified && !sl.q.Match(factsOf(pa, query.KindRequest, h.Request.ID, h.Request.State, h.Request.Type, h.Request.Scope.Project, h.Request.Person, "", h.Request.CreatedAt, h.Request.UpdatedAt, of)) {
+		if sl.qualified && !sl.q.Match(factsOf(pa, query.KindRequest, h.Request.ID, h.Request.State, h.Request.Type, h.Request.Scope.Project, h.Request.Person, "", h.Request.CreatedAt, h.Request.UpdatedAt, of).WithClosed(h.Request.ClosedAt())) {
 			continue
 		}
 		kept = append(kept, h)

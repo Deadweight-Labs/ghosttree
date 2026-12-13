@@ -327,7 +327,7 @@ func (a *api) qualifiedRequests(st *store.Store, r *http.Request, res *searchRes
 	for _, h := range hits {
 		of := facts[h.Request.ID]
 		of.Parents, of.Blocks = readableReq(of.Parents), readableReq(of.Blocks)
-		f := factsOf(pa, query.KindRequest, h.Request.ID, h.Request.State, h.Request.Type, h.Request.Scope.Project, h.Request.Person, "", h.Request.CreatedAt, h.Request.UpdatedAt, of)
+		f := factsOf(pa, query.KindRequest, h.Request.ID, h.Request.State, h.Request.Type, h.Request.Scope.Project, h.Request.Person, "", h.Request.CreatedAt, h.Request.UpdatedAt, of).WithClosed(h.Request.ClosedAt())
 		if !q.Match(f) {
 			continue
 		}
@@ -440,7 +440,7 @@ func (a *api) qualifiedCriteria(r *http.Request, res *searchResult, q query.Quer
 	res.Criteria = filterTo(list, limit, func(c store.CriterionHit) bool {
 		of := facts[c.ID]
 		of.Parents, of.Blocks = readableReq(of.Parents), readableReq(of.Blocks)
-		return q.Match(factsOf(pa, query.KindCriterion, c.RequestID, c.State, "", project, "", "", "", c.UpdatedAt, of))
+		return q.Match(factsOf(pa, query.KindCriterion, c.RequestID, c.State, "", project, "", "", "", c.UpdatedAt, of).WithClosed(c.ClosedAt))
 	})
 	return nil
 }
