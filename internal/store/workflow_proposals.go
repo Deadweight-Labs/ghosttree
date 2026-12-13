@@ -143,13 +143,14 @@ func (s *Store) proposalRows(project string) ([]proposalRow, error) {
 	return out, rows.Err()
 }
 
-// OpenWorkflowResults lists the proposed results of a project, parked ones
-// included, with their payload: what the proposal queue reads.
+// OpenWorkflowResults lists the proposed results of a project that are everybody's
+// (not from somebody's private session, REQ-833), parked ones included, with
+// their payload: what the proposal queue reads.
 func (s *Store) OpenWorkflowResults(project string) ([]WorkflowResult, error) {
 	if s.reader != nil {
 		return s.reader.OpenWorkflowResults(project)
 	}
-	rows, err := s.db.QueryContext(s.ctx(), `SELECT `+workflowResultCols+` FROM workflow_run_results WHERE project=? AND state='proposed' ORDER BY id LIMIT ?`, scopeNormalize(project), proposalGroupMax*2)
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT `+workflowResultCols+` FROM workflow_run_results WHERE project=? AND state='proposed' AND owner=0 ORDER BY id LIMIT ?`, scopeNormalize(project), proposalGroupMax*2)
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +320,7 @@ func (s *Store) WorkflowProposalStats(projects []string, since string) ([]Propos
 		in[i], pargs[i] = "?", scopeNormalize(p)
 	}
 	list := strings.Join(in, ",")
-	where, args := `r.project IN (`+list+`) AND r.kind<>'hint'`, slices.Clone(pargs)
+	where, args := `r.project IN (`+list+`) AND r.kind<>'hint' AND r.owner=0`, slices.Clone(pargs)
 	if since != "" {
 		where += ` AND r.created_at>=?`
 		args = append(args, since)

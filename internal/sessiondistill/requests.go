@@ -84,6 +84,12 @@ func UserChunks(chunks []store.Chunk) []store.Chunk {
 		if parent := parentTurn(c.Raw); parent != "" && launched[parent] {
 			continue
 		}
+		// A turn of a sub-agent's own thread (isSidechain) is an agent's task
+		// from another agent: the orchestrator wrote it, nobody typed it
+		// (REQ-833: the wishes of a person stand in the session they typed in).
+		if sidechainTurn(c.Raw) {
+			continue
+		}
 		// Harness plumbing arrives as a user turn but nobody typed it: task
 		// notifications, plugin listings, the echo of a slash command, the
 		// text a skill expands to.
@@ -167,6 +173,16 @@ func commandLaunches(chunks []store.Chunk) map[string]bool {
 		}
 	}
 	return launched
+}
+
+func sidechainTurn(raw string) bool {
+	if !strings.Contains(raw, "isSidechain") {
+		return false
+	}
+	var turn struct {
+		Sidechain bool `json:"isSidechain"`
+	}
+	return json.Unmarshal([]byte(raw), &turn) == nil && turn.Sidechain
 }
 
 func parentTurn(raw string) string {

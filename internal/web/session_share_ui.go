@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -74,4 +75,50 @@ func (a *app) sessionShareFailed(w http.ResponseWriter, r *http.Request, err err
 		http.Error(w, a.langFor(r).msg("adm.err.generic"), http.StatusInternalServerError)
 	}
 	return true
+}
+
+// orgSessionShare is the setting "share sessions by default" of one
+// organization, as the owner sees it in the settings (REQ-833).
+type orgSessionShare struct {
+	On bool
+	// Private is how many private sessions switching on would share; the form
+	// carries it back so that the owner confirms the number they read.
+	Private int
+}
+
+func (a *app) orgSessionShareView(r *http.Request, org store.Org) *orgSessionShare {
+	st, err := a.store.OrgSessionShareOf(browserPrincipal(r).ID, org.ID)
+	if err != nil {
+		return nil
+	}
+	return &orgSessionShare{On: st.On, Private: st.Private}
+}
+
+// orgSessionShareSave switches the setting for the organization (POST
+// /ui/orgs/session-sharing); only its owner, only from a sign-in (the route's
+// right is a human right), and, to switch it on, with the number the page showed.
+func (a *app) orgSessionShareSave(w http.ResponseWriter, r *http.Request) {
+	o, err := a.formOrg(r)
+	if err != nil {
+		a.orgFailure(w, r, err)
+		return
+	}
+	me := browserPrincipal(r).ID
+	on := r.FormValue("on") == "1"
+	if on {
+		cur, err := a.store.OrgSessionShareOf(me, o.ID)
+		if err != nil {
+			a.orgFailure(w, r, err)
+			return
+		}
+		if n, perr := strconv.Atoi(r.FormValue("confirm")); perr != nil || n != cur.Private {
+			http.Error(w, a.langFor(r).msg("adm.err.generic"), http.StatusConflict)
+			return
+		}
+	}
+	if _, err := a.store.SetOrgSessionShare(me, o.ID, on); err != nil {
+		a.orgFailure(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/ui/orgs?org="+url.QueryEscape(o.Slug)+"#workflows", http.StatusSeeOther)
 }

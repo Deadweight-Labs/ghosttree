@@ -105,6 +105,11 @@ func (s *Store) ClaimDistilledRequest(id int64, kind RequestRefKind, person stri
 // CanReleaseKnowledge: der Betrachter besitzt die private Herkunfts-Session des
 // gehaltenen Eintrags und darf die Haltung aufheben.
 func (a *ProjectAccess) CanReleaseKnowledge(k Knowledge) bool {
+	if a.ownsWorkflowNote(k) {
+		// The proposal of a workflow from the viewer's private session: the
+		// viewer may hand it to the reviewers (REQ-833).
+		return a.Allow(k.Scope.Project, ResKnowledge, ActRelease, Object{OriginOwner: true})
+	}
 	ref := knowledgeHeldRef(k)
 	if ref == "" {
 		return false

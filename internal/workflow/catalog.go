@@ -82,6 +82,8 @@ var Inputs = []InputSpec{
 	{Name: "pr.sessions.assistant", Events: prEvents, Summary: "what the agents answered in those sessions, shortened: the context of a wish, never a wish", Assembled: true, Foreign: true},
 	{Name: "pr.review_scope", Events: reviewEvents, Summary: "the requests the pull request touches (its package, REQ-n in its texts and commits, the work of its sessions) with their criteria as AC-<issue>.<number>", Assembled: true, Foreign: true},
 	{Name: "branch.knowledge", Events: []string{store.EventPRMerged}, Summary: "the entries that applied to the merged branch only, as far as every member reads them", Assembled: true, Foreign: true},
+	{Name: "pr.sessions.changes", Events: prEvents, Summary: "the files the agents edited and the commands they ran in those sessions: evidence of what was done, never a wish", Assembled: true, Foreign: true},
+	{Name: "pr.sessions.agents", Events: prEvents, Summary: "what sub-agents reported back in those sessions: context only", Assembled: true, Foreign: true},
 	{Name: "knowledge.related", Events: prEvents, Summary: "knowledge of the project its title finds", Assembled: true},
 	{Name: "pr.package", Events: []string{store.EventPRMerged}, Summary: "the work package of the pull request with its issues, open criteria and their proofs", Assembled: true},
 	{Name: "requests.open", Summary: "the open issues of the project", Assembled: true},
@@ -98,8 +100,8 @@ var Inputs = []InputSpec{
 }
 
 // prEvents are the events about a pull request: its merge and, while it is
-// open, a push to it (REQ-833).
-var prEvents = []string{store.EventPRMerged, store.EventPROpened, store.EventPRPushed}
+// open, a push to it and the daily look at the open package (REQ-833).
+var prEvents = []string{store.EventPRMerged, store.EventPROpened, store.EventPRPushed, store.EventSchedule}
 
 // reviewEvents are the events of a pull request that is still open.
 var reviewEvents = []string{store.EventPROpened, store.EventPRPushed}
@@ -201,7 +203,7 @@ func DefaultCatalog() Catalog {
 		// what the session recorded itself, what is open and what the diff did.
 		{Name: IntakeName, Version: "v1", Summary: "after a merge or a push: every wish people typed in the sessions is captured, done or new, with a quote; new ones become an idea, pain, issue or criterion",
 			Events:  prEvents,
-			Inputs:  []string{"pr.sessions.user_messages", "pr.sessions.writes", "pr.sessions.assistant", "requests.criteria", "knowledge.related", "pr.text", "pr.commits", "pr.diff"},
+			Inputs:  []string{"pr.sessions.user_messages", "pr.sessions.writes", "pr.sessions.assistant", "pr.sessions.changes", "pr.sessions.agents", "requests.criteria", "knowledge.related", "pr.text", "pr.commits", "pr.diff"},
 			Results: []string{ResultIssue, ResultIdea, ResultPain, ResultCriterion}, Model: true, Instruction: true, Run: Intake},
 		// pr-wishes is the intake under its old name: definitions that name it
 		// run unchanged, and propose only the kinds they declare.

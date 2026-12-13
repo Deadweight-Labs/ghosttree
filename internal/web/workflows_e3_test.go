@@ -308,13 +308,18 @@ func TestTemplateWishesProposesOneIssuePerOpenWishFromTypedMessagesOnly(t *testi
 		t.Fatal(err)
 	}
 	sess, _ := e.St.SessionByID(sid)
-	// Anna's session at the same commit stays private: alice as owner may
-	// read it, but the run's text and proposals are for every member.
+	// Anna's session at the same commit stays private: the run reads it too
+	// (workflows read every session, REQ-833), but what comes out of it is
+	// hers alone (see workflows_private_test.go).
 	private, err := e.St.UpsertSession(store.Session{Harness: "claude-code", ExternalID: "s-private", AccountID: 2, Scope: scope.Axes{Project: shellProject}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := e.St.AppendChunks(private, []store.Chunk{user(0, "Mein privater Wunsch: Gehaltsliste im Reiter anzeigen.")}); err != nil {
+		t.Fatal(err)
+	}
+	// Shared by anna: a run that reads a private session hands all its results to its owner (REQ-833).
+	if err := e.St.SetSessionVisibility(private, e.St.Access(store.Principal{ID: "person:2", Label: "anna"}), store.VisProject); err != nil {
 		t.Fatal(err)
 	}
 	sha := strings.Repeat("b2", 20)
@@ -341,7 +346,7 @@ func TestTemplateWishesProposesOneIssuePerOpenWishFromTypedMessagesOnly(t *testi
 			}
 			typed = user[:i] + user[i+j:]
 		}
-		if !strings.Contains(user, `<session ref="`+sess.PublicID+`"`) || strings.Contains(typed, "Export als PDF") || strings.Contains(user, "Gehaltsliste") {
+		if !strings.Contains(user, `<session ref="`+sess.PublicID+`"`) || strings.Contains(typed, "Export als PDF") || !strings.Contains(user, "Gehaltsliste") {
 			t.Errorf("the model got more or less than the typed messages: %s", user)
 		}
 		return jsonText(map[string]any{"wishes": []map[string]any{

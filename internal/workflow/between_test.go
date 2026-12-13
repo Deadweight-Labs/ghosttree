@@ -141,6 +141,10 @@ func TestAnEndedSessionWithOpenWorkGetsADerivedHandover(t *testing.T) {
 			t.Fatalf("the handover lacks %q:\n%s", want, summary)
 		}
 	}
+	// The run is marked as the owner's: its page is read by the owner only.
+	if owners := w.st.WorkflowRunPrivateOwners(runs[0].ID); len(owners) != 1 || owners[0] != 1 {
+		t.Fatalf("owners of the run: %v", owners)
+	}
 	// The session is private: no model was asked, and no sentence of one stands there.
 	if w.model.calls != 0 || strings.Contains(summary, "small model") {
 		t.Fatalf("a private session reached the model: %d calls\n%s", w.model.calls, summary)

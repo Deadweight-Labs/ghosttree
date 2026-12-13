@@ -259,6 +259,10 @@ type WorkflowRunText struct {
 	// Tools are the tool calls of an own prompt (REQ-698) as JSON, a list of
 	// WorkflowToolCall; empty for a block.
 	Tools string `json:"tools,omitempty"`
+	// Hidden: the run read private sessions of other people; its text, which
+	// holds their words, is not handed to this viewer (REQ-833). Inputs, Output
+	// and Tools are empty then.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // WorkflowToolCall is one tool call of the loop of an own prompt (REQ-698):
@@ -1306,6 +1310,9 @@ func (a *ProjectAccess) WorkflowRun(project string, id int64) (WorkflowRun, *Wor
 	run, text, err := a.st.WorkflowRunByID(id)
 	if err != nil || run.Project != project {
 		return WorkflowRun{}, nil, ErrAccessNotFound
+	}
+	if text != nil && PrivateHiddenFrom(a.st.WorkflowRunPrivateOwners(id), a.ViewerAccount()) {
+		text = &WorkflowRunText{RunID: id, Hidden: true}
 	}
 	return run, text, nil
 }

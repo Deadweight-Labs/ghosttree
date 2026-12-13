@@ -310,6 +310,19 @@ var Handover = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunO
 		return store.WorkflowRunOutcome{}, err
 	}
 	wrote, sentences, skipped := 0, 0, 0
+	// A run that handled the work of a private session is that owner's to read
+	// (KN-5650): the run page shows its text to the owner only.
+	var owners []int64
+	for _, w := range work {
+		if w.Private {
+			owners = append(owners, w.Account)
+		}
+	}
+	if len(owners) > 0 {
+		if err := in.Store.SetWorkflowRunPrivate(in.Run.ID, append(in.Store.WorkflowRunPrivateOwners(in.Run.ID), owners...)); err != nil {
+			return store.WorkflowRunOutcome{}, err
+		}
+	}
 	for _, w := range work {
 		if ctx.Err() != nil {
 			break

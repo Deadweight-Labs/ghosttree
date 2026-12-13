@@ -78,6 +78,10 @@ type WorkflowResult struct {
 	DecidedBy int64  `json:"decided_by,omitempty"`
 	CreatedAt string `json:"created_at"`
 	UndoneAt  string `json:"undone_at,omitempty"`
+	// Owner is the account whose private session the result was taken from
+	// (REQ-833): only that account reads it until it is accepted. 0: everybody
+	// who may read the run.
+	Owner int64 `json:"-"`
 	// ParkedAt is when the proposal queue set it aside (REQ-847); ParkReason
 	// is a code, never text. A parked result is still proposed: it waits where
 	// it was, only the inbox leaves it out until somebody brings it back.
@@ -109,10 +113,19 @@ CREATE INDEX IF NOT EXISTS workflow_run_results_note ON workflow_run_results(not
 `
 
 func ensureWorkflowResults(db *sql.DB) error {
-	if _, err := db.Exec(workflowResultSchema + workflowDryResultSchema + workflowBalanceSchema + workflowVerdictSchema + workflowResultNoteTriggers); err != nil {
+	if err := parkOldCheckins(db); err != nil {
+		return err
+	}
+	if _, err := db.Exec(workflowResultSchema + workflowDryResultSchema + workflowBalanceSchema + workflowVerdictSchema + workflowPrivateSchema + workflowCheckinSchema + workflowResultNoteTriggers); err != nil {
 		return err
 	}
 	if err := addColumnIfMissing(db, "workflow_settings", "policy", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureWorkflowPrivate(db); err != nil {
+		return err
+	}
+	if err := copyOldCheckins(db); err != nil {
 		return err
 	}
 	return ensureWorkflowProposals(db)
@@ -191,9 +204,9 @@ func (s *Store) RecordWorkflowResult(r WorkflowResult) (int64, error) {
 		return queueValue(s, []any{r}, func(d *Store, p []any) (int64, error) { return d.RecordWorkflowResult(p[0].(WorkflowResult)) })
 	}
 	// A dry run (REQ-832) has results of its own, WorkflowDryResult.
-	res, err := s.db.Exec(`INSERT INTO workflow_run_results(run_id,project,kind,state,reason,ref,note_id,payload,decided_by,created_at)
-		SELECT id,?,?,?,?,?,?,?,?,? FROM workflow_runs WHERE id=? AND dry_run=0`,
-		r.Project, r.Kind, r.State, cutRunes(r.Reason, 100), cutRunes(r.Ref, 100), r.NoteID, r.Payload, r.DecidedBy, now(), r.RunID)
+	res, err := s.db.Exec(`INSERT INTO workflow_run_results(run_id,project,kind,state,reason,ref,note_id,payload,decided_by,created_at,owner)
+		SELECT id,?,?,?,?,?,?,?,?,?,? FROM workflow_runs WHERE id=? AND dry_run=0`,
+		r.Project, r.Kind, r.State, cutRunes(r.Reason, 100), cutRunes(r.Ref, 100), r.NoteID, r.Payload, r.DecidedBy, now(), r.Owner, r.RunID)
 	if err != nil {
 		return 0, err
 	}
@@ -203,11 +216,11 @@ func (s *Store) RecordWorkflowResult(r WorkflowResult) (int64, error) {
 	return res.LastInsertId()
 }
 
-const workflowResultCols = `id, run_id, project, kind, state, reason, ref, note_id, payload, decided_by, created_at, undone_at, parked_at, park_reason, restored_at, bundle`
+const workflowResultCols = `id, run_id, project, kind, state, reason, ref, note_id, payload, decided_by, created_at, undone_at, owner, parked_at, park_reason, restored_at, bundle`
 
 func scanWorkflowResult(r rowScanner) (WorkflowResult, error) {
 	var w WorkflowResult
-	err := r.Scan(&w.ID, &w.RunID, &w.Project, &w.Kind, &w.State, &w.Reason, &w.Ref, &w.NoteID, &w.Payload, &w.DecidedBy, &w.CreatedAt, &w.UndoneAt, &w.ParkedAt, &w.ParkReason, &w.RestoredAt, &w.Bundle)
+	err := r.Scan(&w.ID, &w.RunID, &w.Project, &w.Kind, &w.State, &w.Reason, &w.Ref, &w.NoteID, &w.Payload, &w.DecidedBy, &w.CreatedAt, &w.UndoneAt, &w.Owner, &w.ParkedAt, &w.ParkReason, &w.RestoredAt, &w.Bundle)
 	return w, err
 }
 
@@ -237,7 +250,7 @@ func (s *Store) OpenWorkflowResultsOfKind(project, kind string) ([]WorkflowResul
 	if s.reader != nil {
 		return s.reader.OpenWorkflowResultsOfKind(project, kind)
 	}
-	rows, err := s.db.QueryContext(s.ctx(), `SELECT `+workflowResultCols+` FROM workflow_run_results WHERE project=? AND kind=? AND state=? ORDER BY id`, scopeNormalize(project), kind, ResultProposed)
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT `+workflowResultCols+` FROM workflow_run_results WHERE project=? AND kind=? AND state=? AND owner=0 ORDER BY id`, scopeNormalize(project), kind, ResultProposed)
 	if err != nil {
 		return nil, err
 	}
@@ -286,8 +299,10 @@ func (s *Store) SettleWorkflowResult(id int64, from, to, ref string, by int64) e
 			return d.SettleWorkflowResult(p[0].(int64), p[1].(string), p[2].(string), p[3].(string), p[4].(int64))
 		})
 	}
-	q := `UPDATE workflow_run_results SET state=?, decided_by=?, ref=CASE WHEN ?<>'' THEN ? ELSE ref END WHERE id=? AND state=?`
-	args := []any{to, by, ref, ref, id, from}
+	// An accepted proposal is everybody's: the person who owned it decided. A
+	// rejected or undone one stays its owner's (REQ-833).
+	q := `UPDATE workflow_run_results SET state=?, decided_by=?, owner=CASE WHEN ?='accepted' THEN 0 ELSE owner END, ref=CASE WHEN ?<>'' THEN ? ELSE ref END WHERE id=? AND state=?`
+	args := []any{to, by, to, ref, ref, id, from}
 	if to == ResultUndone {
 		q = `UPDATE workflow_run_results SET state=?, undone_by=?, undone_at=?, ref=CASE WHEN ?<>'' THEN ? ELSE ref END WHERE id=? AND state=?`
 		args = []any{to, by, now(), ref, ref, id, from}
@@ -424,6 +439,8 @@ type WorkflowDryResult struct {
 	EvidenceOK bool   `json:"evidence_ok"`
 	Payload    string `json:"-"`
 	CreatedAt  string `json:"created_at"`
+	// Owner: as WorkflowResult.Owner, for what the dry run would have proposed.
+	Owner int64 `json:"-"`
 }
 
 // RecordWorkflowDryResult notes what a dry run would have created. It writes
@@ -432,9 +449,9 @@ func (s *Store) RecordWorkflowDryResult(r WorkflowDryResult) (int64, error) {
 	if s.writer != nil {
 		return queueValue(s, []any{r}, func(d *Store, p []any) (int64, error) { return d.RecordWorkflowDryResult(p[0].(WorkflowDryResult)) })
 	}
-	res, err := s.db.Exec(`INSERT INTO workflow_dry_results(run_id,project,kind,outcome,reason,ref,evidence_ok,payload,created_at)
-		SELECT id,?,?,?,?,?,?,?,? FROM workflow_runs WHERE id=? AND dry_run=1`,
-		r.Project, r.Kind, r.Outcome, cutRunes(r.Reason, 100), cutRunes(r.Ref, 100), boolInt(r.EvidenceOK), r.Payload, now(), r.RunID)
+	res, err := s.db.Exec(`INSERT INTO workflow_dry_results(run_id,project,kind,outcome,reason,ref,evidence_ok,payload,created_at,owner)
+		SELECT id,?,?,?,?,?,?,?,?,? FROM workflow_runs WHERE id=? AND dry_run=1`,
+		r.Project, r.Kind, r.Outcome, cutRunes(r.Reason, 100), cutRunes(r.Ref, 100), boolInt(r.EvidenceOK), r.Payload, now(), r.Owner, r.RunID)
 	if err != nil {
 		return 0, err
 	}
@@ -449,7 +466,7 @@ func (s *Store) WorkflowDryResultsOf(runID int64) ([]WorkflowDryResult, error) {
 	if s.reader != nil {
 		return s.reader.WorkflowDryResultsOf(runID)
 	}
-	rows, err := s.db.QueryContext(s.ctx(), `SELECT id, run_id, project, kind, outcome, reason, ref, evidence_ok, payload, created_at FROM workflow_dry_results WHERE run_id=? ORDER BY id`, runID)
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT id, run_id, project, kind, outcome, reason, ref, evidence_ok, payload, created_at, owner FROM workflow_dry_results WHERE run_id=? ORDER BY id`, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -458,7 +475,7 @@ func (s *Store) WorkflowDryResultsOf(runID int64) ([]WorkflowDryResult, error) {
 	for rows.Next() {
 		var w WorkflowDryResult
 		var ok int
-		if err := rows.Scan(&w.ID, &w.RunID, &w.Project, &w.Kind, &w.Outcome, &w.Reason, &w.Ref, &ok, &w.Payload, &w.CreatedAt); err != nil {
+		if err := rows.Scan(&w.ID, &w.RunID, &w.Project, &w.Kind, &w.Outcome, &w.Reason, &w.Ref, &ok, &w.Payload, &w.CreatedAt, &w.Owner); err != nil {
 			return nil, err
 		}
 		w.EvidenceOK = ok == 1

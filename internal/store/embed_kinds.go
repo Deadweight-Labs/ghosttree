@@ -184,7 +184,7 @@ func embedKindOf(name string) (embedKind, error) {
 var embedKinds = []embedKind{
 	{
 		name: KindKnowledge, emb: "knowledge_embeddings", fail: "knowledge_embedding_failures", idCol: "knowledge_id",
-		from: "knowledge k", id: "k.id", active: "k.status = 'active' AND " + externalModelsOKSQL("k.project"), updated: "k.updated_at",
+		from: "knowledge k", id: "k.id", active: "k.status = 'active' AND NOT " + workflowNotePrivateSQL("k") + " AND " + externalModelsOKSQL("k.project"), updated: "k.updated_at",
 		texts: func(s *Store, ids []int64) (map[int64]string, error) {
 			return s.textsOf(`SELECT id, title, body FROM knowledge WHERE id IN (`, ids, embed.DocumentText)
 		},
