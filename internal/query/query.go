@@ -157,6 +157,8 @@ var rawStates = map[string]bool{
 	"active": true, "mitigated": true, "resolved": true, "obsolete": true,
 	"accepted": true, "dismissed": true, "confirmed": true, "retired": true,
 	"decided": true, "deferred": true,
+	// Zustände eines Wissenseintrags, der aus dem Umlauf ging.
+	"superseded": true, "archived": true, "stale": true,
 	// Vertrauensstufen eines Wissenseintrags. Die Agentensuche lässt
 	// unbestätigte Einträge weg, is:staged holt sie ausdrücklich.
 	"staged": true, "quarantined": true, "trusted": true, "verified": true,

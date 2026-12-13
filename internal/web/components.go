@@ -190,6 +190,8 @@ type uiRow struct {
 	// issue so the live stream can replace it.
 	Live   template.HTML
 	LiveID string
+	// Git is the anchor (commit, pull request, branch) the object was written at.
+	Git *anchorView
 }
 
 // HasRight says whether the row has anything for its right column; a row without

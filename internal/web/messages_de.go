@@ -1242,7 +1242,6 @@ var messagesDE = map[string]string{
 	"issues.seg.pains":              "Pains",
 	"issues.search_label":           "Suchtext",
 	"issues.search_hint":            "is:issue is:open",
-	"issues.unsupported":            "Noch nicht unterstützt, wird nicht angewendet:",
 	"issues.filter.type":            "Typ",
 	"issues.filter.priority":        "Priorität",
 	"issues.empty":                  "Noch keine Issues.",

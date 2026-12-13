@@ -7,13 +7,23 @@ import "strings"
 // confidence engen ein, wenn sie gesetzt sind. Die feine Prüfung je Eintrag
 // bleibt beim Aufrufer.
 func (s *Store) BrowseKnowledge(project, typ, confidence string, limit int, viewer ...SessionViewer) ([]Knowledge, error) {
+	return s.BrowseKnowledgeIn(project, typ, confidence, false, limit, viewer...)
+}
+
+// BrowseKnowledgeIn is BrowseKnowledge for the two halves of the list (REQ-842):
+// closed false reads the living entries, closed true the ones that left
+// circulation (retired, superseded or archived), again newest first.
+func (s *Store) BrowseKnowledgeIn(project, typ, confidence string, closed bool, limit int, viewer ...SessionViewer) ([]Knowledge, error) {
 	if s.reader != nil {
-		return s.reader.BrowseKnowledge(project, typ, confidence, limit, viewer...)
+		return s.reader.BrowseKnowledgeIn(project, typ, confidence, closed, limit, viewer...)
 	}
 	if limit <= 0 || limit > 400 {
 		limit = 400
 	}
 	where := []string{`status IN ('active','stale')`}
+	if closed {
+		where = []string{`status IN ('deprecated','superseded','archived')`}
+	}
 	var args []any
 	for _, f := range []struct{ col, val string }{{"project", project}, {"type", typ}, {"confidence", confidence}} {
 		if f.val != "" {

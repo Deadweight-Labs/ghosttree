@@ -1241,7 +1241,6 @@ var messages = map[string]string{
 	"issues.seg.pains":              "Pains",
 	"issues.search_label":           "Search text",
 	"issues.search_hint":            "is:issue is:open",
-	"issues.unsupported":            "Not supported yet, ignored:",
 	"issues.filter.type":            "Type",
 	"issues.filter.priority":        "Priority",
 	"issues.empty":                  "No issues yet.",

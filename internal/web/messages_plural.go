@@ -6,6 +6,7 @@ package web
 // (plural_test.go) fails for a counted noun that has no singular.
 
 var messagesPlural = map[string]string{
+	"list.problem":     "Not understood, not applied:",
 	"age.short.months": "%dmo",
 	"age.short.years":  "%dy",
 
@@ -55,6 +56,7 @@ var messagesPlural = map[string]string{
 }
 
 var messagesPluralDE = map[string]string{
+	"list.problem":     "Nicht verstanden, wird nicht angewendet:",
 	"age.short.months": "%d Mon.",
 	"age.short.years":  "%d J.",
 

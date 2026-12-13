@@ -4,9 +4,8 @@
 {{define "pulls"}}{{template "head" .}}{{template "nav" .}}<main class="g2 is pl"><div class="wrap">
 {{with .PullsV}}<div class="sbarrow"><form class="sbar" method="get" action="{{.Base}}" role="search"><label class="gfield mono-in">{{mi "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{t "pulls.search_hint"}}" aria-label="{{t "pulls.search_label"}}" autocomplete="off" spellcheck="false" data-suggest="/ui/search/suggest" data-suggest-project="{{$.Project}}" data-suggest-list="pulls"></label><button class="sr">{{t "issues.search_go"}}</button></form>
 {{template "ghbtn" .}}{{if .NewHref}}<a class="gbtn pri" href="{{.NewHref}}" rel="noopener noreferrer">{{mi "plus"}}{{t "pulls.new"}}</a>{{end}}</div>
-{{if .Unsupported}}<div class="callout is-unsupported" role="status">{{mi "tri"}}<div>{{t "pulls.unsupported"}}{{range .Unsupported}} <code>{{.}}</code>{{end}}</div></div>{{end}}
-<div class="box"><div class="box-h lh">{{range .Tabs}}<a class="tab{{if .On}} on{{end}}" href="{{.Href}}">{{mi .Icon}}<span><span class="n">{{.Count}}</span> {{t .Label}}</span></a>{{end}}<span class="sp"></span>
-<div class="gfilters">{{range .Menus}}<details class="dd top-menu"><summary class="gbtn sm quiet{{if .Active}} on{{end}}">{{.Label}}{{mi "chev"}}</summary><div class="pop r"><div class="ph">{{t "issues.filter_by" .Label}}</div>{{range .Items}}<a class="opt{{if .Current}} cur{{end}}" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}><span class="chk{{if not .Current}} off{{end}}">{{mi "check"}}</span>{{.Label}}</a>{{end}}</div></details>{{end}}</div></div>
+{{template "uiproblems" .Unsupported}}
+<div class="box"><div class="box-h lh">{{template "uistates" .Tabs}}<span class="sp"></span>{{template "uifilters" .Menus}}</div>
 {{if .Rows}}{{range .Rows}}{{template "uirow" .}}
 {{end}}{{else if .NoMatch}}<div class="empty"><span>{{t "pulls.no_matches"}}</span><a class="gbtn sm" href="{{.ClearHref}}">{{t "requests.clear"}}</a></div>
 {{else}}<div class="empty"><span>{{t .EmptyKey}}</span>{{if and .NewHref (eq .EmptyKey "pulls.empty_none")}}<a class="gbtn sm" href="{{.NewHref}}" rel="noopener noreferrer">{{t "pulls.new"}}</a>{{end}}</div>{{end}}

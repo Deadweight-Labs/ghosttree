@@ -159,7 +159,7 @@ func (a *app) knowledgeCountText(pa *store.ProjectAccess, project string) string
 		return ""
 	}
 	return countText(len(keep(found, repoCountAt, func(k store.Knowledge) bool {
-		return pa.CanSeeKnowledge(k) && (k.Status == "active" || k.Status == "stale")
+		return pa.CanSeeKnowledge(k) && (k.Status == "active" || k.Status == "stale") && !isProposal(k)
 	})))
 }
 

@@ -26,7 +26,7 @@ func TestListRowsStretchTheTitleLinkOverTheRow(t *testing.T) {
 	// Each list marks the primary link of its row.
 	for file, want := range map[string]string{
 		"templates/components.html": `<a class="title rl"`, "templates/sessions.html": `<a class="title rl"`, "templates/runbooks.html": `class="rbname rl mono"`,
-		"templates/knowledge.html": `<a class="rl" href="{{.Href}}">{{.Title}}</a></div>`, "templates/pulls.html": `<a class="rl" href="{{.Href}}">`,
+		"templates/pulls.html":    `<a class="rl" href="{{.Href}}">`,
 		"templates/codetree.html": `<a class="rl" href="{{.Href}}" title="{{.Name}}">`, "templates/agents.html": `<a class="title rl"`,
 		"templates/docs.html": `class="dcname rl"`, "templates/org.html": `<a class="rl" href="{{.Href}}">{{.Name}}</a>`, "templates/search.html": `class="ht rl"`,
 		"templates/machines.html": `<a class="title rl"`,
