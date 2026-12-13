@@ -278,7 +278,12 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 	if strings.HasPrefix(diff, "(no diff") {
 		diff = ""
 	}
-	change := normalizeSpace(diff)
+	// Only what the change adds counts: not a file header, not a line it removes.
+	var addedLines []string
+	for _, s := range parseDiff(diff) {
+		addedLines = append(addedLines, s.added)
+	}
+	change := normalizeSpace(strings.Join(addedLines, "\n"))
 	var (
 		verdicts            []store.WorkflowVerdict
 		remain              []closeOpen

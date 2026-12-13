@@ -530,7 +530,7 @@ var wfKindKeys = map[string]string{
 	workflow.ResultKnowledge: "wf.kind.knowledge", workflow.ResultIssue: "wf.kind.issue", workflow.ResultCriterion: "wf.kind.criterion", workflow.ResultIdea: "wf.kind.idea", workflow.ResultPain: "wf.kind.pain",
 	workflow.ResultFollowUp: "wf.kind.followup", workflow.ResultCriterionMet: "wf.kind.criterion_met",
 	workflow.ResultRelation: "wf.kind.relation", workflow.ResultDescription: "wf.kind.description",
-	workflow.ResultRequirement: "wf.kind.requirement", workflow.ResultComment: "wf.kind.comment",
+	workflow.ResultRequirement: "wf.kind.requirement", workflow.ResultComment: "wf.kind.comment", workflow.ResultReview: "wf.kind.review",
 	workflow.ResultKnowledgeRetire: "wf.kind.knowledge_retire", workflow.ResultKnowledgePromote: "wf.kind.knowledge_promote", workflow.ResultChronicle: "wf.kind.chronicle",
 }
 

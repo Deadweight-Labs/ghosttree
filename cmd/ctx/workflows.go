@@ -14,11 +14,17 @@ import (
 // A merge becomes a run within one tick (REQ-693 promises five minutes).
 const workflowTick = 15 * time.Second
 
+const (
+	// reviewSyncEvery is how often the server writes what GitHub does not show
+	// yet of a review: a verdict that could not be written, an override.
+	reviewSyncEvery = 30 * time.Second
+)
+
 // startWorkflows runs the dispatcher and executor of workflows in the
 // background of the server, each in a goroutine of its own. A round without
 // due schedules, new events or queued runs only reads. The returned function
 // waits for them to stop, for a bounded time.
-func startWorkflows(ctx context.Context, st *store.Store, logger *slog.Logger, ai aiRuntime) func() {
+func startWorkflows(ctx context.Context, st *store.Store, logger *slog.Logger, ai aiRuntime, checkPublicURL string) func() {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -33,6 +39,14 @@ func startWorkflows(ctx context.Context, st *store.Store, logger *slog.Logger, a
 				}
 				return app.PullRequestDiff(ctx, inst, project, pr, 80_000)
 			}
+			// The review of a pull request (REQ-838) shows as the check run
+			// "ghosttree Review". The comment and the review of the bot need the
+			// right Pull requests: write; the main App has it, a server whose App
+			// lacks it skips them without an error.
+			pub := &workflow.ReviewPublisher{Store: st, Forge: app, BaseURL: checkPublicURL,
+				OnError: func(err error) { logger.Error("pr_review", "error", err.Error()) }}
+			resolver.Review = pub
+			go pub.Loop(ctx, reviewSyncEvery)
 		}
 		// Research on the net only where the operator named a search
 		// service (REQ-698); without it no workflow searches.

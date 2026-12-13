@@ -151,13 +151,8 @@ func changeAnchors(data *Data, values map[string]string) (shas, paths []string) 
 		}
 		paths = append(paths, prFiles(data.PR)...)
 	}
-	for _, m := range diffPath.FindAllStringSubmatch(values["pr.diff"], -1) {
-		for _, g := range m[1:] {
-			if g != "" {
-				paths = append(paths, g)
-			}
-		}
-	}
+	// The paths the diff names, read in either of its shapes (diffparse.go).
+	paths = append(paths, diffPaths(values["pr.diff"])...)
 	return shas, paths
 }
 

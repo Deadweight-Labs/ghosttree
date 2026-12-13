@@ -48,8 +48,8 @@ func TestMergeIntoTheDefaultBranchMakesOneRunEvenWhenDeliveredTwice(t *testing.T
 	if _, err := st.RecordPullRequest(prEvent(7, "opened", "open", "feat/a")); err != nil {
 		t.Fatal(err)
 	}
-	if rep := mustDispatch(t, st); rep.Events != 0 {
-		t.Fatalf("an opened pull request is no event: %+v", rep)
+	if rep := mustDispatch(t, st); rep.Events != 1 || rep.Queued != 0 {
+		t.Fatalf("an opened pull request is an event no trigger waits for: %+v", rep)
 	}
 	for i := 0; i < 2; i++ {
 		if _, err := st.RecordPullRequest(prEvent(7, "closed", "merged", "feat/a")); err != nil {

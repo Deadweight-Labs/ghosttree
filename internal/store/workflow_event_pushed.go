@@ -21,8 +21,12 @@ import (
 // and the connection is then dropped instead of pooled. A database that knows
 // the event is left alone.
 func allowEventPRPushed(db *sql.DB) error {
-	const old = "'pr.merged','idea.created'"
-	const widened = "'pr.merged','pr.pushed','idea.created'"
+	return widenEventKinds(db, "'pr.merged','idea.created'", "'pr.merged','pr.pushed','idea.created'")
+}
+
+// widenEventKinds replaces the list of kinds old by widened in the CHECK of both
+// tables (see allowEventPRPushed for why and how; REQ-838 uses it for pr.opened too).
+func widenEventKinds(db *sql.DB, old, widened string) error {
 	var pending int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('workflow_events','workflow_triggers') AND instr(sql, ?)>0`, old).Scan(&pending); err != nil || pending == 0 {
 		return err
