@@ -33,7 +33,6 @@ var messagesDE = map[string]string{
 	"profile.gh.unlinked": "GitHub-Konto gelöst.",
 	"profile.gh.failed":   "GitHub konnte dein Konto nicht bestätigen. Versuch das Verbinden nochmal.",
 	"shell.sign_out":      "Abmelden",
-	"nav.overview":        "Posteingang",
 	"nav.tasks_open":      "Offene Aufgaben für dich: %d",
 	"nav.tab_tasks":       "Aufgaben",
 	"nav.tab_pains":       "Pains",

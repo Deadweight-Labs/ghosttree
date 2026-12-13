@@ -11,7 +11,7 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
-func TestRootAndIndexLeadToTheInbox(t *testing.T) {
+func TestRootIsTheDashboardAndTheOverviewLeadsToTheInbox(t *testing.T) {
 	e := ovEnv(t)
 	fillVisible(t, e.St)
 	resp, err := e.Owner.Get(e.Base + "/ui/")
@@ -19,8 +19,8 @@ func TestRootAndIndexLeadToTheInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/inbox" {
-		t.Errorf("/ui/ -> %d %q, want 303 /ui/inbox", resp.StatusCode, resp.Header.Get("Location"))
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("/ui/ -> %d, want the dashboard", resp.StatusCode)
 	}
 	// The overview address leads to the inbox once the instance has content.
 	resp, err = e.Owner.Get(e.Base + "/ui/overview")

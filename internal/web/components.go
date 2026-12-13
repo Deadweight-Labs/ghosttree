@@ -93,7 +93,9 @@ func userBand(base, current string, counts map[string]int, opts orgBandOpts) *ba
 		return t
 	}
 	v := &bandView{Label: "ui.org.tabs", Tabs: []bandTab{
-		tab("repos", "ui.org.tab.repos", "", "repo"),
+		tab("overview", "ui.org.tab.overview", "", "people"),
+		tab("repos", "ui.org.tab.repos", "/repositories", "repo"),
+		tab("agents", "ui.org.tab.agents", "/agents", "bot"),
 		tab("machines", "ui.org.tab.machines", "/machines", "server"),
 	}}
 	if opts.Gardener {

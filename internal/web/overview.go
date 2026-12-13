@@ -348,6 +348,11 @@ func (a *app) listAgents(r *http.Request, pa *store.ProjectAccess, project strin
 				state = "idle"
 			}
 		}
+		if state == "offline" {
+			// No sign of life for a day: whatever the agent last said it waited for
+			// is history. It is not running, and it asks nobody for anything.
+			flag, neutral, activity = "", "", ""
+		}
 		if neutral != "" {
 			activity = neutral
 		}

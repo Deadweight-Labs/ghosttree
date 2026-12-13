@@ -145,7 +145,7 @@ func TestFixedRoutesAreNeverShadowedByRepositories(t *testing.T) {
 			t.Errorf("%s: first segment %q is not reserved", pattern, first)
 		}
 	}
-	for _, path := range []string{"/ui/orgs", "/ui/coord", "/ui/inbox", "/ui/knowledge", "/ui/profile"} {
+	for _, path := range []string{"/ui/orgs", "/ui/coord", "/ui/inbox", "/ui/knowledge", "/ui/profile?view=settings"} {
 		status, page := fetchPage(t, e.Owner, e.Base+path)
 		if status != http.StatusOK || (path != "/ui/orgs" && strings.Contains(page, `class="rband`)) {
 			t.Errorf("%s status=%d or taken by a repository", path, status)

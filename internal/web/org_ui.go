@@ -72,6 +72,10 @@ type orgPageView struct {
 	// Sections is the same list by state: waiting on the viewer, active, inactive.
 	Sections agentSections
 	Cmd      cmdBlock
+	// Recent are the repositories of a person's overview, the most recently
+	// active first; AllRepos is how many there are in all.
+	Recent   []orgRepoRow
+	AllRepos int
 	// The agent tab: the values of the filter menus and the number at work.
 	Active                                 int
 	AgentOwners, AgentMachines, AgentRepos []string
@@ -152,7 +156,11 @@ func (a *app) orgAgentGroups(r *http.Request, org store.Org) ([]agentGroup, erro
 func (a *app) orgAgentCards(r *http.Request, org store.Org) ([]agentCard, error) {
 	pa := a.access(r)
 	now := overviewNow().UTC()
-	rows, err := a.listAgents(r, pa, "", now, agentsMax*4)
+	if org.IsUser() {
+		// A person's agents are the ones they run, wherever those work.
+		return a.agentList(r, pa, "", a.ownName(r), now)
+	}
+	rows, err := a.listAgents(r, pa, "", now, agentsMax)
 	if err != nil {
 		return nil, err
 	}
@@ -175,6 +183,8 @@ func (a *app) orgPage(w http.ResponseWriter, r *http.Request, org store.Org, tab
 	r = a.enterOrg(w, r, org.Slug)
 	v := &orgPageView{Org: org, Tab: tab}
 	switch tab {
+	case "overview":
+		a.personOverview(r, org, v)
 	case "repos":
 		projects := a.orgProjects(r, org)
 		names := orgProjectNames(projects)
@@ -254,6 +264,8 @@ func (a *app) orgTab(w http.ResponseWriter, r *http.Request) bool {
 	tab := r.PathValue("b")
 	switch tab {
 	case "agents", "people", "services", "rooms", "settings", "gardener":
+	case "repositories":
+		tab = "repos"
 	default:
 		return false
 	}
@@ -262,10 +274,10 @@ func (a *app) orgTab(w http.ResponseWriter, r *http.Request) bool {
 	}
 	org, ok := a.orgFor(r, r.PathValue("a"))
 	if !ok {
-		return a.redirectMovedOrg(w, r, r.PathValue("a"), "/"+tab)
+		return a.redirectMovedOrg(w, r, r.PathValue("a"), "/"+r.PathValue("b"))
 	}
 	// A repository of that name inside the organisation wins.
-	remote, _, _ := parseRepoPath([]string{r.PathValue("a"), tab})
+	remote, _, _ := parseRepoPath([]string{r.PathValue("a"), r.PathValue("b")})
 	pa := a.access(r)
 	opts, _ := a.projectOptions(r, pa)
 	for _, o := range opts {
@@ -322,7 +334,7 @@ func (v *orgPageView) fillAgentFilters(canConnect bool) {
 // userBandFor is the band of a person's own namespace, with the person's
 // picture when they linked GitHub.
 func (a *app) userBandFor(r *http.Request, org store.Org, current string) *bandView {
-	counts := map[string]int{"repos": len(a.orgProjects(r, org)), "machines": a.orgMachineCount(r, org)}
+	counts := map[string]int{"repos": len(a.orgProjects(r, org)), "agents": a.personRunning(r), "machines": a.orgMachineCount(r, org)}
 	opts := orgBandOpts{Owner: store.OrgRoleHas(org.Role, store.RightOrgManage)}
 	if n := a.gardenOpenCount(r, org); n >= 0 {
 		counts["gardener"], opts.Gardener = n, true
