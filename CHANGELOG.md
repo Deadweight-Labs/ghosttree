@@ -1127,6 +1127,18 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   and "Runs outside the settings" when it wrote entries no recorded run covers.
   `ctx garden check-knowledge` warns on stderr when the switch is off for the
   project (`--force` silences it); a timer should call `ctx garden run-due`.
+- What the gardener files in a run is now a result of that run: the run page
+  lists each entry (description, knowledge, proof) with its state, and a
+  decision on the review page settles it. An automatic approval of a rule is
+  taken back on the run page as well (the description goes with it). The
+  session distiller is a system workflow of its own, "Distiller", off until an
+  owner switches it on next to the gardener in the organization settings. Run
+  by `ctx distill-sessions --workflow` it works only for the namespaces that
+  switched it on, records one run per project with its cost in the same run
+  list and Insights, and leaves out findings that an open proposal (knowledge
+  after a merge, the gardener) already makes. Without `--workflow` the command
+  behaves as before. Gardener runs that ended before this version have no
+  results listed.
 
 - The tab row of a repository has at most seven tabs in a fixed order (Code,
   Issues, Pull requests, Knowledge, Workflows, Insights, Settings) and no

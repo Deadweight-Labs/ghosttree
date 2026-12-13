@@ -467,7 +467,12 @@ func (a *app) refuseGardenAction(w http.ResponseWriter, r *http.Request, err err
 // confirmGardenNote closes the note as confirmed by the person, the way approving
 // it does.
 func (a *app) confirmGardenNote(note store.Knowledge, person string) error {
-	return a.store.UpdateKnowledgeFromWeb(note.ID, map[string]string{"confidence": "verified", "confirmed_by": person}, person)
+	err := a.store.UpdateKnowledgeFromWeb(note.ID, map[string]string{"confidence": "verified", "confirmed_by": person}, person)
+	if err == nil {
+		// The proposal was a result of a run of the gardener (REQ-837).
+		_ = a.store.SettleSystemResultOfNote(note.ID, store.ResultProposed, store.ResultAccepted, 0)
+	}
+	return err
 }
 
 // reviewMerge merges the duplicates a note of the gardener names: the newest entry

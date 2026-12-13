@@ -437,6 +437,17 @@ func (a *app) workflowEnable(w http.ResponseWriter, r *http.Request) {
 // written, and the run's record says who accepted it. A rejected entry marks
 // the proposal rejected. Entries that are no waiting proposal pass unchanged.
 func (a *app) settleWorkflowProposal(r *http.Request, k store.Knowledge, plan reviewPlan) error {
+	// What the gardener and the distiller filed is a result of their run; the
+	// decision on the entry is the decision on it (REQ-837).
+	if k.Harness == store.GardenerHarness || (k.Origin == "distilled" && k.Harness != workflow.Harness && strings.HasPrefix(k.SessionRef, "session:")) {
+		switch plan.done {
+		case "approved":
+			_ = a.store.SettleSystemResultOfNote(k.ID, store.ResultProposed, store.ResultAccepted, a.accountNumber(r))
+		case "rejected", "retired":
+			_ = a.store.SettleSystemResultOfNote(k.ID, store.ResultProposed, store.ResultRejected, a.accountNumber(r))
+		}
+		return nil
+	}
 	if k.Harness != workflow.Harness || !store.ReservedForWorkflowRun(k.SessionRef) {
 		return nil
 	}
@@ -547,6 +558,16 @@ func (a *app) workflowUndo(w http.ResponseWriter, r *http.Request) {
 	pa := a.access(r)
 	if err != nil || !pa.CanSeeWorkflows(res.Project) || !reviews(pa.Role(res.Project)) {
 		http.NotFound(w, r)
+		return
+	}
+	// An automatic approval of the gardener's rules is taken back the way the
+	// gardener's tab does it.
+	if e, ok := a.store.SystemResultAuto(res); ok && res.State == store.ResultAuto {
+		if e.UndoneAt != "" || a.undoGardenAuto(e, browserPrincipal(r).ID) != nil {
+			http.Error(w, "could not undo", http.StatusConflict)
+			return
+		}
+		http.Redirect(w, r, workflowRunHref(repoHref(res.Project), res.RunID), http.StatusSeeOther)
 		return
 	}
 	if err := workflow.UndoAuto(a.store, id, a.accountNumber(r), personOf(r)); err != nil {

@@ -28,3 +28,14 @@ func TestDistillSessionsRequestsWithCollectStillCollects(t *testing.T) {
 		t.Fatalf("a batch was submitted: %q", out)
 	}
 }
+
+// REQ-837: as the system workflow the distiller works only where an owner
+// switched it on; with no switch anywhere it says so before it asks for a
+// model, and submits nothing.
+func TestDistillSessionsAsWorkflowIsOffWithoutASwitch(t *testing.T) {
+	t.Setenv("GHOSTTREE_LLM_CONFIG", t.TempDir()+"/absent.json")
+	_, out := runCtx("distill-sessions", "--workflow", "--submit", "--collect", "--db", t.TempDir()+"/x.db")
+	if !strings.Contains(out, "switched off for every namespace") || strings.Contains(out, "submitted batch") {
+		t.Fatalf("output %q", out)
+	}
+}

@@ -187,7 +187,7 @@ func TestGardenerStateComesFromTheRecordNotFromTheSwitch(t *testing.T) {
 	}
 	page = head(out)
 	mustContain(t, "outside", page, "Runs outside the settings", "no recorded run covers")
-	mustNotContain(t, "outside", page, `>Off<`)
+	mustNotContain(t, "outside", page, `lb out">Off</span>`)
 }
 
 // importFileConnection gives the server the connection of llm.json, the way
@@ -217,14 +217,6 @@ func actionsEnvNoGardenerRun(t *testing.T) shellEnv {
 	}
 	switchGardener(t, e.St)
 	return e
-}
-
-// The distiller records no run: it says so instead of "own service".
-func TestDistillerIsNotSetUpWhenNoRunIsRecorded(t *testing.T) {
-	e := actionsEnvNoGardenerRun(t)
-	_, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/workflows?workflow=ghosttree%2Fdistill")
-	mustContain(t, "distiller", page, "Not set up")
-	mustNotContain(t, "distiller", page, "Own service", "own service")
 }
 
 // The warning of the gardener stands once on its page.

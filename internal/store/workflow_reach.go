@@ -136,7 +136,3 @@ func (s *Store) PullRequestBranches(project string) (def string, bases []string)
 // SystemWorkflows are the blocks the server runs for a whole namespace; the
 // tab Workflows marks and pins them.
 var SystemWorkflows = []string{GardenBlock, DistillBlock}
-
-// DistillBlock is the distiller of finished sessions among the system
-// workflows. It runs as a service of its own and records no runs yet.
-const DistillBlock = "ghosttree/distill"

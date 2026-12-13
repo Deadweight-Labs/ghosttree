@@ -784,6 +784,20 @@ sudo systemctl enable --now ghosttree-distill.timer
 Generated knowledge remains quarantined until review. The bill does not, so
 start with a small limit and inspect the results.
 
+The unit passes `--workflow`: the distiller is then a system workflow of the
+tab Workflows (block `ghosttree/distill-sessions`). It works only for the
+projects of namespaces whose owner ticked "Distiller works here" next to the
+gardener in the organization settings; nothing is switched on by default, and
+a timer that runs before anyone ticks it submits nothing (it still collects
+batches that are already running). Each pass records one run per project with
+its cost; the entries it filed are the run's results, decided on the review
+page. A finding that an open proposal already makes (knowledge after a merge,
+the gardener) is left out and counted on the run. `--limit` counts per project
+with `--workflow`. Without `--workflow` the command behaves as before and
+ignores the switch. The unit opens the database directly, so it runs on the
+machine that holds it; the gardener's runner on another machine uses the API
+instead.
+
 ## AI connections and the model proxy
 
 Workflow runs reach models through named AI connections (REQ-694): the
