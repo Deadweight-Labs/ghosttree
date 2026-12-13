@@ -8,7 +8,7 @@ import "regexp"
 //
 // Which German words stay English, and why. A word stays English when the people who work
 // with it say it that way and a German word would be a translation nobody uses: Issue, Pull
-// Request, Feature, Workflow, Runbook, Session, Pain, Branch, Commit, Token, Agent. This is how
+// Request, Feature, Workflow, Runbook, Session, Pain, Owner (and Lead, Admin), Branch, Commit, Token, Agent. This is how
 // GitHub's own German interface does it (Issues, Pull Requests, Branches, Commits, Workflows).
 // A word is German when it is an everyday word with an exact meaning: Wissen, Idee, Paket,
 // Raum, Aufgabe, Gärtner, Prüfung. A loan word is written one way (Pull Request with two
@@ -72,6 +72,9 @@ var glossary = []glossaryTerm{
 		Spelling: re(`(?i)\bgardener\b|\bgärtner\b`), NotDE: re(`\bGardener\w*\b`), NotEN: re(`(?i)\bgärtner\w*\b`), Why: "the name of the helper, in both languages its own"},
 	{Key: "task", EN: []string{"Task", "Tasks", "task", "tasks"}, DE: []string{"Aufgabe", "Aufgaben"},
 		Spelling: re(`(?i)\btasks?\b|\baufgabe[n]?\b`), NotDE: re(`\bTasks?\b`), NotEN: re(`(?i)\baufgabe[n]?\b`), Why: "an everyday word"},
+	{Key: "owner", EN: []string{"Owner", "Owners", "owner", "owners"}, DE: []string{"Owner", "Owners"}, Loan: true,
+		Spelling: re(`(?i)\bowners?\b`), NotDE: re(`\b(Besitzer\w*|Eigentümer\w*)\b`), NotEN: re(`(?i)\b(besitzer|eigentümer)\w*\b`),
+		Why: "the role is Owner in both languages (Lead and Admin too); Besitzer was a second name for it"},
 	{Key: "review", EN: []string{"Review", "review", "Reviews", "reviews", "Reviewer", "reviewer", "Reviewers", "reviewers"}, DE: []string{"Prüfung", "Prüfen", "Prüfer"},
 		Spelling: re(`(?i)\breviews?\b|\breviewers?\b`), NotDE: re(`\b(Reviews?|Reviewer\w*)\b`), NotEN: re(`(?i)\bprüf\w*\b`),
 		Why: "Review is the work (Prüfung, as a verb or tab Prüfen); who does it is the Prüfer"},

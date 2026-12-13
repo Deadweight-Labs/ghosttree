@@ -31,7 +31,7 @@ var messagesListsDE = map[string]string{
 	"sessions.menu.machine":      "Maschine",
 	"sessions.menu.agent":        "Agent",
 	"sessions.menu.period":       "Zeitraum",
-	"sessions.menu.owner":        "Besitzer",
+	"sessions.menu.owner":        "Owner",
 	"knowledge.state.open":       "Offen",
 	"knowledge.state.retired":    "Zurückgezogen",
 	"knowledge.state.superseded": "Abgelöst",

@@ -159,7 +159,7 @@ var messagesAIDE = map[string]string{
 	"ai.err.release_cap":       "Für alle Organisationen braucht es einen Deckel je Organisation.",
 	"wf.reason.cap.run":        "Deckel des Laufs erreicht",
 	"wf.reason.cap.workflow":   "Monatsdeckel des Workflows erreicht",
-	"wf.reason.cap.owner":      "Monatsdeckel des Besitzers erreicht",
+	"wf.reason.cap.owner":      "Monatsdeckel des Owners erreicht",
 	"wf.reason.cap.connection": "Monatsdeckel der Anbindung erreicht",
 	"wf.reason.cap.server":     "Monatsdeckel der Server-Freigabe erreicht",
 	"wf.reason.cap.loan":       "Monatsdeckel der Leihgabe erreicht",

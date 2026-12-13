@@ -255,6 +255,37 @@
 }
 
 @keyframes setuppulse { 0% { transform: scale(.6); opacity: .5; } 100% { transform: scale(1.6); opacity: 0; } }
+/* The form of the gardener (organization settings): a label column and a row of what belongs to it; a choice
+   and its words stand on one line, and a long hint wraps under its own words, not under the next choice. */
+:is(.g2.set) {
+  & .gform .prow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  & .gform .prow > span:first-child { flex: 0 0 11rem; }
+  & .gform .prow > select.gfield, & .gform .prow > .selx { flex: 0 1 12rem; min-width: 0; }
+  & .gform .prow > .selx > .gbtn { width: 100%; justify-content: space-between; }
+  & .gform .prow > input.gfield { flex: 0 0 8rem; }
+  & .gform .prow > label.gfield { flex: 0 1 12rem; }
+  & .gform .prow > label.gfield:has(> select.gfield) { flex: 0 1 20rem; padding: 0; border: 0; background: none; box-shadow: none; }
+  & .gform .prow > label.gfield > select.gfield { width: 100%; }
+  & .gform .prow > label:not(.gfield) > input[type="checkbox"] { margin: 0; }
+  & .gform .gpicks { flex: 1 1 16rem; min-width: 0; display: flex; gap: 8px 16px; }
+  & .gform .gpicks.repos { flex-wrap: wrap; align-items: center; }
+  & .gform .gpicks.rules { flex-direction: column; }
+  & .gform .gpicks > label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+  & .gform .gpicks.rules > label { display: block; position: relative; padding-left: 24px; }
+  & .gform .gpicks.rules > label > input { position: absolute; left: 0; top: 2px; margin: 0; }
+  & .gform .gpicks > p { margin: 0; }
+  & .gform .prow > .gbtn { margin-left: auto; }
+}
+@media (max-width: 767px) {
+  :is(.g2.set) {
+    & .gform .prow > span:first-child { flex: 1 0 100%; }
+    & .gform .prow > select.gfield, & .gform .prow > .selx, & .gform .prow > label.gfield, & .gform .prow > label.gfield:has(> select.gfield) { flex: 1 1 100%; }
+    & .gform .prow > input.gfield { flex: 1 1 8rem; }
+    & .gform .prow > .gbtn { margin-left: 0; flex: 1 1 100%; min-height: 44px; }
+    & .gform .gpicks > label { min-height: 32px; }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) { :is(.g2.set) .pulse::after { animation: none; } }
 
 @media (max-width: 1011px) {
@@ -272,7 +303,9 @@
     & .prow.wfret > label, & .prow.wfret > button { grid-column: 1 / -1; }
     & .lrow { grid-template-columns: minmax(0, 1fr) auto; }
     & .lrow .mono { display: none; }
-    & .trow { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    & .trow { flex-wrap: wrap; gap: 8px 12px; }
+    & .trow > span:first-child { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
+    & .trow > form:last-child { margin-left: auto; }
     & .invite, & .lnew { flex-wrap: wrap; }
     & .lnew.pnew .fl { flex: 1 1 100%; }
     & .lnew.pnew .gbtn { flex: 1 1 100%; min-height: 44px; }
@@ -312,22 +345,10 @@
   & .devnote form { margin: 0; }
   & .prow .lb.ok { display: inline-flex; align-items: center; gap: 4px; }
   & .prow .lb.ok .i { width: 12px; height: 12px; }
-  & .pgrid { display: grid; grid-template-columns: 296px minmax(0, 1fr); gap: 32px; align-items: start; }
-  & .pav .gav { width: 296px; height: 296px; font-size: 104px; border-radius: 50%; }
-  & .pn { margin: 16px 0; font-size: 24px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
-  & .pedit { margin-bottom: 16px; }
-  & .pedit > summary { list-style: none; justify-content: center; cursor: pointer; }
-  & .pedit > summary::-webkit-details-marker { display: none; }
-  & .pedit .dform { margin-top: 8px; padding: 0; }
   & .ph3 { margin: 16px 0 8px; font-size: 12px; font-weight: 600; color: var(--fg-muted); }
   & .pgh { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
   & .pghl { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
   & .pghl .gav { width: 20px; height: 20px; flex: none; }
-  & .porgs { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
-  & .porgs a { display: flex; align-items: center; gap: 8px; }
-  & .porgs .gav { width: 20px; height: 20px; border-radius: 4px; }
-  & .porgs .gav .i { width: 12px; height: 12px; }
-  & .devrow { display: flex; align-items: center; gap: 12px; padding: 12px 16px; text-align: left; }
   & .trow { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; min-height: 49px; }
   & .trow form { margin: 0; }
   /* the switch is a button, so it works without scripts: a click posts the other state */
@@ -341,14 +362,6 @@
   & button.tog[aria-checked="true"] .tr { background: var(--accent-emphasis); border-color: var(--accent-emphasis); }
   & button.tog[aria-checked="true"] .tr::after { transform: translateX(16px); background: #fff; }
   & button.tog:focus-visible .tr { outline: 2px solid var(--accent-emphasis); outline-offset: 2px; }
-  & .pmain .sh2:not(:first-child) { margin-top: 24px; }
-  & .pmain .sh2 { margin-bottom: 8px; }
-}
-@media (max-width: 767px) {
-  :is(.g2.pf) {
-    & .pgrid { grid-template-columns: minmax(0, 1fr); }
-    & .pav .gav { width: 96px; height: 96px; font-size: 32px; }
-  }
 }
 
 @media (prefers-reduced-motion: reduce) { :is(.g2.set) .flash.fly { animation-duration: .01s; } }

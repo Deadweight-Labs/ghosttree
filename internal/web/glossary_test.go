@@ -18,7 +18,7 @@ func proseOf(text string) string {
 }
 
 // namesRE finds what is a name in a text and no word of it: REQ-12, is:open, ctx db slim-sessions.
-var namesRE = regexp.MustCompile(`\b[A-Z]{2,6}-\d+\b|\b[a-z]+:[A-Za-z0-9_-]+\b|\bctx(?: [a-z][a-z-]*)+`)
+var namesRE = regexp.MustCompile(`[a-z.]+\.com/\S+|\b[A-Z]{2,6}-\d+\b|\b[a-z]+:[A-Za-z0-9_-]+\b|\bctx(?: [a-z][a-z-]*)+`)
 
 // pullRE is a Pull Request, which holds the word Request without being a Request.
 var pullRE = regexp.MustCompile(`(?i)\b(?:pull|merge)[- ]?requests?\b`)
