@@ -266,7 +266,12 @@ func TestAScheduleDoesNotFireAtOnceForThePeriodItWasCreatedIn(t *testing.T) {
 	if n, err := st.EmitWorkflowSchedules(created); err != nil || n != 0 {
 		t.Fatalf("at the moment it was created: %d %v", n, err)
 	}
-	if n, err := st.EmitWorkflowSchedules(created.Add(30 * time.Second)); err != nil || n != 0 {
+	// Stay inside the period even when the test starts just before a boundary.
+	inside := created.Add(30 * time.Second)
+	if boundary := created.Truncate(time.Hour).Add(time.Hour); !inside.Before(boundary) {
+		inside = created.Add(boundary.Sub(created) / 2)
+	}
+	if n, err := st.EmitWorkflowSchedules(inside); err != nil || n != 0 {
 		t.Fatalf("still inside the period: %d %v", n, err)
 	}
 	next := created.Truncate(time.Hour).Add(time.Hour)
