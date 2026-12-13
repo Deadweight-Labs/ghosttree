@@ -267,6 +267,10 @@
   & .gform .prow > label.gfield:has(> select.gfield) { flex: 0 1 20rem; padding: 0; border: 0; background: none; box-shadow: none; }
   & .gform .prow > label.gfield > select.gfield { width: 100%; }
   & .gform .prow > label:not(.gfield) > input[type="checkbox"] { margin: 0; }
+  /* The weekday only means something for "weekly". */
+  & .gform .prow > select[name="weekday"], & .gform .prow > select[name="weekday"] + .selx { display: none; }
+  & .gform .prow:has(> select[name="frequency"] > option[value="weekly"]:checked) > select[name="weekday"] + .selx { display: block; }
+  & .gform .prow:has(> select[name="frequency"] > option[value="weekly"]:checked) > select[name="weekday"]:not(.selx-native) { display: block; }
   & .gform .gpicks { flex: 1 1 16rem; min-width: 0; display: flex; gap: 8px 16px; }
   & .gform .gpicks.repos { flex-wrap: wrap; align-items: center; }
   & .gform .gpicks.rules { flex-direction: column; }

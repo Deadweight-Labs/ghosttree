@@ -1515,6 +1515,13 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Fixed
 
+- Gardener and workflow pages, findings of the walkthrough of 2026-12-13
+  (REQ-837): the gardener switches in the organization settings are one short
+  line each, the weekday only shows for a weekly schedule, the editor names the
+  inputs and blocks of the review and the chronicle instead of showing their
+  raw names (a test keeps every catalogue entry named in German and English),
+  and on a phone the run list comes before the template and the button for a
+  new workflow.
 - Browser sign-ins survive a server restart (REQ-845). Sessions are kept in the
   database under a hash of the cookie value and end at their expiry, on
   sign-out, when an account's sessions or token are revoked, or when the account

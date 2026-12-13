@@ -186,7 +186,11 @@
 }
 @media (max-width: 767px) {
   :is(.g2.wf) {
-    & .wfsplit { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    & .wfsplit { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+    /* The runs come before the template and the button for a new workflow. */
+    & .wfside { display: contents; }
+    & .wfruns { order: 1; margin-top: 16px; }
+    & .wfnew { order: 2; margin-top: 16px; }
     & .wffilter select.gfield { flex: 1 1 140px; max-width: none; }
   }
 }
