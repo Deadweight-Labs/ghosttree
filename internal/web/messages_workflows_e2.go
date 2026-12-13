@@ -71,7 +71,7 @@ func init() {
 		{"wf.result.why.not_declared", "The workflow does not declare this kind", "Der Workflow erklärt diese Art nicht"},
 		{"wf.result.why.over_max", "More than the workflow allows", "Mehr als der Workflow erlaubt"},
 		{"wf.result.why.no_evidence", "No evidence found in the inputs", "Kein Beleg in den Eingaben gefunden"},
-		{"wf.result.why.policy", "The owner's policy forbids this kind", "Die Richtlinie des Besitzers verbietet diese Art"},
+		{"wf.result.why.policy", "The owner's policy forbids this kind", "Die Richtlinie des Owners verbietet diese Art"},
 		{"wf.result.why.bad_target", "Refers to an issue that is not open in this repository", "Verweist auf ein Issue, das in diesem Repo nicht offen ist"},
 		{"wf.result.why.invalid", "Incomplete", "Unvollständig"},
 		{"wf.result.why.declined", "Declined by a person", "Von einer Person abgelehnt"},

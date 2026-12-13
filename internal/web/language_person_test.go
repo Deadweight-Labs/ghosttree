@@ -182,7 +182,7 @@ func TestLanguageSwitchSavesOnTheAccountAndHoldsOnAnotherDevice(t *testing.T) {
 	if p := e.page(t, laptop, "/ui/inbox"); !strings.Contains(p, `<html lang="de"`) {
 		t.Fatal("the choice must hold on another device")
 	}
-	if p := e.page(t, laptop, "/ui/profile?view=settings"); !strings.Contains(p, `id="sprache"`) || !strings.Contains(p, "Sprache der Oberfläche") || !strings.Contains(p, `value="de" lang="de" aria-pressed="true">Deutsch<`) {
+	if p := e.page(t, laptop, "/ui/settings"); !strings.Contains(p, `id="language"`) || !strings.Contains(p, "Sprache der Oberfläche") || !strings.Contains(p, `value="de" lang="de" aria-pressed="true">Deutsch<`) {
 		t.Fatalf("the profile lacks the language section: %s", p)
 	}
 }
@@ -238,12 +238,12 @@ func TestLanguageSwitchRefusesForeignRequestsAndBadInput(t *testing.T) {
 	}
 	// The way back is a page of this site, never another one.
 	for back, want := range map[string]string{
-		"https://evil.example/": "/ui/profile",
-		"//evil.example/x":      "/ui/profile",
-		"/\\evil.example":       "/ui/profile",
-		"/ui/logout":            "/ui/profile",
-		"/ui/language":          "/ui/profile",
-		"/elsewhere":            "/ui/profile",
+		"https://evil.example/": "/ui/settings#language",
+		"//evil.example/x":      "/ui/settings#language",
+		"/\\evil.example":       "/ui/settings#language",
+		"/ui/logout":            "/ui/settings#language",
+		"/ui/language":          "/ui/settings#language",
+		"/elsewhere":            "/ui/settings#language",
 		"/ui/issues?state=open": "/ui/issues?state=open",
 	} {
 		r := post(e.base, url.Values{"language": {"en"}, "csrf_token": {token}, "back": {back}})

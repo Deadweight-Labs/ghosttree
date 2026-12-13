@@ -104,10 +104,10 @@ func (a *app) deviceError(w http.ResponseWriter, r *http.Request, err error, cod
 }
 
 type tokenRow struct {
-	ID                                    int64
-	Account, Label, Kind, Machine, Status string
-	Created, LastUsed, Expires, Revoked   string
-	Revocable                             bool
+	ID                                                 int64
+	Account, Label, Kind, Machine, MachineHref, Status string
+	Created, LastUsed, Expires, Revoked                string
+	Revocable                                          bool
 	// Unused: never used, and old enough that it is not simply waiting for its
 	// first call. These are what "Revoke unused" revokes.
 	Unused bool
@@ -203,7 +203,7 @@ func (a *app) tokensPage(w http.ResponseWriter, r *http.Request) {
 				status = "expired"
 			}
 		}
-		rows = append(rows, tokenRow{ID: t.ID, Account: account, Label: t.Label, Kind: tokenKindLabel(t.Kind), Machine: t.Machine,
+		rows = append(rows, tokenRow{ID: t.ID, Account: account, Label: t.Label, Kind: tokenKindLabel(t.Kind), Machine: t.Machine, MachineHref: machineHrefOf(strings.TrimSpace(t.Machine)),
 			Status: status, Created: t.CreatedAt, LastUsed: t.LastUsedAt, Expires: expires, Revoked: t.RevokedAt,
 			Revocable: status == "active", Tracked: tokenTracked(t, now, since), Unused: tokenIsUnused(t, now, principal.TokenID, since)})
 	}

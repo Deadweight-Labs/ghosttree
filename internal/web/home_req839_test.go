@@ -48,17 +48,15 @@ func TestProfileAndYourRepositoriesLeadToOnePersonPage(t *testing.T) {
 	}
 	own := "/ui/" + ns.Slug
 
-	// /ui/profile stays the account settings (old links with anchors like #sprache
-	// keep working) and points to the person page; only the account menu's "Profile" is the person.
-	for _, path := range []string{"/ui/profile", "/ui/profile?view=settings"} {
-		status, page := fetchPage(t, e.Member, e.Base+path)
-		if status != http.StatusOK || !strings.Contains(page, `id="sprache"`) || !strings.Contains(page, `href="`+own+`"`) {
-			t.Errorf("%s is not the account settings with a link to %s: %d", path, own, status)
-		}
+	// /ui/settings is the account settings and points to the person page; only the
+	// account menu's "Profile" is the person. /ui/profile of before leads there (REQ-844).
+	status, page := fetchPage(t, e.Member, e.Base+"/ui/settings")
+	if status != http.StatusOK || !strings.Contains(page, `id="language"`) || !strings.Contains(page, `href="`+own+`"`) {
+		t.Errorf("/ui/settings is not the account settings with a link to %s: %d", own, status)
 	}
 
 	// The person page has the tabs Overview, Repositories, Agents.
-	status, page := fetchPage(t, e.Member, e.Base+own)
+	status, page = fetchPage(t, e.Member, e.Base+own)
 	if status != http.StatusOK {
 		t.Fatalf("GET %s = %d", own, status)
 	}
@@ -72,7 +70,7 @@ func TestProfileAndYourRepositoriesLeadToOnePersonPage(t *testing.T) {
 	// "Profile" and "Your repositories" in the account menu are the two ends of it.
 	_, home := fetchPage(t, e.Member, e.Base+"/ui/")
 	mustContain(t, "account menu", home, `data-account="profile" href="`+own+`"`, `data-account="repos" href="`+own+`/repositories"`,
-		`data-account="settings" href="/ui/profile?view=settings"`)
+		`data-account="settings" href="/ui/settings"`)
 
 	// The organization switcher lists organizations, not the person.
 	list := regexp.MustCompile(`(?s)class="org-list"[^>]*>(.*?)</div>`).FindStringSubmatch(home)

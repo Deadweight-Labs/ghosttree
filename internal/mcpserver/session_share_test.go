@@ -24,7 +24,7 @@ func TestSessionShareToolOnlyReads(t *testing.T) {
 	}
 
 	got := wireText(t, w.lena, "context_get", map[string]any{"action": "session_share", "project": project})
-	mustHave(t, "state", got, project+" | new sessions shared: false | 1 sessions, 1 private", "/ui/profile#sessions", "ctx session share")
+	mustHave(t, "state", got, project+" | new sessions shared: false | 1 sessions, 1 private", "/ui/settings#sessions", "ctx session share")
 
 	// The write arguments of an earlier shape do nothing, through the core tool or directly.
 	for _, name := range []string{"session_share", "context_get"} {

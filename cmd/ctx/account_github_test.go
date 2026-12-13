@@ -24,7 +24,7 @@ func TestAccountGitHubLinkPrintsTheProfileAddressWithoutADatabase(t *testing.T) 
 	if code := run([]string{"account", "github", "link", "--print"}, &out); code != 0 {
 		t.Fatalf("exit %d: %s", code, out.String())
 	}
-	if !strings.Contains(out.String(), "https://ghosttree.example.invalid/ui/profile") || len(started) != 0 {
+	if !strings.Contains(out.String(), "https://ghosttree.example.invalid/ui/settings#connections") || len(started) != 0 {
 		t.Fatalf("--print opened %v or missed the address: %s", started, out.String())
 	}
 	if strings.Contains(out.String(), "secret-token") {
@@ -45,7 +45,7 @@ func TestAccountGitHubLinkOpensTheBrowserWhereOneCanOpen(t *testing.T) {
 	openGOOS, openGetenv = "darwin", func(string) string { return "" }
 
 	var out bytes.Buffer
-	if code := cmdAccountGitHub([]string{"link"}, &out); code != 0 || len(started) != 1 || started[0] != "https://ghosttree.example.invalid/ui/profile" {
+	if code := cmdAccountGitHub([]string{"link"}, &out); code != 0 || len(started) != 1 || started[0] != "https://ghosttree.example.invalid/ui/settings#connections" {
 		t.Fatalf("exit %d started %v: %s", code, started, out.String())
 	}
 

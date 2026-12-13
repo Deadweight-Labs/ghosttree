@@ -31,7 +31,7 @@ func TestProfileSessionsBlockSwitchesTheSettingAndSharesExistingSessions(t *test
 	a, b := own("s-a", shellProject), own("s-b", shellProject)
 	hidden := own("s-hidden", shellHiddenProject)
 
-	_, page := fetchPage(t, e.Member, e.Base+"/ui/profile")
+	_, page := fetchPage(t, e.Member, e.Base+"/ui/settings")
 	mustContain(t, "profile", page, `id="sessions"`, "x/shell", "Share existing (2)", "all members of the repo can read your sessions there, guests included", "already shared shared")
 	if strings.Contains(page, "x/hidden") || strings.Contains(page, shellHiddenProject) {
 		t.Error("the block lists a repo the member has no part in")
@@ -44,7 +44,7 @@ func TestProfileSessionsBlockSwitchesTheSettingAndSharesExistingSessions(t *test
 	if !e.St.SessionShareDefault("person:2", shellProject) {
 		t.Fatal("the switch did not set the setting")
 	}
-	_, page = fetchPage(t, e.Member, e.Base+"/ui/profile")
+	_, page = fetchPage(t, e.Member, e.Base+"/ui/settings")
 	if !strings.Contains(page, `aria-checked="true"`) {
 		t.Error("the switch does not show that it is on")
 	}
@@ -59,7 +59,7 @@ func TestProfileSessionsBlockSwitchesTheSettingAndSharesExistingSessions(t *test
 	if vis(a) != store.VisProject || vis(b) != store.VisProject {
 		t.Error("the backfill did not share the sessions")
 	}
-	_, page = fetchPage(t, e.Member, e.Base+"/ui/profile?notice=sessions_shared&n=2")
+	_, page = fetchPage(t, e.Member, e.Base+"/ui/settings?notice=sessions_shared&n=2")
 	mustContain(t, "notice", page, "2 sessions shared.")
 	if strings.Contains(page, "Share existing") {
 		t.Error("nothing is left to share, the button stays")
