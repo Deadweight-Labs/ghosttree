@@ -31,3 +31,21 @@ func TestInsightsCarryTheWishBalanceOfRealRunsOnly(t *testing.T) {
 		t.Errorf("total = %+v, want %+v", got, want)
 	}
 }
+
+// REQ-833, AC-833.10: the balance of a private session is its owner's, so the
+// insights, which everybody reads, leave it out.
+func TestInsightsLeaveOutTheBalanceOfPrivateSessions(t *testing.T) {
+	s := insightsFixture(t)
+	insightsExec(t, s, `INSERT INTO workflow_run_balances(run_id,session,wishes,captured,partial,done,new_idea,new_pain,new_request,new_criterion,discarded,owner) VALUES
+		(2,'sa',10,4,1,2,1,1,1,0,3,0),(2,'sb',50,50,0,0,0,0,0,0,0,7)`)
+	in, err := s.insights(InsightsFilter{
+		Project: insightsProject, From: time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC),
+		Bucket: "week", Now: time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := in.Total.Workflow.Wishes.Wishes; got != 10 {
+		t.Errorf("wishes in the insights: %d, want 10 (the private session's 50 are left out)", got)
+	}
+}

@@ -118,13 +118,6 @@ type Gate struct {
 	// owner's until it is accepted). A session that is not in the map was
 	// shared.
 	Owners map[string]int64
-	// PrivateText is, per private session, everything it contributed to the
-	// inputs (what was typed, what the agent answered, did and recorded);
-	// Shared is the text no private session contributed: the shared sessions
-	// and the other inputs. Together they find the owner of a result that
-	// names no session.
-	PrivateText map[string]string
-	Shared      string
 	// Used counts what the results of the run have used of each kind's cap; a
 	// run that passes the gate several times shares one (the daily look at
 	// several packages). Nil: a count of its own.
@@ -144,36 +137,28 @@ func (g Gate) usedCount() map[string]int {
 }
 
 // ownerOf is the account whose private session a result was taken from, and
-// false when that cannot be told. It fails closed: a run that read private
-// sessions makes a result public only when the session it names was shared or
-// all its quotes stand in text no private session contributed. Otherwise the
-// result is the owner's of the private session whose text holds a quote, or of
-// the only private owner there is; if several come into question it is
-// refused rather than guessed. 0: nobody's in particular.
+// false when that cannot be told. It fails closed, and it looks at the free
+// text of the result (title, body, reason), not only at its quotes: a run that
+// read private sessions gives such a result to the only private owner there is,
+// and refuses it when several come into question. Only a result that names a
+// shared session (the intake, whose quote is checked against what was typed
+// there) or one whose text the server built itself (a follow-up) is nobody's in
+// particular. -1 owns what belongs to a private session of nobody: it is read
+// by no one.
 func (g Gate) ownerOf(r Result) (owner int64, ok bool) {
-	if len(g.Owners) == 0 {
+	if len(g.Owners) == 0 || r.Kind == ResultFollowUp {
 		return 0, true
 	}
 	if r.Session != "" {
 		return g.Owners[r.Session], true
 	}
-	if len(r.Evidence) > 0 && hasEvidence(r.Evidence, g.Shared) {
-		return 0, true
-	}
-	found, all := map[int64]bool{}, map[int64]bool{}
-	for session, o := range g.Owners {
+	all := map[int64]bool{}
+	for _, o := range g.Owners {
 		all[o] = true
-		for _, q := range r.Evidence {
-			if hasEvidence([]string{q}, g.PrivateText[session]) {
-				found[o] = true
-			}
-		}
 	}
-	for _, set := range []map[int64]bool{found, all} {
-		if len(set) == 1 {
-			for o := range set {
-				return o, true
-			}
+	if len(all) == 1 {
+		for o := range all {
+			return o, true
 		}
 	}
 	return 0, false

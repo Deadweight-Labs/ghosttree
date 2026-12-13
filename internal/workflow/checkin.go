@@ -1,9 +1,7 @@
 package workflow
 
 import (
-	"slices"
 	"strconv"
-	"strings"
 
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -28,51 +26,61 @@ func checkinSubject(ev store.WorkflowEvent, pkg *requestdomain.Package) (kind, i
 	return "", ""
 }
 
-// sessionTexts splits what the sessions contributed: the owner of each private
-// session with everything it contributed, and the text of the shared ones.
-func sessionTexts(sessions []SessionText) (owners map[string]int64, private map[string]string, shared string) {
-	owners, private = map[string]int64{}, map[string]string{}
-	var b strings.Builder
+// privateOwners are the sessions that were not shared, with their owners
+// (-1 for a private session whose owner is unknown: nobody reads it).
+func privateOwners(sessions []SessionText) map[string]int64 {
+	owners := map[string]int64{}
 	for _, s := range sessions {
-		all := strings.Join(slices.Concat(s.Messages, s.Assistant, s.Changes, s.Agents, s.Writes), "\n")
-		if s.Private && s.Owner > 0 {
-			owners[s.Ref], private[s.Ref] = s.Owner, all
-			continue
-		}
-		b.WriteString(all)
-		b.WriteString("\n")
-	}
-	return owners, private, b.String()
-}
-
-// sessionInputs are the declared inputs that are made of what sessions
-// contributed; the others are public text (the pull request, the open issues).
-var sessionInputs = []string{"pr.sessions.user_messages", "pr.sessions.writes", "pr.sessions.assistant", "pr.sessions.changes", "pr.sessions.agents"}
-
-// publicInputsText is the text of the declared inputs that no session
-// contributed.
-func publicInputsText(d *Def, values map[string]string) string {
-	var b strings.Builder
-	for _, n := range d.Inputs {
-		if !slices.Contains(sessionInputs, n) {
-			b.WriteString(values[n])
-			b.WriteString("\n")
+		if s.Private {
+			owner := s.Owner
+			if owner <= 0 {
+				owner = -1
+			}
+			owners[s.Ref] = owner
 		}
 	}
-	return b.String()
+	return owners
 }
 
 // recordCheckin carries the note of a pull request or package forward by this
-// look: what it examined of each session, and what it found.
+// look: what it examined of each session, and what it found, summed per owner
+// of the private sessions so that a viewer is told only what they may read.
 func recordCheckin(st *store.Store, run store.WorkflowRun, kind, id string, data *Data) error {
 	var seen []store.CheckinSeen
 	for _, s := range data.Sessions {
 		seen = append(seen, store.CheckinSeen{Session: s.Ref, Messages: s.First + len(s.Messages)})
 	}
-	var total store.WorkflowBalance
+	totals := map[int64]*store.WorkflowBalance{}
 	for _, b := range data.Balances {
-		total.Add(b)
+		if totals[b.Owner] == nil {
+			totals[b.Owner] = &store.WorkflowBalance{}
+		}
+		totals[b.Owner].Add(b)
 	}
-	return st.RecordWorkflowCheckin(store.WorkflowCheckinInput{Project: run.Project, SubjectKind: kind, SubjectID: id, RunID: run.ID, Seen: seen,
-		Captured: total.Captured + total.Partial, Done: total.Done, New: total.New()})
+	if len(totals) == 0 {
+		totals[0] = &store.WorkflowBalance{}
+	}
+	for owner, t := range totals {
+		if err := st.RecordWorkflowCheckin(store.WorkflowCheckinInput{Project: run.Project, SubjectKind: kind, SubjectID: id, RunID: run.ID, Seen: seen, Owner: owner,
+			Captured: t.Captured + t.Partial, Done: t.Done, New: t.New()}); err != nil {
+			return err
+		}
+		seen = nil
+	}
+	return nil
+}
+
+// mergeBalances sums the rows of one session that several passes produced.
+func mergeBalances(rows []store.WorkflowBalance) []store.WorkflowBalance {
+	var out []store.WorkflowBalance
+	at := map[string]int{}
+	for _, b := range rows {
+		if i, ok := at[b.Session]; ok {
+			out[i].Add(b)
+			continue
+		}
+		at[b.Session] = len(out)
+		out = append(out, b)
+	}
+	return out
 }

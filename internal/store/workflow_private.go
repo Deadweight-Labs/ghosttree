@@ -128,7 +128,10 @@ func (s *Store) workflowNoteOwner(noteID int64) int64 {
 	// Whatever state the result is in: a proposal that was rejected stays its
 	// owner's, and only an acceptance or a release clears the mark.
 	if err := s.db.QueryRowContext(s.ctx(), `SELECT owner FROM workflow_run_results WHERE note_id=? ORDER BY id DESC LIMIT 1`, noteID).Scan(&owner); err != nil {
-		return 0
+		// A note of a workflow without its result row (not written yet, or
+		// unreadable) is held from everybody: the mark is written after the
+		// note, and a failing read must not make it public (-1).
+		return -1
 	}
 	return owner
 }
@@ -163,6 +166,16 @@ func (s *Store) ReleaseWorkflowResult(id int64) error {
 	return err
 }
 
+// ReleaseWorkflowNote is ReleaseWorkflowResult for the result a staged note
+// stands for (the API and MCP release a note by its number).
+func (s *Store) ReleaseWorkflowNote(noteID int64) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{noteID}, func(d *Store, p []any) error { return d.ReleaseWorkflowNote(p[0].(int64)) })
+	}
+	_, err := s.db.Exec(`UPDATE workflow_run_results SET owner=0 WHERE note_id=? AND state='proposed'`, noteID)
+	return err
+}
+
 // WorkflowNoteOwner is the owner of the proposal a note stands for (0: none).
 func (s *Store) WorkflowNoteOwner(noteID int64) int64 {
 	if s.reader != nil {
@@ -176,7 +189,7 @@ func uniqueOwners(in []int64) []int64 {
 	seen := map[int64]bool{}
 	var out []int64
 	for _, o := range in {
-		if o > 0 && !seen[o] {
+		if o != 0 && !seen[o] {
 			seen[o] = true
 			out = append(out, o)
 		}

@@ -358,7 +358,7 @@ func TestTemplateWishesProposesOneIssuePerOpenWishFromTypedMessagesOnly(t *testi
 	e.tick(t)
 
 	run := e.lastRunOf(t, "wuensche-im-pr")
-	if run.State != store.RunDone || !strings.Contains(run.Result, "1 proposed, 0 applied, 2 refused, 1 already open") {
+	if run.State != store.RunDone || !strings.Contains(run.Result, "counts are shown to their owners") {
 		t.Fatalf("run: %+v", run)
 	}
 	results := e.resultsOf(t, run)

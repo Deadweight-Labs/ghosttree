@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"sort"
 
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
@@ -115,4 +116,24 @@ func (s *Store) PackageSessionIDs(project string, p requestdomain.Package) []int
 		rows.Close()
 	}
 	return out
+}
+
+// PackageEarliest is the earliest time something happened for a package: its
+// creation, the creation of one of its issues, or the first work started on
+// one. The wishes behind a package are typed before it exists.
+func (s *Store) PackageEarliest(packageID int64, created string) string {
+	if s.reader != nil {
+		return s.reader.PackageEarliest(packageID, created)
+	}
+	best := created
+	for _, q := range []string{
+		`SELECT MIN(r.created_at) FROM requests r JOIN work_package_requests m ON m.request_id=r.id WHERE m.package_id=?`,
+		`SELECT MIN(w.started_at) FROM request_work w JOIN work_package_requests m ON m.request_id=w.request_id WHERE m.package_id=?`,
+	} {
+		var at sql.NullString
+		if s.db.QueryRowContext(s.ctx(), q, packageID).Scan(&at) == nil && at.Valid && at.String != "" && (best == "" || at.String < best) {
+			best = at.String
+		}
+	}
+	return best
 }

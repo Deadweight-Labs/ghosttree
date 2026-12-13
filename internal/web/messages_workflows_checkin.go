@@ -19,7 +19,7 @@ func init() {
 		{"orgs.sessions.off", "Not switched on", "Nicht eingeschaltet"},
 		{"orgs.sessions.enable", "Switch on and share %d private sessions", "Einschalten und %d private Sessions teilen"},
 		{"orgs.sessions.enable_one", "Switch on and share %d private session", "Einschalten und %d private Session teilen"},
-		{"orgs.sessions.confirm", "This makes %d private sessions of all members readable for the members of the organization. Switching off later does not take it back.", "Dadurch werden %d private Sessions aller Mitglieder für die Mitglieder der Organisation lesbar. Ausschalten nimmt das nicht zurück."},
+		{"orgs.sessions.confirm", "This makes %d private sessions of members with transcript rights readable for the members of the organization. Switching off later does not take it back.", "Dadurch werden %d private Sessions aller Mitglieder für die Mitglieder der Organisation lesbar. Ausschalten nimmt das nicht zurück."},
 		{"orgs.sessions.confirm_one", "This makes %d private session of a member readable for the members of the organization. Switching off later does not take it back.", "Dadurch wird %d private Session eines Mitglieds für die Mitglieder der Organisation lesbar. Ausschalten nimmt das nicht zurück."},
 		{"orgs.sessions.disable", "Switch off (shared sessions stay shared)", "Ausschalten (geteilte Sessions bleiben geteilt)"},
 	} {

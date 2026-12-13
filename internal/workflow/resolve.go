@@ -143,7 +143,7 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		// are decides who reads what comes out of them (REQ-833, KN-5650). Set
 		// before the model is called, so that the text the run keeps is hidden
 		// from the first moment.
-		owners, privateText, sharedText := sessionTexts(asm.data.Sessions)
+		owners := privateOwners(asm.data.Sessions)
 		if len(owners) > 0 {
 			ids := make([]int64, 0, len(owners))
 			for _, o := range owners {
@@ -170,6 +170,11 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		var results []Result
 		in.Propose = func(r Result) { results = append(results, r) }
 		out, err := inner.Run(ctx, in)
+		if len(owners) > 0 {
+			// Counts of a run that read private sessions would tell what the
+			// owners wish; each owner reads them on the run page.
+			out.Result = "read private sessions: counts are shown to their owners"
+		}
 		if err == nil && len(asm.data.Balances) > 0 {
 			if balances != nil {
 				*balances = append(*balances, asm.data.Balances...)
@@ -212,18 +217,20 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		// What the read tools returned counts as input as well: the model
 		// may quote it, and it was read with the run's rights.
 		g := Gate{Store: r.Store, Run: run, Def: &d, Policy: policy, Trusted: trustedText(&d, in.Values, in.Tools.TrustedEvidence()), Inputs: inputsText(&d, in.Values) + in.Tools.Evidence(), Sources: asm.sources(),
-			Owners: owners, PrivateText: privateText, Shared: sharedText + "\n" + publicInputsText(&d, in.Values) + in.Tools.Evidence(), Used: used}
+			Owners: owners, Used: used}
 		grep, gerr := g.Apply(results)
 		if gerr != nil {
 			return out, gerr
 		}
-		if out.Result != "" {
-			out.Result += "; "
-		}
-		if run.DryRun {
-			out.Result += grep.Dry()
-		} else {
-			out.Result += grep.String()
+		if len(owners) == 0 {
+			if out.Result != "" {
+				out.Result += "; "
+			}
+			if run.DryRun {
+				out.Result += grep.Dry()
+			} else {
+				out.Result += grep.String()
+			}
 		}
 		return out, after()
 	}
@@ -278,7 +285,8 @@ func (r DefResolver) dailyIntake(ctx context.Context, in Input, run store.Workfl
 		}
 	}
 	if len(balances) > 0 {
-		if err := r.Store.SetWorkflowBalance(run.ID, balances); err != nil {
+		// A session that belongs to two packages has one row.
+		if err := r.Store.SetWorkflowBalance(run.ID, mergeBalances(balances)); err != nil {
 			return total, err
 		}
 	}

@@ -124,7 +124,7 @@ func (s *Store) WorkflowBalanceTotals(project, since string) (WorkflowBalance, e
 	var t WorkflowBalance
 	q := `SELECT COALESCE(SUM(b.wishes),0),COALESCE(SUM(b.captured),0),COALESCE(SUM(b.partial),0),COALESCE(SUM(b.done),0),
 		COALESCE(SUM(b.new_idea),0),COALESCE(SUM(b.new_pain),0),COALESCE(SUM(b.new_request),0),COALESCE(SUM(b.new_criterion),0),COALESCE(SUM(b.discarded),0)
-		FROM workflow_run_balances b JOIN workflow_runs r ON r.id=b.run_id WHERE r.project=? AND r.dry_run=0`
+		FROM workflow_run_balances b JOIN workflow_runs r ON r.id=b.run_id WHERE r.project=? AND r.dry_run=0 AND b.owner=0`
 	args := []any{scopeNormalize(project)}
 	if strings.TrimSpace(since) != "" {
 		q += ` AND r.created_at>=?`

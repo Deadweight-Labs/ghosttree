@@ -25,8 +25,8 @@ func sessionShareAllowed(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // sessionShareWebOnly refuses a token for what makes private transcripts
-// readable for a project: switching the setting on and sharing existing
-// sessions. A token is what an agent holds; only a person in a web session
+// readable for a project or an organization: switching the setting on, sharing
+// existing sessions and the organization's setting. A token is what an agent holds; only a person in a web session
 // decides this. Switching off and reading stay open to tokens.
 func sessionShareWebOnly(w http.ResponseWriter, r *http.Request) bool {
 	if principalOf(r).TokenKind == store.WebSessionKind {

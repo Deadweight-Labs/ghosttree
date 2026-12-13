@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/redact"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 	"github.com/Deadweight-Labs/ghosttree/internal/transcript"
 )
@@ -53,7 +54,7 @@ func sessionChanges(harness string, chunks []store.Chunk) []string {
 					add(changeEditPrefix + cut(oneLine(d.Path), maxChangeChars))
 				}
 			case b.Tool == "Bash" || b.Tool == "shell" || b.Tool == "exec_command" || b.Tool == "local_shell":
-				add(changeRunPrefix + cut(oneLine(b.Input), maxChangeChars))
+				add(changeRunPrefix + cut(oneLine(redact.Redact(b.Input)), maxChangeChars))
 			}
 		}
 	}

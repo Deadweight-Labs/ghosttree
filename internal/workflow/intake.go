@@ -237,6 +237,9 @@ var Intake = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOut
 		if s.Private {
 			// The row names the session: it is its owner's (REQ-833).
 			row(s.Ref).Owner = s.Owner
+			if s.Owner <= 0 {
+				row(s.Ref).Owner = -1
+			}
 		} else {
 			row(s.Ref)
 		}

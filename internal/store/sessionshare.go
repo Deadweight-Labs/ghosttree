@@ -231,6 +231,11 @@ func applyShareDefault(db *sql.DB, id, acct int64, project string) error {
 	if project == "" || !(sessionShareDefaultTx(db, acct, project) || orgShareOnForProject(db, project)) || !memberOfProjectTx(db, project, acct) {
 		return nil
 	}
+	// The organization's setting shares only what members who may read
+	// transcripts wrote, not a guest's.
+	if !sessionShareDefaultTx(db, acct, project) && !projectRoleTx(db, project, acct).Has(RightTranscriptReadShared) {
+		return nil
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err

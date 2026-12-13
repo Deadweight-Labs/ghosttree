@@ -202,7 +202,7 @@ func (a *assembler) addPackageSessions(pr *store.WorkflowPR, p requestdomain.Pac
 			a.indirect[id] = true
 		}
 	}
-	a.from = parseRFC3339(p.CreatedAt)
+	a.from = parseRFC3339(a.st.PackageEarliest(p.ID, p.CreatedAt))
 	if a.ev.Kind == store.EventPRMerged {
 		a.until = parseRFC3339(a.ev.CreatedAt)
 	}

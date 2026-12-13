@@ -1,10 +1,5 @@
 package store
 
-import (
-	"database/sql"
-	"errors"
-)
-
 // Check-ins of the intake (REQ-833, AC-833.7): a run that looks at a pull
 // request while it is open (a push, the daily schedule, a start by hand) reads
 // only what came after the last look, and writes its result into ONE note per
@@ -20,13 +15,14 @@ CREATE TABLE IF NOT EXISTS workflow_checkins(
   project TEXT NOT NULL,
   subject_kind TEXT NOT NULL,
   subject_id TEXT NOT NULL,
+  owner INTEGER NOT NULL DEFAULT 0,
   checkins INTEGER NOT NULL DEFAULT 0,
   captured INTEGER NOT NULL DEFAULT 0,
   done INTEGER NOT NULL DEFAULT 0,
   new_wishes INTEGER NOT NULL DEFAULT 0,
   last_run INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL DEFAULT '',
-  PRIMARY KEY(project, subject_kind, subject_id)) WITHOUT ROWID;
+  PRIMARY KEY(project, subject_kind, subject_id, owner)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS workflow_checkin_seen(
   project TEXT NOT NULL,
   subject_kind TEXT NOT NULL,
@@ -65,6 +61,8 @@ type WorkflowCheckin struct {
 type WorkflowCheckinInput struct {
 	Project, SubjectKind, SubjectID string
 	RunID                           int64
+	// Owner: the account whose private sessions the counts are about, 0 for shared ones.
+	Owner int64
 	// Seen is, per session (public address), how many typed messages the run
 	// has now examined (a slice: the writer queue takes no map of numbers).
 	Seen                []CheckinSeen
@@ -115,10 +113,10 @@ func (s *Store) RecordWorkflowCheckin(in WorkflowCheckinInput) error {
 	}
 	defer tx.Rollback()
 	ts := now()
-	if _, err := tx.Exec(`INSERT INTO workflow_checkins(project,subject_kind,subject_id,checkins,captured,done,new_wishes,last_run,updated_at) VALUES(?,?,?,1,?,?,?,?,?)
-		ON CONFLICT(project,subject_kind,subject_id) DO UPDATE SET checkins=checkins+1, captured=captured+excluded.captured, done=done+excluded.done,
+	if _, err := tx.Exec(`INSERT INTO workflow_checkins(project,subject_kind,subject_id,owner,checkins,captured,done,new_wishes,last_run,updated_at) VALUES(?,?,?,?,1,?,?,?,?,?)
+		ON CONFLICT(project,subject_kind,subject_id,owner) DO UPDATE SET checkins=checkins+1, captured=captured+excluded.captured, done=done+excluded.done,
 		new_wishes=new_wishes+excluded.new_wishes, last_run=excluded.last_run, updated_at=excluded.updated_at`,
-		project, in.SubjectKind, in.SubjectID, in.Captured, in.Done, in.New, in.RunID, ts); err != nil {
+		project, in.SubjectKind, in.SubjectID, in.Owner, in.Captured, in.Done, in.New, in.RunID, ts); err != nil {
 		return err
 	}
 	for _, seen := range in.Seen {
@@ -141,9 +139,12 @@ func (s *Store) WorkflowCheckinOf(project, kind, id string, viewer int64) (Workf
 	}
 	project = scopeNormalize(project)
 	c := WorkflowCheckin{Project: project, SubjectKind: kind, SubjectID: id}
-	err := s.db.QueryRowContext(s.ctx(), `SELECT checkins,captured,done,new_wishes,last_run,updated_at FROM workflow_checkins WHERE project=? AND subject_kind=? AND subject_id=?`,
-		project, kind, id).Scan(&c.Checkins, &c.Captured, &c.Done, &c.New, &c.LastRun, &c.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) || err != nil {
+	// Summed over what the viewer may read: the shared counts and their own.
+	var n int
+	err := s.db.QueryRowContext(s.ctx(), `SELECT COUNT(*), COALESCE(MAX(checkins),0), COALESCE(SUM(captured),0), COALESCE(SUM(done),0), COALESCE(SUM(new_wishes),0), COALESCE(MAX(last_run),0), COALESCE(MAX(updated_at),'')
+		FROM workflow_checkins WHERE project=? AND subject_kind=? AND subject_id=? AND (owner=0 OR owner=?)`,
+		project, kind, id, viewer).Scan(&n, &c.Checkins, &c.Captured, &c.Done, &c.New, &c.LastRun, &c.UpdatedAt)
+	if err != nil || n == 0 {
 		return WorkflowCheckin{}, false
 	}
 	_ = s.db.QueryRowContext(s.ctx(), `SELECT COUNT(*) FROM workflow_run_results r WHERE r.project=? AND r.state='proposed' AND (r.owner=0 OR r.owner=?)
