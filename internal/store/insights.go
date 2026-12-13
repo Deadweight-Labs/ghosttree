@@ -330,6 +330,10 @@ func (s *Store) loadInsightData(f InsightsFilter) (*insightData, error) {
 		}
 		ok := map[int64]bool{}
 		for id, of := range facts {
+			// The search compares against what the viewer may see of the object, not the truth.
+			if f.access != nil {
+				of = f.access.FactsView(f.Project, of)
+			}
 			if f.Branch != "" && !hasString(of.Branches, f.Branch) {
 				continue
 			}
@@ -608,8 +612,10 @@ func (d *insightData) bucket(f InsightsFilter, lo, hi time.Time) InsightBucket {
 			waived++
 		}
 	}
-	b.Criteria["met"] = count("criterion", met, "kind:criterion is:done closed:"+rng+terms)
-	b.Criteria["waived"] = count("criterion", waived, "kind:criterion is:waived closed:"+rng+terms)
+	// The web search page lists no criteria, so these two carry the search line (for the
+	// API, CLI and MCP search) but no link.
+	b.Criteria["met"] = Count{N: met, Query: "kind:criterion is:done closed:" + rng + terms}
+	b.Criteria["waived"] = Count{N: waived, Query: "kind:criterion is:waived closed:" + rng + terms}
 
 	if !d.workflows {
 		return b

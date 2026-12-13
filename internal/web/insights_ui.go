@@ -33,8 +33,12 @@ type insightsPulse struct {
 
 type insightsChart struct {
 	Title string
-	SVG   template.HTML
+	// Key names the series in the heading: a colour dot and a word each.
+	Key []insightsKey
+	SVG template.HTML
 }
+
+type insightsKey struct{ Class, Label string }
 
 type insightsRow struct {
 	Label                  string
@@ -138,7 +142,7 @@ func (a *app) insightsPage(w http.ResponseWriter, r *http.Request) {
 	itoa := func(n int) string { return strconv.Itoa(n) }
 
 	newTxt, doneTxt := l.msg("insights.new"), l.msg("insights.done")
-	v.Charts = append(v.Charts, insightsChart{Title: l.msg("insights.chart.flow"), SVG: barChart(l.msg("insights.chart.flow"), cats, []barSeries{
+	v.Charts = append(v.Charts, insightsChart{Title: l.msg("insights.chart.flow"), Key: []insightsKey{{"new", newTxt}, {"done", doneTxt}}, SVG: barChart(l.msg("insights.chart.flow"), cats, []barSeries{
 		{Class: "new", Vals: count(func(b store.InsightBucket) store.Count { return b.Created["request"] }),
 			Hrefs: hrefs(func(b store.InsightBucket) string { return b.Created["request"].Href }),
 			Tips:  tips(newTxt, func(b store.InsightBucket) string { return itoa(b.Created["request"].N) })},
@@ -153,7 +157,7 @@ func (a *app) insightsPage(w http.ResponseWriter, r *http.Request) {
 		lead[i], p90[i] = b.LeadTime.MedianHours/24, b.LeadTime.P90Hours/24
 	}
 	days := func(f float64) string { return strconv.FormatFloat(math.Round(f*10)/10, 'f', -1, 64) }
-	v.Charts = append(v.Charts, insightsChart{Title: l.msg("insights.chart.lead"), SVG: barChart(l.msg("insights.chart.lead"), cats, []barSeries{
+	v.Charts = append(v.Charts, insightsChart{Title: l.msg("insights.chart.lead"), Key: []insightsKey{{"lead", l.msg("insights.median")}, {"p90", "p90"}}, SVG: barChart(l.msg("insights.chart.lead"), cats, []barSeries{
 		{Class: "lead", Vals: lead, Hrefs: hrefs(func(b store.InsightBucket) string { return b.LeadTime.Href }),
 			Tips: tips(l.msg("insights.days_median"), func(b store.InsightBucket) string { return days(b.LeadTime.MedianHours / 24) })},
 	}, p90, days)})
@@ -184,12 +188,17 @@ func (a *app) insightsPage(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		st := func(label string, c store.Count) insightsStat { return insightsStat{label, itoa(c.N), c.Href} }
-		v.Rows = append(v.Rows, insightsRow{
+		row := insightsRow{
 			Label:   l.msg(insightKindKeys[kind]),
 			Created: st(newTxt, in.Total.Created[kind]),
 			Done:    st(doneTxt, in.Total.Done[kind]),
 			Dropped: st(l.msg("insights.dropped"), in.Total.Dropped[kind]),
-		})
+		}
+		// Knowledge is never done, only taken out of use: no "0 done" cell.
+		if kind == "knowledge" {
+			row.Done = insightsStat{}
+		}
+		v.Rows = append(v.Rows, row)
 	}
 	var byFlow []store.WorkflowCell
 	if in.Total.Workflow != nil {

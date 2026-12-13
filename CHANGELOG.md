@@ -164,6 +164,15 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Added
 
+- Insights: figures counted from the stock, without a model. Requests and
+  criteria now carry the time they were done, dropped, met or waived (filled
+  from the activity log on the first start). `GET /api/projects/{p}/insights`,
+  the repository tab Insights, `ctx insights` and `context_get action=insights`
+  show created, done and dropped per kind, lead time, open requests, met
+  criteria and workflow runs with their cost per week or month; every number
+  links to the list behind it (new search qualifier `closed:`). Only what the
+  viewer may read is counted. `/metrics` gains workflow run, cost, open request
+  and open proposal counters.
 - Workflows can be started by hand, like `workflow_dispatch` at GitHub: the
   button "Start run" on the page of a workflow, `ctx workflow run <name> --pr N
   [--idea N] [--dry-run]` and the MCP tool `workflow_run`. A dry run calls the

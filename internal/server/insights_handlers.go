@@ -68,8 +68,8 @@ func (a *api) projectInsights(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := store.InsightsFilter{Project: p.Remote, Bucket: q.Get("bucket"), Branch: q.Get("branch"), Label: q.Get("label")}
 	// Branch and package names are not for a guest: a filter on them would tell which exist.
-	if a.access(r).IsProjectGuest(p.Remote) && (f.Branch != "" || q.Get("package") != "") {
-		writeCoded(w, http.StatusBadRequest, "invalid_input", "branch and package filters are not available to guests")
+	if !a.access(r).SeesAllBranches(p.Remote) && (f.Branch != "" || q.Get("package") != "") {
+		writeCoded(w, http.StatusBadRequest, "invalid_input", "branch and package filters are only for viewers who see all branches of the project")
 		return
 	}
 	var err error

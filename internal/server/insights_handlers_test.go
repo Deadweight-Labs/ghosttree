@@ -52,7 +52,6 @@ func TestInsightsRouteFollowsProjectReadRights(t *testing.T) {
 	// it lists exactly what was counted.
 	for name, c := range map[string]store.Count{
 		"created": in.Total.Created["request"], "done": in.Total.Done["request"], "dropped": in.Total.Dropped["request"], "open": in.Total.Open,
-		"criteria": in.Total.Criteria["met"],
 	} {
 		if !strings.HasPrefix(c.Href, "/ui/search?") || !strings.Contains(c.Href, url.QueryEscape(c.Query)) {
 			t.Errorf("%s: href %q for query %q", name, c.Href, c.Query)
