@@ -43,7 +43,7 @@ func TestSessionShareCommandsNeverSwitchOnOrShare(t *testing.T) {
 		{"session", "share", "--backfill", "--project", cliHere},
 	} {
 		code, out := painTaskRun(t, args...)
-		if code == 0 || !strings.Contains(out, "/ui/profile#sessions") {
+		if code == 0 || !strings.Contains(out, "/ui/settings#sessions") {
 			t.Errorf("%v: exit %d, %s", args, code, out)
 		}
 		if strings.Contains(strings.Join(args, " "), "backfill") && !strings.Contains(out, "1 of your private sessions") {

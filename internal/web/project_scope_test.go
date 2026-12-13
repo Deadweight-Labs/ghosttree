@@ -177,7 +177,7 @@ func TestSessionsAndKnowledgeFollowTheSelectedProject(t *testing.T) {
 func TestAccountPagesDoNotOfferTheProjectSelector(t *testing.T) {
 	base, owner, member, _ := shellWeb(t)
 	for _, c := range []*http.Client{owner, member} {
-		for _, path := range []string{"/ui/orgs", "/ui/account/tokens", "/ui/device", "/ui/profile?view=settings"} {
+		for _, path := range []string{"/ui/orgs", "/ui/account/tokens", "/ui/device", "/ui/settings"} {
 			status, page := fetchPage(t, c, base+path)
 			if status != http.StatusOK {
 				t.Errorf("GET %s status=%d", path, status)

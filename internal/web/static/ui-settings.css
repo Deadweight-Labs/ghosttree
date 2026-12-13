@@ -10,6 +10,9 @@
   & .snav a:hover { background: var(--neutral-muted); text-decoration: none; }
   & .snav a.on { background: var(--neutral-muted); font-weight: 600; }
   & .snav a .i { color: var(--fg-muted); }
+  /* The heading of a group of the navigation (organization settings). */
+  & .snav-h { padding: 12px 8px 4px; font-size: 12px; font-weight: 600; color: var(--fg-muted); }
+  & .snav-h:first-child { padding-top: 4px; }
   & .snav a.dz, & .snav a.dz .i { color: var(--danger-fg); }
   & .sh2 { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; scroll-margin-top: 16px; }
   & .sh2 h2 { font-size: 20px; font-weight: 400; }
@@ -258,6 +261,8 @@
   :is(.g2.set) {
     & .setlayout, & .play { grid-template-columns: minmax(0, 1fr); }
     & .snav { position: static; display: flex; flex-wrap: wrap; }
+    & .snav-h { flex: 1 0 100%; padding: 8px 8px 0; }
+    & .snav-h:first-child { padding-top: 0; }
   }
 }
 @media (max-width: 767px) {

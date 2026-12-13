@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -17,8 +18,6 @@ type profileView struct {
 	Notice, NoticeAt string
 	Err, ErrAt       string
 	Locked           bool // guests cannot rename themselves
-	// Devices are the device tokens of the account, newest contact first.
-	Devices []profileDevice
 	// GitHub is the GitHub link block; nil when there is nothing to show.
 	GitHub *profileGitHub
 	// Notify are the switches of the block "Notifications".
@@ -26,10 +25,6 @@ type profileView struct {
 	// Sessions are the repos with the switch "share my sessions with the project".
 	Sessions []profileSessionShare
 }
-
-// profileDevice is a machine the account signed in on: the name of ctx login
-// --machine, the same one the agents, the sessions and the machine page carry.
-type profileDevice struct{ Name, Href, Seen string }
 
 // The parts of the profile page an answer can belong to.
 const (
@@ -58,6 +53,18 @@ func (v profileView) At(section string) *profileNote {
 	return nil
 }
 
+// profileLegacy answers the address /ui/profile of before the settings had a page of
+// their own, with or without ?view=settings. The query goes on (?notice=, ?n=) and
+// the address is built from its parts, not from text of the request; the anchor
+// (#sprache) is not sent to a server and stays in the browser across the redirect.
+func (a *app) profileLegacy(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	q.Del("view")
+	to := url.URL{Path: settingsHref, RawQuery: q.Encode()}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, to.String(), http.StatusFound)
+}
+
 // profilePage shows the account's display name and, in an interactive session,
 // the form to change it.
 func (a *app) profilePage(w http.ResponseWriter, r *http.Request) {
@@ -78,27 +85,6 @@ func (a *app) renderProfile(w http.ResponseWriter, r *http.Request, status int, 
 	v := profileView{Name: acct.Name, Locked: a.store.NameLocked(me.ID)}
 	if typed != "" {
 		v.Name = typed
-	}
-	if who := a.shellBaseFor(r).who; who.kind != viewerGuest {
-		if tokens, err := a.deviceTokens(r); err == nil {
-			now := overviewNow().UTC()
-			for _, t := range tokens {
-				// The machine, as ctx login --machine named it, the same name the
-				// agents, sessions and the machine page carry; the label of the
-				// token ("ctx login on <machine>") only for a device without one.
-				name, href := strings.TrimSpace(t.Machine), ""
-				if name != "" {
-					href = machineHrefOf(name)
-				} else {
-					name = t.Label
-				}
-				at := parseTime(t.LastUsedAt)
-				if at.IsZero() {
-					at = parseTime(t.CreatedAt)
-				}
-				v.Devices = append(v.Devices, profileDevice{Name: name, Href: href, Seen: longAge(l, now, at)})
-			}
-		}
 	}
 	v.Notify = a.profileNotifyRows(r, l)
 	v.Sessions = a.profileSessionShareRows(r, l)
@@ -153,17 +139,17 @@ func (a *app) profileSave(w http.ResponseWriter, r *http.Request) {
 		if strings.Join(strings.Fields(r.FormValue("name")), " ") != acct.Name {
 			notice = "renamed"
 		}
-		http.Redirect(w, r, "/ui/profile?notice="+notice, http.StatusSeeOther)
+		http.Redirect(w, r, settingsHref+"?notice="+notice, http.StatusSeeOther)
 	// A refused name goes back to the form over the field, with what was typed in it;
 	// the page keeps showing the name the account has.
 	case errors.Is(err, store.ErrAccountNameTaken):
-		a.failFormTo(w, r, profileSettingsHref, http.StatusConflict, l.msg("profile.err.taken"), "name")
+		a.failFormTo(w, r, settingsHref, http.StatusConflict, l.msg("profile.err.taken"), "name")
 	case errors.Is(err, store.ErrNameRateLimited):
-		a.failFormTo(w, r, profileSettingsHref, http.StatusTooManyRequests, l.msg("profile.err.rate"), "name")
+		a.failFormTo(w, r, settingsHref, http.StatusTooManyRequests, l.msg("profile.err.rate"), "name")
 	case errors.Is(err, store.ErrNameNotAllowed):
-		a.failFormTo(w, r, profileSettingsHref, http.StatusForbidden, l.msg("profile.err.locked"), "name")
+		a.failFormTo(w, r, settingsHref, http.StatusForbidden, l.msg("profile.err.locked"), "name")
 	case errors.Is(err, store.ErrInvalidInput):
-		a.failFormTo(w, r, profileSettingsHref, http.StatusBadRequest, l.msg("profile.err.invalid"), "name")
+		a.failFormTo(w, r, settingsHref, http.StatusBadRequest, l.msg("profile.err.invalid"), "name")
 	default:
 		http.Error(w, l.msg("adm.err.generic"), http.StatusInternalServerError)
 	}

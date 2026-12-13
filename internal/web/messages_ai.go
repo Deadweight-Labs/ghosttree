@@ -5,7 +5,7 @@ package web
 
 var messagesAI = map[string]string{
 	"ai.title":                 "AI connections",
-	"ai.server.title":          "AI connections of the server",
+	"ai.server.title":          "Server AI release",
 	"ai.via.loan":              "Lent",
 	"ai.via.server":            "Server",
 	"ai.from_file":             "llm.json",
@@ -86,7 +86,7 @@ var messagesAI = map[string]string{
 
 var messagesAIDE = map[string]string{
 	"ai.title":                 "KI-Anbindungen",
-	"ai.server.title":          "KI-Anbindungen des Servers",
+	"ai.server.title":          "Freigabe der Server-KI",
 	"ai.via.loan":              "Geliehen",
 	"ai.via.server":            "Server",
 	"ai.from_file":             "llm.json",

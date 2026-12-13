@@ -94,8 +94,15 @@
       }
       for (const a of links) a.classList.toggle("on", a.getAttribute("href") === "#" + id);
     };
+    // Old addresses keep working: a link says which names it answers to
+    // (data-alias), so /ui/settings#sprache opens the language section.
+    const aliases = {};
+    for (const a of links) {
+      for (const name of (a.dataset.alias || "").split(/\s+/)) if (name) aliases[name] = a.getAttribute("href").slice(1);
+    }
     const fromHash = () => {
-      const target = location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+      const raw = location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : "";
+      const target = raw ? document.getElementById(raw) || document.getElementById(aliases[raw] || "") : null;
       const owner = target && target.closest("[data-sec]");
       // Without an address the page names its own start (data-open): after a refused
       // invitation that is the members, where the person was, not "General".

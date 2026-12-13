@@ -100,7 +100,7 @@ func TestProfilePictureComesFromOwnRouteAndNeverFromGitHub(t *testing.T) {
 	if err := e.st.SetAccountGitHub("person:1", "octocat", 583231); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/ui/inbox", "/ui/knowledge", "/ui/profile?view=settings"} {
+	for _, path := range []string{"/ui/inbox", "/ui/knowledge", "/ui/settings"} {
 		_, page := fetchPage(t, e.alice, e.srv.URL+path)
 		if !strings.Contains(page, `src="/ui/avatar/1"`) {
 			t.Errorf("%s shows no profile picture of the signed-in person", path)

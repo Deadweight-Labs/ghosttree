@@ -102,5 +102,5 @@ func (a *app) profileNotifySave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, a.langFor(r).msg("adm.err.generic"), http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, profileSettingsHref+"#benachrichtigungen", http.StatusSeeOther)
+	http.Redirect(w, r, settingsHref+"#notifications", http.StatusSeeOther)
 }
