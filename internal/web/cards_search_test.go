@@ -190,13 +190,13 @@ func TestDetailPagesHaveNoProjectSelectorThatCouldSayTheWrongProject(t *testing.
 	}
 }
 
-func TestNavigationHasFiveEntriesAndTabsForTheRest(t *testing.T) {
+func TestAccountMenuHasTheAgentsEntryAndTabsForTheRest(t *testing.T) {
 	e := ovEnv(t)
 	_, page := fetchPage(t, e.Owner, e.Base+"/ui/overview")
 	nav := page[strings.Index(page, `<nav class="shell-nav"`):]
 	nav = nav[:strings.Index(nav, `</nav>`)]
-	if n := strings.Count(nav, `data-nav="`); n != 5 {
-		t.Errorf("navigation has %d entries, want 5: %s", n, nav)
+	if n := strings.Count(nav, `data-nav="`); n != 1 {
+		t.Errorf("navigation has %d work entries, want the agents entry only: %s", n, nav)
 	}
 	for path, want := range map[string][]string{
 		"/ui/agents":   {`data-tab="agents"`, `data-tab="sessions"`},

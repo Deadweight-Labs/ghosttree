@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +20,10 @@ import (
 // action.
 
 const (
-	agentsMax = 50
+	// agentsMax is how many agents every list of agents carries: /ui/agents, the
+	// agents of a person and those of an organization read the same number, so
+	// the same agents give the same counts on all three.
+	agentsMax = 200
 	// agentPostWindow: how many recent room messages are searched for the last
 	// post of each agent.
 	agentPostWindow = 100
@@ -73,12 +77,8 @@ func (a *app) agentsPage(w http.ResponseWriter, r *http.Request) {
 	view.Guest = who.kind == viewerGuest
 	if !view.Guest {
 		view.CanAdd, view.Connect = true, "/ui/overview?connect=1"
-		rows, err := a.listAgents(r, pa, project, now, agentsMax)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if view.Cards, err = a.agentCards(r, pa, rows, now); err != nil {
+		var err error
+		if view.Cards, err = a.agentList(r, pa, project, "", now); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -92,6 +92,20 @@ func (a *app) agentsPage(w http.ResponseWriter, r *http.Request) {
 		view.Cmd = cmdBlock{ID: "agents-cmd", Mac: view.Example, Linux: view.Example}
 	}
 	a.renderBrowser(w, r, "agents", pageData{Title: l.msg("agents.title"), Agents: view})
+}
+
+// agentList is the one list of agents every page of agents draws from: the
+// agents the viewer may see in project ("" for all), narrowed to those run by
+// owner when one is named, with request, session and last post.
+func (a *app) agentList(r *http.Request, pa *store.ProjectAccess, project, owner string, now time.Time) ([]agentCard, error) {
+	rows, err := a.listAgents(r, pa, project, now, agentsMax)
+	if err != nil {
+		return nil, err
+	}
+	if owner != "" {
+		rows = slices.DeleteFunc(rows, func(row agentRow) bool { return !strings.EqualFold(row.Owner, owner) })
+	}
+	return a.agentCards(r, pa, rows, now)
 }
 
 // agentCards adds request, session link and last room post to each row.
@@ -186,6 +200,10 @@ func sectionAgents(cards []agentCard, token, back string) agentSections {
 	}
 	return s
 }
+
+// Running is the number of agents that count as running: those waiting on the
+// viewer and those at work. An agent without a sign of life is never among them.
+func (s agentSections) Running() int { return len(s.Waiting) + len(s.Active) }
 
 // Any says whether the page has an agent to show.
 func (s agentSections) Any() bool {

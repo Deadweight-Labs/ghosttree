@@ -41,7 +41,7 @@ func TestSessionViewShowsTheToolCallsOfARunAndTitlesItByItsFirstRequest(t *testi
 	if code != 200 {
 		t.Fatalf("session page = %d", code)
 	}
-	for _, want := range []string{"made 4 tool calls", "2 commands", "1 reads", "1 searches", "Räume den Spool auf und prüfe die Tests"} {
+	for _, want := range []string{"made 4 tool calls", "2 commands", "1 read", "1 search", "Räume den Spool auf und prüfe die Tests"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the ghosttree view lacks %q:\n%.1200s", want, page)
 		}

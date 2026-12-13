@@ -16,8 +16,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	"github.com/Deadweight-Labs/ghosttree/internal/redact"
-	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 	"github.com/Deadweight-Labs/ghosttree/internal/transcript"
 )
@@ -90,7 +90,7 @@ type listRow struct {
 
 type dayGroup struct {
 	Label string
-	Rows  []listRow
+	Rows  []uiRow
 }
 
 type partView struct {
@@ -156,21 +156,22 @@ type groupView struct {
 }
 
 type sessionsView struct {
-	Q, Kind        string
-	Searching      bool
-	Guest          bool
-	Selects        []filterSelect
-	Mine, ShowMine bool
-	MineHref       string
-	EveryoneHref   string
-	Tabs           []kindTab
-	Days           []dayGroup
-	Groups         []groupView
-	Found          string
-	SortLabel      string
-	SortHref       string
-	Next           string
-	Empty          bool // keine Sitzung, nichts gefiltert
+	Q, Kind   string
+	Searching bool
+	Guest     bool
+	// Tabs2 is the switch between running and ended sessions with its numbers,
+	// Menus the filters; both write into the search text (Q).
+	Tabs2       []issueStateTab
+	Menus       []issueMenu
+	Unsupported []string
+	Tabs        []kindTab
+	Days        []dayGroup
+	Groups      []groupView
+	Found       string
+	SortLabel   string
+	SortHref    string
+	Next        string
+	Empty       bool // keine Sitzung, nichts gefiltert
 	// EmptyHint says, for an empty list, what is missing: nothing is connected,
 	// or a machine is, and its transcripts have not arrived.
 	EmptyHint    emptyHint
@@ -385,20 +386,7 @@ func formatDuration(l lang, from, to string) string {
 	return l.msg("sessions.dur_hm", int(d.Hours()), int(d.Minutes())%60)
 }
 
-func dayLabel(l lang, t, now time.Time) string {
-	t, now = t.In(time.Local), now.In(time.Local)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-	switch {
-	case day.Equal(today):
-		return l.msg("sessions.today")
-	case day.Equal(today.AddDate(0, 0, -1)):
-		return l.msg("sessions.yesterday")
-	case t.Year() == now.Year():
-		return l.weekdayDate(t)
-	}
-	return l.date(t, true)
-}
+func dayLabel(l lang, t, now time.Time) string { return dayHeading(l, t, now) }
 
 func clock(stamp string) string {
 	if t := parseStamp(stamp); !t.IsZero() {
@@ -479,71 +467,64 @@ func ellipsize(s string, max int) string {
 
 // ------------------------------------------------------------------- Liste
 
-func sessionFilterFromQuery(r *http.Request, guest bool) (store.SessionFilter, url.Values) {
-	q := r.URL.Query()
-	f := store.SessionFilter{
-		Project: scope.NormalizeRemote(q.Get("project")),
-		Harness: q.Get("agent"),
-	}
+// sessionsListSpec is what the search field of the sessions list understands
+// (REQ-842): open (still running) and closed (ended) as the states, the agent,
+// the machine, the owner (author:me) and a time since. The free text is the
+// search in the transcripts. Guests have no machine and no owner filter: both
+// would say something about the stock they may not know.
+func sessionsListSpec(guest bool) listSpec {
+	keys := []string{query.KeyHarness, query.KeySince}
 	if !guest {
-		f.Machine = strings.ToLower(strings.TrimSpace(q.Get("machine")))
-		f.Mine = q.Get("owner") == "mine"
+		keys = append(keys, query.KeyMachine, query.KeyAuthor)
 	}
-	now := time.Now().In(time.Local)
+	return listSpec{Keys: keys, States: []string{"open", "closed"}, Allowed: map[string][]string{query.KeyAuthor: {"me", "@me"}}}
+}
+
+// sessionsLine is the text of the search field. The old parameters of the
+// filters (agent, machine, owner, period) are folded into it, so an old link
+// shows the same list and the field says why.
+func sessionsLine(r *http.Request) string {
+	q := r.URL.Query()
+	line := strings.TrimSpace(q.Get("q"))
+	if utf8.RuneCountInString(line) > maxQueryRunes {
+		line = string([]rune(line)[:maxQueryRunes])
+	}
+	line = foldParam(line, "harness", q.Get("agent"))
+	line = foldParam(line, "machine", q.Get("machine"))
+	if q.Get("owner") == "mine" {
+		line = foldParam(line, "author", "me")
+	}
 	switch q.Get("period") {
 	case "today":
-		f.Since = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
-	case "7d":
-		f.Since = now.AddDate(0, 0, -7)
-	case "30d":
-		f.Since = now.AddDate(0, 0, -30)
+		line = foldParam(line, "since", sessionsToday(time.Now()))
+	case "7d", "30d":
+		line = foldParam(line, "since", q.Get("period"))
 	}
-	keep := url.Values{}
-	if f.Project != "" {
-		keep.Set("project", f.Project)
-	}
-	if f.Harness != "" {
-		keep.Set("agent", f.Harness)
-	}
-	if f.Machine != "" {
-		keep.Set("machine", f.Machine)
-	}
-	if f.Mine {
-		keep.Set("owner", "mine")
-	}
-	if p := q.Get("period"); !f.Since.IsZero() {
-		keep.Set("period", p)
-	}
-	return f, keep
+	return line
 }
 
-// facetSelect baut eine Auswahl. Mit counts=false (Gäste) steht keine Zahl
-// dabei: jede Zahl wäre eine Aussage über den Bestand.
-func facetSelect(name, label string, opts []store.FacetOption, chosen string, display func(string) string, counts bool) filterSelect {
-	sel := filterSelect{Name: name, Label: label}
-	found := false
-	text := func(v string, n int) string {
-		if !counts {
-			return display(v)
+// sessionsToday is midnight of the day as a time with its zone: "today" means
+// since midnight, not the last 24 hours.
+func sessionsToday(now time.Time) string {
+	now = now.In(time.Local)
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local).Format(time.RFC3339)
+}
+
+// sessionFilterOf is the filter of the store for a read search text.
+func sessionFilterOf(ll listLine, guest bool) store.SessionFilter {
+	f := store.SessionFilter{Harness: ll.Value(query.KeyHarness)}
+	if !guest {
+		f.Machine = strings.ToLower(ll.Value(query.KeyMachine))
+		f.Mine = ll.Value(query.KeyAuthor) != ""
+	}
+	for _, t := range ll.Q.Terms {
+		if t.Key == query.KeySince && !t.Neg && len(t.Spans) > 0 {
+			if at, err := time.Parse(time.RFC3339, t.Spans[0].From); err == nil {
+				f.Since = at
+			}
 		}
-		return fmt.Sprintf("%s (%d)", display(v), n)
 	}
-	for _, o := range opts {
-		found = found || o.Value == chosen
-		sel.Options = append(sel.Options, filterOption{Value: o.Value, Label: text(o.Value, o.Count), Selected: o.Value == chosen})
-	}
-	if chosen != "" && !found {
-		sel.Options = append(sel.Options, filterOption{Value: chosen, Label: text(chosen, 0), Selected: true})
-	}
-	return sel
-}
-
-func periodSelect(l lang, chosen string) filterSelect {
-	sel := filterSelect{Name: "period", Label: l.msg("sessions.any_time")}
-	for _, p := range []struct{ v, k string }{{"today", "sessions.period.today"}, {"7d", "sessions.period.7d"}, {"30d", "sessions.period.30d"}} {
-		sel.Options = append(sel.Options, filterOption{Value: p.v, Label: l.msg(p.k), Selected: p.v == chosen})
-	}
-	return sel
+	return f
 }
 
 func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
@@ -551,16 +532,14 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 	pa := a.access(r)
 	who := a.viewerOf(r, pa)
 	guest := who.kind == viewerGuest
-	filter, keep := sessionFilterFromQuery(r, guest)
+	now := time.Now().UTC()
+	ll := parseListLine(sessionsLine(r), sessionsListSpec(guest), now)
+	filter := sessionFilterOf(ll, guest)
 	// Das Projekt kommt aus dem Repo der Seite oder der Auswahl im Kopf, nicht aus
 	// einem eigenen Filter (projectParam; auf Repo-Seiten ist die Auswahl leer).
 	filter.Project = a.projectParam(r)
 	r = a.repoScoped(r, filter.Project, "sessions")
-	keep.Del("project")
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	if utf8.RuneCountInString(query) > maxQueryRunes {
-		query = string([]rune(query)[:maxQueryRunes])
-	}
+	text := ll.Q.Text
 	kind := r.URL.Query().Get("kind")
 	if !slices.Contains(kindKeys, kind) {
 		kind = ""
@@ -570,34 +549,30 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 		sortBy = "newest"
 	}
 	cursor := r.URL.Query().Get("cursor")
+	base := "/ui/sessions"
+	if rv := repoFrom(r); rv != nil {
+		base = rv.Href + "/sessions"
+	}
 
-	v := &sessionsView{Q: query, Kind: kind, Guest: guest, Searching: query != "", ShowMine: !guest, Mine: filter.Mine}
-	v.FiltersOn = len(keep) > 0
+	v := &sessionsView{Q: ll.Raw, Kind: kind, Guest: guest, Searching: text != "", Unsupported: ll.Problems}
+	v.FiltersOn = len(ll.Q.Terms) > 0 || len(ll.Problems) > 0
 	if !guest {
 		if p := a.store.IndexProgress(); !p.Done {
 			v.Indexing = l.msg("sessions.indexing", fmt.Sprintf("%d %%", p.Percent))
 		}
 	}
-	now := time.Now().UTC()
 	var facets store.Facets
 
 	linkURL := func(extra url.Values) string {
-		q := url.Values{}
-		for k, vs := range keep {
-			q[k] = vs
-		}
-		for k, vs := range extra {
-			q[k] = vs
-		}
-		if len(q) == 0 {
+		if len(extra) == 0 {
 			return "/ui/sessions"
 		}
-		return "/ui/sessions?" + q.Encode()
+		return "/ui/sessions?" + extra.Encode()
 	}
 	withQuery := func(extra url.Values) url.Values {
 		q := url.Values{}
-		if query != "" {
-			q.Set("q", query)
+		if ll.Raw != "" {
+			q.Set("q", ll.Raw)
 		}
 		if kind != "" {
 			q.Set("kind", kind)
@@ -620,7 +595,10 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		page, err := a.store.SearchTranscripts(pa, store.SearchQuery{Q: query, Kind: kind, Filter: filter, Sort: sortBy, Cursor: cursor, Limit: pageSize})
+		if ll.namesState() {
+			filter.LiveWithin, filter.State = liveWindow, ll.State
+		}
+		page, err := a.store.SearchTranscripts(pa, store.SearchQuery{Q: text, Kind: kind, Filter: filter, Sort: sortBy, Cursor: cursor, Limit: pageSize})
 		release()
 		if err != nil {
 			http.Error(w, "search failed", http.StatusInternalServerError)
@@ -631,7 +609,7 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 			v.Found = foundText(l, page.Matches, page.Sessions)
 		}
 		for _, g := range page.Groups {
-			gv := a.groupView(l, g, query, kind, now)
+			gv := a.groupView(l, g, text, kind, now)
 			if guest {
 				gv.Count, gv.MoreText = "", ""
 			}
@@ -652,7 +630,7 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 			if k != "" {
 				ex.Set("kind", k)
 			}
-			q := url.Values{"q": {query}}
+			q := url.Values{"q": {ll.Raw}}
 			for key, vs := range ex {
 				q[key] = vs
 			}
@@ -660,10 +638,21 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 		}
 		v.ClearHref = linkURL(nil)
 	} else {
+		filter.LiveWithin = liveWindow
+		filter.State = ll.State
 		page, err := a.store.BrowseSessions(pa, filter, cursor, pageSize)
 		if err != nil {
 			http.Error(w, "listing failed", http.StatusInternalServerError)
 			return
+		}
+		// With nothing running the list opens on the ended sessions, not on an
+		// empty half: a state the text names is always respected.
+		if page.Open == 0 && page.Closed > 0 && ll.State == "open" && !ll.namesState() {
+			ll.State, filter.State = "closed", "closed"
+			if page, err = a.store.BrowseSessions(pa, filter, cursor, pageSize); err != nil {
+				http.Error(w, "listing failed", http.StatusInternalServerError)
+				return
+			}
 		}
 		facets = page.Facets
 		var readableIDs []int64
@@ -697,43 +686,110 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 				v.Days = append(v.Days, dayGroup{Label: label})
 				lastDay = label
 			}
-			v.Days[len(v.Days)-1].Rows = append(v.Days[len(v.Days)-1].Rows, lr)
+			v.Days[len(v.Days)-1].Rows = append(v.Days[len(v.Days)-1].Rows, sessionUIRow(l, lr, base, ll, now))
 		}
 		if page.Next != "" {
-			v.Next = linkURL(url.Values{"cursor": {page.Next}})
+			v.Next = linkURL(url.Values{"q": {ll.Raw}, "cursor": {page.Next}})
 		}
-		v.Empty = len(page.Rows) == 0 && !v.FiltersOn && cursor == ""
+		v.Tabs2 = []issueStateTab{
+			{Icon: "play", Label: "sessions.tab.open", Count: strconv.Itoa(page.Open), Href: ll.stateHref(base, "open"), On: ll.State == "open"},
+			{Icon: "done", Label: "sessions.tab.closed", Count: strconv.Itoa(page.Closed), Href: ll.stateHref(base, "closed"), On: ll.State == "closed"},
+		}
+		v.Empty = page.Open+page.Closed == 0 && !v.FiltersOn && cursor == ""
 		if v.Empty && !guest {
 			v.EmptyHint = a.sessionsEmptyHint(r, pa, l, now)
 		}
-		v.NoMatch = len(page.Rows) == 0 && v.FiltersOn
-		v.ClearFilters = "/ui/sessions"
+		v.NoMatch = len(page.Rows) == 0 && !v.Empty
+		v.ClearFilters = base
 	}
 
-	if !guest && len(facets.Machines) > 0 || filter.Machine != "" {
-		v.Selects = append(v.Selects, facetSelect("machine", l.msg("sessions.all_machines"), facets.Machines, filter.Machine, func(s string) string { return s }, !guest))
+	// The filter menus write into the search text; the choices are what the
+	// sessions of the list know (the facets), the number beside each as before.
+	if !guest && len(facets.Machines) > 0 || ll.Value(query.KeyMachine) != "" {
+		v.Menus = append(v.Menus, ll.keyMenu(base, query.KeyMachine, l.msg("sessions.menu.machine"), l.msg("sessions.all_machines"), facetChoices(facets.Machines, func(s string) string { return s }, !guest)))
 	}
-	v.Selects = append(v.Selects, facetSelect("agent", l.msg("sessions.any_agent"), facets.Harnesses, filter.Harness, agentName, !guest))
-	v.Selects = append(v.Selects, periodSelect(l, r.URL.Query().Get("period")))
-	if v.ShowMine {
-		ev := url.Values{}
-		mv := url.Values{"owner": {"mine"}}
-		for k, vs := range keep {
-			if k != "owner" {
-				ev[k], mv[k] = vs, vs
-			}
-		}
-		if query != "" {
-			ev.Set("q", query)
-			mv.Set("q", query)
-		}
-		v.EveryoneHref = "/ui/sessions"
-		if len(ev) > 0 {
-			v.EveryoneHref += "?" + ev.Encode()
-		}
-		v.MineHref = "/ui/sessions?" + mv.Encode()
+	v.Menus = append(v.Menus, ll.keyMenu(base, query.KeyHarness, l.msg("sessions.menu.agent"), l.msg("sessions.any_agent"), facetChoices(facets.Harnesses, agentName, !guest)))
+	v.Menus = append(v.Menus, ll.keyMenu(base, query.KeySince, l.msg("sessions.menu.period"), l.msg("sessions.any_time"), []listChoice{
+		{Value: sessionsToday(now), Label: l.msg("sessions.period.today")}, {Value: "7d", Label: l.msg("sessions.period.7d")}, {Value: "30d", Label: l.msg("sessions.period.30d")}}))
+	if !guest {
+		v.Menus = append(v.Menus, ll.keyMenu(base, query.KeyAuthor, l.msg("sessions.menu.owner"), l.msg("sessions.everyone"), []listChoice{{Value: "me", Label: l.msg("sessions.mine")}}))
 	}
 	a.renderBrowser(w, r, "sessions", pageData{Title: l.msg("nav.sessions"), SessionsV: v})
+}
+
+// namesState says whether the text picks a state itself (is:open or is:closed).
+func (ll listLine) namesState() bool {
+	for _, w := range strings.Fields(strings.ToLower(ll.Raw)) {
+		if w == "is:open" || w == "is:closed" {
+			return true
+		}
+	}
+	return false
+}
+
+// facetChoices are the options of a facet as choices of a menu: the value that
+// goes into the text and the words with the number beside them (none for guests).
+func facetChoices(opts []store.FacetOption, display func(string) string, counts bool) []listChoice {
+	var out []listChoice
+	for _, o := range opts {
+		label := display(o.Value)
+		if counts {
+			label = fmt.Sprintf("%s (%d)", label, o.Count)
+		}
+		out = append(out, listChoice{Value: o.Value, Label: label})
+	}
+	return out
+}
+
+// sessionUIRow is a session as a row of the list component: the state icon (running or
+// ended), the title, in line two the agent and the owner, the machine, the
+// branch, the duration and the folders it worked in; the time at the right place
+// of every list.
+func sessionUIRow(l lang, s listRow, base string, ll listLine, now time.Time) uiRow {
+	row := uiRow{Icon: "done", Tone: "closed", StateLabel: l.msg("sessions.state.done"), Title: s.Title, Href: s.Href, Class: "srow",
+		Person: agentName(s.Kind), Actor: actorView{Agent: true, Kind: s.Kind, Label: agentName(s.Kind), Person: s.Owner}}
+	if s.Live {
+		row.Icon, row.Tone, row.StateLabel = "play", "open", l.msg("sessions.live")
+	}
+	if s.Private {
+		row.Class = "srow is-private"
+	}
+	if at := parseStamp(s.Stamp); !at.IsZero() {
+		row.setAge(l, now, at)
+	}
+	var meta []template.HTML
+	if s.Machine != "" {
+		m := html.EscapeString(s.Machine)
+		if s.MachineHref != "" {
+			meta = append(meta, template.HTML(`<a class="mono" href="`+html.EscapeString(s.MachineHref)+`">`+m+`</a>`))
+		} else {
+			meta = append(meta, template.HTML(`<span class="mono">`+m+`</span>`))
+		}
+	}
+	if s.Branch != "" {
+		meta = append(meta, branchPill(l, s.Branch, ""))
+	}
+	if s.Duration != "" {
+		meta = append(meta, template.HTML(`<span class="dur">`+string(mockIcon("clock"))+html.EscapeString(s.Duration)+`</span>`))
+	}
+	if s.Machine == "" && s.Branch == "" && s.Meta != "" {
+		meta = append(meta, template.HTML("<span>"+html.EscapeString(s.Meta)+"</span>"))
+	}
+	for _, area := range s.Areas {
+		meta = append(meta, kindPill(l, "folder", area+"/", "", pillCard{Title: area}))
+	}
+	for _, c := range s.Linked {
+		switch {
+		case c.Pill != "":
+			meta = append(meta, c.Pill)
+		case c.Href != "":
+			meta = append(meta, template.HTML(`<a class="chip ar" href="`+html.EscapeString(c.Href)+`">`+html.EscapeString(c.Text)+`</a>`))
+		default:
+			meta = append(meta, template.HTML(`<span class="chip ar">`+html.EscapeString(c.Text)+`</span>`))
+		}
+	}
+	row.Meta = meta
+	return row
 }
 
 func foundText(l lang, matches, sessions int) string {
@@ -1215,7 +1271,7 @@ func detailMeta(l lang, s store.Session) template.HTML {
 	if t.IsZero() {
 		return ""
 	}
-	return template.HTML(`<time datetime="` + html.EscapeString(t.UTC().Format(time.RFC3339)) + `" data-local="datetime">` + html.EscapeString(l.dateTime(t)) + `</time>`)
+	return template.HTML(`<time datetime="` + html.EscapeString(t.UTC().Format(time.RFC3339)) + `" data-local="datetime">` + html.EscapeString(clockText(l, t, time.Now())) + `</time>`)
 }
 
 // sessionShare stellt die Freigabestufe ein (POST, CSRF; eine Token-Sitzung darf, was ihr Token darf).
@@ -1612,25 +1668,4 @@ func resultSummary(l lang, b transcript.Block) string {
 		return l.msg("sessions.one_line")
 	}
 	return l.msg("sessions.n_lines", n)
-}
-
-// Total is the number of sessions the list shows, LiveCount how many of them run.
-func (v sessionsView) Total() int {
-	n := 0
-	for _, d := range v.Days {
-		n += len(d.Rows)
-	}
-	return n
-}
-
-func (v sessionsView) LiveCount() int {
-	n := 0
-	for _, d := range v.Days {
-		for _, r := range d.Rows {
-			if r.Live {
-				n++
-			}
-		}
-	}
-	return n
 }

@@ -274,7 +274,7 @@ func TestWorkshopOffersOneStepPerPhaseAndAsksBeforeTheOnesWithConsequences(t *te
 		t.Fatalf("close with an open question -> %q", loc)
 	}
 	_, asked := fetchPage(t, e.Owner, e.Base+strings.SplitN(loc, "#", 2)[0])
-	if !strings.Contains(asked, `id="ws-ask"`) || !strings.Contains(asked, "1 decisions are still open") || !strings.Contains(asked, `name="confirm" value="1"`) {
+	if !strings.Contains(asked, `id="ws-ask"`) || !strings.Contains(asked, "1 decision is still open") || !strings.Contains(asked, `name="confirm" value="1"`) {
 		t.Error("the question before closing is not on the page")
 	}
 	if got, _ := pa.IdeaView(i.ID); got.Phase != idea.PhaseDiscussion {

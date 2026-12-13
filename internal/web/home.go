@@ -257,7 +257,7 @@ func (a *app) homeAttention(r *http.Request, now time.Time) ([]forYouRow, error)
 			row.Mark, row.Action, row.rank, row.Tone = "handoff", l.msg("home.act.accept"), rankHandoff, ""
 		}
 		if !created.IsZero() {
-			row.Age = shortAgo(l, now, created)
+			row.Age = longAge(l, now, created)
 		}
 		rows = append(rows, row)
 	}
@@ -292,7 +292,7 @@ func (a *app) homeBundles(l lang, pa *store.ProjectAccess, project string, now t
 		case len(agents) == 1:
 			title = l.msg("home.proposals_one")
 		case len(agents) >= overviewMaxProposals:
-			title = l.msg("home.proposals_more", overviewMaxProposals)
+			title = l.msg("home.proposals_more")
 		}
 		row := forYouRow{Mark: "knowledge", Title: title, Action: l.msg("home.act.check"), Href: "/ui/review", rank: rankProposals, at: oldest}
 		if len(projects) > 1 {

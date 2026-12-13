@@ -164,6 +164,16 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Added
 
+- A command palette opens with Ctrl+K or `/` and jumps to recently visited pages,
+  repositories, the pages of the current repository, objects by number (REQ-n,
+  PKG-n, KN-n, IDEA-n, PAIN-n, TASK-n, #n; only what the viewer may read) and
+  commands, with the full-text search as the last row. It works by keyboard and
+  as a combobox for screen readers; without JavaScript the header search stays
+  as it was.
+- "New" in the header makes an issue, idea or pain in the repository the page is
+  in. Outside a repository it asks which repository, instead of opening the form
+  of the first one.
+- Lists: knowledge, sessions, features and work packages use the same row as issues and pull requests, each with an open/closed switch that shows the number behind it (knowledge: open or retired/superseded; sessions: running or ended; features: active or retired). The filter buttons write into the search field and the field sets the buttons (`is:`, `type:`, `author:`, `area:`, `harness:`, `machine:`, `since:`, `branch:`); a word a list does not understand is named in a notice. Gardener and workflow suggestions are shown only under Review. Times read the same everywhere with the full date, including the year, in the tooltip; singular forms are correct in English and German ("1 Monat", "1 issue"), and date groups of another year show the year.
 - Insights: figures counted from the stock, without a model. Requests and
   criteria now carry the time they were done, dropped, met or waived (filled
   from the activity log on the first start). `GET /api/projects/{p}/insights`,
@@ -834,6 +844,14 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 #### Web interface
 
+- The start page is now a dashboard: your repositories by last activity, at
+  most five cards of what waits for you, open packages with progress and the
+  latest merges; the inbox sits behind the bell and groups its cards into
+  today, this week and older (older than 14 days is folded). Your profile is one
+  page with Overview, Repositories and Agents; the agent list shows how many
+  agents are active and folds the inactive ones. Selected inbox cards can be
+  discarded after a confirmation (tasks are dropped, not counted as done), and
+  notices older than 14 days can be cleared in one step.
 - A web interface modelled on how a code host works: the repository is the
   starting point, with its code tree and the file descriptions next to it,
   issues, pains, ideas, features, runbooks, pull requests and commits as tabs,
@@ -1031,6 +1049,21 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   lock for about 3 ms.
 
 ### Changed
+
+- The tab row of a repository has at most seven tabs in a fixed order (Code,
+  Issues, Pull requests, Knowledge, Workflows, Insights, Settings) and no
+  "More" menu. The other pages stand in a sidebar of the tab they belong to:
+  Commits and Branches under Code; Ideas, Pains, Packages and Tasks under
+  Issues; Review, Agent context, Documents, Features, Runbooks, Sessions and
+  Rooms under Knowledge. A tab without its feature is missing. Only the Issues
+  and Pull requests tabs carry a number, and it counts what is open, in full.
+  A count that cannot be made in full (a search cut at its limit, a list longer
+  than the store returns) shows no number instead of "99+" or "n+". Every old
+  address still works (the old Ideas and Pains addresses keep their search),
+  and the command palette offers the same pages.
+- The account menu has two groups (profile, repositories, agents, organizations;
+  settings, appearance, sign out) and no work numbers. Every number in the
+  header now stands once.
 
 - Every permission check asks one named right from a catalog (REQ-722). The
   browser, the CLI and MCP now ask the same right for the same action: a

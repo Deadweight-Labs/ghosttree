@@ -319,7 +319,7 @@ func TestAdminSeesTheGardenerInOneSentenceWithItsLimitsAndMembersDoNot(t *testin
 		t.Fatal(err)
 	}
 	_, admin := fetchPage(t, e.Owner, e.Base+"/ui/orgs")
-	for _, want := range []string{`id="garden"`, "Gärtner: heute 1,50 $, 12 Aufrufe, 10200 Token, in diesem Monat 1,50 $ von 20,00 $, 12 Aufrufe, 10200 von 5000000 Token.", "1 Einträge bisher geprüft, die älteste Prüfung ist vom 2026-10-01"} {
+	for _, want := range []string{`id="garden"`, "Gärtner: heute 1,50 $, 12 Aufrufe, 10200 Token, in diesem Monat 1,50 $ von 20,00 $, 12 Aufrufe, 10200 von 5000000 Token.", "1 Eintrag bisher geprüft, die älteste Prüfung ist vom 2026-10-01"} {
 		if !strings.Contains(admin, want) {
 			t.Errorf("admin page lacks %q", want)
 		}

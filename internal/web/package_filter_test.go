@@ -56,14 +56,14 @@ func TestIssueListFiltersByWorkPackageAndOffersItInAMenu(t *testing.T) {
 	}
 	// A package that does not exist, and the number of a closed list, narrow to nothing and say so.
 	none := list("package:99")
-	mustNotContain(t, "package:99", none, "Pull request tab", "Other issue", "Not supported yet")
+	mustNotContain(t, "package:99", none, "Pull request tab", "Other issue", "Not understood")
 	mustContain(t, "package:99", none, "No matches")
 	// The branch and the package together keep what is in both.
 	if p := list("branch:feat/x package:" + two); strings.Contains(p, "Pull request tab") || strings.Contains(p, "Other issue") {
 		t.Error("branch and package together did not intersect")
 	}
 	// A word that is no number is reported like every other filter that is not understood.
-	mustContain(t, "package:x", list("package:x"), "Not supported yet", "<code>package:x</code>")
+	mustContain(t, "package:x", list("package:x"), "Not understood", "<code>package:x</code>")
 	// The dropdown writes the word into the search text and marks the chosen package.
 	mustContain(t, "menu", first, "Filter by Package", "#1 Git-native", "#"+two+" No pull request", "Any package", "package%3A"+two, `aria-current="true"`)
 	// The tab counts what the package holds, not the whole project.

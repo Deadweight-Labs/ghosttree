@@ -38,6 +38,8 @@
   const search = document.getElementById("shell-search");
   if (search) {
     addEventListener("keydown", (event) => {
+      // With the command palette (ui-palette.js) "/" opens that instead.
+      if (document.documentElement.dataset.palette) return;
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target;
       if (target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable]")) return;

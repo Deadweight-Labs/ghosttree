@@ -104,8 +104,6 @@ var linkRules = map[string]linkRule{
 	"POST /ui/profile/email":                    linkProof,
 	"POST /ui/profile/password":                 linkProof,
 	"POST /ui/profile/notifications":            linkProof,
-	"POST /ui/profile/session-sharing":          linkProof,
-	"POST /ui/profile/session-sharing/backfill": linkProof,
 	"POST /ui/profile/github/link":              linkProof,
 	"POST /ui/profile/github/unlink":            linkProof,
 	"POST /ui/email/confirm":                    linkProof,
@@ -179,9 +177,12 @@ var linkRules = map[string]linkRule{
 	"POST /ui/tasks/{id}/steps/{n}":             linkProof,
 	"POST /ui/tasks/{id}/note":                  linkProof,
 	"POST /ui/inbox/answer":                     linkProof,
+	"POST /ui/inbox/bulk":                       linkProof,
 	"POST /ui/ideas/{id}/phase":                 linkProof,
 	"POST /ui/decisions/{id}/close":             linkProof,
 	"POST /ui/decisions/{id}/reopen":            linkProof,
+	"POST /ui/profile/session-sharing":          linkProof,
+	"POST /ui/profile/session-sharing/backfill": linkProof,
 }
 
 // linkNeedsProof sagt, ob die Anfrage einer Link-Sitzung eine Anmeldung mit Nachweis

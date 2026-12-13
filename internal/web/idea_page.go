@@ -91,8 +91,8 @@ func (a *app) ideaInRepo(w http.ResponseWriter, r *http.Request, remote, id stri
 	view := a.repoViewFor(r2, pa, a.shellBaseFor(r2).who.kind, remote, "issues")
 	r2 = r2.WithContext(context.WithValue(r2.Context(), repoCtxKey{}, view))
 	now := overviewNow().UTC()
-	age := func(at string) string { return shortAgo(l, now, parseTime(at)) }
-	v := &ideaPageView{ID: i.ID, Title: i.Title, Person: i.Person, Age: shortAgo(l, now, parseTime(i.CreatedAt)), State: i.State, StateLabel: label(l, ideaStateKeys, i.State),
+	age := func(at string) string { return longAge(l, now, parseTime(at)) }
+	v := &ideaPageView{ID: i.ID, Title: i.Title, Person: i.Person, Age: longAge(l, now, parseTime(i.CreatedAt)), State: i.State, StateLabel: label(l, ideaStateKeys, i.State),
 		Tone: ideaStateTone[i.State], Blocks: bodyBlocks(i.Body, 0), Reason: i.Reason, Base: view.Href, Token: csrfOf(r), Viewer: browserPrincipal(r).Label,
 		Git: anchorViewOf(pa, remote, i.GitAnchor, originVia(i.OriginContext))}
 	v.Actor = a.actorViewOf(l, pa, actor.Idea, i.ID, i.Person, true)

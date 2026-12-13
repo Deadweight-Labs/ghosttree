@@ -243,7 +243,7 @@ func (a *app) orgMachinesPage(w http.ResponseWriter, r *http.Request, org store.
 	v := &orgMachinesView{User: org.IsUser()}
 	for _, m := range a.orgMachines(r, org) {
 		row := uiRow{Icon: "server", Tone: "feat", StateLabel: l.msg("machine.title"), Title: m.Name, Href: base + url.PathEscape(m.Name),
-			Kind: label(l, machineRelationKeys, m.Relation), Age: shortAge(l, now, parseTime(m.LastSeen)), AgeTitle: l.dateTime(parseTime(m.LastSeen).Local()),
+			Kind: label(l, machineRelationKeys, m.Relation), Age: shortAge(l, now, parseTime(m.LastSeen)), AgeTitle: fullStamp(l, parseTime(m.LastSeen)), AgeStamp: rfcStamp(parseTime(m.LastSeen)),
 			Person: m.Owner, Pill: ownerPill(l, m, org), PillTone: machineRelationTone[m.Relation]}
 		// REQ-623: what the org owns, and apart from it what people share with it.
 		if org.IsUser() || strings.EqualFold(m.OwnerOrg, org.Slug) {
@@ -287,7 +287,7 @@ func (a *app) machinePage(w http.ResponseWriter, r *http.Request, m store.Machin
 	now := overviewNow().UTC()
 	manage := m.Relation == store.RelOwner || m.Relation == store.RelMaintainer
 	v := &machinePageView{Name: m.Name, Base: "/ui/m/" + url.PathEscape(m.Name), Token: csrfOf(r), Relation: m.Relation, RelationLabel: label(l, machineRelationKeys, m.Relation), RelationTone: machineRelationTone[m.Relation],
-		Owner: m.Owner, OwnerOrg: m.OwnerOrg, FirstSeen: shortAgo(l, now, parseTime(m.FirstSeen)), LastSeen: shortAgo(l, now, parseTime(m.LastSeen)),
+		Owner: m.Owner, OwnerOrg: m.OwnerOrg, FirstSeen: longAge(l, now, parseTime(m.FirstSeen)), LastSeen: longAge(l, now, parseTime(m.LastSeen)),
 		CanManage: manage && browserPrincipal(r).May(store.RightOrgMachines), PersonOwned: m.OwnerOrg == ""}
 	if m.OwnerOrg != "" {
 		v.OwnerOrgHref = "/ui/" + url.PathEscape(m.OwnerOrg)
@@ -428,7 +428,7 @@ func machineItems(l lang, m store.Machine, now time.Time) []tlItem {
 			body = html.EscapeString(machineEventDetail(l, e))
 		}
 		items = append(items, tlItem{ID: "event-" + strconv.Itoa(len(m.Events)-i), Act: "machine." + e.Action, Who: e.Actor, Icon: machineEventIcons[e.Action],
-			Head: template.HTML(head), Age: shortAgo(l, now, parseTime(e.CreatedAt)), Body: template.HTML(body)})
+			Head: template.HTML(head), Age: longAge(l, now, parseTime(e.CreatedAt)), Body: template.HTML(body)})
 	}
 	return items
 }

@@ -436,7 +436,7 @@ func (a *app) loginPage(w http.ResponseWriter, r *http.Request) {
 	// Wer schon angemeldet ist, sieht kein Anmeldeformular, sondern landet dort,
 	// wo die Anmeldung hinführt.
 	if _, ok := a.joinSession(r); ok {
-		http.Redirect(w, r, a.takeNext(w, r, "/ui/inbox"), http.StatusSeeOther)
+		http.Redirect(w, r, a.takeNext(w, r, "/ui/"), http.StatusSeeOther)
 		return
 	}
 	data := a.loginData(l.msg("login.tab"), "")
@@ -467,7 +467,7 @@ func (a *app) loginSubmit(w http.ResponseWriter, r *http.Request) {
 // finishLogin startet eine Websitzung für ein Konto, ohne Token. Die Sitzung
 // gilt, solange das Konto aktiv ist (TokenKind "web").
 func (a *app) finishLogin(w http.ResponseWriter, r *http.Request, account store.Account) {
-	a.finishLoginTo(w, r, account, "/ui/inbox")
+	a.finishLoginTo(w, r, account, "/ui/")
 }
 
 // finishLoginTo ist finishLogin mit einem eigenen Ziel für den Fall, dass keine
@@ -480,7 +480,7 @@ func (a *app) finishLoginTo(w http.ResponseWriter, r *http.Request, account stor
 // Konto kommt aus der Einladung, für das Konto entsteht die Join-Sitzung, und die
 // Seite danach zeigt den Paarungscode und später die Freigabe des Geräts.
 func (a *app) finishJoinLogin(w http.ResponseWriter, r *http.Request, account store.Account) {
-	next := "/ui/inbox"
+	next := "/ui/"
 	if land := a.guestLanding(account.ID); land != "" {
 		// A guest has no computer to pair: they go to the project shared with them.
 		next = land
@@ -493,7 +493,7 @@ func (a *app) finishJoinLogin(w http.ResponseWriter, r *http.Request, account st
 // startSession vergibt immer eine neue Sitzungs-ID und verwirft eine
 // mitgebrachte (keine Session-Fixation).
 func (a *app) startSession(w http.ResponseWriter, r *http.Request, principal store.Principal) {
-	a.startSessionAt(w, r, principal, a.takeNext(w, r, "/ui/inbox"))
+	a.startSessionAt(w, r, principal, a.takeNext(w, r, "/ui/"))
 }
 
 func (a *app) startSessionAt(w http.ResponseWriter, r *http.Request, principal store.Principal, next string) {
@@ -716,11 +716,11 @@ func (a *app) codeSubmit(w http.ResponseWriter, r *http.Request) {
 	if kind == store.CodeLogin && device.TokenID != 0 {
 		// ctx web: the session has the rights of the device token that asked for
 		// the link (reading and ordinary work), never those of a person signing in.
-		a.startSessionLink(w, r, device, a.takeNext(w, r, "/ui/inbox"), true)
+		a.startSessionLink(w, r, device, a.takeNext(w, r, "/ui/"), true)
 		return
 	}
 	if kind == store.CodeLogin && restrictedLink {
-		a.startSessionLink(w, r, store.Principal{ID: account.ID, Label: account.Name, TokenKind: store.WebSessionKind}, a.takeNext(w, r, "/ui/inbox"), true)
+		a.startSessionLink(w, r, store.Principal{ID: account.ID, Label: account.Name, TokenKind: store.WebSessionKind}, a.takeNext(w, r, "/ui/"), true)
 		return
 	}
 	a.finishLogin(w, r, account)

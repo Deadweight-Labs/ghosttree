@@ -273,7 +273,7 @@ func (a *app) attachWorkshop(l lang, r *http.Request, pa *store.ProjectAccess, w
 		return
 	}
 	now := overviewNow().UTC()
-	age := func(at string) string { return shortAgo(l, now, parseTime(at)) }
+	age := func(at string) string { return longAge(l, now, parseTime(at)) }
 	w := &workshopView{Empty: empty, ID: i.ID, Token: csrfOf(r), Anchor: "workshop", Phase: phase, PhaseLabel: label(l, workshopPhaseKeys, phase), PhaseTone: workshopPhaseTone[phase]}
 	cur := -1
 	for n, p := range workshopSteps {
@@ -518,7 +518,7 @@ func (w *workshopView) fillTools(l lang, r *http.Request, i idea.Idea, ws store.
 // Closing needs the right to edit the subject, voting the right to work on it; the caller has
 // looked both up (and ruled out a session that is no person). CanAttach is the caller's to set.
 func decisionViewOf(l lang, r *http.Request, d idea.Decision, now time.Time, canWork, canEdit bool) workshopDecision {
-	age := func(at string) string { return shortAgo(l, now, parseTime(at)) }
+	age := func(at string) string { return longAge(l, now, parseTime(at)) }
 	me := browserPrincipal(r).Label
 	wd := workshopDecision{ID: d.ID, Num: d.HumanID(), Question: d.Question, Detail: bodyBlocks(d.Detail, 0), State: d.State, StateLabel: label(l, workshopDecisionKeys, d.State),
 		Tone: workshopDecisionTone[d.State], WayLabel: label(l, workshopWayKeys, d.Way), WayWhy: workshopWhy(l, d.WayWhy), Open: d.State == idea.DecisionOpen,
