@@ -34,16 +34,32 @@ type diffSection struct {
 	// wantAdd and wantDel are the counts of the header of the App's shape (-1:
 	// the shape has none); gotAdd and gotDel what was read.
 	wantAdd, wantDel, gotAdd, gotDel int
+	// status is the status of the file in the App's header, noPatch says the App
+	// marked it as having changes but no patch.
+	status  string
+	noPatch bool
 }
 
-// incomplete says the file shows less than its header counts.
+// incomplete says the file shows less than its header counts: it has no patch
+// although it changes lines (the App's mark, or counts without any hunk), or it
+// is cut in the middle. A removed file and a rename without changes are no
+// exception to what they show, so they do not count.
 func (s diffSection) incomplete() bool {
-	return s.wantAdd >= 0 && (s.gotAdd < s.wantAdd || s.gotDel < s.wantDel)
+	if s.status == "removed" {
+		return false
+	}
+	if s.noPatch {
+		return true
+	}
+	if s.wantAdd < 0 {
+		return false
+	}
+	return s.gotAdd < s.wantAdd || s.gotDel < s.wantDel
 }
 
 var (
 	hunkHeader   = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@`)
-	forgeHeader  = regexp.MustCompile(`^--- (.+) \((?:added|modified|removed|renamed|changed|copied|unchanged)[^)]*, \+(\d+) -(\d+)\)$`)
+	forgeHeader  = regexp.MustCompile(`^--- (.+) \((added|modified|removed|renamed|changed|copied|unchanged)[^)]*, \+(\d+) -(\d+)\)$`)
 	commentStart = []string{"//", "#", "/*", "*", "--", ";", "<!--", "'''", `"""`, "%"}
 )
 
@@ -102,9 +118,9 @@ func parseDiff(diff string) []diffSection {
 		}
 		added, code, all = nil, nil, nil
 	}
-	start := func(p string, wantAdd, wantDel int) {
+	start := func(p, status string, wantAdd, wantDel int) {
 		flush()
-		cur, have, oldRem, newRem = diffSection{path: strings.TrimSpace(p), wantAdd: wantAdd, wantDel: wantDel}, true, 0, 0
+		cur, have, oldRem, newRem = diffSection{path: strings.TrimSpace(p), status: status, wantAdd: wantAdd, wantDel: wantDel}, true, 0, 0
 	}
 	for _, line := range strings.Split(diff, "\n") {
 		if oldRem > 0 || newRem > 0 {
@@ -136,11 +152,15 @@ func parseDiff(diff string) []diffSection {
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			if i := strings.LastIndex(line, " b/"); i >= 0 {
-				start(line[i+3:], -1, -1)
+				start(line[i+3:], "", -1, -1)
 			}
 		case forgeHeader.MatchString(line):
 			m := forgeHeader.FindStringSubmatch(line)
-			start(m[1], atoiOr(m[2], 0), atoiOr(m[3], 0))
+			start(m[1], m[2], atoiOr(m[3], 0), atoiOr(m[4], 0))
+		case line == forge.NoPatchMarker && have && !cur.noPatch && cur.gotAdd+cur.gotDel == 0:
+			// Only the line right after a header counts: inside a hunk the same
+			// text is content (it starts with a marker character there).
+			cur.noPatch = true
 		case hunkHeader.MatchString(line):
 			m := hunkHeader.FindStringSubmatch(line)
 			oldRem, newRem = atoiOr(m[1], 1), atoiOr(m[2], 1)

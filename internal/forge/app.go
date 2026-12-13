@@ -626,6 +626,10 @@ func (g *GitHubApp) PullRequestDiff(ctx context.Context, installationID int64, r
 			if f.Patch != "" {
 				b.WriteString(f.Patch)
 				b.WriteString("\n")
+			} else if f.Additions+f.Deletions > 0 {
+				// GitHub gives no patch for a file that is too large or binary:
+				// say so, so that nobody reads the missing change as no change.
+				b.WriteString(NoPatchMarker + "\n")
 			}
 			if maxBytes > 0 && b.Len() >= maxBytes && (i < len(raw)-1 || len(raw) == 100) {
 				b.WriteString(DiffTruncatedMarker + "\n")
@@ -648,6 +652,9 @@ func (g *GitHubApp) PullRequestDiff(ctx context.Context, installationID int64, r
 // too large for GitHub) is named by its header only, which a reader sees from the
 // counts in it.
 const DiffTruncatedMarker = "(diff truncated)"
+
+// NoPatchMarker follows the header of a file that changes lines but has no patch.
+const NoPatchMarker = "(no patch)"
 
 func firstLine(s string) string {
 	s = strings.TrimSpace(s)

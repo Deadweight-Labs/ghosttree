@@ -36,7 +36,7 @@ func init() {
 		"wf.review.check_action":         {"Action required", "Handlung nötig"},
 		"wf.review.counts":               {"%[1]d proven, %[2]d open, %[3]d contradicted; %[4]d hold the merge", "%[1]d belegt, %[2]d offen, %[3]d widersprochen; %[4]d halten den Merge an"},
 		"wf.review.pull":                 {"Pull request", "Pull Request"},
-		"wf.review.check":                {"Check run ghosttree Review on GitHub", "Check-Run ghosttree Review auf GitHub"},
+		"wf.review.check":                {"Check run ghosttree Review on GitHub", "Prüf-Check von ghosttree auf GitHub"},
 		"wf.review.check_running":        {"Running", "Läuft"},
 		"wf.review.check_success":        {"Success", "Erfolg"},
 		"wf.review.check_failure":        {"Failure", "Fehlschlag"},
