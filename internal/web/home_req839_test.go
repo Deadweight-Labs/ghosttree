@@ -75,7 +75,7 @@ func TestProfileAndYourRepositoriesLeadToOnePersonPage(t *testing.T) {
 		`data-account="settings" href="/ui/profile?view=settings"`)
 
 	// The organization switcher lists organizations, not the person.
-	list := regexp.MustCompile(`(?s)class="org-list">(.*?)</div>`).FindStringSubmatch(home)
+	list := regexp.MustCompile(`(?s)class="org-list"[^>]*>(.*?)</div>`).FindStringSubmatch(home)
 	if list == nil {
 		t.Fatal("the organization switcher is gone")
 	}
@@ -135,8 +135,13 @@ func TestBellAndInboxCountTheSameAndSelectedCardsAreDroppedAfterConfirming(t *te
 	e := ovEnv(t)
 	req := rqMake(t, e.St, rqSpec{Title: "Ship it"})
 	var mine []humantask.Task
-	for _, title := range []string{"one", "two", "three", "four"} {
-		mine = append(mine, tpTask(t, e, shellProject, req.Request.ID, humantask.CreateInput{Title: "Card " + title}))
+	// The first two are assigned to the member by name, the others are for everyone.
+	for i, title := range []string{"one", "two", "three", "four"} {
+		in := humantask.CreateInput{Title: "Card " + title}
+		if i < 2 {
+			in.Assignee = "anna"
+		}
+		mine = append(mine, tpTask(t, e, shellProject, req.Request.ID, in))
 	}
 	// A card of somebody else is not in this inbox and cannot be reached from it.
 	theirs := tpTask(t, e, shellProject, req.Request.ID, humantask.CreateInput{Title: "Card of alice", Assignee: "alice"})
@@ -162,7 +167,7 @@ func TestBellAndInboxCountTheSameAndSelectedCardsAreDroppedAfterConfirming(t *te
 
 	id := func(i int) string { return "task:" + strconv.FormatInt(mine[i].ID, 10) }
 	form := func(confirm bool) url.Values {
-		f := url.Values{"op": {"selected"}, "item": {id(0), id(1), "task:" + strconv.FormatInt(theirs.ID, 10), foreign, "attention:999999"}}
+		f := url.Values{"op": {"selected"}, "item": {id(0), id(1), id(2), "task:" + strconv.FormatInt(theirs.ID, 10), foreign, "attention:999999"}}
 		if confirm {
 			f.Set("confirm", "1")
 		}
@@ -171,19 +176,31 @@ func TestBellAndInboxCountTheSameAndSelectedCardsAreDroppedAfterConfirming(t *te
 	// The first answer is a page that names the number and changes nothing; foreign and unknown cards are not counted.
 	resp := tpPost(t, e, e.Member, "/ui/inbox/bulk", form(false))
 	page := body(t, resp)
-	mustContain(t, "confirm page", page, "2 cards will leave your inbox", "dropped, not counted as done")
+	mustContain(t, "confirm page", page, "3 cards will leave your inbox", "dropped, not counted as done")
 	for _, task := range mine {
 		if got, _ := e.St.TaskByID(task.ID); got.State != humantask.Open {
 			t.Fatalf("a task changed before the confirmation: %q", got.State)
 		}
 	}
-	// After the confirmation the two ticked tasks are dropped, never "done"; nothing of anybody else moves.
+	// After the confirmation the member's own two tasks are dropped, never "done"; the task for everyone
+	// only leaves this inbox; nothing of anybody else moves.
 	resp = tpPost(t, e, e.Member, "/ui/inbox/bulk", form(true))
 	resp.Body.Close()
 	for i, want := range []string{humantask.Dropped, humantask.Dropped, humantask.Open, humantask.Open} {
 		if got, _ := e.St.TaskByID(mine[i].ID); got.State != want {
 			t.Errorf("card %d is %q, want %q", i, got.State, want)
 		}
+	}
+	if got, _ := e.St.TaskByID(mine[0].ID); !strings.Contains(got.StateNote, inboxDroppedNote) {
+		t.Errorf("the dropped task carries no note: %+v", got)
+	}
+	// The task for everyone is gone for the member, still there for alice.
+	_, after := fetchPage(t, e.Member, e.Base+"/ui/inbox")
+	if strings.Contains(after, "Card three") || !strings.Contains(after, "Card four") {
+		t.Error("the hidden task is still in the member's inbox, or too much left it")
+	}
+	if _, owner := fetchPage(t, e.Owner, e.Base+"/ui/inbox"); !strings.Contains(owner, "Card three") {
+		t.Error("the task for everyone is gone for alice, too")
 	}
 	if got, _ := e.St.TaskByID(theirs.ID); got.State != humantask.Open {
 		t.Errorf("a card of somebody else was cleared from this inbox: %q", got.State)
@@ -192,11 +209,11 @@ func TestBellAndInboxCountTheSameAndSelectedCardsAreDroppedAfterConfirming(t *te
 	if err != nil || len(open) == 0 || open[0].State != store.AttentionOpen {
 		t.Errorf("the question of alice was closed from another inbox: %+v %v", open, err)
 	}
-	_, inbox = fetchPage(t, e.Member, e.Base+"/ui/inbox?bulk=2")
-	if bell, all := bellOf(t, inbox), chipAll(t, inbox); bell != 2 || all != 2 {
-		t.Errorf("after clearing two: bell=%d, chip All=%d, want 2 and 2", bell, all)
+	_, inbox = fetchPage(t, e.Member, e.Base+"/ui/inbox?bulk=3")
+	if bell, all := bellOf(t, inbox), chipAll(t, inbox); bell != 1 || all != 1 {
+		t.Errorf("after clearing three: bell=%d, chip All=%d, want 1 and 1", bell, all)
 	}
-	mustContain(t, "inbox", inbox, "2 marked as done")
+	mustContain(t, "inbox", inbox, "3 marked as done")
 }
 
 // "Everything older" never touches a task or a question: they ask for an action.
@@ -363,5 +380,43 @@ func TestPersonTitleShowsTheAddressOnlyWhenItDiffersFromTheName(t *testing.T) {
 	}
 	if strings.EqualFold(strings.TrimSpace(strings.ReplaceAll(strings.Split(h1[1], "<")[0], "\n", "")), ns.Slug) && strings.Contains(h1[1], `class="muted"`) {
 		t.Errorf("the title says the same twice: %s", h1[1])
+	}
+}
+
+// Clearing a card must not let a member discard somebody else's work or a task the
+// whole project waits on: only the task of the person (or one they may edit) is dropped.
+func TestDiscardingATaskOnlyDropsWhatIsTheActors(t *testing.T) {
+	e := ovEnv(t)
+	req := rqMake(t, e.St, rqSpec{Title: "Ship it"})
+	forAlice := tpTask(t, e, shellProject, req.Request.ID, humantask.CreateInput{Title: "For alice", Assignee: "alice"})
+	forEveryone := tpTask(t, e, shellProject, req.Request.ID, humantask.CreateInput{Title: "For everyone"})
+	own := tpTask(t, e, shellProject, req.Request.ID, humantask.CreateInput{Title: "For anna", Assignee: "anna"})
+	anna := e.St.Access(store.Principal{ID: "person:2", Label: "anna"})
+	actor := humantask.Actor{AccountID: 2, Person: "anna", Web: true}
+
+	if dropped, err := anna.DiscardTask(forAlice.ID, "nope", actor); dropped {
+		t.Errorf("a task of alice was dropped by anna (err %v)", err)
+	}
+	if got, _ := e.St.TaskByID(forAlice.ID); got.State != humantask.Open {
+		t.Errorf("the task of alice is %q, want open", got.State)
+	}
+	dropped, err := anna.DiscardTask(forEveryone.ID, "nope", actor)
+	if err != nil || dropped {
+		t.Fatalf("a task for everyone: dropped=%v err=%v, want hidden only", dropped, err)
+	}
+	if got, _ := e.St.TaskByID(forEveryone.ID); got.State != humantask.Open {
+		t.Errorf("the task for everyone is %q, want open", got.State)
+	}
+	if hidden, _ := e.St.HiddenTasks(2); !hidden[forEveryone.ID] {
+		t.Error("the task for everyone is not hidden for anna")
+	}
+	if hidden, _ := e.St.HiddenTasks(1); hidden[forEveryone.ID] {
+		t.Error("the task for everyone is hidden for alice, too")
+	}
+	if dropped, err := anna.DiscardTask(own.ID, "weg", actor); err != nil || !dropped {
+		t.Fatalf("her own task: dropped=%v err=%v", dropped, err)
+	}
+	if got, _ := e.St.TaskByID(own.ID); got.State != humantask.Dropped || got.StateNote != "weg" {
+		t.Errorf("her own task = %+v, want dropped with the note", got)
 	}
 }

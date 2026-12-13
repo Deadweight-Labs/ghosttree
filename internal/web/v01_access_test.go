@@ -320,18 +320,26 @@ func TestMovedIssueIsFoundAtItsNewPlaceAndTheMoveIsConfirmed(t *testing.T) {
 	if s, _ := fetchPage(t, e.Guest, e.Base+"/ui/x/shell/issues/"+n); s != http.StatusNotFound {
 		t.Errorf("the old address for a viewer without access: %d", s)
 	}
-	// /ui/requests/new leads to the form of a repository the viewer can write to.
+	// /ui/requests/new asks which repository, or opens the form when only one is left
+	// to write to; it never picks one by itself (REQ-840).
 	for name, c := range map[string]*http.Client{"owner": e.Owner, "member": e.Member} {
 		hop, err := c.Get(e.Base + "/ui/requests/new")
 		if err != nil {
 			t.Fatal(err)
 		}
 		hop.Body.Close()
-		if hop.StatusCode != http.StatusFound || !strings.HasSuffix(hop.Header.Get("Location"), "/issues/new") {
-			t.Errorf("%s: /ui/requests/new -> %d %q", name, hop.StatusCode, hop.Header.Get("Location"))
+		loc := hop.Header.Get("Location")
+		if hop.StatusCode != http.StatusFound || (loc != newPickPath && !strings.HasSuffix(loc, "/issues/new")) {
+			t.Errorf("%s: /ui/requests/new -> %d %q", name, hop.StatusCode, loc)
 		}
-		if s, p := fetchPage(t, c, e.Base+hop.Header.Get("Location")); s != http.StatusOK || !strings.Contains(p, "<form") {
-			t.Errorf("%s: the form behind it: %d", name, s)
+		next, err := c.Get(e.Base + loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next.Body.Close()
+		// One repository left to write to: the form opens; several: the page that asks.
+		if next.StatusCode != http.StatusOK && !(next.StatusCode == http.StatusFound && strings.HasSuffix(next.Header.Get("Location"), "/issues/new")) {
+			t.Errorf("%s: the page behind it: %d", name, next.StatusCode)
 		}
 	}
 }

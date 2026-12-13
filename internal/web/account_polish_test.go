@@ -267,7 +267,7 @@ func TestAccountMenuHasNoDoubleEntriesNamesTheThemeAndTicksTheOrganization(t *te
 		}
 	}
 	// Only the organization that is shown has a tick.
-	orgs := part(t, menu, `<div class="org-list">`, `</div>`)
+	orgs := part(t, menu, `<div class="org-list"`, `</div>`)
 	if n := strings.Count(orgs, `class="ck"`); n != 1 {
 		t.Fatalf("%d ticks in the organization list, want 1: %s", n, orgs)
 	}

@@ -138,7 +138,7 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 - Hybrid search is off unless `GHOSTTREE_EMBED_URL` is set. Sessions are only
   sent to the embedding server when `session` is named in
   `GHOSTTREE_EMBED_KINDS` (`all` does not include it; `all,session` does).
-- Building from source needs Go 1.26.11 or newer.
+- Building from source needs Go 1.26.12 or newer (security fixes in net/http and mime/multipart).
 - The first start after the upgrade builds a narrow index from chunks to
   sessions (`chunk_index_chunk`). On a large database this takes about as long
   as reading `chunk_index` once (around a minute for three million chunks on
@@ -164,6 +164,15 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Added
 
+- A command palette opens with Ctrl+K or `/` and jumps to recently visited pages,
+  repositories, the pages of the current repository, objects by number (REQ-n,
+  PKG-n, KN-n, IDEA-n, PAIN-n, TASK-n, #n; only what the viewer may read) and
+  commands, with the full-text search as the last row. It works by keyboard and
+  as a combobox for screen readers; without JavaScript the header search stays
+  as it was.
+- "New" in the header makes an issue, idea or pain in the repository the page is
+  in. Outside a repository it asks which repository, instead of opening the form
+  of the first one.
 - Lists: knowledge, sessions, features and work packages use the same row as issues and pull requests, each with an open/closed switch that shows the number behind it (knowledge: open or retired/superseded; sessions: running or ended; features: active or retired). The filter buttons write into the search field and the field sets the buttons (`is:`, `type:`, `author:`, `area:`, `harness:`, `machine:`, `since:`, `branch:`); a word a list does not understand is named in a notice. Gardener and workflow suggestions are shown only under Review. Times read the same everywhere with the full date, including the year, in the tooltip; singular forms are correct in English and German ("1 Monat", "1 issue"), and date groups of another year show the year.
 
 - Docker: a `Dockerfile` (static `ctx` on a base without a shell, run as an
@@ -989,6 +998,10 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   lock for about 3 ms.
 
 ### Changed
+
+- The account menu has two groups (profile, repositories, agents, organizations;
+  settings, appearance, sign out) and no work numbers. Every number in the
+  header now stands once.
 
 - Every permission check asks one named right from a catalog (REQ-722). The
   browser, the CLI and MCP now ask the same right for the same action: a
