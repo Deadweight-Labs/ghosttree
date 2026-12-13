@@ -752,3 +752,37 @@ func TestMergeCloseMakesOneFollowUpProposalAndKeepsTheRestOpen(t *testing.T) {
 		t.Fatalf("package with an open follow-up: %+v", p)
 	}
 }
+
+// The follow-up does not depend on the public idempotency key: an issue made earlier
+// through the API with the key a guess would give neither blocks the follow-up nor
+// is taken for it.
+func TestMergeCloseIgnoresAnIssueMadeWithAGuessedIdempotencyKey(t *testing.T) {
+	e := closeEnv(t)
+	e.fromTemplate(t, "merge-abschluss")
+	if err := e.St.SetWorkflowPolicy("person:1", e.org.ID, store.WorkflowPolicy{AutoKinds: []string{"followup"}}); err != nil {
+		t.Fatal(err)
+	}
+	w := newCloseWorld(t, e, 62, true)
+	var squatted int64
+	for run := int64(1); run <= 3; run++ {
+		d, err := e.St.CreateRequest(requestdomain.CreateInput{Request: requestdomain.Request{Type: "feature", Title: fmt.Sprintf("Besetzt %d", run), Scope: scope.Axes{Project: shellProject}, Person: "alice"},
+			Criteria: []string{"Fremdes Kriterium"}, AuthorID: 1, IdempotencyKey: fmt.Sprintf("workflow-run-%d-followup-%d", run, w.pkg)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		squatted = d.Request.ID
+	}
+	e.provider.answer = func(string, string) string { return closeAnswerOf(t, w) }
+	e.tick(t)
+	run := e.lastRunOf(t, "merge-abschluss")
+	fu, ok := resultWith(e.resultsOf(t, run), "followup", store.ResultAuto, "")
+	if !ok {
+		t.Fatalf("results: %+v", e.resultsOf(t, run))
+	}
+	var follow int64
+	fmt.Sscan(strings.TrimPrefix(fu.Ref, "REQ-"), &follow)
+	d, err := e.St.RequestByID(follow)
+	if err != nil || follow <= squatted || !strings.HasPrefix(d.Request.Title, "Folgeauftrag zu PR #62") || len(d.Criteria) != 2 || d.Criteria[0].Description != closeCriterionProof {
+		t.Fatalf("follow-up: %+v %v (squatted up to %d)", d, err, squatted)
+	}
+}

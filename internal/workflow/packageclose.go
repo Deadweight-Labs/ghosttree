@@ -499,10 +499,21 @@ func (w writer) applyCriterionMet(r Result) (string, error) {
 // already been told (notifyFollowUp at the proposal); an automatic approval
 // tells them now.
 func (w writer) applyFollowUp(r Result, noteID int64) (string, error) {
-	d, err := w.st.CreateRequest(requestdomain.CreateInput{Request: requestdomain.Request{Type: "change", Title: r.Title, Description: r.Body,
-		Scope: scope.Axes{Project: w.run.Project}, Person: w.person, SessionRef: w.ref()}, Criteria: r.Criteria, AuthorID: w.account,
-		// A retry of a run that stopped half way finds the issue it made.
-		IdempotencyKey: fmt.Sprintf("workflow-run-%d-followup-%d", w.run.ID, r.PackageID)})
+	// A retry finds the issue the package already names as its follow-up from this
+	// run, through the package's own column; the public idempotency key is not
+	// used, since anyone may take a key that can be guessed.
+	var d requestdomain.Detail
+	var err error
+	reused := false
+	if pk, perr := w.st.PackageByID(r.PackageID); perr == nil && pk.CloseFollowUp > 0 {
+		if det, derr := w.st.RequestByID(pk.CloseFollowUp); derr == nil && det.Request.State == "open" && det.Request.SessionRef == w.ref() {
+			d, reused = det, true
+		}
+	}
+	if !reused {
+		d, err = w.st.CreateRequest(requestdomain.CreateInput{Request: requestdomain.Request{Type: "change", Title: r.Title, Description: r.Body,
+			Scope: scope.Axes{Project: w.run.Project}, Person: w.person, SessionRef: w.ref()}, Criteria: r.Criteria, AuthorID: w.account})
+	}
 	if err != nil {
 		return "", err
 	}
