@@ -197,6 +197,9 @@ var wfInputTexts = []string{
 	"wf.in.idea.decisions",
 	"wf.in.idea.related",
 	"wf.in.features.related",
+	"wf.in.pr.review_scope",
+	"wf.in.chronicle.context",
+	"wf.in.chronicle.recent",
 }
 
 var wfBlockKeys = map[string]string{
@@ -214,6 +217,8 @@ var wfBlockKeys = map[string]string{
 	"ghosttree/handover":         "wf.blk.handover",
 	"ghosttree/tidy":             "wf.blk.tidy",
 	"ghosttree/resurface":        "wf.blk.resurface",
+	"ghosttree/pr-review":        "wf.blk.pr_review",
+	"ghosttree/chronicle":        "wf.blk.chronicle",
 }
 
 // wfInputKeys maps an input to its text: the text key is wf.in.<input>.
