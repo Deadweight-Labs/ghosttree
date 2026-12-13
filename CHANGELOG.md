@@ -30,6 +30,20 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   account go to the instance owner. A JSON plan (`--plan`) names the
   exceptions by the ids projects have before the migration; running it again
   with the same plan changes nothing.
+- What workflows propose is decided in the inbox: one entry per run with a
+  tick for each proposal, accepted or rejected in a batch with the same checks
+  as the review page. A new kind of entry, the hint, tells you something that
+  needs no decision (it leaves when read or after two weeks; a workflow may
+  write at most three per run and twenty per person and day). The new
+  template `vorschlags-stau` (block `ghosttree/proposal-queue`, no model)
+  bundles proposals about the same object and sets aside, never deletes, those
+  whose issue is closed, pull request dropped, file or entry gone, or that
+  waited over 30 days; "Bring back" restores them. Insights shows accepted,
+  rejected and unread proposals per workflow and the cost per accepted one,
+  from five runs with a verdict. Owners get a hint at 80 percent of a monthly
+  cap, and a suggestion to pause a workflow or sharpen its instruction when
+  under 30 percent of its judged proposals were accepted; nothing is switched
+  off automatically. The workflow names `system` and `ghosttree` are reserved.
 - A GitHub owner verified by GitHub has precedence over an unverified
   namespace of the same name: linking a login (a person's namespace takes the
   login as its address) or connecting an organization's GitHub source moves

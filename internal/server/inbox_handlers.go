@@ -98,6 +98,8 @@ func inboxLink(b links.Builder, e store.InboxEntry) string {
 		return pb.Task(e.ID)
 	case store.InboxDecision:
 		return pb.Decision(e.ID)
+	case store.InboxProposals, store.InboxHintKind:
+		return b.Inbox()
 	case store.InboxAttention:
 		if e.DestinationKind == store.DestinationDiscussion && e.DestinationID != "" {
 			if n, err := strconv.ParseInt(e.DestinationID, 10, 64); err == nil {
