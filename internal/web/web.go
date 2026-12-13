@@ -313,6 +313,8 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "POST /ui/inbox/mention-reply", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxMentionReply)))))
 	a.handle(mux, "POST /ui/inbox/reply", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxReply)))))
 	a.handle(mux, "POST /ui/inbox/done", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxDone)))))
+	a.handle(mux, "POST /ui/inbox/proposals", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxProposalsDecide)))))
+	a.handle(mux, "POST /ui/inbox/hint-read", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxHintRead)))))
 	a.handle(mux, "GET /ui/overview", a.requirePerson(http.HandlerFunc(a.overviewPage)))
 	a.handle(mux, "GET /ui/agents", a.requirePerson(http.HandlerFunc(a.agentsPage)))
 	a.handle(mux, "GET /ui/agents/{id}", a.requirePerson(http.HandlerFunc(a.agentPage)))
@@ -865,6 +867,8 @@ var webRoutes = map[string]webClass{
 	"POST /ui/tasks/done":         webAdmin,
 	"POST /ui/inbox/answer":       webAdmin,
 	"POST /ui/inbox/bulk":         webAdmin,
+	"POST /ui/inbox/proposals":    webAdmin,
+	"POST /ui/inbox/hint-read":    webProject,
 	"GET /ui/pains":               webProject,
 	"GET /ui/pains/{id}":          webProject,
 	"POST /ui/pains/{id}/state":   webAdmin,

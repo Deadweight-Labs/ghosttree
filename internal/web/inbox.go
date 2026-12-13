@@ -31,6 +31,8 @@ type inboxAction struct {
 	ReadThreads bool
 	// Token is the CSRF token of the form behind a POST action.
 	Token string
+	// HintID marks a hint of a workflow or the server as read (REQ-847).
+	HintID int64
 }
 
 // inboxRow is one line of the inbox: icon, source line, title and one to three
@@ -91,6 +93,9 @@ type inboxRow struct {
 	Pick string
 	// Quiet: the row asks nothing (a handoff, a notice); only these leave by age.
 	Quiet bool
+	// Props are the proposals of one run of a workflow, decided in a batch
+	// (REQ-847); nil for every other row.
+	Props *inboxProps
 }
 
 // inboxOption is one proposed answer: Key is what the answer route takes, Text
@@ -123,11 +128,11 @@ type inboxQuick struct{ Text, Person string }
 type inboxQuote struct{ Who, Text string }
 
 // inboxFilters are the filter chips in order; "alle" is every row.
-var inboxFilters = []string{"alle", "direkt", "fragen", "aufgaben", "issues"}
+var inboxFilters = []string{"alle", "direkt", "fragen", "aufgaben", "issues", "workflows"}
 
 // inboxFilterKeys are the catalog keys of the chips.
 var inboxFilterKeys = map[string]string{"alle": "inbox.filter.alle", "direkt": "inbox.filter.direkt", "fragen": "inbox.filter.fragen",
-	"aufgaben": "inbox.filter.aufgaben", "issues": "inbox.filter.issues"}
+	"aufgaben": "inbox.filter.aufgaben", "issues": "inbox.filter.issues", "workflows": "inbox.filter.workflows"}
 
 // inboxFilterChip is one chip of the filter row.
 type inboxFilterChip struct {
@@ -196,12 +201,15 @@ type inboxView struct {
 type inboxData struct {
 	Waiting []forYouRow
 	Said    []inboxRow
+	// Proposals are the runs of workflows with proposals that wait for a decision
+	// (waiting rows of their own kind); the hints are in Said (REQ-847).
+	Proposals []inboxRow
 	// Err is the first error of the sources of Said; the page says so, the bell counts what there is.
 	Err error
 }
 
 // Count is the number of rows under "All".
-func (d *inboxData) Count() int { return len(d.Waiting) + len(d.Said) }
+func (d *inboxData) Count() int { return len(d.Waiting) + len(d.Proposals) + len(d.Said) }
 
 // inboxFor reads the inbox for project ("" for all repos), once per request and filter (shellMemo).
 func (a *app) inboxFor(r *http.Request, project string) *inboxData {
@@ -236,7 +244,8 @@ func (a *app) inboxFor(r *http.Request, project string) *inboxData {
 	}
 	// What was said to the person, in a room or directly: one list, and what fell
 	// out of the two weeks is gone before anything is counted or tested for empty.
-	d.Said = inboxRecent(append(append(slices.Clone(mentioned), direct...), a.inboxTextMentions(r, project)...), now)
+	d.Said = inboxRecent(append(append(append(slices.Clone(mentioned), direct...), a.inboxTextMentions(r, project)...), a.inboxHintRows(r, project)...), now)
+	d.Proposals = a.inboxWorkflowRows(r, project, now)
 	if memo != nil {
 		if memo.inbox == nil {
 			memo.inbox = map[string]*inboxData{}
@@ -672,6 +681,7 @@ func (a *app) inboxPage(w http.ResponseWriter, r *http.Request) {
 		a.inboxProposals(r, a.access(r), project, v.Waiting)
 		a.inboxDecisionRows(l, token, v.Waiting)
 	}
+	v.Waiting = append(v.Waiting, data.Proposals...)
 	for i := range v.Mentioned {
 		v.Mentioned[i].Token, v.Mentioned[i].Forms = token, forms
 		if !forms {
@@ -723,6 +733,10 @@ func (a *app) inboxPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, key := range inboxFilters {
+		// The chip of workflows is there when something of theirs is in the inbox.
+		if key == "workflows" && counts[key] == 0 && v.Filter != key {
+			continue
+		}
 		href := "/ui/inbox"
 		q := url.Values{}
 		if key != "alle" {
@@ -758,6 +772,9 @@ func (a *app) inboxPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if res := inboxBulkResult(l, r.URL.Query().Get("bulk")); res != nil && r.URL.Query().Get("fail") == "" {
+		v.Result = res
+	}
+	if res := inboxProposalsResult(l, r.URL.Query()); res != nil && v.Result == nil {
 		v.Result = res
 	}
 	if code := r.URL.Query().Get("fail"); code != "" {

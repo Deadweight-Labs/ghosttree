@@ -40,6 +40,9 @@ type Input struct {
 	// Tools are the read tools of an own prompt (stage 3, REQ-698); nil for
 	// a block.
 	Tools *Toolbox
+	// Store is the server's store, for a block that reads and settles what the
+	// store holds and needs no model (the proposal queue, REQ-847).
+	Store *store.Store
 }
 
 // Block is one thing a workflow can do. It reports how the run ended; the
@@ -265,13 +268,16 @@ func (e *Engine) Execute(ctx context.Context) (rep Report, err error) {
 		if !ok {
 			break
 		}
-		if err := e.finish(run.ID, e.execute(ctx, run, ev)); err != nil {
+		out := e.execute(ctx, run, ev)
+		if err := e.finish(run.ID, out); err != nil {
 			if e.Log != nil {
 				e.Log.Error("workflows", "finish_run", run.ID, "error", err.Error())
 			}
 			if firstErr == nil {
 				firstErr = fmt.Errorf("finish run %d: %w", run.ID, err)
 			}
+		} else {
+			e.watch(run, out)
 		}
 		rep.Executed++
 	}
@@ -332,7 +338,7 @@ func (e *Engine) execute(ctx context.Context, run store.WorkflowRun, ev store.Wo
 	}
 	rctx, cancel := context.WithTimeout(ctx, e.runTimeout())
 	defer cancel()
-	in := Input{Run: run, Event: ev}
+	in := Input{Run: run, Event: ev, Store: e.Store}
 	if e.AIBaseURL != "" {
 		token, err := e.Store.IssueAIRunToken(run.ID)
 		if err != nil {

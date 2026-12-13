@@ -280,7 +280,9 @@ func (a *app) homeBundles(l lang, pa *store.ProjectAccess, project string, now t
 	for _, k := range pending {
 		// The gardener's notes are no inbox row (REQ-624): they wait on the
 		// Gardener tab of their organization or person.
-		if k.Harness != gardenerHarness {
+		// What a run of a workflow proposes stands in the inbox as the run's own
+		// entry (REQ-847), once.
+		if k.Harness != gardenerHarness && !a.waitingWorkflowProposal(k) {
 			agents = append(agents, k)
 		}
 	}

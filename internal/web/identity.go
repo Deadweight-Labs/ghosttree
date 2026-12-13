@@ -359,6 +359,10 @@ func markIcons(mark string) string {
 		return "book"
 	case "decision":
 		return "decide"
+	case "proposals":
+		return "play"
+	case "hint":
+		return "bell"
 	}
 	return "pin"
 }

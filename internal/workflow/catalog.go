@@ -33,7 +33,7 @@ const (
 )
 
 // ResultKinds lists every kind of result, in the order the pages show them.
-var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultCriterionMet, ResultFollowUp, ResultRequirement, ResultRelation, ResultComment, ResultDescription, ResultKnowledgeRetire, ResultKnowledgePromote}
+var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultCriterionMet, ResultFollowUp, ResultRequirement, ResultRelation, ResultComment, ResultDescription, ResultKnowledgeRetire, ResultKnowledgePromote, ResultHint}
 
 // InputSpec is one input the machine puts together for a run: a fixed piece of
 // the event or of the project. Events lists the events that provide it; empty
@@ -207,6 +207,10 @@ func DefaultCatalog() Catalog {
 			Events:  []string{store.EventPRMerged},
 			Inputs:  []string{"pr.package", "pr.text", "pr.commits", "pr.files", "pr.diff", "pr.knowledge", "pr.sessions.user_messages", "pr.sessions.writes", "pr.sessions.assistant"},
 			Results: []string{ResultCriterionMet, ResultFollowUp}, Model: true, Instruction: true, Run: PackageClose, After: afterPackageClose},
+		// The proposal queue (REQ-847): no model, on the clock. It bundles the open
+		// proposals about one object and sets aside those whose evidence is gone.
+		{Name: ProposalQueueName, Version: "v1", Summary: "on a schedule: bundles proposals about the same object and sets aside, never deletes, those whose evidence is gone or that are old; the numbers stand in the run",
+			Events: []string{store.EventSchedule}, Reads: []string{"waiting proposals", "issues", "pull requests", "files"}, Results: []string{ResultHint}, Run: ProposalQueue},
 		// The gardener and the distillers stay Go code and run where they run
 		// today (DEC-41): the gardener in its sandboxed unit, the distillers
 		// in their jobs. As blocks they have one place in the catalogue; their
