@@ -178,6 +178,7 @@ func (a *app) fillIssue(r *http.Request, pa *store.ProjectAccess, remote, base, 
 		v.Branch = b
 	}
 	v.Side = a.issueSide(r, l, pa, remote, repo, v)
+	a.watchSide(r, l, v.Side, pa, remote, store.WatchRequest, v.ID)
 	now := overviewNow().UTC()
 	assignees := map[int64]string{}
 	for _, b := range v.Blockers {

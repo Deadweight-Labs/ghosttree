@@ -164,6 +164,7 @@ type pageData struct {
 	TaskV                *taskPageView
 	PackagesV            *packagesView
 	InsightsV            *insightsView
+	ChronicleV           *chronicleView
 	PackageV             *packageView
 	// Styles and Scripts are the files of pageAssets for this page.
 	Styles, Scripts []string
@@ -356,6 +357,7 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "POST /ui/workflows/rerun", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowRerun)))))
 	a.handle(mux, "POST /ui/labels/assign", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.labelAssign)))))
 	a.registerPainTaskPages(mux)
+	a.registerChroniclePages(mux)
 	a.handle(mux, "GET /ui/search", a.requirePerson(http.HandlerFunc(a.searchPage)))
 	a.handle(mux, "GET /ui/palette", a.requirePerson(http.HandlerFunc(a.palette)))
 	a.handle(mux, "GET /ui/new", a.requirePerson(http.HandlerFunc(a.newPickPage)))
@@ -745,6 +747,11 @@ var webRoutes = map[string]webClass{
 	"POST /ui/inbox/mention-reply":              webProject,
 	"POST /ui/inbox/reply":                      webCoord,
 	"POST /ui/inbox/done":                       webCoord,
+	"POST /ui/inbox/chronicle-seen":             webProject,
+	"POST /ui/watch":                            webProject,
+	"POST /ui/watch/object":                     webProject,
+	"POST /ui/chronicle/{id}/edit":              webProject,
+	"POST /ui/chronicle/{id}/confirm":           webProject,
 	"GET /ui/{a}":                               webAccount,
 	"GET /ui/{a}/{b}":                           webProject,
 	"GET /ui/{a}/{b}/{c}":                       webProject,

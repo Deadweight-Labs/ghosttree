@@ -9,7 +9,7 @@ import (
 // alias, is stage 1 (a block without an instruction), calls a model with a
 // small budget, and creates only kinds its block can create.
 func TestTemplatesPassTheCheckWithAliasMittelAndASmallBudget(t *testing.T) {
-	if len(Templates()) != 8 {
+	if len(Templates()) != 9 {
 		t.Fatalf("templates: %d", len(Templates()))
 	}
 	for _, tpl := range Templates() {

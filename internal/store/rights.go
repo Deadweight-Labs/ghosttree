@@ -97,6 +97,9 @@ const (
 	RightWorkflowRead Right = "workflow.read"
 	RightWorkflowEdit Right = "workflow.edit"
 
+	// RightChronicleEdit: change the text of an entry of the repository's chronicle (REQ-836).
+	RightChronicleEdit Right = "chronicle.edit"
+
 	RightSnapshotUse Right = "snapshot.use"
 
 	RightRoomRead   Right = "room.read"
@@ -221,6 +224,8 @@ var rightCatalog = []RightInfo{
 
 	{RightWorkflowRead, ScopeProject, RoleMember, false, "Workflows und Läufe sehen", "See workflows and runs"},
 	{RightWorkflowEdit, ScopeProject, RoleLead, false, "Workflows anlegen, ändern, schalten und erneut ausführen", "Create, change, switch and rerun workflows"},
+
+	{RightChronicleEdit, ScopeProject, RoleOwner, false, "Einträge der Repo-Chronik bearbeiten", "Edit entries of the repository chronicle"},
 
 	{RightSnapshotUse, ScopeProject, RoleMember, false, "Kontext-Snapshots anlegen und lesen", "Create and read context snapshots"},
 

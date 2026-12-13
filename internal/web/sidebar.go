@@ -49,6 +49,8 @@ type factItem struct {
 	Percent  int
 	// External marks an address outside ghosttree.
 	External bool
+	// Watch is the switch "Subscription" (REQ-836); it stands alone in its group.
+	Watch *watchToggle
 }
 
 type sideGroup struct {
