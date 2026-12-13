@@ -182,6 +182,9 @@ var wfInputTexts = []string{
 	"wf.in.pr.diff",
 	"wf.in.pr.knowledge",
 	"wf.in.pr.sessions.user_messages",
+	"wf.in.pr.sessions.writes",
+	"wf.in.pr.sessions.assistant",
+	"wf.in.requests.criteria",
 	"wf.in.knowledge.related",
 	"wf.in.requests.open",
 	"wf.in.idea.text",
@@ -196,6 +199,7 @@ var wfBlockKeys = map[string]string{
 	"ghosttree/ask":          "wf.blk.ask",
 	"ghosttree/pr-knowledge": "wf.blk.pr_knowledge",
 	"ghosttree/pr-wishes":    "wf.blk.pr_wishes",
+	"ghosttree/intake":       "wf.blk.intake",
 	"ghosttree/idea-match":   "wf.blk.idea_match",
 	"ghosttree/criteria":     "wf.blk.criteria",
 }

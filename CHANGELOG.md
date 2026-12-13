@@ -183,6 +183,26 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   links to the list behind it (new search qualifier `closed:`). Only what the
   viewer may read is counted. `/metrics` gains workflow run, cost, open request
   and open proposal counters.
+
+- Wish intake: the workflow block `ghosttree/intake` judges every wish a person
+  typed in the sessions of a pull request, once, with their own words as the
+  quote: already captured (naming the criterion, idea or pain that carries it),
+  partly captured (naming the gap), done (naming the commit or file), or new.
+  A new wish becomes a proposed idea, pain, issue or criterion; the owner may
+  let ideas and pains apply by themselves, and one click takes them back. The
+  run page shows a balance per session, which is also stored for the insights.
+  It reads what the session recorded itself, so a wish that was filed is not
+  proposed again, and it ignores skill texts, hook reminders and task
+  notifications. The new event `pr.pushed` (a push to an open pull request, at
+  most one per pull request in 30 minutes) starts check-ins that propose
+  nothing twice; a run by hand also takes an open pull request. `pr-wishes`
+  stays as an alias, the template "Wishes in the pull request" now uses the
+  intake, and `ctx distill-sessions --requests` is gone (`--requests
+  --collect` still collects batches of the old mode that are running, and
+  submits nothing). Check-ins compare a wish by session and passage, without a
+  limit on how far back they look. The insights show the wishes judged per week or month (captured, partly, done, new), for whoever may read the workflow runs. A database of before learns the new event
+  at start-up in one write transaction.
+
 - Workflows can be started by hand, like `workflow_dispatch` at GitHub: the
   button "Start run" on the page of a workflow, `ctx workflow run <name> --pr N
   [--idea N] [--dry-run]` and the MCP tool `workflow_run`. A dry run calls the

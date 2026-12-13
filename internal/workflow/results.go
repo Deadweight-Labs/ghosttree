@@ -12,6 +12,7 @@ import (
 
 	"github.com/Deadweight-Labs/ghosttree/internal/idea"
 	"github.com/Deadweight-Labs/ghosttree/internal/knref"
+	"github.com/Deadweight-Labs/ghosttree/internal/pain"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -303,7 +304,7 @@ func validResult(st *store.Store, project string, r Result) string {
 		if r.Type != "" && r.Type != "pitfall" && r.Type != "decision" && r.Type != "note" {
 			return store.ResultInvalid
 		}
-	case ResultIssue:
+	case ResultIssue, ResultIdea, ResultPain:
 	case ResultCriterion:
 		if !inProject(r.RequestID) {
 			return store.ResultBadTarget
@@ -399,6 +400,10 @@ func (w writer) note(r Result) store.Knowledge {
 		}
 	case ResultIssue:
 		k.Title = ResultTitlePrefix + "Issue? " + r.Title
+	case ResultIdea:
+		k.Title = ResultTitlePrefix + "Idee? " + r.Title
+	case ResultPain:
+		k.Title = ResultTitlePrefix + "Pain? " + r.Title
 	case ResultCriterion:
 		k.Title = fmt.Sprintf("%sKriterium? REQ-%d: %s", ResultTitlePrefix, r.RequestID, r.Title)
 	case ResultRelation:
@@ -452,6 +457,20 @@ func (w writer) apply(r Result, noteID int64) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("REQ-%d", d.Request.ID), nil
+	case ResultIdea:
+		i, err := w.access().CreateIdea(store.CreateIdeaInput{Project: w.run.Project, Title: r.Title, Body: w.sourcedBody(r), AllowDuplicate: true,
+			Actor: idea.Actor{AccountID: w.account, Person: w.person, SessionRef: w.ref(), Agent: true}})
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("IDEA-%d", i.ID), nil
+	case ResultPain:
+		d, err := w.access().CreatePain(store.CreatePainInput{Project: w.run.Project, Title: r.Title, Body: w.sourcedBody(r),
+			Actor: pain.Actor{AccountID: w.account, Person: w.person}, AuthorID: w.account})
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("PAIN-%d", d.Pain.ID), nil
 	case ResultCriterion:
 		c, err := w.st.AddCriterion(r.RequestID, r.Title, w.actor())
 		if err != nil {
@@ -490,6 +509,19 @@ func (w writer) apply(r Result, noteID int64) (string, error) {
 		return fmt.Sprintf("IDEA-%d", r.IdeaID), nil
 	}
 	return "", errors.New("unknown kind of result")
+}
+
+// sourcedBody is the text of an idea or a pain a run writes: what was asked
+// for, the person's own words and the session they were said in.
+func (w writer) sourcedBody(r Result) string {
+	body := r.Body
+	if len(r.Evidence) > 0 {
+		body += "\n\n> " + strings.Join(r.Evidence, "\n> ")
+	}
+	if r.Session != "" {
+		body += "\n\n" + sessionLine(r.Session)
+	}
+	return strings.TrimSpace(body)
 }
 
 // ErrNotProposal: the entry is no proposal of a workflow that waits.
@@ -567,6 +599,17 @@ func undoIdeaLink(st *store.Store, res store.WorkflowResult) error {
 	return err
 }
 
+// runAccess is the access of the account a run acts for, with which an idea or
+// a pain of its own is taken back, as it was written.
+func runAccess(st *store.Store, res store.WorkflowResult) (*store.ProjectAccess, int64, error) {
+	run, _, err := st.WorkflowRunByID(res.RunID)
+	if err != nil {
+		return nil, 0, err
+	}
+	account := st.WorkflowRunAccount(run)
+	return st.Access(store.Principal{ID: fmt.Sprintf("person:%d", account)}), account, nil
+}
+
 // UndoAuto takes back an automatic approval: the knowledge entry is retired,
 // the issue dropped, the criterion waived, the relation removed. Whoever may
 // review the project's proposals may take one back (owner, lead, or a member
@@ -591,6 +634,25 @@ func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 			return store.ErrWorkflowResult
 		}
 		err = st.DropRequest(id, reason, person)
+	case ResultIdea:
+		id, ok := idea.ParseRef(res.Ref)
+		if !ok {
+			return store.ErrWorkflowResult
+		}
+		var pa *store.ProjectAccess
+		if pa, _, err = runAccess(st, res); err == nil {
+			_, err = pa.SetIdeaState(id, idea.Dismissed, reason)
+		}
+	case ResultPain:
+		id, perr := strconv.ParseInt(strings.TrimPrefix(res.Ref, "PAIN-"), 10, 64)
+		if perr != nil {
+			return store.ErrWorkflowResult
+		}
+		var pa *store.ProjectAccess
+		var account int64
+		if pa, account, err = runAccess(st, res); err == nil {
+			_, err = pa.SetPainState(id, pain.Obsolete, "", pain.Evidence{}, reason, pain.Actor{AccountID: account, Person: person})
+		}
 	case ResultCriterion:
 		_, c, ok := strings.Cut(res.Ref, "#")
 		id, perr := strconv.ParseInt(c, 10, 64)
