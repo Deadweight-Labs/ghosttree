@@ -23,6 +23,12 @@ func (s *Store) HeldFromMembers(kind string, id int64) bool {
 			return true
 		}
 		return ref.HeldBy != "" && s.privateOrigin(ref.HeldBy)
+	case HeldPain:
+		var ref string
+		if err := s.db.QueryRowContext(s.ctx(), `SELECT session_ref FROM pains WHERE id=?`, id).Scan(&ref); err != nil {
+			return true
+		}
+		return s.SessionRefPrivate(ref)
 	case HeldKnowledge:
 		k, err := s.KnowledgeByID(id)
 		if err != nil {
