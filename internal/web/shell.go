@@ -97,6 +97,9 @@ type shellView struct {
 	// KeepTabs shows the tabs also under the band of a repository (Agents | Sessions | Models, which the band does not
 	// carry); the other pages of a repository have their own segments or tabs.
 	KeepTabs bool
+	// Own is the page of the viewer's own person ("Profile", "Your repositories"), empty for a
+	// guest; Settings is the account settings page.
+	Own, Settings string
 	// Team is the account menu entry "Team & devices"; empty for a guest.
 	Team string
 	// Inbox is the number of rows waiting for the viewer, 0 shows nothing.
@@ -265,12 +268,12 @@ var projectAware = map[string]bool{"inbox": true, "overview": true, "setup": tru
 
 // projectNeutral sind die Seiten über Konto und Verwaltung. Sie filtern nach
 // nichts; die Projektauswahl steht dort nicht, damit sie keinen Filter vortäuscht.
-var projectNeutral = map[string]bool{"issue": true, "pain": true, "knowledgeitem": true, "session": true, "orgs": true, "tokens": true, "device": true, "devicecheck": true, "devicedone": true, "interactive": true, "profile": true}
+var projectNeutral = map[string]bool{"issue": true, "pain": true, "knowledgeitem": true, "session": true, "orgs": true, "tokens": true, "device": true, "devicecheck": true, "devicedone": true, "interactive": true, "profile": true, "dashboard": true}
 
 // navSection ist der Eintrag der Seitenleiste, unter dem eine Seite steht.
 func navKeyFor(section string, kind viewerKind) string {
 	switch section {
-	case "inbox", "overview", "setup":
+	case "inbox", "overview", "setup", "dashboard":
 		return "overview"
 	case "agents":
 		return "agents"
@@ -297,14 +300,14 @@ func (a *app) shellFor(r *http.Request, name string) shellView {
 	item := func(key, label, href string) navItem {
 		return navItem{Key: key, Label: label, Href: href, Current: key == current}
 	}
-	v := shellView{On: true, RoleKey: who.roleKey, Guest: kind == viewerGuest, Host: a.publicHost(r), CanAll: kind == viewerOwner || len(base.projects) > 1}
+	v := shellView{On: true, Settings: profileSettingsHref, Own: a.personHref(r), RoleKey: who.roleKey, Guest: kind == viewerGuest, Host: a.publicHost(r), CanAll: kind == viewerOwner || len(base.projects) > 1}
 	if label := strings.TrimSpace(browserPrincipal(r).Label); label != "" {
 		v.Initial = strings.ToUpper(string([]rune(label)[:1]))
 	}
 
 	// Five entries: Home, Agents, Requests, Rooms, Knowledge. A guest has no
 	// agents and no rooms; what is left of Agents for them is the sessions list.
-	v.Primary = []navItem{item("overview", "nav.overview", "/ui/inbox")}
+	v.Primary = []navItem{item("overview", "nav.home", "/ui/")}
 	if kind != viewerGuest {
 		v.Primary = append(v.Primary, item("agents", "nav.agents", "/ui/agents"))
 	} else {
@@ -393,19 +396,27 @@ func (a *app) shellFor(r *http.Request, name string) shellView {
 // orgSwitchFor lists the organizations of the viewer for the header. Each entry
 // leads to the organization's page.
 func (a *app) orgSwitchFor(r *http.Request, orgs []store.Org, work store.Org) *orgSwitch {
-	if len(orgs) == 0 {
-		return nil
+	// The person's own namespace is not an organization: it has its own entries in
+	// the account menu ("Profile", "Your repositories"), not a place in this list.
+	sw := &orgSwitch{}
+	if !work.IsUser() {
+		sw.Current = work.Name
 	}
-	sw := &orgSwitch{Current: work.Name}
 	if browserPrincipal(r).May(store.RightOrgCreate) {
 		sw.New = newOrgHref
 	}
 	for _, o := range orgs {
+		if o.IsUser() {
+			continue
+		}
 		item := orgSwitchItem{Label: o.Name, Href: "/ui/" + url.PathEscape(o.Slug), Current: o.ID == work.ID}
 		if item.Current {
 			sw.CurrentHref = item.Href
 		}
 		sw.Items = append(sw.Items, item)
+	}
+	if len(sw.Items) == 0 && sw.New == "" {
+		return nil
 	}
 	return sw
 }

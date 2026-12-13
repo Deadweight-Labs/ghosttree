@@ -540,6 +540,7 @@ var writerMethodClasses = map[string]string{
 	"KnowledgeWindow":               "read",
 	"BrowseKnowledge":               "read",
 	"CriteriaProgress":              "read",
+	"ProjectActivity":               "read",
 	"KnowledgeHistory":              "read",
 	"KnowledgeMoves":                "read",
 	"KnowledgeClosure":              "read",

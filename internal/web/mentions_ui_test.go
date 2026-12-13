@@ -24,7 +24,7 @@ func TestDisplayNameWithBracketsStaysAsTypedEverywhere(t *testing.T) {
 	if err != nil || acct.Name != name {
 		t.Fatalf("stored name = %q, %v", acct.Name, err)
 	}
-	for _, where := range []string{"/ui/profile", "/ui/x/shell/issues"} {
+	for _, where := range []string{"/ui/profile?view=settings", "/ui/x/shell/issues"} {
 		page := fetchBody(t, e.Member, e.Base+where)
 		if !strings.Contains(page, html.EscapeString(name)) && !strings.Contains(page, strings.ReplaceAll(html.EscapeString(name), "&#39;", "'")) {
 			t.Errorf("%s does not show %q as written", where, name)

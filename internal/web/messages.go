@@ -32,7 +32,6 @@ var messages = map[string]string{
 	"profile.gh.unlinked": "GitHub account disconnected.",
 	"profile.gh.failed":   "GitHub could not confirm your account. Try connecting again.",
 	"shell.sign_out":      "Sign out",
-	"nav.overview":        "Inbox",
 	"nav.tasks_open":      "%d open tasks for you",
 	"nav.tab_tasks":       "Tasks",
 	"nav.tab_pains":       "Pains",

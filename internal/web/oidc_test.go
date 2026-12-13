@@ -358,7 +358,7 @@ func TestOIDCClaimFlowBindsPerson1ThenSignsInWithoutCode(t *testing.T) {
 	env := newOIDCEnv(t, true)
 	b := newBrowser(t)
 	resp := env.callback(t, b, env.startFlow(t, b, env.claimCode(t, "alice")))
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/inbox" {
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/" {
 		t.Fatalf("callback status=%d body=%s", resp.StatusCode, body(t, resp))
 	}
 	var session *http.Cookie

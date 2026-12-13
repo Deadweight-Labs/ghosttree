@@ -1,6 +1,12 @@
 {{define "org"}}{{template "head" .}}{{template "nav" .}}<main class="g2 org ag"><link rel="stylesheet" href="{{asset "ui-org.css"}}"><link rel="stylesheet" href="{{asset "ui-agents.css"}}"><div class="wrap">
 {{with .OrgV}}
-{{if eq .Tab "repos"}}
+{{if eq .Tab "overview"}}
+<div class="box"><div class="box-h lh"><span class="t">{{t "profile.recent"}}</span><span class="sp"></span>{{if gt .AllRepos (len .Recent)}}<a class="gbtn sm quiet" href="/ui/{{.Org.Slug}}/repositories">{{t "profile.all_n" .AllRepos}}</a>{{end}}</div>
+{{range .Recent}}<div class="row orow"><div><div class="nm"><a class="rl" href="{{.Href}}">{{.Name}}</a><span class="lb out">{{if eq .Collaborators 0}}{{mi "lock"}}{{t "vis.private"}}{{else if eq .Collaborators 1}}{{mi "people"}}{{t "vis.shared_with_one"}}{{else}}{{mi "people"}}{{t "vis.shared_with" .Collaborators}}{{end}}</span></div></div>
+<div class="ometa"><a class="onum" href="{{.Href}}/issues" title="{{t "repo.tab.issues"}}">{{mi "issue"}}{{.Issues}}</a><a class="onum" href="{{.Href}}/knowledge" title="{{t "repo.tab.knowledge"}}">{{mi "book"}}{{.Knowledge}}</a></div></div>
+{{else}}<div class="empty"><span>{{t "org.no_repos"}}</span></div>{{end}}</div>
+{{if or .Sections.Waiting .Sections.Active}}<div class="gap">{{template "agentlist" .Sections}}</div>{{end}}
+{{else if eq .Tab "repos"}}
 <div class="sbar sbar-repos"><label class="gfield mono-in">{{mi "search"}}<input type="search" data-list-filter=".orow" placeholder="{{t "org.search"}}" aria-label="{{t "org.search"}}" autocomplete="off" spellcheck="false"></label>
 {{if not .Org.IsUser}}<details class="dd" data-pick="vis" data-rows=".orow"><summary class="gbtn"><span data-pick-label>{{t "org.filter_visibility"}}</span>{{mi "chev"}}</summary><div class="pop"><div class="ph">{{t "org.filter_visibility"}}</div><button type="button" class="opt" data-value="" aria-pressed="true"><span class="chk">{{mi "check"}}</span>{{t "agents.filter.all"}}</button><button type="button" class="opt" data-value="shared" aria-pressed="false"><span class="chk">{{mi "check"}}</span>{{t "org.vis_shared"}}</button><button type="button" class="opt" data-value="private" aria-pressed="false"><span class="chk">{{mi "check"}}</span>{{t "org.vis_restricted"}}</button></div></details>{{end}}
 <a class="gbtn pri" href="/ui/orgs?org={{.Org.Slug}}#projects">{{mi "plus"}}{{t "org.new_repo"}}</a></div>

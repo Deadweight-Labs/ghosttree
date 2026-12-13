@@ -25,7 +25,7 @@ func (a *app) registerPage(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	codeHeaders(w)
 	if _, ok := a.joinSession(r); ok {
-		http.Redirect(w, r, "/ui/inbox", http.StatusSeeOther)
+		http.Redirect(w, r, "/ui/", http.StatusSeeOther)
 		return
 	}
 	a.render(l, w, "register", pageData{Title: l.msg("register.title")})

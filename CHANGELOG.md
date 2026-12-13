@@ -782,6 +782,14 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 #### Web interface
 
+- The start page is now a dashboard: your repositories by last activity, at
+  most five cards of what waits for you, open packages with progress and the
+  latest merges; the inbox sits behind the bell and groups its cards into
+  today, this week and older (older than 14 days is folded). Your profile is one
+  page with Overview, Repositories and Agents; the agent list shows how many
+  agents are active and folds the inactive ones. Selected inbox cards can be
+  discarded after a confirmation (tasks are dropped, not counted as done), and
+  notices older than 14 days can be cleared in one step.
 - A web interface modelled on how a code host works: the repository is the
   starting point, with its code tree and the file descriptions next to it,
   issues, pains, ideas, features, runbooks, pull requests and commits as tabs,

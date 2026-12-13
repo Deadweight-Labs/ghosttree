@@ -132,6 +132,8 @@ type pageData struct {
 	Agents               agentsView
 	Profile              profileView
 	InboxV               *inboxView
+	DashV                *dashboardView
+	InboxConfirm         *inboxConfirmView
 	NewIssueV            *newIssueView
 	IdeaV                *ideaPageView
 	DecisionV            *decisionPageView
@@ -439,7 +441,8 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 		// on the invitation page: not by a pasted or device token.
 		a.handle(mux, "POST "+path, a.requirePerson(a.requireSignIn(store.RightAccountSecurity, limitBody(a.requireCSRF(h)))))
 	}
-	a.handle(mux, "GET /ui/{$}", a.uiRoot)
+	a.handle(mux, "GET /ui/{$}", a.requirePerson(http.HandlerFunc(a.dashboardPage)))
+	a.handle(mux, "POST /ui/inbox/bulk", a.requirePerson(a.requireSignIn(store.RightDecideHuman, limitBody(a.requireCSRF(http.HandlerFunc(a.inboxBulk))))))
 	a.registerRepoPages(mux)
 	a.registerNewPages(mux)
 	return &appHandler{Handler: mux, app: a}
@@ -494,6 +497,8 @@ func (a *app) renderBrowser(w http.ResponseWriter, r *http.Request, name string,
 	switch name {
 	case "inbox":
 		data.NavSection = "inbox"
+	case "dashboard":
+		data.NavSection = "dashboard"
 	case "overview", "setup":
 		data.NavSection = "overview"
 	case "agents", "agentmodels":
@@ -847,6 +852,7 @@ var webRoutes = map[string]webClass{
 	"GET /ui/tasks":               webProject,
 	"POST /ui/tasks/done":         webAdmin,
 	"POST /ui/inbox/answer":       webAdmin,
+	"POST /ui/inbox/bulk":         webAdmin,
 	"GET /ui/pains":               webProject,
 	"GET /ui/pains/{id}":          webProject,
 	"POST /ui/pains/{id}/state":   webAdmin,

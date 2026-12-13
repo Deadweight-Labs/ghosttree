@@ -176,6 +176,7 @@ var linkRules = map[string]linkRule{
 	"POST /ui/tasks/{id}/steps/{n}":         linkProof,
 	"POST /ui/tasks/{id}/note":              linkProof,
 	"POST /ui/inbox/answer":                 linkProof,
+	"POST /ui/inbox/bulk":                   linkProof,
 	"POST /ui/ideas/{id}/phase":             linkProof,
 	"POST /ui/decisions/{id}/close":         linkProof,
 	"POST /ui/decisions/{id}/reopen":        linkProof,

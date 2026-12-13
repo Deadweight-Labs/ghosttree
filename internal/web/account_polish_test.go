@@ -36,7 +36,7 @@ func TestProfileSaysThatTheAddressIsConfirmed(t *testing.T) {
 	m := newMailInstance(t, false)
 	m.account("mara", "mara@werkstatt.test")
 	c := m.signInByCode("mara@werkstatt.test")
-	page := body(t, getURL(t, c, m.srv.URL+"/ui/profile"))
+	page := body(t, getURL(t, c, m.srv.URL+"/ui/profile?view=settings"))
 	row := part(t, page, `<div class="row prow"><span>Email</span>`, "</div>")
 	if !strings.Contains(row, "mara@werkstatt.test") || !strings.Contains(row, `class="lb ok"`) || !strings.Contains(row, "Confirmed") {
 		t.Fatalf("the address row does not say it is confirmed: %s", row)
@@ -198,7 +198,7 @@ func TestDeviceSessionSaysWhatItIsWhyAndHowToSignInForReal(t *testing.T) {
 	c := noRedirect()
 	c.Jar = cookieJar{cookies: resp.Cookies()}
 
-	for _, path := range []string{"/ui/profile", "/ui/orgs"} {
+	for _, path := range []string{"/ui/profile?view=settings", "/ui/orgs"} {
 		page = body(t, getURL(t, c, m.srv.URL+path))
 		note := part(t, page, `class="flash info devnote"`, "</form>")
 		if !strings.Contains(note, "mara-laptop") || !strings.Contains(note, `action="/ui/logout"`) || !strings.Contains(note, "Sign in as yourself") {
@@ -210,7 +210,7 @@ func TestDeviceSessionSaysWhatItIsWhyAndHowToSignInForReal(t *testing.T) {
 	}
 
 	// A switch it cannot move is not offered as one it can.
-	page = body(t, getURL(t, c, m.srv.URL+"/ui/profile"))
+	page = body(t, getURL(t, c, m.srv.URL+"/ui/profile?view=settings"))
 	switches := regexp.MustCompile(`<button class="tog"[^>]*>`).FindAllString(page, -1)
 	if len(switches) == 0 {
 		t.Fatal("no switches on the profile")
@@ -226,7 +226,7 @@ func TestDeviceSessionSaysWhatItIsWhyAndHowToSignInForReal(t *testing.T) {
 
 	// Signed in as the person, none of this shows.
 	person := m.signInByCode("mara@werkstatt.test")
-	page = body(t, getURL(t, person, m.srv.URL+"/ui/profile"))
+	page = body(t, getURL(t, person, m.srv.URL+"/ui/profile?view=settings"))
 	if strings.Contains(page, "devnote") {
 		t.Error("a person's own session carries the device banner")
 	}

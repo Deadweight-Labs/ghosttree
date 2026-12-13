@@ -207,7 +207,7 @@ func (a *app) orgRoute(w http.ResponseWriter, r *http.Request) {
 				http.NotFound(w, r)
 				return
 			}
-			a.orgPage(w, r, o, "repos")
+			a.orgPage(w, r, o, orgDefaultTab(o))
 			return
 		}
 	}

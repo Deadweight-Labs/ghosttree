@@ -86,6 +86,11 @@ type inboxRow struct {
 	AttentionID int64
 	taskID      int64
 	at          time.Time
+	// Pick is the value of the tick that selects the row for "Done" in bulk
+	// ("" for a row that has none); see inboxPick.
+	Pick string
+	// Quiet: the row asks nothing (a handoff, a notice); only these leave by age.
+	Quiet bool
 }
 
 // inboxOption is one proposed answer: Key is what the answer route takes, Text
@@ -138,6 +143,18 @@ type inboxSection struct {
 	None string
 	Rows []inboxRow
 	Warn bool
+	// Groups are Rows by age (today, this week, older); Bulk the form that
+	// finishes many of them at once. Both only on the box of waiting rows.
+	Groups []inboxGroup
+	Bulk   *inboxBulkView
+}
+
+// inboxBulkView is what the form "Done in bulk" needs: the token, and the repo
+// and filter the page stands in, which the answer returns to.
+type inboxBulkView struct {
+	Token, Project, Filter string
+	// Pickable is how many rows of the box have a tick.
+	Pickable int
 }
 
 type inboxView struct {
@@ -577,7 +594,11 @@ func (a *app) inboxRows(r *http.Request, forYou []forYouRow) []inboxRow {
 	rows := make([]inboxRow, 0, len(forYou))
 	for _, f := range forYou {
 		row := inboxRow{Mark: f.Mark, Tone: f.Tone, Title: f.Title, Lead: f.Lead, Rest: f.Rest, Age: f.Age, AgeOld: f.AgeOld,
-			Token: token, Forms: forms, taskID: f.taskID, TaskN: f.taskID, Actor: f.Actor, ActorKind: f.actorKind, ActorOwner: f.actorOwner, Full: f.Full, RequestID: f.RequestID, Href: f.Href, Cats: inboxCats(f), AttentionID: f.attentionID, DecisionN: f.decisionID, Brief: f.Brief}
+			Token: token, Forms: forms, taskID: f.taskID, TaskN: f.taskID, Actor: f.Actor, ActorKind: f.actorKind, ActorOwner: f.actorOwner, Full: f.Full, RequestID: f.RequestID, Href: f.Href, Cats: inboxCats(f), AttentionID: f.attentionID, DecisionN: f.decisionID, Brief: f.Brief, at: f.at}
+		if forms {
+			row.Pick = inboxPick(f)
+			row.Quiet = inboxQuiet(f)
+		}
 		switch {
 		case f.taskID != 0:
 			row.Num, row.NumHref = f.num, f.Href
@@ -722,6 +743,22 @@ func (a *app) inboxPage(w http.ResponseWriter, r *http.Request) {
 	v.WaitingBox = inboxSection{ID: "waiting", Title: "inbox.waiting", None: "inbox.none", Rows: waitingRows, Warn: true}
 	v.MentionedBox = inboxSection{ID: "mentioned", Title: "inbox.mentioned", None: "inbox.none", Rows: mentionedRows}
 	v.FilteredEmpty = !v.Empty && len(waitingRows)+len(mentionedRows) == 0
+	v.WaitingBox.Groups = groupInbox(waitingRows, now)
+	if forms {
+		bulk := &inboxBulkView{Token: token, Filter: v.Filter}
+		if !v.AllSelected {
+			bulk.Project = project
+		}
+		for _, g := range v.WaitingBox.Groups {
+			bulk.Pickable += g.Pickable()
+		}
+		if bulk.Pickable > 0 {
+			v.WaitingBox.Bulk = bulk
+		}
+	}
+	if res := inboxBulkResult(l, r.URL.Query().Get("bulk")); res != nil && r.URL.Query().Get("fail") == "" {
+		v.Result = res
+	}
 	if code := r.URL.Query().Get("fail"); code != "" {
 		v.Result = &requestResult{Text: l.msg(inboxFailKey(code)), Kind: "failed", Fail: true}
 	} else if to, ok := r.URL.Query()["sent"]; ok && len(to) > 0 {
@@ -759,10 +796,6 @@ func backTo(r *http.Request, fallback string) string {
 		return "/ui/inbox"
 	}
 	return fallback
-}
-
-func (a *app) uiRoot(w http.ResponseWriter, r *http.Request) {
-	http.Redirect(w, r, "/ui/inbox", http.StatusSeeOther)
 }
 
 // inboxHowKeys are the words for how a finished entry was finished.

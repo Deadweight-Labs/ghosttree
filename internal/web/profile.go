@@ -17,9 +17,6 @@ type profileView struct {
 	Notice, NoticeAt string
 	Err, ErrAt       string
 	Locked           bool // guests cannot rename themselves
-	// Agents are the agents of this account, by machine.
-	Agents     []agentGroup
-	AgentCount int
 	// Devices are the device tokens of the account, newest contact first.
 	Devices []profileDevice
 	// GitHub is the GitHub link block; nil when there is nothing to show.
@@ -80,10 +77,6 @@ func (a *app) renderProfile(w http.ResponseWriter, r *http.Request, status int, 
 		v.Name = typed
 	}
 	if who := a.shellBaseFor(r).who; who.kind != viewerGuest {
-		v.Agents = a.ownAgentGroups(r, acct.Name)
-		for _, g := range v.Agents {
-			v.AgentCount += len(g.Cards)
-		}
 		if tokens, err := a.deviceTokens(r); err == nil {
 			now := overviewNow().UTC()
 			for _, t := range tokens {
@@ -158,40 +151,14 @@ func (a *app) profileSave(w http.ResponseWriter, r *http.Request) {
 	// A refused name goes back to the form over the field, with what was typed in it;
 	// the page keeps showing the name the account has.
 	case errors.Is(err, store.ErrAccountNameTaken):
-		a.failFormTo(w, r, "/ui/profile", http.StatusConflict, l.msg("profile.err.taken"), "name")
+		a.failFormTo(w, r, profileSettingsHref, http.StatusConflict, l.msg("profile.err.taken"), "name")
 	case errors.Is(err, store.ErrNameRateLimited):
-		a.failFormTo(w, r, "/ui/profile", http.StatusTooManyRequests, l.msg("profile.err.rate"), "name")
+		a.failFormTo(w, r, profileSettingsHref, http.StatusTooManyRequests, l.msg("profile.err.rate"), "name")
 	case errors.Is(err, store.ErrNameNotAllowed):
-		a.failFormTo(w, r, "/ui/profile", http.StatusForbidden, l.msg("profile.err.locked"), "name")
+		a.failFormTo(w, r, profileSettingsHref, http.StatusForbidden, l.msg("profile.err.locked"), "name")
 	case errors.Is(err, store.ErrInvalidInput):
-		a.failFormTo(w, r, "/ui/profile", http.StatusBadRequest, l.msg("profile.err.invalid"), "name")
+		a.failFormTo(w, r, profileSettingsHref, http.StatusBadRequest, l.msg("profile.err.invalid"), "name")
 	default:
 		http.Error(w, l.msg("adm.err.generic"), http.StatusInternalServerError)
 	}
-}
-
-// ownAgentGroups are the agents that run for this account, whatever project they
-// work at, by machine.
-func (a *app) ownAgentGroups(r *http.Request, name string) []agentGroup {
-	pa := a.access(r)
-	now := overviewNow().UTC()
-	rows, err := a.listAgents(r, pa, "", now, agentsMax*4)
-	if err != nil {
-		return nil
-	}
-	var own []agentRow
-	for _, row := range rows {
-		if strings.EqualFold(row.Owner, name) {
-			own = append(own, row)
-		}
-	}
-	cards, err := a.agentCards(r, pa, own, now)
-	if err != nil {
-		return nil
-	}
-	var machines []machineRow
-	if tokens, err := a.deviceTokens(r); err == nil {
-		machines = ownMachines(a.langFor(r), tokens, now)
-	}
-	return groupAgents(cards, machines)
 }

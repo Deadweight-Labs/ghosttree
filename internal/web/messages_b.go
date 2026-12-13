@@ -158,7 +158,6 @@ var messagesB = map[string]string{
 	"login.new_here":            "new here?",
 	"login.create_account":      "Create an account",
 	// Profil
-	"profile.agents": "Your agents",
 	// --- end ---
 }
 
@@ -315,7 +314,6 @@ var messagesBDE = map[string]string{
 	"login.new_here":            "neu hier?",
 	"login.create_account":      "Konto erstellen",
 	// Profil
-	"profile.agents": "Deine Agenten",
 	// --- end ---
 }
 
