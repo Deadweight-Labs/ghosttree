@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
@@ -326,4 +327,48 @@ func TestTheOrganizationSettingForSharingSessionsIsTheOwnersAndNamesTheNumber(t 
 	}
 	_, on := fetchPage(t, e.Owner, e.Base+"/ui/orgs?org=alpha")
 	mustContain(t, "settings after switching on", on, "Shared with members", "Switch off (shared sessions stay shared)")
+}
+
+// AC-833.10: the reasons and proofs of the verdicts of a merge close are model
+// text from the inputs; on the page of a run that read private sessions of
+// others they are not shown, the criteria they are about stay.
+func TestVerdictTextOfARunThatReadPrivateSessionsIsHiddenFromOthers(t *testing.T) {
+	e := e3Web(t)
+	req, err := e.St.CreateRequest(requestdomain.CreateInput{Request: requestdomain.Request{Type: "feature", Title: "Auswertung", Scope: scope.Axes{Project: shellProject}, Person: "alice"},
+		Criteria: []string{"Etwas ist messbar"}, AuthorID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.St.SetWorkflowTriggerAsOperator(store.WorkflowTrigger{Project: shellProject, Workflow: "ghosttree/echo", EventKind: store.EventIdeaCreated, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.St.RecordWorkflowEvent(store.WorkflowEventInput{Kind: store.EventIdeaCreated, Project: shellProject, SubjectKind: "idea", SubjectID: "1",
+		Origin: store.EventOrigin{Kind: store.OriginHuman, Person: "alice"}, DedupeKey: "idea.created:verdicts"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.St.DispatchWorkflowEvents(10); err != nil {
+		t.Fatal(err)
+	}
+	run, _, ok, err := e.St.ClaimWorkflowRun()
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	if err := e.St.FinishWorkflowRun(run.ID, store.WorkflowRunOutcome{State: store.RunDone, Result: "ok", Inputs: "x", Output: "y"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.St.SetWorkflowVerdicts(run.ID, []store.WorkflowVerdict{{RunID: run.ID, RequestID: req.Request.ID, Number: 1, Role: "pflicht", Verdict: store.VerdictMet,
+		Proof: "commit:abcdef123456", Reason: "Die Gehaltsliste wird gezeigt, sagte Anna privat"}}); err != nil {
+		t.Fatal(err)
+	}
+	page := e.Base + "/ui/x/shell/workflows/runs/" + itoa(run.ID)
+	_, before := fetchPage(t, e.Owner, page)
+	mustContain(t, "verdicts of a run without private sessions", before, "Gehaltsliste wird gezeigt", "abcdef123456")
+	if err := e.St.SetWorkflowRunPrivate(run.ID, []int64{2}); err != nil {
+		t.Fatal(err)
+	}
+	_, other := fetchPage(t, e.Owner, page)
+	mustContain(t, "verdicts for another member", other, "AC-"+itoa(req.Request.ID)+".1")
+	mustNotContain(t, "verdicts for another member", other, "Gehaltsliste wird gezeigt", "abcdef123456")
+	_, mine := fetchPage(t, e.Member, page)
+	mustContain(t, "verdicts for the owner of the private session", mine, "Gehaltsliste wird gezeigt", "abcdef123456")
 }

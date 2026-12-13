@@ -118,13 +118,22 @@ type Gate struct {
 	// owner's until it is accepted). A session that is not in the map was
 	// shared.
 	Owners map[string]int64
-	// Shared is the text typed in the sessions that were shared; it finds the
-	// owner of a result that names no session.
-	Shared string
+	// PrivateText is, per private session, everything it contributed to the
+	// inputs (what was typed, what the agent answered, did and recorded);
+	// Shared is the text no private session contributed: the shared sessions
+	// and the other inputs. Together they find the owner of a result that
+	// names no session.
+	PrivateText map[string]string
+	Shared      string
 	// Used counts what the results of the run have used of each kind's cap; a
 	// run that passes the gate several times shares one (the daily look at
 	// several packages). Nil: a count of its own.
 	Used map[string]int
+}
+
+func (g Gate) ownerKnown(r Result) bool {
+	_, ok := g.ownerOf(r)
+	return ok
 }
 
 func (g Gate) usedCount() map[string]int {
@@ -134,22 +143,47 @@ func (g Gate) usedCount() map[string]int {
 	return map[string]int{}
 }
 
-// ownerOf is the account whose private session a result was taken from: the
-// session it names, or, for a result without one, the private session that
-// holds its quote when no shared text holds it. 0: nobody's in particular.
-func (g Gate) ownerOf(r Result) int64 {
+// ownerOf is the account whose private session a result was taken from, and
+// false when that cannot be told. It fails closed: a run that read private
+// sessions makes a result public only when the session it names was shared or
+// all its quotes stand in text no private session contributed. Otherwise the
+// result is the owner's of the private session whose text holds a quote, or of
+// the only private owner there is; if several come into question it is
+// refused rather than guessed. 0: nobody's in particular.
+func (g Gate) ownerOf(r Result) (owner int64, ok bool) {
+	if len(g.Owners) == 0 {
+		return 0, true
+	}
 	if r.Session != "" {
-		return g.Owners[r.Session]
+		return g.Owners[r.Session], true
 	}
-	if len(g.Owners) == 0 || len(r.Evidence) == 0 || hasEvidence(r.Evidence, g.Shared) {
-		return 0
+	if len(r.Evidence) > 0 && hasEvidence(r.Evidence, g.Shared) {
+		return 0, true
 	}
-	for session, owner := range g.Owners {
-		if hasEvidence(r.Evidence, g.Sources[session]) {
-			return owner
+	found, all := map[int64]bool{}, map[int64]bool{}
+	for session, o := range g.Owners {
+		all[o] = true
+		for _, q := range r.Evidence {
+			if hasEvidence([]string{q}, g.PrivateText[session]) {
+				found[o] = true
+			}
 		}
 	}
-	return 0
+	for _, set := range []map[int64]bool{found, all} {
+		if len(set) == 1 {
+			for o := range set {
+				return o, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// ownerOrZero is ownerOf for a result that passed the gate (which refuses
+// the ones whose owner is unknown).
+func (g Gate) ownerOrZero(r Result) int64 {
+	o, _ := g.ownerOf(r)
+	return o
 }
 
 // GateReport counts what the gate did.
@@ -189,7 +223,7 @@ func (g Gate) Apply(results []Result) (GateReport, error) {
 	account, person := g.actor()
 	used := g.usedCount()
 	for _, r := range results {
-		rec := store.WorkflowResult{RunID: g.Run.ID, Project: g.Run.Project, Kind: r.Kind, Owner: g.ownerOf(r)}
+		rec := store.WorkflowResult{RunID: g.Run.ID, Project: g.Run.Project, Kind: r.Kind, Owner: g.ownerOrZero(r)}
 		reason := g.verdict(r, used, account, person)
 		switch reason {
 		case "":
@@ -249,7 +283,7 @@ func (g Gate) applyDry(results []Result) (GateReport, error) {
 	used := g.usedCount()
 	for _, r := range results {
 		payload, _ := json.Marshal(r)
-		rec := store.WorkflowDryResult{RunID: g.Run.ID, Project: g.Run.Project, Kind: r.Kind, Payload: string(payload), EvidenceOK: g.evidenceFound(r), Owner: g.ownerOf(r)}
+		rec := store.WorkflowDryResult{RunID: g.Run.ID, Project: g.Run.Project, Kind: r.Kind, Payload: string(payload), EvidenceOK: g.evidenceFound(r), Owner: g.ownerOrZero(r)}
 		switch reason := g.verdict(r, used, account, person); {
 		case reason == store.ResultExists:
 			rec.Outcome, rec.Ref = store.DryLinked, fmt.Sprintf("REQ-%d", r.SameAs)
@@ -306,6 +340,9 @@ func (g Gate) verdict(r Result, used map[string]int, account int64, person strin
 		// The quotes have to stand in the inputs and, where a session is
 		// named, be what a person typed in exactly that session.
 		return store.ResultNoEvidence
+	case !g.ownerKnown(r):
+		// Several private sessions come into question: nobody is told a guess.
+		return store.ResultInvalid
 	case account == 0 || person == "":
 		return store.ResultInvalid
 	case (r.Kind == ResultIssue || r.Kind == ResultFollowUp) && r.SameAs > 0:
@@ -337,9 +374,10 @@ func (g Gate) autoApplies(r Result) bool {
 	if isBranchKnowledgeKind(r.Kind) {
 		return false
 	}
-	if g.ownerOf(r) != 0 {
-		// A result from a private session waits for its owner: an automatic
-		// approval would make it public without them (REQ-833).
+	if owner, ok := g.ownerOf(r); owner != 0 || !ok {
+		// A result from a private session waits for its owner, whatever its
+		// kind: an automatic approval would make it public without them
+		// (REQ-833).
 		return false
 	}
 	return g.Policy.Auto(r.Kind) && (r.Kind == ResultKnowledge || g.trustedEvidence(r)) && (r.IdeaID == 0 || r.Kind == ResultRelation)

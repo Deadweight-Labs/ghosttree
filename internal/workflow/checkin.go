@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,20 +28,38 @@ func checkinSubject(ev store.WorkflowEvent, pkg *requestdomain.Package) (kind, i
 	return "", ""
 }
 
-// privateOwners are the sessions that were not shared, with their owners, and
-// the text typed in the sessions that were.
-func privateOwners(sessions []SessionText) (owners map[string]int64, shared string) {
-	owners = map[string]int64{}
+// sessionTexts splits what the sessions contributed: the owner of each private
+// session with everything it contributed, and the text of the shared ones.
+func sessionTexts(sessions []SessionText) (owners map[string]int64, private map[string]string, shared string) {
+	owners, private = map[string]int64{}, map[string]string{}
 	var b strings.Builder
 	for _, s := range sessions {
+		all := strings.Join(slices.Concat(s.Messages, s.Assistant, s.Changes, s.Agents, s.Writes), "\n")
 		if s.Private && s.Owner > 0 {
-			owners[s.Ref] = s.Owner
+			owners[s.Ref], private[s.Ref] = s.Owner, all
 			continue
 		}
-		b.WriteString(strings.Join(s.Messages, "\n"))
+		b.WriteString(all)
 		b.WriteString("\n")
 	}
-	return owners, b.String()
+	return owners, private, b.String()
+}
+
+// sessionInputs are the declared inputs that are made of what sessions
+// contributed; the others are public text (the pull request, the open issues).
+var sessionInputs = []string{"pr.sessions.user_messages", "pr.sessions.writes", "pr.sessions.assistant", "pr.sessions.changes", "pr.sessions.agents"}
+
+// publicInputsText is the text of the declared inputs that no session
+// contributed.
+func publicInputsText(d *Def, values map[string]string) string {
+	var b strings.Builder
+	for _, n := range d.Inputs {
+		if !slices.Contains(sessionInputs, n) {
+			b.WriteString(values[n])
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
 }
 
 // recordCheckin carries the note of a pull request or package forward by this

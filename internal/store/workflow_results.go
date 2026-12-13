@@ -260,9 +260,10 @@ func (s *Store) SettleWorkflowResult(id int64, from, to, ref string, by int64) e
 			return d.SettleWorkflowResult(p[0].(int64), p[1].(string), p[2].(string), p[3].(string), p[4].(int64))
 		})
 	}
-	// An accepted proposal is everybody's: the person who owned it decided.
-	q := `UPDATE workflow_run_results SET state=?, decided_by=?, owner=0, ref=CASE WHEN ?<>'' THEN ? ELSE ref END WHERE id=? AND state=?`
-	args := []any{to, by, ref, ref, id, from}
+	// An accepted proposal is everybody's: the person who owned it decided. A
+	// rejected or undone one stays its owner's (REQ-833).
+	q := `UPDATE workflow_run_results SET state=?, decided_by=?, owner=CASE WHEN ?='accepted' THEN 0 ELSE owner END, ref=CASE WHEN ?<>'' THEN ? ELSE ref END WHERE id=? AND state=?`
+	args := []any{to, by, to, ref, ref, id, from}
 	if to == ResultUndone {
 		q = `UPDATE workflow_run_results SET state=?, undone_by=?, undone_at=?, ref=CASE WHEN ?<>'' THEN ? ELSE ref END WHERE id=? AND state=?`
 		args = []any{to, by, now(), ref, ref, id, from}

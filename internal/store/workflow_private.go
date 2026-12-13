@@ -125,7 +125,9 @@ func (s *Store) workflowNoteOwner(noteID int64) int64 {
 		return s.reader.workflowNoteOwner(noteID)
 	}
 	var owner int64
-	if err := s.db.QueryRowContext(s.ctx(), `SELECT owner FROM workflow_run_results WHERE note_id=? AND state='proposed' ORDER BY id DESC LIMIT 1`, noteID).Scan(&owner); err != nil {
+	// Whatever state the result is in: a proposal that was rejected stays its
+	// owner's, and only an acceptance or a release clears the mark.
+	if err := s.db.QueryRowContext(s.ctx(), `SELECT owner FROM workflow_run_results WHERE note_id=? ORDER BY id DESC LIMIT 1`, noteID).Scan(&owner); err != nil {
 		return 0
 	}
 	return owner

@@ -87,7 +87,7 @@ var wfTemplateKeys = map[string]string{
 	"wissen-nach-merge": "wf.tpl.wissen_nach_merge", "wuensche-im-pr": "wf.tpl.wuensche_im_pr",
 	"idee-abgleich": "wf.tpl.idee_abgleich", "kriterien-aus-diskussion": "wf.tpl.kriterien_aus_diskussion", "merge-abschluss": "wf.tpl.merge_abschluss",
 	"branch-wissen-nach-merge": "wf.tpl.branch_wissen_nach_merge",
-	"wunsch-checkin": "wf.tpl.wunsch_checkin", "wunsch-taeglich": "wf.tpl.wunsch_taeglich",
+	"wunsch-checkin":           "wf.tpl.wunsch_checkin", "wunsch-taeglich": "wf.tpl.wunsch_taeglich",
 }
 
 // wfTemplateOption is one template in the choice "From template".

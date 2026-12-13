@@ -158,3 +158,37 @@ func TestOrgSessionShareIsTheOwnersAndNeedsAWebSession(t *testing.T) {
 		t.Errorf("a session after switching off = %q, want private", v)
 	}
 }
+
+// A proposal from a private session that its owner rejects (or that an
+// automatic approval was taken back from) stays the owner's: only an
+// acceptance or a release shows it to the others.
+func TestARejectedPrivateProposalStaysItsOwners(t *testing.T) {
+	f := accessAPI(t, true)
+	const title = "Wunsch aus der privaten Session"
+	note := privateProposal(t, f, 3, title)
+	path := "/api/knowledge/" + strconv.FormatInt(note, 10)
+	res, err := f.st.WorkflowResultOfNote(note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SettleWorkflowResult(res.ID, store.ResultProposed, store.ResultRejected, "", 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.UpdateKnowledgeFromWeb(note, map[string]string{"status": "deprecated"}, "mia"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.st.WorkflowResultByID(res.ID); got.Owner != 3 || got.State != store.ResultRejected {
+		t.Fatalf("after the rejection: %+v", got)
+	}
+	if owner := f.st.WorkflowNoteOwner(note); owner != 3 {
+		t.Errorf("the owner of a rejected proposal's note: %d", owner)
+	}
+	for _, who := range []string{"robin", "lena", "rex"} {
+		if out := f.expect(t, who, 404, "GET", path, nil); strings.Contains(out, title) {
+			t.Errorf("%s reads a rejected private proposal: %s", who, out)
+		}
+		if out := f.expect(t, who, 200, "GET", "/api/knowledge?project="+accProject+"&status=all", nil); strings.Contains(out, title) {
+			t.Errorf("%s finds a rejected private proposal in the list: %s", who, out)
+		}
+	}
+}

@@ -5,7 +5,7 @@ package web
 
 func init() {
 	for _, m := range [][3]string{
-		{"wf.private", "The text of this run holds words from private sessions of other members. Only their owners read it.", "Der Text dieses Laufs enthält Worte aus privaten Sessions anderer Mitglieder. Nur deren Besitzer lesen ihn."},
+		{"wf.private", "The text of this run holds words from private sessions of other members. Only their owners read it.", "Der Text dieses Laufs enthält Worte aus privaten Sessions anderer Mitglieder. Nur deren Owner lesen ihn."},
 		{"wf.tpl.wunsch_checkin", "Wish check-in on every push", "Wunsch-Check-in bei jedem Push"},
 		{"wf.tpl.wunsch_taeglich", "Wish check-in every day", "Wunsch-Check-in jeden Tag"},
 		{"wf.in.pr.sessions.changes", "Files and commands of the agents", "Dateien und Befehle der Agenten"},

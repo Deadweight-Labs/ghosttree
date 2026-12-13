@@ -143,7 +143,7 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		// are decides who reads what comes out of them (REQ-833, KN-5650). Set
 		// before the model is called, so that the text the run keeps is hidden
 		// from the first moment.
-		owners, sharedText := privateOwners(asm.data.Sessions)
+		owners, privateText, sharedText := sessionTexts(asm.data.Sessions)
 		if len(owners) > 0 {
 			ids := make([]int64, 0, len(owners))
 			for _, o := range owners {
@@ -212,7 +212,7 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		// What the read tools returned counts as input as well: the model
 		// may quote it, and it was read with the run's rights.
 		g := Gate{Store: r.Store, Run: run, Def: &d, Policy: policy, Trusted: trustedText(&d, in.Values, in.Tools.TrustedEvidence()), Inputs: inputsText(&d, in.Values) + in.Tools.Evidence(), Sources: asm.sources(),
-			Owners: owners, Shared: sharedText, Used: used}
+			Owners: owners, PrivateText: privateText, Shared: sharedText + "\n" + publicInputsText(&d, in.Values) + in.Tools.Evidence(), Used: used}
 		grep, gerr := g.Apply(results)
 		if gerr != nil {
 			return out, gerr

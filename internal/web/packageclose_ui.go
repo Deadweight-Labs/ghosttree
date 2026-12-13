@@ -68,10 +68,16 @@ func (a *app) wfVerdictRows(pa *store.ProjectAccess, project string, runID int64
 	if err != nil {
 		return nil
 	}
+	// The reasons and proofs are model text from the inputs of the run: when the
+	// run read private sessions of others they are theirs (REQ-833).
+	hidden := store.PrivateHiddenFrom(a.store.WorkflowRunPrivateOwners(runID), pa.ViewerAccount())
 	var out []wfVerdictRow
 	for _, v := range list {
 		if !a.requestReadable(pa, v.RequestID) {
 			continue
+		}
+		if hidden {
+			v.Reason, v.Proof = "", ""
 		}
 		row := wfVerdictRow{Ref: v.Ref(), Href: repoHref(project) + "/issues/" + strconv.FormatInt(v.RequestID, 10) + "#criterion-" + strconv.Itoa(v.Number),
 			Optional: v.Role == requestdomain.RoleOptional, Reason: v.Reason, VerdictKey: verdictKeys[v.Verdict], Tone: "warn"}
