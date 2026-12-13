@@ -71,6 +71,8 @@ type packageView struct {
 	NoneToAdd  bool
 	RawName    string
 	StateOther string
+	// Close is the state the merge close gave the package (REQ-834), nil before a merge.
+	Close *packageCloseView
 }
 
 func init() {
@@ -171,6 +173,9 @@ func packageRowOf(l lang, pa *store.ProjectAccess, view *repoView, p requestdoma
 	row := uiRow{Icon: "list", Tone: packageRowTone[p.State], StateLabel: label(l, packageStateKeys, p.State), Num: "#" + strconv.FormatInt(p.ID, 10), Title: packageName(l, p.Package),
 		Href:    view.Href + "/packages/" + strconv.FormatInt(p.ID, 10),
 		Excerpt: l.msg("packages.row", p.Requests, p.OpenCriteria)}
+	if p.CloseState != "" {
+		row.Excerpt += " · " + label(l, packageCloseKeys, p.CloseState)
+	}
 	if at := parseTime(p.UpdatedAt); !at.IsZero() {
 		now := overviewNow().UTC()
 		row.Age, row.AgeTitle = shortAge(l, now, at), l.dateTime(at.Local())
@@ -289,6 +294,9 @@ func (a *app) packageDetail(w http.ResponseWriter, r *http.Request, remote, id s
 		v.Percent = v.Done * 100 / v.Total
 	}
 	v.Open = full.State == requestdomain.PackageOpen
+	if cv, ok := packageCloseOf(l, view.Href, full.Package, func(id int64) bool { return a.requestReadable(pa, id) }); ok {
+		v.Close = &cv
+	}
 	v.StateOther = requestdomain.PackageClosed
 	if !v.Open {
 		v.StateOther = requestdomain.PackageOpen

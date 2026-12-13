@@ -1204,6 +1204,10 @@ func (s *Store) PurgeWorkflowRunTexts(at time.Time) (int, error) {
 	if _, err := tx.Exec(`UPDATE workflow_dry_results SET payload='' WHERE payload<>'' AND run_id IN (SELECT id FROM workflow_runs WHERE text_purged_at<>'')`); err != nil {
 		return 0, err
 	}
+	// The reasons of the model for its verdicts (REQ-834) are model text too.
+	if _, err := tx.Exec(`UPDATE workflow_run_verdicts SET reason='' WHERE reason<>'' AND run_id IN (SELECT id FROM workflow_runs WHERE text_purged_at<>'')`); err != nil {
+		return 0, err
+	}
 	return int(n), tx.Commit()
 }
 

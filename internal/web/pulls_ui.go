@@ -867,6 +867,9 @@ func (a *app) pullChecklist(l lang, pa *store.ProjectAccess, view *repoView, d s
 	if d.Package != nil {
 		v.Side.Package = packageName(l, d.Package.Package)
 		v.Side.PackageNote = l.msg("pulls.side.package_note", len(v.Members), v.Stat.Done, v.Stat.Total)
+		if d.Package.CloseState != "" {
+			v.Side.PackageNote += " · " + label(l, packageCloseKeys, d.Package.CloseState)
+		}
 	}
 	for i, m := range v.Members {
 		if i >= pullSideRequests {

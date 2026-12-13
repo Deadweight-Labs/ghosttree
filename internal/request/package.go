@@ -20,6 +20,20 @@ const (
 	PackageClosed = "closed"
 )
 
+// Stand eines Pakets nach dem Merge-Abschluss (REQ-834). Er gehört nicht zu
+// open/closed: der Merge schließt das Paket in jedem Fall. Leer: das Paket ist
+// nicht gemergt oder wurde vor dem Merge-Abschluss gemergt.
+const (
+	// CloseUnchecked: gemergt, der Lauf hat noch nichts bewertet oder ist aus,
+	// gescheitert oder übersprungen.
+	CloseUnchecked = "unchecked"
+	// CloseComplete: jedes Pflichtkriterium ist erfüllt oder belegt vorgeschlagen.
+	CloseComplete = "complete"
+	// CloseRemainder: gemergt mit Rest; CloseFollowUp nennt den Folgeauftrag,
+	// null solange er auf Bestätigung wartet.
+	CloseRemainder = "remainder"
+)
+
 // Package ist ein benannter Zusammenschluss von Requests, gebunden an Projekt
 // und Branch und später an einen PR (REQ-601).
 type Package struct {
@@ -38,6 +52,11 @@ type Package struct {
 	CreatedBy string `json:"created_by,omitempty"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+	// CloseState, CloseFollowUp und CloseRun: der Stand nach dem Merge-Abschluss
+	// (REQ-834), der Folgeauftrag und der Lauf, der ihn festgestellt hat.
+	CloseState    string `json:"close_state,omitempty"`
+	CloseFollowUp int64  `json:"close_followup,omitempty"`
+	CloseRun      int64  `json:"close_run,omitempty"`
 }
 
 func (p Package) HumanID() string { return fmt.Sprintf("PKG-%d", p.ID) }
