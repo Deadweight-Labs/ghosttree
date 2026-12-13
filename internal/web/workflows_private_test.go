@@ -86,13 +86,16 @@ func TestAWishFromAPrivateSessionIsTheOwnersAloneUntilItIsAccepted(t *testing.T)
 	}
 	var private, public store.WorkflowResult
 	for _, r := range results {
-		if r.Owner == 2 {
+		if r.NoteID == results[0].NoteID {
 			private = r
 		} else {
 			public = r
 		}
 	}
-	if private.ID == 0 || public.ID == 0 || public.Owner != 0 {
+	// The run read a private session, so every result with free text is that
+	// owner's, also the one that names the shared session: the model may quote
+	// one session and write from another.
+	if private.ID == 0 || public.ID == 0 || public.Owner != 2 || private.Owner != 2 {
 		t.Fatalf("owners: %+v", results)
 	}
 	// Nothing was applied by itself, though a proposal is the default anyway.
@@ -120,7 +123,7 @@ func TestAWishFromAPrivateSessionIsTheOwnersAloneUntilItIsAccepted(t *testing.T)
 		mustNotContain(t, "review of the "+name, review, "Gehaltsliste")
 	}
 	_, ownerReview := fetchPage(t, e.Owner, e.Base+"/ui/review")
-	mustContain(t, "review of the owner of the project", ownerReview, "CSV-Export der Läufe")
+	mustNotContain(t, "review of the owner of the project", ownerReview, "CSV-Export der Läufe")
 	_, annaReview := fetchPage(t, e.Member, e.Base+"/ui/review")
 	mustContain(t, "review of the session's owner", annaReview, "Gehaltsliste im Reiter")
 
@@ -134,8 +137,8 @@ func TestAWishFromAPrivateSessionIsTheOwnersAloneUntilItIsAccepted(t *testing.T)
 			t.Errorf("%s reads the private proposal: %v, want %v", who, got, want)
 		}
 	}
-	if n := e.St.WorkflowProposalsWaitingFor(shellProject, 1); n != 1 {
-		t.Errorf("proposals waiting for the owner of the project: %d, want 1", n)
+	if n := e.St.WorkflowProposalsWaitingFor(shellProject, 1); n != 0 {
+		t.Errorf("proposals waiting for the owner of the project: %d, want 0", n)
 	}
 	if n := e.St.WorkflowProposalsWaitingFor(shellProject, 2); n != 2 {
 		t.Errorf("proposals waiting for the session's owner: %d, want 2", n)

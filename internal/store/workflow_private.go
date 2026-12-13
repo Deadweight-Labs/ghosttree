@@ -197,3 +197,18 @@ func uniqueOwners(in []int64) []int64 {
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out
 }
+
+// workflowNotePrivateSQL is true for a staged note of a workflow that is not
+// everybody's: taken from a private session, or without a result row (REQ-833).
+// Every reader that is not the access filter (snapshots, explanations,
+// embeddings) leaves such a note out with it.
+func workflowNotePrivateSQL(alias string) string {
+	return `(` + alias + `.harness='workflow' AND ` + alias + `.confidence='staged' AND NOT EXISTS (SELECT 1 FROM workflow_run_results w WHERE w.note_id=` + alias + `.id AND w.owner=0))`
+}
+
+// workflowNotePrivate says it for one note.
+func (s *Store) workflowNotePrivate(id int64) bool {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM knowledge k WHERE k.id=? AND `+workflowNotePrivateSQL("k"), id).Scan(&n)
+	return err != nil || n > 0
+}

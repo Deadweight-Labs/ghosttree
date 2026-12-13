@@ -143,19 +143,16 @@ func (g Gate) usedCount() map[string]int {
 
 // ownerOf is the account whose private session a result was taken from, and
 // false when that cannot be told. It fails closed, and it looks at the free
-// text of the result (title, body, reason), not only at its quotes: a run that
-// read private sessions gives such a result to the only private owner there is,
-// and refuses it when several come into question. Only a result that names a
-// shared session (the intake, whose quote is checked against what was typed
-// there) or one whose text the server built itself (a follow-up) is nobody's in
-// particular. -1 owns what belongs to a private session of nobody: it is read
-// by no one.
+// text of the result (title, body, reason), not at its quotes or the session it
+// names: the model may quote one session and write from another. A run that
+// read any private session gives every result to the only private owner there
+// is, and refuses it when several come into question. Only text the server
+// built itself (a follow-up) is nobody's in particular, and a run that read no
+// private session leaves everything public. -1 owns what belongs to a private
+// session of nobody: it is read by no one.
 func (g Gate) ownerOf(r Result) (owner int64, ok bool) {
 	if len(g.Owners) == 0 || r.Kind == ResultFollowUp {
 		return 0, true
-	}
-	if r.Session != "" {
-		return g.Owners[r.Session], true
 	}
 	all := map[int64]bool{}
 	for _, o := range g.Owners {

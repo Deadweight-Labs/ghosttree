@@ -318,6 +318,10 @@ func TestTemplateWishesProposesOneIssuePerOpenWishFromTypedMessagesOnly(t *testi
 	if err := e.St.AppendChunks(private, []store.Chunk{user(0, "Mein privater Wunsch: Gehaltsliste im Reiter anzeigen.")}); err != nil {
 		t.Fatal(err)
 	}
+	// Shared by anna: a run that reads a private session hands all its results to its owner (REQ-833).
+	if err := e.St.SetSessionVisibility(private, e.St.Access(store.Principal{ID: "person:2", Label: "anna"}), store.VisProject); err != nil {
+		t.Fatal(err)
+	}
 	sha := strings.Repeat("b2", 20)
 	e.merge(t, 41, "feat: webhook", "Baut den Webhook um.", store.PullCommit{SHA: sha, Title: "feat: webhook", CommittedAt: "2026-11-17T09:10:00Z"})
 	if _, err := e.St.RecordSessionGitEvents(1, "", []store.SessionGitEvent{{Harness: "claude-code", SessionExternalID: "s-wishes", Seq: 4, Kind: store.GitEventCommit, Op: "commit",
@@ -358,7 +362,7 @@ func TestTemplateWishesProposesOneIssuePerOpenWishFromTypedMessagesOnly(t *testi
 	e.tick(t)
 
 	run := e.lastRunOf(t, "wuensche-im-pr")
-	if run.State != store.RunDone || !strings.Contains(run.Result, "counts are shown to their owners") {
+	if run.State != store.RunDone || !strings.Contains(run.Result, "1 proposed, 0 applied, 2 refused, 1 already open") {
 		t.Fatalf("run: %+v", run)
 	}
 	results := e.resultsOf(t, run)

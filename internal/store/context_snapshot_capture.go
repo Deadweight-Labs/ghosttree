@@ -297,7 +297,7 @@ var privateActivitySQL = `(
 
 func captureKnowledge(ctx context.Context, q snapshotQueryer, project string, collector *snapshotCollector) error {
 	rows, err := q.QueryContext(ctx, `SELECT k.id,k.type,k.title,k.body,k.project,k.branch,k.machine,k.confidence,k.status,k.origin,k.superseded_by,k.person,p.id,k.confirmed_by,cp.id,k.last_modified_by,mp.id,k.harness,k.session_ref,k.observed_at,k.regression_state,k.regression_test,k.created_at,k.updated_at FROM knowledge k LEFT JOIN persons p ON p.name=k.person LEFT JOIN persons cp ON cp.name=k.confirmed_by LEFT JOIN persons mp ON mp.name=k.last_modified_by WHERE k.project=? AND NOT (k.origin='distilled' AND k.confidence='quarantined' AND `+privateOriginSQL("k.session_ref")+`)
-		AND NOT (k.harness='workflow' AND k.confidence='staged' AND NOT EXISTS (SELECT 1 FROM workflow_run_results w WHERE w.note_id=k.id AND w.owner=0)) ORDER BY k.id`, project)
+		AND NOT `+workflowNotePrivateSQL("k")+` ORDER BY k.id`, project)
 	if err != nil {
 		return err
 	}

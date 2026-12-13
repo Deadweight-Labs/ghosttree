@@ -104,13 +104,19 @@ CREATE INDEX IF NOT EXISTS workflow_run_results_note ON workflow_run_results(not
 `
 
 func ensureWorkflowResults(db *sql.DB) error {
+	if err := parkOldCheckins(db); err != nil {
+		return err
+	}
 	if _, err := db.Exec(workflowResultSchema + workflowDryResultSchema + workflowBalanceSchema + workflowVerdictSchema + workflowPrivateSchema + workflowCheckinSchema); err != nil {
 		return err
 	}
 	if err := addColumnIfMissing(db, "workflow_settings", "policy", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	return ensureWorkflowPrivate(db)
+	if err := ensureWorkflowPrivate(db); err != nil {
+		return err
+	}
+	return copyOldCheckins(db)
 }
 
 // WorkflowPolicyFor is the policy of a namespace; the empty policy forbids

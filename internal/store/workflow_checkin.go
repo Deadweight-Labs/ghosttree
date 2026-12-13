@@ -1,5 +1,7 @@
 package store
 
+import "database/sql"
+
 // Check-ins of the intake (REQ-833, AC-833.7): a run that looks at a pull
 // request while it is open (a push, the daily schedule, a start by hand) reads
 // only what came after the last look, and writes its result into ONE note per
@@ -151,4 +153,45 @@ func (s *Store) WorkflowCheckinOf(project, kind, id string, viewer int64) (Workf
 		AND json_valid(r.payload) AND json_extract(r.payload,'$.session') IN (SELECT session FROM workflow_checkin_seen WHERE project=? AND subject_kind=? AND subject_id=?)`,
 		project, viewer, project, kind, id).Scan(&c.Open)
 	return c, true
+}
+
+// The first form of workflow_checkins had no owner and a key of three columns.
+// parkOldCheckins renames such a table out of the way before the schema makes
+// the new one; copyOldCheckins moves its rows over (as shared counts) and drops
+// it. Both can run again after a stop in between, and do nothing on a database
+// that never had the old table.
+func parkOldCheckins(db *sql.DB) error {
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('workflow_checkins') WHERE name='owner'`).Scan(&n); err != nil {
+		return err
+	}
+	var exists int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='workflow_checkins'`).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 || n > 0 {
+		return nil
+	}
+	_, err := db.Exec(`ALTER TABLE workflow_checkins RENAME TO workflow_checkins_old`)
+	return err
+}
+
+func copyOldCheckins(db *sql.DB) error {
+	var exists int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='workflow_checkins_old'`).Scan(&exists); err != nil || exists == 0 {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO workflow_checkins(project,subject_kind,subject_id,owner,checkins,captured,done,new_wishes,last_run,updated_at)
+		SELECT project,subject_kind,subject_id,0,checkins,captured,done,new_wishes,last_run,updated_at FROM workflow_checkins_old`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DROP TABLE workflow_checkins_old`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

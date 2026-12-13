@@ -30,7 +30,7 @@ func TestAResultBelongsToTheOwnerOfThePrivateSessionItCameFrom(t *testing.T) {
 	for name, tc := range map[string]struct {
 		r    Result
 		want int64
-	}{"named private": {named, 7}, "public quote, free text": {reason, 7}, "knowledge": {knowledge, 7}, "shared session": {shared, 0}, "built by the server": {followUp, 0}} {
+	}{"named private": {named, 7}, "public quote, free text": {reason, 7}, "knowledge": {knowledge, 7}, "names a shared session, text from a private one": {shared, 7}, "built by the server": {followUp, 0}} {
 		if got, ok := g.ownerOf(tc.r); !ok || got != tc.want {
 			t.Errorf("%s: owner %d (%v), want %d", name, got, ok, tc.want)
 		}
@@ -40,8 +40,11 @@ func TestAResultBelongsToTheOwnerOfThePrivateSessionItCameFrom(t *testing.T) {
 			t.Errorf("a result from a private session (%s) was applied without its owner", name)
 		}
 	}
-	if !g.autoApplies(shared) {
-		t.Error("the owner's automatic approval no longer applies a result of a shared session")
+	if g.autoApplies(shared) {
+		t.Error("a result of a run that read a private session was applied by itself")
+	}
+	if !g.autoApplies(followUp) {
+		t.Error("the owner's automatic approval no longer applies a follow-up the server built")
 	}
 	// Two private owners: a result without a session is refused, not guessed.
 	g.Owners = map[string]int64{"a": 7, "b": 8}
@@ -50,7 +53,7 @@ func TestAResultBelongsToTheOwnerOfThePrivateSessionItCameFrom(t *testing.T) {
 	}
 	// No private session read: everything is public as before.
 	g.Owners = nil
-	if got, ok := g.ownerOf(reason); !ok || got != 0 {
+	if got, ok := g.ownerOf(reason); !ok || got != 0 || !g.autoApplies(shared) {
 		t.Errorf("without private sessions: %d %v", got, ok)
 	}
 }
