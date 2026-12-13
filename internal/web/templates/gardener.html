@@ -9,10 +9,11 @@
 {{else}}<div class="box-empty">{{t "gardener.no_auto"}}</div>{{end}}</div>
 <h2 class="gt-sec">{{t "gardener.runs"}}</h2>
 <div class="box">{{range .Runs}}<div class="row prow">{{mi "clock"}}<div>{{if .Href}}<a href="{{.Href}}"><b>{{.Repo}}</b></a>{{else}}<b>{{.Repo}}</b>{{end}} <span class="lb {{if .Tone}}warn{{else}}out{{end}}">{{.State}}</span><div class="muted">{{.When}} · {{t "gardener.proposals" .Proposals}}</div></div><span class="mono">{{.Cost}}</span></div>
-{{else}}<div class="box-empty">{{t "gardener.no_runs"}}</div>{{end}}</div>
+{{else}}<div class="box-empty">{{t "gardener.no_runs"}}</div>{{end}}{{if .WorkflowsHref}}<div class="row prow"><a class="gbtn sm" href="{{.WorkflowsHref}}">{{mi "sprout"}}{{t "gardener.all_runs"}}</a></div>{{end}}</div>
 </div>
-<aside><div class="box"><div class="box-h"><span class="t">{{t "gardener.next"}}</span></div><div class="box-r">
+<aside><div class="box"><div class="box-h"><span class="t">{{t "gardener.next"}}</span><span class="sp"></span><span class="lb {{.Tone}}">{{t .StateKey}}</span></div><div class="box-r">
 {{if .Next}}<p>{{.Next}}</p>{{else}}<p class="muted">{{t "gardener.off"}}</p>{{end}}
+<ul class="gt-jobs muted">{{range .Jobs}}<li>{{.}}</li>{{end}}</ul>{{with .Warn}}{{template "wfwarn" .}}{{end}}
 {{if .ShowBudget}}<p class="muted">{{t "gardener.month"}}</p><progress class="gt-meter" max="100" value="{{.Percent}}" aria-label="{{.Spent}} / {{.Budget}}"></progress><p class="muted">{{.Spent}} / {{.Budget}}</p>{{end}}
 {{if .Settings}}<a class="gbtn sm" href="{{.Settings}}">{{mi "gear"}}{{t "ui.org.tab.settings"}}</a>{{end}}</div></div></aside>
 </div>{{end}}

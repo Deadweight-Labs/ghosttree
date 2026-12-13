@@ -39,6 +39,11 @@ type wfDefRow struct {
 	// but runs do not happen.
 	Blocked string
 	Last    *wfRunRow
+	// Reach says, before the workflow is switched on, that its runs would not
+	// reach a model (no connection, no alias); nil when they would.
+	Reach *wfReachWarn
+	// Model is the alias the workflow asks for, "" for a block without a model.
+	Model string
 }
 
 // wfVersionRow is one saved version.
@@ -71,6 +76,8 @@ type workflowDefView struct {
 	Need string
 	// Start is the form of a run by hand (REQ-832); nil without the right.
 	Start *wfStartView
+	// Reach warns, switched on or not, that a run would not reach a model.
+	Reach *wfReachWarn
 }
 
 type workflowFormView struct {
@@ -118,19 +125,27 @@ func workflowBlocked(text string, env workflow.Env) string {
 }
 
 // workflowDefRows lists the workflows of a project with their last runs.
-func (a *app) workflowDefRows(l lang, pa *store.ProjectAccess, base, remote string) []wfDefRow {
+func (a *app) workflowDefRows(l lang, r *http.Request, pa *store.ProjectAccess, base, remote string) []wfDefRow {
 	defs, err := pa.WorkflowDefs(remote)
 	if err != nil {
 		return nil
 	}
 	last, _ := a.store.LastWorkflowRuns(remote)
 	env := workflow.EnvFor(a.store, remote)
+	reach := map[string]*wfReachWarn{}
 	var out []wfDefRow
 	for _, d := range defs {
 		row := wfDefRow{Name: d.Name, Href: workflowHref(remote, d.Name), Summary: d.Summary, Uses: d.Uses, EventKey: wfEventKeys[d.Event],
 			Version: d.Version, Enabled: d.Enabled}
 		if d.Enabled {
 			row.Blocked = workflowBlocked(d.Text, env)
+		}
+		if parsed, _ := workflow.Parse(d.Text); parsed.Model != "" {
+			row.Model = parsed.Model
+			if _, done := reach[parsed.Model]; !done {
+				reach[parsed.Model] = a.wfReachFor(l, r, remote, parsed.Model)
+			}
+			row.Reach = reach[parsed.Model]
 		}
 		if run, ok := last[d.Name]; ok {
 			r := a.wfRow(l, base, run)
@@ -189,6 +204,9 @@ func (a *app) workflowDefPage(w http.ResponseWriter, r *http.Request, remote, na
 	v.Text, v.Author, v.At = shown.Text, a.accountName(shown.Author), shown.CreatedAt
 	parsed, _ := workflow.Parse(shown.Text)
 	v.Summary, v.Uses, v.EventKey, v.Branches = parsed.Description, parsed.Uses, wfEventKeys[parsed.On], strings.Join(parsed.Branches, ", ")
+	if cur, _ := workflow.Parse(def.Text); cur.Model != "" {
+		v.Reach = a.wfReachFor(l, r, remote, cur.Model)
+	}
 	if from, to := q.Get("from"), q.Get("to"); from != "" {
 		f, errF := strconv.Atoi(from)
 		t, errT := strconv.Atoi(to)
@@ -357,16 +375,19 @@ func (a *app) workflowFromTemplate(w http.ResponseWriter, r *http.Request) {
 		}
 		name = fmt.Sprintf("%s-%d", tpl.Name, n)
 	}
-	saved, rep, err := workflow.SaveDef(a.store, browserPrincipal(r).ID, project, name, tpl.Text, "", store.WorkflowViaWeb, 0)
+	// A trigger without branches fires on the default branch only; merges go to
+	// the development branch first (KN-5614): the text names both.
+	text := workflow.WithBranches(tpl.Text, a.wfDefaultBranches(pa, project))
+	saved, rep, err := workflow.SaveDef(a.store, browserPrincipal(r).ID, project, name, text, "", store.WorkflowViaWeb, 0)
 	switch {
 	case errors.Is(err, workflow.ErrCheck):
-		a.renderWorkflowForm(w, r, &workflowFormView{New: true, Project: project, Name: name, Text: tpl.Text, Errors: rep.Errors, Warnings: rep.Warnings}, http.StatusUnprocessableEntity)
+		a.renderWorkflowForm(w, r, &workflowFormView{New: true, Project: project, Name: name, Text: text, Errors: rep.Errors, Warnings: rep.Warnings}, http.StatusUnprocessableEntity)
 		return
 	case errors.Is(err, store.ErrAccessForbidden):
 		a.accessDenied(w, r, err)
 		return
 	case err != nil:
-		a.renderWorkflowForm(w, r, &workflowFormView{New: true, Project: project, Name: name, Text: tpl.Text, ErrorKey: "wf.def.err.failed"}, http.StatusConflict)
+		a.renderWorkflowForm(w, r, &workflowFormView{New: true, Project: project, Name: name, Text: text, ErrorKey: "wf.def.err.failed"}, http.StatusConflict)
 		return
 	}
 	http.Redirect(w, r, workflowHref(project, saved.Def.Name)+"?done=created", http.StatusSeeOther)
@@ -390,8 +411,11 @@ func (a *app) workflowEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	back := workflowHref(project, name)
-	if r.FormValue("next") == "list" {
+	switch r.FormValue("next") {
+	case "list":
 		back = repoHref(project) + "/workflows"
+	case "filter":
+		back = repoHref(project) + "/workflows?workflow=" + url.QueryEscape(name)
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

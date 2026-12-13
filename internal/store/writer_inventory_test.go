@@ -70,6 +70,8 @@ var writerMethodClasses = map[string]string{
 	"WorkflowDefsIn":                "read",
 	"WorkflowDefByName":             "read",
 	"WorkflowDefVersions":           "read",
+	"AliasReach":                    "read",
+	"PullRequestBranches":           "read",
 	"LastWorkflowRuns":              "read",
 	"WorkflowModelAliases":          "read",
 	"WorkflowPolicyFor":             "read",

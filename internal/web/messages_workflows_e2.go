@@ -21,8 +21,6 @@ func init() {
 		{"wf.def.blocked", "Fails the check", "Besteht die Prüfung nicht"},
 		{"wf.def.switch_on", "Switch on", "Einschalten"},
 		{"wf.def.switch_off", "Switch off", "Ausschalten"},
-		{"wf.def.last_run", "Last run", "Letzter Lauf"},
-		{"wf.def.never", "Not run yet", "Noch nicht gelaufen"},
 		{"wf.def.version", "Version %d", "Version %d"},
 		{"wf.def.version_of", "Version %[1]d of %[2]d", "Version %[1]d von %[2]d"},
 		{"wf.def.to_head", "Newest version", "Neueste Version"},

@@ -2,7 +2,10 @@ package workflow
 
 import (
 	"embed"
+	"slices"
 	"strings"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 // Templates are the workflows a person creates with one click in the tab
@@ -34,6 +37,44 @@ func TemplateByName(name string) (Template, bool) {
 		}
 	}
 	return Template{}, false
+}
+
+// BranchesFor are the branches a template for pr.merged proposes: the default
+// branch and, when the repository has one, the development branch. A trigger
+// without branches fires only on the default branch, and merges often go to
+// the development branch first (KN-5614).
+func BranchesFor(def string, known []string) []string {
+	out := []string{def}
+	for _, dev := range []string{"dev", "develop", "development"} {
+		if dev != def && slices.Contains(known, dev) {
+			return append(out, dev)
+		}
+	}
+	return out
+}
+
+// WithBranches puts a branches line under the "on: pr.merged" line of a
+// template text that has none. Other events and texts that name branches stay
+// as they are.
+func WithBranches(text string, branches []string) string {
+	if len(branches) == 0 {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	at := -1
+	for i, l := range lines {
+		switch {
+		case strings.HasPrefix(l, KeyBranches+":"):
+			return text
+		case strings.TrimSpace(l) == "on: "+store.EventPRMerged:
+			at = i
+		}
+	}
+	if at < 0 {
+		return text
+	}
+	line := KeyBranches + ": [" + strings.Join(branches, ", ") + "]"
+	return strings.Join(slices.Concat(lines[:at+1], []string{line}, lines[at+1:]), "\n")
 }
 
 // Templates lists all templates.

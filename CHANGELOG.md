@@ -1016,6 +1016,16 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Changed
 
+- The Workflows tab is built like Actions: the workflows on the left, the
+  gardener and the distiller pinned and marked as system workflows, the runs on
+  the right with status, trigger, pull request, branch, duration, cost and age.
+  The runs filter by workflow, status, trigger and branch (parameters of the
+  address, so a link keeps the filter). The gardener's tab no longer keeps a
+  run list of its own but leads to the system workflows there, and says what
+  its one switch runs. Before a workflow is switched on, its page and "From
+  template" say when no AI connection or alias is reachable, and templates for
+  pr.merged propose the default and the development branch instead of firing on
+  the default branch only.
 - Every permission check asks one named right from a catalog (REQ-722). The
   browser, the CLI and MCP now ask the same right for the same action: a
   session from a pasted token may in the browser what its token may over the

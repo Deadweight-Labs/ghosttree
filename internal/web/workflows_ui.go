@@ -26,6 +26,14 @@ type wfRunRow struct {
 	Reason               string
 	Trigger              wfTrigger
 	Result, Cost, Age    string
+	// Label is the name shown: the word of a system workflow, else Workflow.
+	Label string
+	// System marks a block the server runs itself; Manual a run a person
+	// started by hand.
+	System, Manual bool
+	// Elapsed is how long the run took, "" while it has not ended; Branch the
+	// branch its event named (only where the viewer may see the name).
+	Elapsed, Branch string
 }
 
 // wfTrigger names the event of a run and links its subject: the pull request,
@@ -43,6 +51,19 @@ type workflowsView struct {
 	// button for a new one and the switches.
 	Defs    []wfDefRow
 	CanEdit bool
+	// Side is the list of workflows on the left: the system workflows pinned,
+	// then the project's own (REQ-837).
+	SideSystem, SideDefs []wfSideItem
+	Filter               wfFilterView
+	// System is the head of a chosen system workflow, Selected the head of a
+	// chosen workflow of the project.
+	System   *wfSystemView
+	Selected *wfSelectedView
+	// TplWarn warns, before "From template", that the templates' alias cannot
+	// be reached.
+	TplWarn *wfReachWarn
+	// Total is how many runs the filter lets through.
+	Total   int
 	NewHref string
 	Token   string
 	Project string
@@ -262,7 +283,8 @@ func wfCost(l lang, usd float64) string {
 func (a *app) wfRow(l lang, base string, run store.WorkflowRun) wfRunRow {
 	look := wfStateLook[run.State]
 	row := wfRunRow{ID: run.ID, Href: workflowRunHref(base, run.ID), Workflow: run.Workflow, StateKey: look.key, Icon: look.icon, Tone: look.tone,
-		Result: run.Result, Cost: wfCost(l, run.CostUSD), Trigger: wfTriggerOf(base, run)}
+		Result: run.Result, Cost: wfCost(l, run.CostUSD), Trigger: wfTriggerOf(base, run), Label: wfLabel(l, run.Workflow),
+		System: wfSystemKeys[run.Workflow] != "", Manual: run.Manual(), Elapsed: wfDuration(l, run.StartedAt, run.FinishedAt)}
 	row.Reason = wfReasonText(l, run.Reason)
 	if t := parseTime(run.CreatedAt); !t.IsZero() {
 		row.Age = shortAgo(l, overviewNow().UTC(), t)
@@ -290,7 +312,8 @@ func (a *app) workflowsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pa := a.access(r)
-	runs, err := pa.WorkflowRuns(rv.Project, store.WorkflowRunFilter{Limit: 200})
+	f := wfListParams(pa, rv.Project, r.URL.Query())
+	runs, err := pa.WorkflowRuns(rv.Project, f)
 	if err != nil {
 		if errors.Is(err, store.ErrAccessNotFound) || errors.Is(err, store.ErrAccessForbidden) {
 			http.NotFound(w, r)
@@ -299,8 +322,22 @@ func (a *app) workflowsPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	v := &workflowsView{Defs: a.workflowDefRows(l, pa, rv.Href, rv.Project), CanEdit: pa.CanEditWorkflows(rv.Project),
+	defs := a.workflowDefRows(l, r, pa, rv.Href, rv.Project)
+	v := &workflowsView{Defs: defs, CanEdit: pa.CanEditWorkflows(rv.Project),
 		NewHref: rv.Href + "/workflows/" + workflowNew, Token: csrfOf(r), Project: rv.Project}
+	last, _ := a.store.LastWorkflowRuns(rv.Project)
+	v.SideSystem = a.wfSystemSide(l, r, rv.Href, rv.Project, f, last)
+	v.SideDefs = a.wfSideDefs(l, r, rv.Href, f, defs)
+	v.Filter = a.wfFilterFor(l, pa, rv.Href, rv.Project, f, defs)
+	if _, isSystem := wfSystemKeys[f.Workflow]; isSystem {
+		v.System = a.wfSystemHead(l, r, rv.Project, f.Workflow)
+	} else if f.Workflow != "" {
+		for _, d := range defs {
+			if d.Name == f.Workflow {
+				v.Selected = &wfSelectedView{Def: d, Warn: d.Reach, Blocked: d.Blocked}
+			}
+		}
+	}
 	if !v.CanEdit {
 		v.Need = roleNeededShort(l, roleNeededOf(pa.Check(rv.Project, store.ResWorkflow, store.ActEdit, store.Object{})))
 	}
@@ -310,10 +347,14 @@ func (a *app) workflowsPage(w http.ResponseWriter, r *http.Request) {
 				v.Templates = append(v.Templates, wfTemplateOption{Name: t, Key: key})
 			}
 		}
+		v.TplWarn = a.wfReachFor(l, r, rv.Project, "mittel")
 	}
 	for _, run := range runs {
-		v.Rows = append(v.Rows, a.wfRow(l, rv.Href, run))
+		row := a.wfRow(l, rv.Href, run)
+		row.Branch = pa.BranchView(rv.Project, run.Branch)
+		v.Rows = append(v.Rows, row)
 	}
+	v.Total = len(v.Rows)
 	v.Empty = len(v.Rows) == 0 && len(v.Defs) == 0
 	if v.Waiting = a.store.WorkflowProposalsWaiting(rv.Project); v.Waiting > 0 && reviews(pa.Role(rv.Project)) {
 		v.ReviewHref = rv.Href + "/review"
@@ -350,6 +391,7 @@ func (a *app) workflowRunPage(w http.ResponseWriter, r *http.Request, remote, id
 		}
 		return ""
 	}
+	v.Branch = pa.BranchView(remote, run.Branch)
 	v.Started, v.Finished = stamp(run.StartedAt), stamp(run.FinishedAt)
 	v.Duration = wfDuration(l, run.StartedAt, run.FinishedAt)
 	v.NoCall = run.CostUSD == 0 && run.Connection == ""
