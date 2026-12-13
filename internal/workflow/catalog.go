@@ -33,7 +33,7 @@ const (
 )
 
 // ResultKinds lists every kind of result, in the order the pages show them.
-var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultCriterionMet, ResultFollowUp, ResultRequirement, ResultRelation, ResultComment, ResultDescription}
+var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultCriterionMet, ResultFollowUp, ResultRequirement, ResultRelation, ResultComment, ResultDescription, ResultKnowledgeRetire, ResultKnowledgePromote}
 
 // InputSpec is one input the machine puts together for a run: a fixed piece of
 // the event or of the project. Events lists the events that provide it; empty
@@ -73,6 +73,7 @@ var Inputs = []InputSpec{
 	{Name: "pr.sessions.user_messages", Events: prEvents, Summary: "what people typed in the sessions of its commits, nothing the agents wrote", Assembled: true},
 	{Name: "pr.sessions.writes", Events: prEvents, Summary: "what the agents recorded in those sessions: ideas, pains, issues, knowledge, met criteria", Assembled: true, Foreign: true},
 	{Name: "pr.sessions.assistant", Events: prEvents, Summary: "what the agents answered in those sessions, shortened: the context of a wish, never a wish", Assembled: true, Foreign: true},
+	{Name: "branch.knowledge", Events: []string{store.EventPRMerged}, Summary: "the entries that applied to the merged branch only, as far as every member reads them", Assembled: true, Foreign: true},
 	{Name: "knowledge.related", Events: prEvents, Summary: "knowledge of the project its title finds", Assembled: true},
 	{Name: "pr.package", Events: []string{store.EventPRMerged}, Summary: "the work package of the pull request with its issues, open criteria and their proofs", Assembled: true},
 	{Name: "requests.open", Summary: "the open issues of the project", Assembled: true},
@@ -190,6 +191,11 @@ func DefaultCatalog() Catalog {
 		{Name: PRWishesName, Version: "v1", Summary: "alias of ghosttree/intake, kept for workflows that name it: wishes not delivered become a proposed issue", Events: prEvents,
 			Inputs:  []string{"pr.sessions.user_messages", "pr.text", "pr.commits", "pr.diff", "requests.open"},
 			Results: []string{ResultIssue}, Model: true, Instruction: true, Alias: IntakeName, Run: Intake},
+		// The merge distiller (REQ-101): what applied to the merged branch only is
+		// archived, lifted to the project or to the branch it was merged into.
+		{Name: BranchKnowledgeName, Version: "v1", Summary: "after a merge: every entry that applied to the merged branch only is archived, lifted to the project or lifted to the target branch, with a reason and a quote",
+			Events: []string{store.EventPRMerged}, Inputs: []string{"branch.knowledge", "pr.text", "pr.commits", "pr.diff"},
+			Results: []string{ResultKnowledgeRetire, ResultKnowledgePromote}, Model: true, Instruction: true, Run: BranchKnowledge},
 		{Name: IdeaMatchName, Version: "v1", Summary: "a new idea next to the ideas and features there are: a comment and links to features", Events: []string{store.EventIdeaCreated},
 			Inputs: []string{"idea.text", "idea.related", "features.related"}, Results: []string{ResultComment, ResultRelation}, Model: true, Instruction: true, Research: true, Run: IdeaMatch},
 		{Name: CriteriaName, Version: "v1", Summary: "a closed discussion: requirements for the concept, nothing while a decision is open", Events: []string{store.EventIdeaDiscussionClosed},

@@ -43,6 +43,9 @@ type Data struct {
 	// Sessions are the sessions of the pull request the run may read, with
 	// what a person typed in each, in the order of the pull request.
 	Sessions []SessionText
+	// Branch is what the merge distiller judges: the entries of the merged
+	// branch (branchknowledge.go).
+	Branch *BranchInput
 	// Research is what a research step found; empty without one.
 	Research string
 	// Proposed are the wishes earlier runs of the project already proposed or
@@ -405,6 +408,8 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 			}
 		}
 		return strings.Join(lines, "\n"), true
+	case "branch.knowledge":
+		return a.branchKnowledge()
 	case "knowledge.related":
 		pr := a.pr()
 		if pr == nil {
