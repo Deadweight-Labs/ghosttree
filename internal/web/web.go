@@ -347,6 +347,7 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "POST /ui/workflows/template", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowFromTemplate)))))
 	a.handle(mux, "POST /ui/workflows/enabled", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowEnable)))))
 	a.handle(mux, "POST /ui/workflows/undo", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowUndo)))))
+	a.handle(mux, "POST /ui/workflows/run", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowStart)))))
 	a.handle(mux, "POST /ui/workflows/rerun", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowRerun)))))
 	a.handle(mux, "POST /ui/labels/assign", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.labelAssign)))))
 	a.registerPainTaskPages(mux)
@@ -876,6 +877,7 @@ var webRoutes = map[string]webClass{
 	"POST /ui/workflows/template":   webAdmin,
 	"POST /ui/workflows/undo":       webAdmin,
 	"POST /ui/workflows/rerun":      webAdmin,
+	"POST /ui/workflows/run":        webAdmin,
 }
 
 // handle registriert eine Route und bricht ab, wenn sie nicht klassifiziert ist.
