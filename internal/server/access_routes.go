@@ -194,6 +194,11 @@ var accessRoutes = map[string]routeClass{
 	"POST /api/agent-control/{id}/events":         classAccount,
 	// Neu in Paket 7: Freigabe einer Session durch ihren Besitzer.
 	"PUT /api/sessions/{id}/share": classProject,
+	// REQ-833: Sessions je Konto und Projekt teilen. Kontodaten, bewusst nicht
+	// unter /api/sessions (dort erreicht ein Lese-Token des Projekts GETs).
+	"GET /api/account/session-sharing":           classAccount,
+	"PUT /api/account/session-sharing":           classAccount,
+	"POST /api/account/session-sharing/backfill": classAccount,
 }
 
 // AccessRouteClasses gibt die Tabelle zur Ansicht her (Tests, Doku).
