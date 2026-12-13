@@ -794,3 +794,26 @@ func TestTheResubmissionLeavesOutWhatCameFromPrivateSessions(t *testing.T) {
 		t.Fatalf("held pains: %v", held)
 	}
 }
+
+// Session ids are chosen by clients: a shared session that another account
+// uploads under the id of a private one does not open the private one.
+func TestASharedSessionOfAnotherAccountDoesNotOpenAPrivateOne(t *testing.T) {
+	w := betweenWorld(t)
+	if _, err := w.st.AddPerson("fremd"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.st.UpsertSession(store.Session{Harness: "claude", ExternalID: "sess-clash", AccountID: 1, Scope: scope.Axes{Project: project}}); err != nil {
+		t.Fatal(err)
+	}
+	if !w.st.SessionRefPrivate("sess-clash") {
+		t.Fatal("a private session counts as open")
+	}
+	sid, err := w.st.UpsertSession(store.Session{Harness: "codex", ExternalID: "sess-clash", AccountID: 2, Scope: scope.Axes{Project: project}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.sql(t, `UPDATE sessions SET shared=1 WHERE id=?`, sid)
+	if !w.st.SessionRefPrivate("sess-clash") {
+		t.Fatal("a shared session of another account opened the private one")
+	}
+}

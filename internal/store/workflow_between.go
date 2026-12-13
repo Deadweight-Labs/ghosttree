@@ -454,7 +454,10 @@ func (s *Store) SessionRefPrivate(ref string) bool {
 	if m := originSessionPattern.FindStringSubmatch(ref); m != nil {
 		return s.privateOrigin(ref)
 	}
-	var open int
-	err := s.db.QueryRow(`SELECT COALESCE(MAX(shared=1 OR COALESCE(visibility,'') NOT IN ('','private')),0) FROM sessions WHERE external_id=?`, ref).Scan(&open)
-	return err != nil || open == 0
+	// Fail closed: the ids are chosen by clients, so another account may have
+	// uploaded a shared session under the same id. It is open only when every
+	// row of that id is shared and all of them belong to one account.
+	var rows, open, accounts int
+	err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(MIN(shared=1 OR COALESCE(visibility,'') NOT IN ('','private')),0), COUNT(DISTINCT account_id) FROM sessions WHERE external_id=?`, ref).Scan(&rows, &open, &accounts)
+	return err != nil || rows == 0 || open == 0 || accounts != 1
 }
