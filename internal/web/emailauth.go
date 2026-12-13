@@ -406,7 +406,7 @@ func (a *app) deadLink(l lang, w http.ResponseWriter, r *http.Request, purpose, 
 		if email, ok := a.store.SpentConfirmLink(token); ok {
 			next := "/ui/login"
 			if _, in := a.joinSession(r); in {
-				next = profileSettingsHref
+				next = settingsHref
 			}
 			a.confirmDonePage(l, w, email, next, true)
 			return
@@ -628,16 +628,16 @@ func (a *app) redeemMail(w http.ResponseWriter, r *http.Request, l lang, in stor
 	case store.ChallengeConfirm:
 		next := "/ui/login"
 		if s, ok := a.joinSession(r); ok && s.principal.ID == account.ID {
-			next = "/ui/profile?notice=email_confirmed"
+			next = settingsHref + "?notice=email_confirmed"
 		}
 		a.confirmDonePage(l, w, account.Email, next, false)
 	case store.ChallengeReset:
-		// Ein neues Passwort beendet alle Sitzungen des Kontos, auch gestohlene.
-		// Die Person landet dort, wo sie es geändert sieht: am Passwortformular
-		// ihres Profils, mit der Bestätigung.
-		a.sessions.dropAccount(account.ID)
+		// Ein neues Passwort beendet alle Sitzungen des Kontos, auch gestohlene;
+		// RedeemChallenge tut das in derselben Transaktion. Die Person landet
+		// dort, wo sie es geändert sieht: am Passwortformular ihres Profils, mit
+		// der Bestätigung.
 		a.takeNext(w, r, "")
-		a.startSessionAt(w, r, store.Principal{ID: account.ID, Label: account.Name, TokenKind: store.WebSessionKind}, "/ui/profile?notice=password_reset#"+profilePasswordSection)
+		a.startSessionAt(w, r, store.Principal{ID: account.ID, Label: account.Name, TokenKind: store.WebSessionKind}, settingsHref+"?notice=password_reset#"+profilePasswordSection)
 	default:
 		a.finishLogin(w, r, account)
 	}
@@ -772,7 +772,7 @@ func (a *app) confirmPending(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	email := a.store.PendingEmail(browserPrincipal(r).ID)
 	if email == "" {
-		http.Redirect(w, r, profileSettingsHref, http.StatusSeeOther)
+		http.Redirect(w, r, settingsHref, http.StatusSeeOther)
 		return
 	}
 	a.renderEmailAuth(l, w, http.StatusOK, "authcode", emailAuthView{Purpose: store.ChallengeConfirm, Masked: maskedOr(email), Email: email})
@@ -784,7 +784,7 @@ func (a *app) confirmResend(w http.ResponseWriter, r *http.Request) {
 	me := browserPrincipal(r)
 	email := a.store.PendingEmail(me.ID)
 	if email == "" || !a.mailAvailable() {
-		http.Redirect(w, r, profileSettingsHref, http.StatusSeeOther)
+		http.Redirect(w, r, settingsHref, http.StatusSeeOther)
 		return
 	}
 	if !a.askAllowedIP(w, r, l) {
@@ -833,18 +833,21 @@ func (a *app) profilePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash, err := passhash.Hash(pw)
-	if err == nil {
-		err = a.store.SetPassword(me.ID, hash)
-	}
 	if err != nil {
 		http.Error(w, l.msg("adm.load_failed"), http.StatusInternalServerError)
 		return
 	}
-	// Andere Sitzungen enden; die jetzige bleibt.
+	// Das Passwort ändert sich und die anderen Sitzungen enden in einer
+	// Transaktion; die jetzige bleibt.
+	keep := ""
 	if c, err := a.sessionCookieOf(r); err == nil {
-		a.sessions.dropAccountExcept(me.ID, c.Value)
+		keep = c.Value
 	}
-	http.Redirect(w, r, "/ui/profile?notice=password_saved", http.StatusSeeOther)
+	if err := a.store.SetPasswordAndDropSessions(me.ID, hash, keep); err != nil {
+		http.Error(w, l.msg("adm.load_failed"), http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, settingsHref+"?notice=password_saved#"+profilePasswordSection, http.StatusSeeOther)
 }
 
 // profileMailView ist, was die Profilseite zur Anmeldung zeigt.

@@ -306,7 +306,7 @@ func (a *app) palettePages(r *http.Request, l lang, pa *store.ProjectAccess, bas
 		offer(l.msg("shell.profile"), "", "", own, "people")
 		offer(l.msg("shell.your_repos"), "", "", own+"/repositories", "repo")
 	}
-	offer(l.msg("shell.account_settings"), "", "", profileSettingsHref, "gear")
+	offer(l.msg("shell.account_settings"), "", "", settingsHref, "gear")
 	if !guest {
 		team := "/ui/orgs"
 		if work := a.pickOrg(r, a.orgsOf(r)); work.ID != 0 {

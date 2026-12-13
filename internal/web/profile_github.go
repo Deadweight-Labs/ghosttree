@@ -49,7 +49,7 @@ func (a *app) githubLinkReady() bool {
 }
 
 func profileNotice(w http.ResponseWriter, r *http.Request, notice string) {
-	http.Redirect(w, r, "/ui/profile?"+url.Values{"notice": {notice}}.Encode(), http.StatusSeeOther)
+	http.Redirect(w, r, settingsHref+"?"+url.Values{"notice": {notice}}.Encode()+"#connections", http.StatusSeeOther)
 }
 
 // guestAccount: guests have no name of their own and no GitHub link either.

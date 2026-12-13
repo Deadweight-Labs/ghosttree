@@ -6,7 +6,7 @@ func init() {
 	for key, text := range map[string][2]string{
 		"issue.side.assignees":    {"Assignees", "Zuständig"},
 		"issue.side.labels":       {"Labels", "Labels"},
-		"issue.side.package":      {"Work package", "Arbeitspaket"},
+		"issue.side.package":      {"Package", "Paket"},
 		"issue.side.features":     {"Features", "Features"},
 		"issue.side.development":  {"Development", "Entwicklung"},
 		"issue.side.watch":        {"Subscription", "Abo"},

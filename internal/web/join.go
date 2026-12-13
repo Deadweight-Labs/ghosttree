@@ -398,7 +398,10 @@ func (a *app) joinAccept(w http.ResponseWriter, r *http.Request) {
 // joinSignOut beendet die Sitzung und führt zurück zur Einladung ("Not you?").
 func (a *app) joinSignOut(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := a.sessionCookieOf(r); err == nil {
-		a.sessions.remove(cookie.Value)
+		if err := a.sessions.remove(cookie.Value); err != nil {
+			http.Error(w, "could not end the session", http.StatusInternalServerError)
+			return
+		}
 	}
 	http.SetCookie(w, a.sessionCookieFor(r, "", -1))
 	back := "/ui/login"

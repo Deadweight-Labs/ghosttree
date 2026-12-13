@@ -996,7 +996,7 @@ CREATE TABLE IF NOT EXISTS context_deliveries(
   delivered_at TEXT NOT NULL,
   PRIMARY KEY(account_id, session_key, knowledge_id, term));
 CREATE INDEX IF NOT EXISTS context_deliveries_age ON context_deliveries(delivered_at);
-`
+` + webSessionSchema
 
 func Open(path string) (*Store, error) {
 	if sqliteFilePath(path) == "" {
