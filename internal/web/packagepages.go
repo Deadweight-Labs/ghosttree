@@ -77,13 +77,65 @@ type packageView struct {
 	NoneToAdd  bool
 	RawName    string
 	StateOther string
-	// Close is the state the merge close gave the package (REQ-834), nil before a merge.
-	Close *packageCloseView
+	// Side is the column of facts every detail page shares (sidebar.go).
+	Side *sideBar
+}
+
+// packageSide is the column of facts of a package: who works on its issues, the
+// package itself with how far it is, the features its issues touch, and its pull
+// request and branch. A package has no labels.
+func (a *app) packageSide(r *http.Request, l lang, pa *store.ProjectAccess, remote, repo string, full requestdomain.PackageDetail, v *packageView, owners []string) *sideBar {
+	s := newSideBar(l)
+	s.set(sideAssignees, sidePeople(owners))
+	note := ""
+	if v.Required > 0 {
+		note = l.msg("packages.required_open", v.RequiredOpen, v.Required)
+	}
+	pkg := []factItem{{Text: v.Name, Href: repo + "/packages/" + strconv.FormatInt(full.ID, 10), Sub: note}}
+	// The state after the merge (REQ-834): its word on the package, the follow-up and the run as links.
+	if cv, ok := packageCloseOf(l, repo, full.Package, func(id int64) bool { return a.requestReadable(pa, id) }); ok {
+		pkg[0].Sub = strings.TrimPrefix(note+" · "+cv.Label, " · ")
+		switch {
+		case cv.FollowUp != "":
+			pkg = append(pkg, factItem{Text: cv.FollowUp, Href: cv.FollowUpHref})
+		case cv.Waiting:
+			pkg = append(pkg, factItem{Text: l.msg("packages.close.waiting")})
+		}
+		if cv.RunHref != "" {
+			pkg = append(pkg, factItem{Text: cv.RunLabel, Href: cv.RunHref})
+		}
+	}
+	s.set(sidePackage, pkg)
+	var ids []int64
+	for _, m := range full.Members {
+		ids = append(ids, m.RequestID)
+	}
+	_, feats, dev := a.requestsSide(r, l, pa, remote, repo, ids, []string{full.Branch})
+	if full.PR > 0 {
+		if info, err := pa.PullRequestView(remote, full.PR); err == nil {
+			dev = append([]factItem{pullDev(l, repo, info.Number, info.Title, info.State)}, dev...)
+		}
+	}
+	// The branch tells where it was inherited from; the pull request leads to GitHub.
+	if v.Inherited != "" {
+		for i := range dev {
+			if dev[i].Pill != "" && strings.Contains(string(dev[i].Pill), "branch") {
+				dev[i].Sub = l.msg("issue.dev.inherited", v.Inherited)
+				break
+			}
+		}
+	}
+	if v.PRGitHub != "" {
+		dev = append(dev, factItem{Text: l.msg("issue.dev.github"), Href: v.PRGitHub, External: true})
+	}
+	s.set(sideFeatures, feats)
+	s.set(sideDev, dedupeSide(dev))
+	return s
 }
 
 func init() {
 	pageAssets["packages"] = struct{ CSS, JS []string }{CSS: []string{"ui-labels.css", "ui-issues.css", "ui-manage.css"}}
-	pageAssets["package"] = struct{ CSS, JS []string }{CSS: []string{"ui-labels.css", "ui-issues.css", "ui-issue.css", "ui-pulls.css", "ui-manage.css"}}
+	pageAssets["package"] = struct{ CSS, JS []string }{CSS: []string{"ui-labels.css", "ui-side.css", "ui-issues.css", "ui-issue.css", "ui-pulls.css", "ui-manage.css"}}
 }
 
 // repoPackagesPage ist /ui/{org}/{repo}/packages[?state=closed][&branch=…].
@@ -280,6 +332,7 @@ func (a *app) packageDetail(w http.ResponseWriter, r *http.Request, remote, id s
 	}
 	prog, _ := a.store.CriteriaProgress(ids)
 	seen := map[string]bool{}
+	var owners []string
 	now := overviewNow().UTC()
 	for _, m := range full.Members {
 		pm := pullMember{N: m.RequestID, Href: view.Href + "/issues/" + strconv.FormatInt(m.RequestID, 10), Title: m.Title, Optional: m.Role == requestdomain.RoleOptional,
@@ -319,6 +372,7 @@ func (a *app) packageDetail(w http.ResponseWriter, r *http.Request, remote, id s
 					continue
 				}
 				seen[wl.Href] = true
+				owners = append(owners, wl.Owner)
 				v.Sessions = append(v.Sessions, packageSessionLine{Kind: wl.Kind, Handle: wl.Handle, Title: wl.Title, Href: wl.Href, StateLabel: wl.StateLabel, Age: wl.Age, Active: wl.Active})
 			}
 		}
@@ -326,10 +380,8 @@ func (a *app) packageDetail(w http.ResponseWriter, r *http.Request, remote, id s
 	if v.Total > 0 {
 		v.Percent = v.Done * 100 / v.Total
 	}
+	v.Side = a.packageSide(r2, l, pa, remote, view.Href, full, v, owners)
 	v.Open = full.State == requestdomain.PackageOpen
-	if cv, ok := packageCloseOf(l, view.Href, full.Package, func(id int64) bool { return a.requestReadable(pa, id) }); ok {
-		v.Close = &cv
-	}
 	v.StateOther = requestdomain.PackageClosed
 	if !v.Open {
 		v.StateOther = requestdomain.PackageOpen

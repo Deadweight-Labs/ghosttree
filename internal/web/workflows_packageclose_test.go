@@ -277,7 +277,7 @@ func TestMergeCloseJudgesEveryOpenCriterionAndProposesTheRest(t *testing.T) {
 
 	// AC-834.4: the package board and the page of the pull request show the state.
 	_, board := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/packages/"+itoa(w.pkg))
-	mustContain(t, "package board", board, "After the merge", "Merged with rest", fmt.Sprintf("Follow-up REQ-%d", follow), fmt.Sprintf("Run %d", run.ID))
+	mustContain(t, "package board", board, "Merged with rest", fmt.Sprintf("Follow-up REQ-%d", follow), fmt.Sprintf("Run %d", run.ID))
 	_, list := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/packages?state=closed")
 	mustContain(t, "package list", list, "Merged with rest")
 	_, pull := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/pulls/51")
@@ -425,7 +425,7 @@ func TestMergeCloseMakesNoFollowUpWithoutOpenRequiredCriteria(t *testing.T) {
 		t.Fatalf("package: %+v", p)
 	}
 	_, board := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/packages/"+itoa(w.pkg))
-	mustContain(t, "package board", board, "After the merge", "Complete")
+	mustContain(t, "package board", board, "Complete")
 
 	// Nothing open, no call.
 	w2 := newCloseWorld(t, e, 54, false)

@@ -67,10 +67,10 @@ func TestPackageChipOnTheIssueHidesTheBranchNameForGuests(t *testing.T) {
 		}
 		return page[i:min(i+200, len(page))]
 	}
-	if _, page := fetchPage(t, e.Member, e.Base+path); !strings.Contains(chip(page), "<span>main</span>") {
+	if _, page := fetchPage(t, e.Member, e.Base+path); !strings.Contains(chip(page), ">main</a>") {
 		t.Errorf("the member sees no package chip with the name: %q", chip(page))
 	}
-	if _, page := fetchPage(t, e.Guest, e.Base+path); !strings.Contains(chip(page), "<span>Package #"+itoa(pk.ID)+"</span>") {
+	if _, page := fetchPage(t, e.Guest, e.Base+path); !strings.Contains(chip(page), ">Package #"+itoa(pk.ID)+"</a>") {
 		t.Errorf("the guest sees %q", chip(page))
 	}
 }

@@ -21,7 +21,6 @@ func init() {
 		{"packages.close.followup", "Follow-up REQ-%d", "Folgeauftrag REQ-%d"},
 		{"packages.close.waiting", "The follow-up waits for a confirmation", "Der Folgeauftrag wartet auf Bestätigung"},
 		{"packages.close.run", "Run %d", "Lauf %d"},
-		{"packages.side.close", "After the merge", "Nach dem Merge"},
 	} {
 		messages[m[0]] = m[1]
 		messagesDE[m[0]] = m[2]

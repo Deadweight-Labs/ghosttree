@@ -66,10 +66,8 @@
 {{end}}</div>{{end}}
 </div>
 <aside class="side" aria-label="{{t "packages.side.facts"}}">
-<div class="sblk"><h3>{{t "packages.side.state"}}</h3><div class="v"><span class="lb {{.Tone}}">{{.StateLabel}}</span></div></div>{{with .Close}}<div class="sblk"><h3>{{t "packages.side.close"}}</h3><div class="v"><span class="lb {{.Tone}}">{{.Label}}</span>{{if .FollowUp}}<a href="{{.FollowUpHref}}">{{.FollowUp}}</a>{{else if .Waiting}}<span class="sub">{{t "packages.close.waiting"}}</span>{{end}}{{if .RunHref}}<a class="sub" href="{{.RunHref}}">{{.RunLabel}}</a>{{end}}</div></div>{{end}}
-{{if .Branch}}<div class="sblk"><h3>{{t "packages.side.branch"}}</h3><div class="v">{{branchPill .Branch ""}}{{if .Inherited}}<span class="muted">{{t "packages.inherited" .Inherited}}</span>{{end}}</div></div>{{end}}
-{{if .PRText}}<div class="sblk"><h3>{{t "packages.side.pull"}}</h3><div class="v">{{.PRPill}}{{if .PRGitHub}}{{pillx "url" (t "packages.on_github") .PRGitHub (t "packages.on_github") .PRGitHub}}{{end}}</div></div>{{end}}
-{{if .Required}}<div class="sblk"><h3>{{t "packages.side.required"}}</h3><div class="v"><span>{{t "packages.required_open" .RequiredOpen .Required}}</span></div></div>{{end}}
+<div class="sblk"><h3>{{t "packages.side.state"}}</h3><div class="v"><span class="lb {{.Tone}}">{{.StateLabel}}</span></div></div>
+{{template "uisidebar" .Side}}
 <div class="sblk"><h3>{{t "packages.side.list"}}</h3><div class="v"><a href="{{.Base}}">{{t "packages.side.all"}}</a></div></div>
 </aside></div>
 {{end}}</div>{{template "foot" .}}{{end}}
