@@ -187,7 +187,7 @@ func TestGardenerStateComesFromTheRecordNotFromTheSwitch(t *testing.T) {
 	}
 	page = head(out)
 	mustContain(t, "outside", page, "Runs outside the settings", "no recorded run covers")
-	mustNotContain(t, "outside", page, `>Off<`)
+	mustNotContain(t, "outside", page, `Off</span>`)
 }
 
 // importFileConnection gives the server the connection of llm.json, the way

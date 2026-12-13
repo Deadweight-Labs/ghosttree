@@ -54,6 +54,8 @@ type bandView struct {
 	Head *bandHead
 	// Waiting are the people a task of the repository waits for (REQ-599); the Tasks tab shows them behind its number.
 	Waiting []string
+	// Watch is the menu "Watch" of a repository, before the link to GitHub (REQ-836).
+	Watch *watchMenu
 }
 
 // bandHead is the owner line above the tabs.

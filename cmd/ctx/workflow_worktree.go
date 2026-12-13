@@ -33,7 +33,7 @@ version that was; push checks the file like the web interface and the MCP tool
 do and saves it as a new version, and refuses when the workflow was changed on
 the server since the pull (it shows what changed; pull --force takes the server's
 version over your file). new makes a file that passes the check, or one from a
-template (wissen-nach-merge, wuensche-im-pr, idee-abgleich, kriterien-aus-diskussion, merge-abschluss, branch-wissen-nach-merge).
+template (wissen-nach-merge, wuensche-im-pr, idee-abgleich, kriterien-aus-diskussion, merge-abschluss, branch-wissen-nach-merge, repo-chronik).
 Nothing of this is committed.`
 
 // templateNames is the list for the messages; a test keeps the usage text above

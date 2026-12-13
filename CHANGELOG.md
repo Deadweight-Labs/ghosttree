@@ -164,6 +164,26 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Added
 
+- Repository chronicle and subscriptions (REQ-836). The new block
+  `ghosttree/chronicle@v1` (template "repo-chronik") writes one short entry per
+  merge into `dev` or `main`: a headline of at most 90 characters, up to four
+  sentences, the features, package and pull request it touches, and up to three
+  open points. Invented references are dropped and the gate checks that each exists;
+  the text counts as foreign text, so an entry always waits for an owner on the
+  review page (the automatic approval cannot be switched on for it), and names
+  features and packages by number only. Every way out of the chronicle shows only
+  the references the viewer may read.
+  A merged package with three requests or more, or a run started by hand as a
+  chapter, adds a chapter that sums up the entries since the last one. The page
+  "Chronicle" (sidebar of the Insights tab) shows a timeline per branch with the
+  chapters set apart; owners edit entries, every edit is a version. Also as
+  `GET /api/projects/{p}/chronicle` and `chronicle.atom`, the MCP tool
+  `chronicle_get` and `ctx chronicle [--branch main] [--since 7d]`. A "Watch" menu
+  in the repository band chooses Participating, Branches, Releases or Off per
+  person; new entries of the chosen branches reach the inbox as quiet
+  "Subscription" cards that can be switched off and cleared in bulk. Issues,
+  packages and pull requests have a subscription switch in their sidebar. The MCP
+  tool list ceilings grew by 50 bytes for it.
 - Account settings have a page of their own, `/ui/settings`, with a navigation
   at the left (Profile, Language, Notifications, Sessions, Devices and tokens,
   Connections) that opens one section at a time. The page of a person shows no

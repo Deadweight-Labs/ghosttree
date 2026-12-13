@@ -103,7 +103,7 @@ type palettePageDef struct{ key, label, mark string }
 var paletteRepoPages = []palettePageDef{
 	// The tabs, in the order of the band, then the pages of the sidebars (see repoAreas).
 	{"code", "repo.tab.code", "code"}, {"issues", "repo.tab.issues", "issue"}, {"pulls", "repo.tab.pulls", "pr"},
-	{"knowledge", "repo.tab.knowledge", "book"}, {"workflows", "repo.tab.workflows", "sprout"}, {"insights", "repo.tab.insights", "chart"},
+	{"knowledge", "repo.tab.knowledge", "book"}, {"workflows", "repo.tab.workflows", "sprout"}, {"insights", "repo.tab.insights", "chart"}, {"chronicle", "repo.tab.chronicle", "book"},
 	{"settings", "repo.tab.settings", "gear"},
 	{"commits", "repo.tab.commits", "commit"}, {"branches", "repo.tab.branches", "branch"},
 	{"ideas", "repo.tab.ideas", "idea"}, {"pains", "repo.tab.pains", "pain"}, {"packages", "repo.tab.packages", "list"}, {"tasks", "repo.tab.tasks", "tasks"},
@@ -276,7 +276,7 @@ func (a *app) palettePages(r *http.Request, l lang, pa *store.ProjectAccess, bas
 				if !base.who.reviewer {
 					continue
 				}
-			case "insights":
+			case "insights", "chronicle":
 				if pa.GateList(here, store.ResRequest, true) != nil {
 					continue
 				}

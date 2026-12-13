@@ -92,6 +92,18 @@ func main() {
 		seedSessionLinks(st, project)
 		seedPolishC(st, project, room)
 	}
+	if len(os.Args) > 2 && os.Args[2] == "chronicle" {
+		// The chronicle of a repository and who follows it (REQ-836): the pain, task and pull request
+		// seeds first, since the entries name their pull requests, packages and features.
+		seedPainTasks(st, project, out)
+		seedNeu(st, project)
+		pulls := seedPulls(st, project)
+		chron := seedChronicle(st, project)
+		after = func(path string) {
+			pulls(path)
+			chron(path)
+		}
+	}
 	if len(os.Args) > 2 && os.Args[2] == "home" {
 		// A long-used instance for the home page: repositories of different age,
 		// many agents that stopped long ago, an inbox with six weeks of cards.

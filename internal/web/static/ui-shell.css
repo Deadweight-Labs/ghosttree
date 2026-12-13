@@ -242,3 +242,22 @@ body.ui.gt .shell { display: flex; flex-direction: column; min-height: 100vh; pa
 .gt-foot .lang-pick .opt + .opt { border-left: 1px solid var(--border-muted); border-radius: 0 4px 4px 0; }
 .pf .row .lang-pick { margin-left: auto; }
 .gh-header .account-menu .lang-pick { display: flex; }
+
+/* The menu "Watch" of a repository (REQ-836): at the right end of the band, before the link to GitHub. */
+.rband .watch { position: relative; z-index: 3; align-self: center; margin-bottom: 4px; flex: none; }
+.rband .watch > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; }
+.rband .watch > summary::-webkit-details-marker { display: none; }
+.rband .watch .watch-lv { color: var(--fg-muted); }
+.rband .watch .watch-lv::before { content: "· "; }
+.watchm { padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 200px; }
+.watchm .wopt { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; }
+.watchm .wbr { display: none; flex-direction: column; }
+.watchm:has(option[value="branches"]:checked) .wbr { display: flex; }
+.watchm button { align-self: flex-start; margin-top: 6px; }
+.watchf { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0; }
+.watchs { display: inline-flex; align-items: center; gap: 6px; color: var(--fg-muted); }
+.watchs.on { color: var(--fg-default); }
+@media (max-width: 640px) {
+  .rband .watch > summary .watch-t, .rband .watch > summary .watch-lv { display: none; }
+  .rband .watch > summary { min-width: 44px; justify-content: center; }
+}
