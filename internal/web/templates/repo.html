@@ -1,6 +1,6 @@
 {{define "reposettings"}}{{template "head" .}}{{template "nav" .}}<main class="g2 set"><div class="wrap">{{with .SettingsV}}
 {{if .Error}}<div class="flash err" role="alert">{{mi "tri"}}<div>{{.Error}}</div></div>{{end}}{{if .Notice}}<div class="flash fly" role="status">{{mi "check"}}<div>{{.Notice}}</div></div>{{end}}
-<div class="setlayout"><nav class="box snav" aria-label="{{t "adm.settings"}}"><a class="on" href="#labels">{{mi "tag"}}<span>{{t "settings.labels"}}</span></a>{{if .CanEdit}}<a href="#access">{{mi "lock"}}<span>{{t "settings.access"}}</span></a>{{end}}<a href="/ui/profile#sessions">{{mi "term"}}<span>{{t "profile.sessions.title"}}</span></a></nav>
+<div class="setlayout"><nav class="box snav" aria-label="{{t "adm.settings"}}"><a class="on" href="#labels">{{mi "tag"}}<span>{{t "settings.labels"}}</span></a>{{if .CanEdit}}<a href="#access">{{mi "lock"}}<span>{{t "settings.access"}}</span></a>{{end}}<a href="/ui/settings#sessions">{{mi "term"}}<span>{{t "profile.sessions.title"}}</span></a></nav>
 <div>
 <div class="sh2" id="labels"><h2>{{t "settings.labels"}}</h2></div>
 <div class="box"><div class="box-h"><span class="t">{{t "settings.n_labels" (len .Labels)}}</span></div>

@@ -406,7 +406,8 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "GET /ui/account/tokens", a.requirePerson(http.HandlerFunc(a.tokensPage)))
 	a.handle(mux, "POST /ui/account/tokens/revoke", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.tokenRevoke)))))
 	a.handle(mux, "POST /ui/account/tokens/revoke-unused", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.tokensRevokeUnused)))))
-	a.handle(mux, "GET /ui/profile", a.requirePerson(http.HandlerFunc(a.profilePage)))
+	a.handle(mux, "GET /ui/settings", a.requirePerson(http.HandlerFunc(a.profilePage)))
+	a.handle(mux, "GET /ui/profile", a.requirePerson(http.HandlerFunc(a.profileLegacy)))
 	a.handle(mux, "POST /ui/profile", a.requirePerson(a.requireSignIn(store.RightAccountSecurity, limitBody(a.requireCSRF(http.HandlerFunc(a.profileSave))))))
 	a.handle(mux, "POST /ui/profile/notifications", a.requirePerson(a.requireSignIn(store.RightAccountSecurity, limitBody(a.requireCSRF(http.HandlerFunc(a.profileNotifySave))))))
 	a.handle(mux, "POST /ui/profile/session-sharing", a.requirePerson(a.requireSignIn(store.RightAccountSecurity, limitBody(a.requireCSRF(http.HandlerFunc(a.profileSessionShareSave))))))
@@ -817,6 +818,7 @@ var webRoutes = map[string]webClass{
 	"POST /ui/account/tokens/revoke":            webAccount,
 	"POST /ui/account/tokens/revoke-unused":     webAccount,
 	"GET /ui/profile":                           webAccount,
+	"GET /ui/settings":                          webAccount,
 	"POST /ui/profile":                          webAdmin,
 	"POST /ui/profile/notifications":            webAdmin,
 	"POST /ui/profile/github/link":              webAdmin,

@@ -36,7 +36,7 @@ func TestProfileSaysThatTheAddressIsConfirmed(t *testing.T) {
 	m := newMailInstance(t, false)
 	m.account("mara", "mara@werkstatt.test")
 	c := m.signInByCode("mara@werkstatt.test")
-	page := body(t, getURL(t, c, m.srv.URL+"/ui/profile?view=settings"))
+	page := body(t, getURL(t, c, m.srv.URL+"/ui/settings"))
 	row := part(t, page, `<div class="row prow"><span>Email</span>`, "</div>")
 	if !strings.Contains(row, "mara@werkstatt.test") || !strings.Contains(row, `class="lb ok"`) || !strings.Contains(row, "Confirmed") {
 		t.Fatalf("the address row does not say it is confirmed: %s", row)
@@ -101,27 +101,27 @@ func TestPasswordAnswersStandAtThePasswordForm(t *testing.T) {
 	if !strings.Contains(form, "The two passwords are not the same") {
 		t.Fatalf("the refusal is not in the password form: %s", form)
 	}
-	if aside := part(t, page, `<aside class="pfside">`, "</aside>"); strings.Contains(aside, "passwords are not") {
-		t.Fatalf("the refusal stands in the card at the left: %s", aside)
+	if head := part(t, page, `<div class="sethead">`, `<div class="setlayout">`); strings.Contains(head, "passwords are not") {
+		t.Fatalf("the refusal stands in the header of the page: %s", head)
 	}
 
 	// So does the confirmation.
 	resp = m.post(c, "/ui/profile/password", url.Values{"csrf_token": {csrf}, "password": {"brand new pw"}, "password2": {"brand new pw"}})
 	resp.Body.Close()
-	if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(loc, "/ui/profile?notice=password_saved") {
+	if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(loc, "/ui/settings?notice=password_saved") {
 		t.Fatalf("saving: %d %s", resp.StatusCode, loc)
 	}
-	page = body(t, getURL(t, c, m.srv.URL+"/ui/profile?notice=password_saved"))
+	page = body(t, getURL(t, c, m.srv.URL+"/ui/settings?notice=password_saved"))
 	if form := part(t, page, `<form class="dform pwform"`, "</form>"); !strings.Contains(form, "Password saved") {
 		t.Fatalf("the confirmation is not in the password form: %s", form)
 	}
-	if aside := part(t, page, `<aside class="pfside">`, "</aside>"); strings.Contains(aside, "Password saved") {
-		t.Fatalf("the confirmation stands in the card at the left: %s", aside)
+	if head := part(t, page, `<div class="sethead">`, `<div class="setlayout">`); strings.Contains(head, "Password saved") {
+		t.Fatalf("the confirmation stands in the header of the page: %s", head)
 	}
 
 	// The name keeps its answer where the name is.
-	page = body(t, getURL(t, c, m.srv.URL+"/ui/profile?notice=saved"))
-	if aside := part(t, page, `<aside class="pfside">`, "</aside>"); !strings.Contains(aside, "Saved") && !strings.Contains(aside, "saved") {
+	page = body(t, getURL(t, c, m.srv.URL+"/ui/settings?notice=saved"))
+	if aside := part(t, page, `id="profile"`, `id="anmeldung"`); !strings.Contains(aside, "Saved") && !strings.Contains(aside, "saved") {
 		t.Fatalf("the answer to the name is not at the name: %s", aside)
 	}
 }
@@ -139,12 +139,12 @@ func TestResetAndSignOutAreConfirmed(t *testing.T) {
 	resp := m.post(anon, "/ui/mail/reset/code", url.Values{"email": {"jonas@example.test"}, "code": {code}, "password": {"brand new pw"}, "password2": {"brand new pw"}})
 	resp.Body.Close()
 	loc := resp.Header.Get("Location")
-	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(loc, "/ui/profile?notice=password_reset") {
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(loc, "/ui/settings?notice=password_reset") {
 		t.Fatalf("after the reset: %d %s", resp.StatusCode, loc)
 	}
 	c := noRedirect()
 	c.Jar = cookieJar{cookies: resp.Cookies()}
-	page := body(t, getURL(t, c, m.srv.URL+"/ui/profile?notice=password_reset"))
+	page := body(t, getURL(t, c, m.srv.URL+"/ui/settings?notice=password_reset"))
 	if form := part(t, page, `<form class="dform pwform"`, "</form>"); !strings.Contains(form, "Password changed") {
 		t.Fatalf("no confirmation after the reset: %s", form)
 	}
@@ -198,7 +198,7 @@ func TestDeviceSessionSaysWhatItIsWhyAndHowToSignInForReal(t *testing.T) {
 	c := noRedirect()
 	c.Jar = cookieJar{cookies: resp.Cookies()}
 
-	for _, path := range []string{"/ui/profile?view=settings", "/ui/orgs"} {
+	for _, path := range []string{"/ui/settings", "/ui/orgs"} {
 		page = body(t, getURL(t, c, m.srv.URL+path))
 		note := part(t, page, `class="flash info devnote"`, "</form>")
 		if !strings.Contains(note, "mara-laptop") || !strings.Contains(note, `action="/ui/logout"`) || !strings.Contains(note, "Sign in as yourself") {
@@ -210,7 +210,7 @@ func TestDeviceSessionSaysWhatItIsWhyAndHowToSignInForReal(t *testing.T) {
 	}
 
 	// A switch it cannot move is not offered as one it can.
-	page = body(t, getURL(t, c, m.srv.URL+"/ui/profile?view=settings"))
+	page = body(t, getURL(t, c, m.srv.URL+"/ui/settings"))
 	switches := regexp.MustCompile(`<button class="tog"[^>]*>`).FindAllString(page, -1)
 	if len(switches) == 0 {
 		t.Fatal("no switches on the profile")
@@ -226,7 +226,7 @@ func TestDeviceSessionSaysWhatItIsWhyAndHowToSignInForReal(t *testing.T) {
 
 	// Signed in as the person, none of this shows.
 	person := m.signInByCode("mara@werkstatt.test")
-	page = body(t, getURL(t, person, m.srv.URL+"/ui/profile?view=settings"))
+	page = body(t, getURL(t, person, m.srv.URL+"/ui/settings"))
 	if strings.Contains(page, "devnote") {
 		t.Error("a person's own session carries the device banner")
 	}

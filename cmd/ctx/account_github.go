@@ -26,7 +26,7 @@ func profileURL(cfg config.Config) string {
 	if cfg.ServerURL == "" {
 		return ""
 	}
-	return strings.TrimRight(cfg.ServerURL, "/") + "/ui/profile"
+	return strings.TrimRight(cfg.ServerURL, "/") + "/ui/settings#connections"
 }
 
 // cmdAccountGitHub routes ctx account github <verb>; link is the only one.

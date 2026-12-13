@@ -81,12 +81,12 @@ func TestMachineNameIsTheSameInProfileDevicesAndAgents(t *testing.T) {
 	e := machineEnv(t)
 	hookRegister(t, e, "sess-machine-name", "mainex", store.HookTool)
 
-	_, profile := fetchPage(t, e.Owner, e.Base+"/ui/profile?view=settings")
+	_, profile := fetchPage(t, e.Owner, e.Base+"/ui/account/tokens")
 	if strings.Contains(profile, "Unknown machine") {
-		t.Error("the profile files an agent of a signed-in machine under Unknown machine")
+		t.Error("the devices file an agent of a signed-in machine under Unknown machine")
 	}
 	if !strings.Contains(profile, `<a href="/ui/m/mainex">mainex</a>`) {
-		t.Errorf("the profile does not name the machine as a link: %s", pageSlice(profile, "Your agents", "Notifications"))
+		t.Errorf("the devices do not name the machine as a link: %s", pageSlice(profile, "Devices", "Revoke"))
 	}
 	if strings.Contains(profile, "ctx login on mainex") {
 		t.Error("the devices read \"ctx login on mainex\" where the machine is called mainex everywhere else")
@@ -123,9 +123,9 @@ func TestEveryMachineMentionLinksToItsPageAndTheOrgCountsTheSameMachines(t *test
 			t.Errorf("the agents page lacks the machine link %q", want)
 		}
 	}
-	_, profile := fetchPage(t, e.Owner, e.Base+"/ui/profile?view=settings")
+	_, profile := fetchPage(t, e.Owner, e.Base+"/ui/account/tokens")
 	if strings.Count(profile, `href="/ui/m/mainex"`) < 1 {
-		t.Error("the profile names the machine without a link to it (agent group and device)")
+		t.Error("the devices name the machine without a link to it")
 	}
 	_, sessions := fetchPage(t, e.Owner, e.Base+"/ui/sessions")
 	if !strings.Contains(sessions, `href="/ui/m/mainex"`) {

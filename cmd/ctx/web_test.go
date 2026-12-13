@@ -109,7 +109,7 @@ func TestCtxWebMakesAOneTimeLinkBoundToTheDevice(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther || len(resp.Cookies()) == 0 {
 		t.Fatalf("signing in: %d", resp.StatusCode)
 	}
-	req, _ := http.NewRequest("GET", srv.URL+"/ui/profile", nil)
+	req, _ := http.NewRequest("GET", srv.URL+"/ui/settings", nil)
 	req.AddCookie(resp.Cookies()[0])
 	profile, _ := http.DefaultClient.Do(req)
 	page, _ := io.ReadAll(profile.Body)
@@ -278,13 +278,13 @@ func TestCtxWebSessionHasTheRightsOfTheDeviceNotOfAPerson(t *testing.T) {
 	if strings.Contains(page, `data-new="org"`) {
 		t.Fatal("a session from ctx web is offered to found an organization")
 	}
-	if _, profile := get("/ui/profile"); strings.Contains(profile, `action="/ui/profile"`) {
+	if _, profile := get("/ui/settings"); strings.Contains(profile, `action="/ui/profile"`) {
 		t.Fatal("a session from ctx web is offered administrative actions of a person")
 	}
 	if err := st.RevokeToken(info.ID); err != nil {
 		t.Fatal(err)
 	}
-	if code, _ := get("/ui/profile"); code == http.StatusOK {
+	if code, _ := get("/ui/settings"); code == http.StatusOK {
 		t.Fatal("the session from ctx web outlived the revoked device")
 	}
 }

@@ -5,9 +5,9 @@ package web
 // einheitlichen Suchzeile dazukamen. Sie kommen beim Start in beide Kataloge.
 
 var messagesLists = map[string]string{
-	"packages.no_match":          "No work package matches.",
+	"packages.no_match":          "No package matches.",
 	"packages.search_hint":       "Search packages, e.g. is:closed",
-	"packages.search_label":      "Search work packages",
+	"packages.search_label":      "Search packages",
 	"sessions.tab.open":          "Running",
 	"sessions.tab.closed":        "Ended",
 	"sessions.menu.machine":      "Machine",
@@ -23,15 +23,15 @@ var messagesLists = map[string]string{
 }
 
 var messagesListsDE = map[string]string{
-	"packages.no_match":          "Kein Arbeitspaket passt.",
+	"packages.no_match":          "Kein Paket passt.",
 	"packages.search_hint":       "Pakete suchen, z. B. is:closed",
-	"packages.search_label":      "Arbeitspakete suchen",
+	"packages.search_label":      "Pakete suchen",
 	"sessions.tab.open":          "Laufend",
 	"sessions.tab.closed":        "Beendet",
 	"sessions.menu.machine":      "Maschine",
 	"sessions.menu.agent":        "Agent",
 	"sessions.menu.period":       "Zeitraum",
-	"sessions.menu.owner":        "Besitzer",
+	"sessions.menu.owner":        "Owner",
 	"knowledge.state.open":       "Offen",
 	"knowledge.state.retired":    "Zurückgezogen",
 	"knowledge.state.superseded": "Abgelöst",
