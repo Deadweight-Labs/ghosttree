@@ -8,8 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/feature"
 	"github.com/Deadweight-Labs/ghosttree/internal/garden"
+	"github.com/Deadweight-Labs/ghosttree/internal/idea"
+	"github.com/Deadweight-Labs/ghosttree/internal/pain"
 	"github.com/Deadweight-Labs/ghosttree/internal/query"
+	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 	"github.com/Deadweight-Labs/ghosttree/internal/workflow"
 )
@@ -310,6 +314,171 @@ func TestSessionFiltersAndSearchFieldAreOneThing(t *testing.T) {
 		_, p := e.get(t, c.who, "/ui/sessions?q="+url.QueryEscape(c.q))
 		if !strings.Contains(p, "Not understood") || !strings.Contains(p, c.want) {
 			t.Errorf("%q: no banner naming %s", c.q, c.want)
+		}
+	}
+}
+
+// ---- every list ---------------------------------------------------------------
+
+// crossWorld fills one repository with something in every state of every list:
+// issues (open, done, dropped), ideas (open, accepted, dismissed), pains (open and
+// resolved), pull requests (open, merged, closed), packages, features (active and
+// retired) and knowledge.
+func crossWorld(t *testing.T) (shellEnv, *store.ProjectAccess) {
+	t.Helper()
+	e, pa := pullsEnv(t)
+	done := rqMake(t, e.St, rqSpec{Title: "A finished issue"})
+	if err := e.St.CompleteRequest(done.Request.ID, requestdomain.Evidence{Kind: "test", Ref: "go test", Person: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	rqMake(t, e.St, rqSpec{Title: "Another open issue"})
+	actor := idea.Actor{AccountID: 1, Person: "alice"}
+	for i, st := range []string{idea.Dismissed, "", ""} {
+		d, err := pa.CreateIdea(store.CreateIdeaInput{Project: shellProject, Title: []string{"Zebra dismissal", "Quartz harvest", "Voice dictation"}[i], Body: []string{"unused thought", "gather the quartz", "speak to type"}[i], Actor: actor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st != "" {
+			if _, err := pa.SetIdeaState(d.ID, st, "because"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := pa.CreatePain(store.CreatePainInput{Project: shellProject, Title: "A pain that stays", Actor: pain.Actor{AccountID: 1, Person: "alice"}}); err != nil {
+		t.Fatal(err)
+	}
+	f1, err := pa.CreateFeature(store.CreateFeatureInput{Project: shellProject, Message: "first", Actor: feature.Actor{AccountID: 1, Person: "alice"},
+		Content: feature.Patch{Name: nStr("Live feature"), Summary: nStr("It lives.")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f1
+	f2, err := pa.CreateFeature(store.CreateFeatureInput{Project: shellProject, Message: "first", Actor: feature.Actor{AccountID: 1, Person: "alice"},
+		Content: feature.Patch{Name: nStr("Old feature"), Summary: nStr("It is gone.")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pa.SetFeatureState(f2.ID, feature.Retired, "replaced"); err != nil {
+		t.Fatal(err)
+	}
+	knInsert(t, e.St, store.Knowledge{Type: "pitfall", Title: "Cross pitfall", Confidence: "trusted"})
+	old := knInsert(t, e.St, store.Knowledge{Type: "note", Title: "Cross retired", Confidence: "trusted"})
+	if err := e.St.RetireKnowledge(old, "stale", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	return e, pa
+}
+
+// Every list has a switch whose numbers are the rows behind each of its states,
+// for everyone who may read the list: what a guest may not see is not in the
+// rows and not in the numbers (AC-842.1).
+func TestEveryListsSwitchCountsMatchItsRowsForEveryViewer(t *testing.T) {
+	e, _ := crossWorld(t)
+	base := e.Base + "/ui/x/shell"
+	for _, list := range []struct {
+		name, path string
+		states     int
+	}{
+		{"issues", "/issues", 2},
+		{"ideas", "/issues?q=is:idea", 3},
+		{"pains", "/issues?q=is:pain", 2},
+		{"pulls", "/pulls", 3},
+		{"packages", "/packages", 2},
+		{"features", "/features", 2},
+		{"knowledge", "/knowledge", 2},
+	} {
+		for who, c := range map[string]*http.Client{"owner": e.Owner, "member": e.Member, "guest": e.Guest} {
+			_, first := fetchPage(t, c, base+list.path)
+			tabs := stateTabs(first)
+			// The state tabs are the first run of tabs in the head of the list.
+			if len(tabs) < list.states {
+				t.Errorf("%s/%s: %d state tabs, want %d: %+v", list.name, who, len(tabs), list.states, tabs)
+				continue
+			}
+			tabs = tabs[:list.states]
+			total := 0
+			for _, tab := range tabs {
+				_, page := fetchPage(t, c, e.Base+tab.Href)
+				if tab.Href != "" && strings.HasPrefix(tab.Href, "http") {
+					_, page = fetchPage(t, c, tab.Href)
+				}
+				// The list of issues no feature mentions (leads) is a second box of rows.
+				rows := rowCount(strings.SplitN(page, `class="box fgap"`, 2)[0])
+				if tab.Count == "" {
+					t.Errorf("%s/%s: tab %q has no number", list.name, who, tab.Label)
+					continue
+				}
+				if want := strconvAtoi(tab.Count); want != rows {
+					t.Errorf("%s/%s: %q says %s, the list has %d rows", list.name, who, tab.Label, tab.Count, rows)
+				}
+				total += rows
+			}
+			if who == "owner" && total == 0 {
+				t.Errorf("%s: the owner sees nothing in any state", list.name)
+			}
+		}
+	}
+}
+
+// Ideas keep their three states, the others two (AC-842.1).
+func TestIdeaListHasItsThreeStatesAndTheRestTwo(t *testing.T) {
+	e, _ := crossWorld(t)
+	_, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/issues?q=is:idea")
+	labels := []string{}
+	for _, tab := range stateTabs(page) {
+		labels = append(labels, tab.Label)
+	}
+	if len(labels) < 3 || labels[0] != "Open" || labels[1] != "Taken up" || labels[2] != "Dismissed" {
+		t.Errorf("the idea tabs are %v", labels)
+	}
+	_, issues := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/issues")
+	if got := stateTabs(issues); len(got) < 2 || got[0].Label != "Open" || got[1].Label != "Closed" {
+		t.Errorf("the issue tabs are %+v", got)
+	}
+	_, ks := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/knowledge")
+	if got := stateTabs(ks); len(got) != 2 || got[0].Label != "Open" || got[1].Label != "Closed" {
+		t.Errorf("the knowledge tabs are %+v", got)
+	}
+}
+
+// Every list takes a search text that carries its filters, and says so when a
+// word is not understood, instead of showing an empty list (AC-842.2).
+func TestEveryListNamesWhatItDoesNotUnderstand(t *testing.T) {
+	e, _ := crossWorld(t)
+	base := e.Base + "/ui/x/shell"
+	for _, c := range []struct{ name, path string }{
+		{"issues", "/issues"}, {"ideas", "/issues"}, {"pulls", "/pulls"}, {"packages", "/packages"},
+		{"features", "/features"}, {"knowledge", "/knowledge"}, {"sessions", "/sessions"},
+	} {
+		_, page := fetchPage(t, e.Owner, base+c.path+"?q="+url.QueryEscape("is:oen"))
+		if !strings.Contains(page, "<code>is:oen</code>") {
+			t.Errorf("%s: no hint naming is:oen", c.name)
+		}
+		_, ok := fetchPage(t, e.Owner, base+c.path+"?q="+url.QueryEscape("is:open"))
+		if strings.Contains(ok, "is-unsupported") {
+			t.Errorf("%s: is:open is shown as not understood", c.name)
+		}
+	}
+}
+
+// The search field of every list shows the text the buttons write, and a
+// button of a state keeps the rest of the text (AC-842.2).
+func TestEveryListsStateTabsKeepTheOtherWordsOfTheText(t *testing.T) {
+	e, _ := crossWorld(t)
+	base := e.Base + "/ui/x/shell"
+	for _, c := range []struct{ name, path, q string }{
+		{"issues", "/issues", "type:feature"}, {"pulls", "/pulls", "author:alice-gh"},
+		{"packages", "/packages", "git"}, {"features", "/features", "author:alice"}, {"knowledge", "/knowledge", "type:pitfall"},
+	} {
+		_, page := fetchPage(t, e.Owner, base+c.path+"?q="+url.QueryEscape(c.q))
+		if !strings.Contains(page, `value="`+c.q+`"`) {
+			t.Errorf("%s: the field does not show %q", c.name, c.q)
+		}
+		for _, tab := range stateTabs(page) {
+			want := url.QueryEscape(c.q)
+			if !strings.Contains(tab.Href, want) && !strings.Contains(tab.Href, strings.ReplaceAll(want, "%3A", ":")) {
+				t.Errorf("%s: the tab %q lost %q: %s", c.name, tab.Label, c.q, tab.Href)
+			}
 		}
 	}
 }

@@ -4,9 +4,11 @@ import (
 	"context"
 	"html/template"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
@@ -27,10 +29,14 @@ var (
 )
 
 type packagesView struct {
-	Base     string
-	Tabs     []issueStateTab
-	Rows     []uiRow
-	EmptyKey string
+	Base, Q string
+	Tabs    []issueStateTab
+	// Unsupported are the words of the search text the list did not understand;
+	// Narrowed says the text filters more than the state.
+	Unsupported []string
+	Narrowed    bool
+	Rows        []uiRow
+	EmptyKey    string
 	// Branch is the branch the list is narrowed to (empty: all); ClearHref leaves it.
 	Branch, ClearHref string
 	// Bar holds the button that makes a package, Form the form behind it (lead only).
@@ -79,6 +85,11 @@ func init() {
 }
 
 // repoPackagesPage ist /ui/{org}/{repo}/packages[?state=closed][&branch=…].
+// packageListSpec is what the search field of the package list understands
+// (REQ-842): open and closed packages, a branch, and a word of the name or the
+// number of a package.
+var packageListSpec = listSpec{Keys: []string{query.KeyBranch}, States: []string{requestdomain.PackageOpen, requestdomain.PackageClosed}}
+
 func (a *app) repoPackagesPage(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	view := repoFrom(r)
@@ -87,18 +98,39 @@ func (a *app) repoPackagesPage(w http.ResponseWriter, r *http.Request) {
 	if _, stop := a.gateList(w, r, pa, project, store.ResRequest); stop {
 		return
 	}
-	state := requestdomain.PackageOpen
-	if r.URL.Query().Get("state") == requestdomain.PackageClosed {
-		state = requestdomain.PackageClosed
+	line := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(line) > 200 {
+		line = line[:200]
 	}
+	// The old parameters of the tab and of a branch link are folded into the text.
+	if r.URL.Query().Get("state") == requestdomain.PackageClosed && !strings.Contains(line, "is:") {
+		line = strings.TrimSpace(line + " is:closed")
+	}
+	if br := strings.TrimSpace(r.URL.Query().Get("branch")); br != "" && !strings.Contains(line, "branch:") && !strings.ContainsAny(br, " \t") {
+		line = strings.TrimSpace(line + " branch:" + br)
+	}
+	// A branch the viewer may not know is not echoed back: the word goes, as it
+	// never narrowed anything.
+	if !a.seesAllBranches(pa, project) {
+		line = withQualifier(line, dropKey("branch"), "")
+	}
+	ll := parseListLine(line, packageListSpec, overviewNow().UTC())
+	state := ll.State
 	base := view.Href + "/packages"
-	v := &packagesView{Base: base, EmptyKey: "packages.empty"}
+	v := &packagesView{Base: base, EmptyKey: "packages.empty", Q: ll.Raw, Unsupported: ll.Problems}
+	word := strings.ToLower(strings.TrimPrefix(ll.Q.Text, "#"))
+	matches := func(s requestdomain.PackageSummary) bool {
+		if word == "" {
+			return true
+		}
+		return strings.Contains(strings.ToLower(packageName(l, s.Package)), word) || strconv.FormatInt(s.ID, 10) == word
+	}
 	list := func(state string) []requestdomain.PackageSummary {
 		out, err := pa.PackagesOfProject(project, state)
 		if err != nil {
 			return nil
 		}
-		return out
+		return slices.DeleteFunc(out, func(s requestdomain.PackageSummary) bool { return !matches(s) })
 	}
 	open, closed := list(requestdomain.PackageOpen), list(requestdomain.PackageClosed)
 	shown := open
@@ -107,9 +139,9 @@ func (a *app) repoPackagesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	// A branch narrows the list to the package that holds for it; a name the
 	// viewer may not know narrows nothing.
-	if branch := strings.TrimSpace(r.URL.Query().Get("branch")); branch != "" && pa.BranchView(project, branch) == branch {
+	if branch := ll.Value(query.KeyBranch); branch != "" && pa.BranchView(project, branch) == branch {
 		lineage, _ := a.store.BranchLineage(project, branch)
-		v.Branch, v.ClearHref = branch, base
+		v.Branch, v.ClearHref = branch, ll.keyHref(base, query.KeyBranch, "")
 		var narrowed []requestdomain.PackageSummary
 		if d, err := a.store.PackageForBranch(project, branch, lineage); err == nil {
 			for _, s := range append(append([]requestdomain.PackageSummary{}, open...), closed...) {
@@ -139,9 +171,10 @@ func (a *app) repoPackagesPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v.Tabs = []issueStateTab{
-		{Icon: "list", Label: "packages.tab.open", Count: strconv.Itoa(openN), Href: base, On: state == requestdomain.PackageOpen && v.Branch == ""},
-		{Icon: "done", Label: "packages.tab.closed", Count: strconv.Itoa(closedN), Href: pathWith(base, "state", requestdomain.PackageClosed), On: state == requestdomain.PackageClosed && v.Branch == ""},
+		{Icon: "list", Label: "packages.tab.open", Count: strconv.Itoa(openN), Href: ll.stateHref(base, requestdomain.PackageOpen), On: state == requestdomain.PackageOpen && v.Branch == ""},
+		{Icon: "done", Label: "packages.tab.closed", Count: strconv.Itoa(closedN), Href: ll.stateHref(base, requestdomain.PackageClosed), On: state == requestdomain.PackageClosed && v.Branch == ""},
 	}
+	v.Narrowed = ll.Narrowed() || len(ll.Problems) > 0
 	for _, p := range shown {
 		v.Rows = append(v.Rows, packageRowOf(l, pa, view, p))
 	}
@@ -153,6 +186,9 @@ func (a *app) repoPackagesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(v.Rows) == 0 && state == requestdomain.PackageClosed && v.Branch == "" {
 		v.EmptyKey = "packages.empty_closed"
+	}
+	if len(v.Rows) == 0 && ll.Q.Text != "" {
+		v.EmptyKey = "packages.no_match"
 	}
 	a.renderBrowser(w, r, "packages", pageData{Title: l.msg("repo.tab.packages"), Project: project, PackagesV: v})
 }

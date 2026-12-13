@@ -31,6 +31,9 @@ type listSpec struct {
 	// beyond States and Closes). A value outside it is a problem, not an empty
 	// list. A key without an entry takes any value.
 	Allowed map[string][]string
+	// Aliases name a state of the list by another word: is:open is is:active for
+	// a feature. The written word stays in the text; the list reads the state.
+	Aliases map[string]string
 }
 
 // listLine is a search text read for one list.
@@ -78,6 +81,9 @@ func parseListLine(raw string, spec listSpec, now time.Time) listLine {
 		if t.Key == query.KeyIs {
 			var other []string
 			for _, v := range t.Values {
+				if to, ok := spec.Aliases[v]; ok {
+					v = to
+				}
 				if slices.Contains(spec.States, v) {
 					if t.Neg {
 						ll.Problems = append(ll.Problems, raw)
@@ -158,7 +164,11 @@ func listHref(base, text string) string {
 
 // stateHref is the text with the state replaced: the link of a state tab.
 func (ll listLine) stateHref(base, state string) string {
-	return listHref(base, withQualifier(ll.Raw, dropIs(append(slices.Clone(ll.spec.States), ll.spec.Closes...)...), "is:"+state))
+	words := append(slices.Clone(ll.spec.States), ll.spec.Closes...)
+	for alias := range ll.spec.Aliases {
+		words = append(words, alias)
+	}
+	return listHref(base, withQualifier(ll.Raw, dropIs(words...), "is:"+state))
 }
 
 // keyHref is the text with one qualifier set (value "" removes it): the link of
