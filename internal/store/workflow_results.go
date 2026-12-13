@@ -100,7 +100,7 @@ CREATE INDEX IF NOT EXISTS workflow_run_results_note ON workflow_run_results(not
 `
 
 func ensureWorkflowResults(db *sql.DB) error {
-	if _, err := db.Exec(workflowResultSchema); err != nil {
+	if _, err := db.Exec(workflowResultSchema + workflowDryResultSchema); err != nil {
 		return err
 	}
 	return addColumnIfMissing(db, "workflow_settings", "policy", "TEXT NOT NULL DEFAULT ''")
@@ -178,10 +178,15 @@ func (s *Store) RecordWorkflowResult(r WorkflowResult) (int64, error) {
 	if s.writer != nil {
 		return queueValue(s, []any{r}, func(d *Store, p []any) (int64, error) { return d.RecordWorkflowResult(p[0].(WorkflowResult)) })
 	}
-	res, err := s.db.Exec(`INSERT INTO workflow_run_results(run_id,project,kind,state,reason,ref,note_id,payload,decided_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		r.RunID, r.Project, r.Kind, r.State, cutRunes(r.Reason, 100), cutRunes(r.Ref, 100), r.NoteID, r.Payload, r.DecidedBy, now())
+	// A dry run (REQ-832) has results of its own, WorkflowDryResult.
+	res, err := s.db.Exec(`INSERT INTO workflow_run_results(run_id,project,kind,state,reason,ref,note_id,payload,decided_by,created_at)
+		SELECT id,?,?,?,?,?,?,?,?,? FROM workflow_runs WHERE id=? AND dry_run=0`,
+		r.Project, r.Kind, r.State, cutRunes(r.Reason, 100), cutRunes(r.Ref, 100), r.NoteID, r.Payload, r.DecidedBy, now(), r.RunID)
 	if err != nil {
 		return 0, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return 0, ErrWorkflowRun
 	}
 	return res.LastInsertId()
 }
@@ -341,4 +346,90 @@ func (s *Store) PrincipalOfRunToken(token string) (Principal, bool) {
 		return Principal{}, false
 	}
 	return Principal{ID: id, Label: acc.Name, TokenKind: WorkflowRunKind, RunID: run.ID}, true
+}
+
+// What a dry run (REQ-832) would have created. They live in a table of their
+// own, never in workflow_run_results: nothing that counts proposals, shows the
+// review page or can be accepted, undone or applied reads this table.
+const (
+	// DryWouldPropose: the result would wait on the review page.
+	DryWouldPropose = "would_propose"
+	// DryWouldApply: the owner's automatic approval would apply it at once.
+	DryWouldApply = "would_apply"
+	// DryRefused: the gate would refuse it; Reason says why.
+	DryRefused = "refused"
+	// DryLinked: it points to an issue that is already open.
+	DryLinked = "linked"
+)
+
+const workflowDryResultSchema = `
+CREATE TABLE IF NOT EXISTS workflow_dry_results(
+  id INTEGER PRIMARY KEY,
+  run_id INTEGER NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+  project TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK(outcome IN ('would_propose','would_apply','refused','linked')),
+  reason TEXT NOT NULL DEFAULT '',
+  ref TEXT NOT NULL DEFAULT '',
+  evidence_ok INTEGER NOT NULL DEFAULT 0,
+  payload TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS workflow_dry_results_run ON workflow_dry_results(run_id, id);
+`
+
+// WorkflowDryResult is one result of a dry run. Payload is the result as the
+// block handed it over (JSON); it goes with the run's full text.
+type WorkflowDryResult struct {
+	ID      int64  `json:"id"`
+	RunID   int64  `json:"run_id"`
+	Project string `json:"project"`
+	Kind    string `json:"kind"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
+	Ref     string `json:"ref,omitempty"`
+	// EvidenceOK: every quote of the result was found word for word in the inputs.
+	EvidenceOK bool   `json:"evidence_ok"`
+	Payload    string `json:"-"`
+	CreatedAt  string `json:"created_at"`
+}
+
+// RecordWorkflowDryResult notes what a dry run would have created. It writes
+// only for a run that is marked as a dry run.
+func (s *Store) RecordWorkflowDryResult(r WorkflowDryResult) (int64, error) {
+	if s.writer != nil {
+		return queueValue(s, []any{r}, func(d *Store, p []any) (int64, error) { return d.RecordWorkflowDryResult(p[0].(WorkflowDryResult)) })
+	}
+	res, err := s.db.Exec(`INSERT INTO workflow_dry_results(run_id,project,kind,outcome,reason,ref,evidence_ok,payload,created_at)
+		SELECT id,?,?,?,?,?,?,?,? FROM workflow_runs WHERE id=? AND dry_run=1`,
+		r.Project, r.Kind, r.Outcome, cutRunes(r.Reason, 100), cutRunes(r.Ref, 100), boolInt(r.EvidenceOK), r.Payload, now(), r.RunID)
+	if err != nil {
+		return 0, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return 0, ErrWorkflowRun
+	}
+	return res.LastInsertId()
+}
+
+// WorkflowDryResultsOf lists what a dry run would have created, in the order it came.
+func (s *Store) WorkflowDryResultsOf(runID int64) ([]WorkflowDryResult, error) {
+	if s.reader != nil {
+		return s.reader.WorkflowDryResultsOf(runID)
+	}
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT id, run_id, project, kind, outcome, reason, ref, evidence_ok, payload, created_at FROM workflow_dry_results WHERE run_id=? ORDER BY id`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []WorkflowDryResult
+	for rows.Next() {
+		var w WorkflowDryResult
+		var ok int
+		if err := rows.Scan(&w.ID, &w.RunID, &w.Project, &w.Kind, &w.Outcome, &w.Reason, &w.Ref, &ok, &w.Payload, &w.CreatedAt); err != nil {
+			return nil, err
+		}
+		w.EvidenceOK = ok == 1
+		out = append(out, w)
+	}
+	return out, rows.Err()
 }

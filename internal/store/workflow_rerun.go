@@ -89,8 +89,8 @@ func (s *Store) RerunWorkflowRun(actorPrincipal string, id int64) (WorkflowRun, 
 		return WorkflowRun{}, err
 	}
 	evID, _ := res.LastInsertId()
-	res, err = tx.Exec(`INSERT INTO workflow_runs(org_id,project,workflow,trigger_id,event_id,chain_depth,state,created_at) VALUES(?,?,?,?,?,?,?,?)`,
-		old.OrgID, old.Project, old.Workflow, old.TriggerID, evID, old.ChainDepth, RunQueued, ts)
+	res, err = tx.Exec(`INSERT INTO workflow_runs(org_id,project,workflow,trigger_id,event_id,chain_depth,state,created_at,dry_run,started_by) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		old.OrgID, old.Project, old.Workflow, old.TriggerID, evID, old.ChainDepth, RunQueued, ts, boolInt(old.DryRun), actorPrincipal)
 	if err != nil {
 		return WorkflowRun{}, err
 	}

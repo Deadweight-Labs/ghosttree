@@ -69,6 +69,8 @@ type workflowDefView struct {
 	Visual                    *wfVisualView
 	// Need: see workflowsView.Need.
 	Need string
+	// Start is the form of a run by hand (REQ-832); nil without the right.
+	Start *wfStartView
 }
 
 type workflowFormView struct {
@@ -168,6 +170,7 @@ func (a *app) workflowDefPage(w http.ResponseWriter, r *http.Request, remote, na
 	}
 	if v.CanEdit {
 		v.EditHref = href + "?edit=1"
+		v.Start = a.wfStartFor(pa, r, remote, name, def.Text)
 	} else {
 		v.Need = roleNeededShort(l, roleNeededOf(pa.Check(remote, store.ResWorkflow, store.ActEdit, store.Object{})))
 	}
@@ -229,6 +232,14 @@ func (a *app) workflowDefPage(w http.ResponseWriter, r *http.Request, remote, na
 		v.Result = &requestResult{Text: l.msg("wf.def.created"), Kind: "done"}
 	case "unchanged":
 		v.Result = &requestResult{Text: l.msg("wf.def.unchanged"), Kind: "done"}
+	}
+	switch q.Get("start") {
+	case "rate":
+		v.Result = &requestResult{Text: l.msg("wf.start.rate"), Kind: "fail", Fail: true}
+	case "off":
+		v.Result = &requestResult{Text: l.msg("wf.start.off"), Kind: "fail", Fail: true}
+	case "subject":
+		v.Result = &requestResult{Text: l.msg("wf.start.subject"), Kind: "fail", Fail: true}
 	}
 	a.renderBrowser(w, r2, "workflowdef", pageData{Title: def.Name, Project: remote, WorkflowDefV: v})
 }

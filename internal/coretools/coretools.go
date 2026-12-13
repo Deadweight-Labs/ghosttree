@@ -236,8 +236,9 @@ var table = []Core{
 			{Name: "write", Rare: true, Tool: "runbook_write", Line: "new runbook or version, a proposal until approved (name, spec)"},
 			{Name: "report", Tool: "run_report", Line: "outcome of a run (name, result ok|failed|aborted; deviations)"},
 			{Name: "workflow_get", Rare: true, Tool: "workflow_get", Line: "list workflows, or one file (name, versions)"},
-			{Name: "workflow_write", Rare: true, Tool: "workflow_write", Line: "save a workflow file, checked first (name, text, base_version, note)"},
-			{Name: "workflow_check", Rare: true, Tool: "workflow_check", Line: "check a file without saving (text)"},
+			{Name: "workflow_write", Rare: true, Tool: "workflow_write", Line: "save a workflow file (name, text, base_version, note)"},
+			{Name: "workflow_check", Rare: true, Tool: "workflow_check", Line: "check a file, saves nothing (text)"},
+			{Name: "workflow_run", Rare: true, Tool: "workflow_run", Line: "run by hand (name, pr or idea, dry_run)"},
 		},
 	},
 	{

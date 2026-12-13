@@ -164,6 +164,13 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Added
 
+- Workflows can be started by hand, like `workflow_dispatch` at GitHub: the
+  button "Start run" on the page of a workflow, `ctx workflow run <name> --pr N
+  [--idea N] [--dry-run]` and the MCP tool `workflow_run`. A dry run calls the
+  model and checks every result, but writes no proposal, note or automatic
+  approval; its run page shows what would have been created. A run by hand
+  names who started it and counts against the hourly cap of its trigger.
+
 - Docker: a `Dockerfile` (static `ctx` on a base without a shell, run as an
   unprivileged user, read-only file system), an image per release on
   `ghcr.io/deadweight-labs/ghosttree` (amd64 and arm64, signed), and a

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/client"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 	"github.com/Deadweight-Labs/ghosttree/internal/workflow"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -49,11 +50,26 @@ type WorkflowCheckInput struct {
 	Project string `json:"project,omitempty" jsonschema:"the project whose aliases and caps apply; default is the session's own"`
 }
 
+type WorkflowRunInput struct {
+	Name    string `json:"name" jsonschema:"the workflow to run"`
+	PR      int64  `json:"pr,omitempty" jsonschema:"number of a merged pull request of the project, for a workflow on pr.merged"`
+	Idea    int64  `json:"idea,omitempty" jsonschema:"number of an idea, for a workflow on idea.created or idea.discussion_closed"`
+	Event   string `json:"event,omitempty" jsonschema:"the kind of event, only when the workflow has two for an idea"`
+	DryRun  bool   `json:"dry_run,omitempty" jsonschema:"call the model and check the results, but write nothing: no proposal, no note, no automatic approval"`
+	Project string `json:"project,omitempty" jsonschema:"the project when it is not the session's own"`
+}
+
+type WorkflowRunOutput struct {
+	Run  store.WorkflowRun `json:"run"`
+	Link string            `json:"link,omitempty"`
+}
+
 func (s *Server) registerWorkflowTools(srv *mcp.Server) {
 	closed := false
 	additive := false
 	mcp.AddTool(srv, &mcp.Tool{Name: "workflow_get", Description: "Read the workflows of a project: what the server runs on an event (a pull request merged, an idea created, a schedule). Without a name it lists them with on/off and version; with a name it returns the file and, with versions, every saved version. Members read, leads and owners change.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closed}}, s.handleWorkflowGet)
 	mcp.AddTool(srv, &mcp.Tool{Name: "workflow_write", Description: "Create a workflow or save a new version of one. The file is checked first (keys, block, inputs, kinds of result, model alias, budget); a file with errors is not saved and the errors are returned. A saved version applies to the next run at once, without approval, so only a lead or owner of the project may save. Never put keys, prices or provider caps in the file.", Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive, OpenWorldHint: &closed}}, s.handleWorkflowWrite)
+	mcp.AddTool(srv, &mcp.Tool{Name: "workflow_run", Description: "Start a run of a workflow by hand, like workflow_dispatch at GitHub: against a merged pull request (pr), an idea (idea), or neither for a schedule. The run is queued and the engine takes it at its next round; open the link to follow it. With dry_run the model is called and the results are checked, but nothing is written. Only a lead or owner of the project may; the workflow's hourly cap applies.", Annotations: &mcp.ToolAnnotations{DestructiveHint: &additive, OpenWorldHint: &closed}}, s.handleWorkflowRun)
 	mcp.AddTool(srv, &mcp.Tool{Name: "workflow_check", Description: "Check a workflow file without saving it and without calling a model: unknown keys, kinds of result and aliases are errors; the answer says what the workflow would read, write and cost at most.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closed}}, s.handleWorkflowCheck)
 }
 
@@ -127,6 +143,24 @@ func (s *Server) handleWorkflowWrite(_ context.Context, _ *mcp.CallToolRequest, 
 		out.Message += "\nwarnings:\n" + problemLines(res.Check.Warnings)
 	}
 	return textResult(out.Message + "\n" + s.builder().WithProject(project).Workflow(in.Name)), out, nil
+}
+
+func (s *Server) handleWorkflowRun(_ context.Context, _ *mcp.CallToolRequest, in WorkflowRunInput) (*mcp.CallToolResult, WorkflowRunOutput, error) {
+	project, err := s.writeTarget(in.Project)
+	if err != nil {
+		return nil, WorkflowRunOutput{}, err
+	}
+	name := strings.TrimSpace(in.Name)
+	run, err := s.client.RunWorkflow(project, name, client.WorkflowRunSpec{PR: in.PR, Idea: in.Idea, Event: in.Event, DryRun: in.DryRun})
+	if err != nil {
+		return nil, WorkflowRunOutput{}, err
+	}
+	link := s.builder().WithProject(project).WorkflowRun(run.ID)
+	kind := "run"
+	if run.DryRun {
+		kind = "dry run"
+	}
+	return textResult(fmt.Sprintf("%s %d of %s queued. %s", kind, run.ID, run.Workflow, link)), WorkflowRunOutput{Run: run, Link: link}, nil
 }
 
 func (s *Server) handleWorkflowCheck(_ context.Context, _ *mcp.CallToolRequest, in WorkflowCheckInput) (*mcp.CallToolResult, workflow.CheckReport, error) {
