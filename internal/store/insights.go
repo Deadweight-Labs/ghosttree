@@ -489,7 +489,7 @@ func (s *Store) loadInsightData(f InsightsFilter) (*insightData, error) {
 	}
 	rrows, err := s.db.Query(`SELECT r.workflow,r.state,r.cost_usd,r.created_at,COALESCE(b.w,0),COALESCE(b.c,0),COALESCE(b.p,0),COALESCE(b.d,0),COALESCE(b.n,0)
 		FROM workflow_runs r LEFT JOIN (SELECT run_id, SUM(wishes) w, SUM(captured) c, SUM(partial) p, SUM(done) d, SUM(new_idea+new_pain+new_request+new_criterion) n
-			FROM workflow_run_balances GROUP BY run_id) b ON b.run_id=r.id AND r.dry_run=0
+			FROM workflow_run_balances WHERE owner=0 GROUP BY run_id) b ON b.run_id=r.id AND r.dry_run=0
 		WHERE r.project=?`, f.Project)
 	if err != nil {
 		return nil, err

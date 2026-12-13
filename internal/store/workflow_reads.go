@@ -28,6 +28,9 @@ func (s *Store) HeldFromMembers(kind string, id int64) bool {
 		if err != nil {
 			return true
 		}
+		if s.workflowNoteHeldFrom(k, 0) {
+			return true
+		}
 		ref := knowledgeHeldRef(k)
 		return ref != "" && s.privateOrigin(ref)
 	}

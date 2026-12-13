@@ -339,9 +339,36 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   `ctx session share --default off --project <remote>` and reading the state
   (`session_share` action of `context_get`, read only) work with a token. It is the owner's own, for
   repositories they belong to; a token bound to a project and to reading
-  (the gardener's) reaches none of it. Workflows that read what people typed
-  (such as the pull request wishes) only read shared sessions, so this is
-  what lets them see a person's messages.
+  (the gardener's) reaches none of it. Workflows read every session of the
+  project whether it is shared or not (see the next entry), so this setting
+  decides who may read a transcript, not what a workflow sees.
+
+- Workflows (the wish intake, the merge close and the others that read what
+  people typed) read all sessions of a project, shared or not. What comes out of
+  a private session belongs to its owner until somebody accepts it: the proposal
+  (title, quote, kind) is invisible to everyone else on the review page, in the
+  API, in MCP and in the CLI, on the run page the results, the balance rows
+  naming the session and the text of the run are hidden, and an automatic
+  approval never applies it. The owner accepts it (or, without the right to
+  review, hands it to the reviewers); from then on it is a normal proposal.
+  The organization setting "Share sessions by default" (organization settings,
+  owner only, only from the web page: the API answers a token with 403
+  `web_session_required`) shares all private sessions of the projects of the
+  organization with its members, the number first and a confirmation, and every
+  new session on arrival; switching it off takes nothing back.
+
+- The wish intake reads more: sessions that filed the issues of a package or
+  worked on them (an orchestrator that started the workers, which wrote the
+  commits), inside the time of the package, the files and commands an agent
+  ran (as evidence for "done", never for an automatic approval) and what
+  sub-agents reported back (context only); a turn of a sub-agent's own thread
+  is no wish. A check-in on a push, by hand or on the daily schedule reads only
+  what came after the last one and carries ONE note forward on the pull request
+  (Checks tab: "recorded x, open y"); nothing is written to GitHub. Two
+  templates: "Wish check-in on every push" and "Wish check-in every day"; the
+  daily look only serves projects with an open package and calls no model
+  without news.
+
 - Workflows can be started by hand, like `workflow_dispatch` at GitHub: the
   button "Start run" on the page of a workflow, `ctx workflow run <name> --pr N
   [--idea N] [--dry-run]` and the MCP tool `workflow_run`. A dry run calls the

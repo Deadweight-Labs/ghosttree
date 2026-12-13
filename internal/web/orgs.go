@@ -94,6 +94,9 @@ type orgsView struct {
 	// Retention is how many days the full text of workflow runs stays; set
 	// only for an owner, who alone may change it (REQ-693).
 	Retention int
+	// SessionShare is the owner's setting to share the sessions of the
+	// organization's projects with its members (REQ-833).
+	SessionShare *orgSessionShare
 	// Policy is the owner's policy for the workflows (REQ-695).
 	Policy    *wfPolicyView
 	Orgs      []store.Org
@@ -276,6 +279,7 @@ func (a *app) renderOrgs(w http.ResponseWriter, r *http.Request, status int, v o
 			v.ExternalModels = a.store.ExternalModelsFor(v.Selected.ID)
 		}
 		if v.Owner {
+			v.SessionShare = a.orgSessionShareView(r, v.Selected)
 			v.Retention = a.store.WorkflowSettingsFor(v.Selected.ID).RetentionDays
 			v.Policy = a.wfPolicyViewOf(r, v.Selected, a.store.WorkflowPolicyFor(v.Selected.ID))
 		}

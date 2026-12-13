@@ -41,7 +41,7 @@ var orgFormRights = map[string]store.Right{
 	"/ui/orgs/follow": store.RightOrgProjects, "/ui/handover": store.RightOrgProjects,
 	"/ui/orgs/takeover": store.RightOrgProjects, "/ui/orgs/assign": store.RightOrgProjects,
 	"/ui/orgs/create": store.RightOrgCreate, "/ui/orgs/project/create": store.RightOrgProjectCreate,
-	"/ui/orgs/rename": store.RightOrgManage, "/ui/orgs/workflows": store.RightOrgAI,
+	"/ui/orgs/rename": store.RightOrgManage, "/ui/orgs/workflows": store.RightOrgAI, "/ui/orgs/session-sharing": store.RightOrgAI,
 	"/ui/orgs/project/visibility": store.RightProjectShare,
 	"/ui/orgs/garden":             store.RightOrgAI, "/ui/orgs/workflow-policy": store.RightOrgAI, "/ui/orgs/models": store.RightOrgAI,
 	"/ui/gardener/undo": store.RightKnowledgeVerify,

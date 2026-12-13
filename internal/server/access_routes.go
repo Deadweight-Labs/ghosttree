@@ -200,6 +200,9 @@ var accessRoutes = map[string]routeClass{
 	"GET /api/account/session-sharing":           classAccount,
 	"PUT /api/account/session-sharing":           classAccount,
 	"POST /api/account/session-sharing/backfill": classAccount,
+	// REQ-833: dieselbe Einstellung für eine ganze Organisation, nur ihr Owner.
+	"GET /api/account/org-session-sharing": classAccount,
+	"PUT /api/account/org-session-sharing": classAccount,
 }
 
 // AccessRouteClasses gibt die Tabelle zur Ansicht her (Tests, Doku).

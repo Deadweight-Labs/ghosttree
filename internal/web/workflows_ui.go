@@ -88,6 +88,7 @@ var wfTemplateKeys = map[string]string{
 	"pr-review": "wf.tpl.pr_review", "pr-review-opened": "wf.tpl.pr_review_opened",
 	"idee-abgleich": "wf.tpl.idee_abgleich", "kriterien-aus-diskussion": "wf.tpl.kriterien_aus_diskussion", "merge-abschluss": "wf.tpl.merge_abschluss",
 	"branch-wissen-nach-merge": "wf.tpl.branch_wissen_nach_merge", "vorschlags-stau": "wf.tpl.vorschlags_stau",
+	"wunsch-checkin": "wf.tpl.wunsch_checkin", "wunsch-taeglich": "wf.tpl.wunsch_taeglich",
 }
 
 // wfTemplateOption is one template in the choice "From template".
@@ -102,7 +103,9 @@ type workflowRunView struct {
 	// Purged is when the full text went; Kept says it never had one.
 	Purged string
 	NoText bool
-	Base   string
+	// Private: the text holds words from private sessions of other members.
+	Private bool
+	Base    string
 	// VersionHref leads to the version of a stored workflow the run ran with.
 	VersionHref  string
 	WorkflowHref string
@@ -374,7 +377,7 @@ func (a *app) workflowsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Total = len(v.Rows)
 	v.Empty = len(v.Rows) == 0 && len(v.Defs) == 0
-	if v.Waiting = a.store.WorkflowProposalsWaiting(rv.Project); v.Waiting > 0 && reviews(pa.Role(rv.Project)) {
+	if v.Waiting = a.store.WorkflowProposalsWaitingFor(rv.Project, pa.ViewerAccount()); v.Waiting > 0 && reviews(pa.Role(rv.Project)) {
 		v.ReviewHref = rv.Href + "/review"
 	} else if v.Waiting > 0 {
 		if v.ReviewNeed = reviewNeedLine(l, pa, rv.Project); v.ReviewNeed == "" {
@@ -423,11 +426,11 @@ func (a *app) workflowRunPage(w http.ResponseWriter, r *http.Request, remote, id
 		v.WorkflowHref = workflowHref(remote, run.Workflow)
 	}
 	if run.DryRun {
-		v.Results, v.Token = a.wfDryResultRows(remote, run.ID, reviews(pa.Role(remote))), csrfOf(r)
+		v.Results, v.Token = a.wfDryResultRows(pa, remote, run.ID, reviews(pa.Role(remote))), csrfOf(r)
 	} else {
 		v.Results, v.Token = a.wfResultRows(r, pa, remote, run.ID), csrfOf(r)
 	}
-	v.Balance = a.wfBalanceRows(l, run.ID)
+	v.Balance = a.wfBalanceRows(l, pa, run.ID)
 	v.Review = a.wfReviewOf(l, remote, run.ID)
 	v.Verdicts = a.wfVerdictRows(pa, remote, run.ID)
 	if run.Manual() {
@@ -453,6 +456,9 @@ func (a *app) workflowRunPage(w http.ResponseWriter, r *http.Request, remote, id
 		}
 	}
 	switch {
+	case text != nil && text.Hidden:
+		// The run read private sessions of other members (REQ-833).
+		v.Private = true
 	case text != nil:
 		v.Inputs, v.Output, v.Tools = text.Inputs, text.Output, wfToolRows(text.Tools)
 	case run.TextPurgedAt != "":

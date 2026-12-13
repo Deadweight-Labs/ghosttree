@@ -40,13 +40,18 @@ CREATE TABLE IF NOT EXISTS distill_settings(
 // that is gone (REQ-837). A result of a run outside the engine is also
 // accepted when the entry is confirmed by another way than the review page;
 // a result of the engine is not, because accepting it applies it.
+//
+// A result that is accepted this way is everybody's: the owner mark of a result
+// from a private session goes with the acceptance (REQ-833); the trigger is
+// replaced on a database that has the first form.
 const workflowResultNoteTriggers = `
+DROP TRIGGER IF EXISTS workflow_result_note_confirmed;
 CREATE TRIGGER IF NOT EXISTS workflow_result_note_ended AFTER UPDATE OF status ON knowledge
   WHEN OLD.status='active' AND NEW.status<>'active'
   BEGIN UPDATE workflow_run_results SET state='rejected' WHERE note_id=NEW.id AND state='proposed'; END;
 CREATE TRIGGER IF NOT EXISTS workflow_result_note_confirmed AFTER UPDATE OF confidence ON knowledge
   WHEN NEW.status='active' AND NEW.confidence NOT IN ('staged','quarantined') AND OLD.confidence IN ('staged','quarantined')
-  BEGIN UPDATE workflow_run_results SET state='accepted' WHERE note_id=NEW.id AND state='proposed'
+  BEGIN UPDATE workflow_run_results SET state='accepted', owner=0 WHERE note_id=NEW.id AND state='proposed'
     AND run_id IN (SELECT id FROM workflow_runs WHERE trigger_id<0); END;
 `
 
@@ -110,12 +115,37 @@ func recordSystemResultsTx(tx *sql.Tx, runID int64, project, since, column, valu
 				state = ResultUndone
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO workflow_run_results(run_id,project,kind,state,ref,note_id,created_at) VALUES(?,?,?,?,?,?,?)`,
-			runID, project, systemResultKind(f.ref), state, ref, f.id, ts); err != nil {
+		if _, err := tx.Exec(`INSERT INTO workflow_run_results(run_id,project,kind,state,ref,note_id,created_at,owner) VALUES(?,?,?,?,?,?,?,?)`,
+			runID, project, systemResultKind(f.ref), state, ref, f.id, ts, privateSessionOwnerTx(tx, f.ref)); err != nil {
 			return 0, err
 		}
 	}
 	return len(list), nil
+}
+
+// privateSessionOwnerTx is the account whose private session a distilled entry
+// came from (its session reference names the session), 0 for an entry of a
+// shared session or of no session, and -1, read by nobody, for a session that
+// cannot be found: what the distiller took from a private session is its owner's
+// until it is accepted (REQ-833), like the entry itself (heldaccess.go).
+func privateSessionOwnerTx(tx *sql.Tx, ref string) int64 {
+	m := originSessionPattern.FindStringSubmatch(ref)
+	if m == nil {
+		return 0
+	}
+	var account int64
+	var shared int
+	var vis string
+	if err := tx.QueryRow(`SELECT account_id, shared, visibility FROM sessions WHERE id=?`, m[1]).Scan(&account, &shared, &vis); err != nil {
+		return -1
+	}
+	if shared != 0 || (vis != "" && vis != VisPrivate) {
+		return 0
+	}
+	if owner := effectiveOwner(account, instanceOwnerID(tx)); owner > 0 {
+		return owner
+	}
+	return -1
 }
 
 func knowledgeRef(id int64) string { return "KN-" + strconv.FormatInt(id, 10) }
@@ -130,9 +160,9 @@ func (s *Store) SettleSystemResultOfNote(noteID int64, from, to string, by int64
 			return d.SettleSystemResultOfNote(p[0].(int64), p[1].(string), p[2].(string), p[3].(int64))
 		})
 	}
-	q := `UPDATE workflow_run_results SET state=?, decided_by=? WHERE note_id=? AND state=?
+	q := `UPDATE workflow_run_results SET state=?, decided_by=?, owner=CASE WHEN ?='accepted' THEN 0 ELSE owner END WHERE note_id=? AND state=?
 		AND run_id IN (SELECT id FROM workflow_runs WHERE trigger_id<0)`
-	args := []any{to, by, noteID, from}
+	args := []any{to, by, to, noteID, from}
 	if to == ResultUndone {
 		q = `UPDATE workflow_run_results SET state=?, undone_by=?, undone_at=? WHERE note_id=? AND state=?
 			AND run_id IN (SELECT id FROM workflow_runs WHERE trigger_id<0)`

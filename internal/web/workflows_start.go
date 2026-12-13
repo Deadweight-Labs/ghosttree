@@ -119,13 +119,17 @@ var wfDryOutcomes = map[string]struct{ key, tone, state string }{
 // Title, body and quotes are model text from the inputs, shown only to whoever
 // sees the review page (withText), as for real results; everyone else sees kind,
 // outcome and reason.
-func (a *app) wfDryResultRows(remote string, runID int64, withText bool) []wfResultRow {
+func (a *app) wfDryResultRows(pa *store.ProjectAccess, remote string, runID int64, withText bool) []wfResultRow {
 	results, err := a.store.WorkflowDryResultsOf(runID)
 	if err != nil {
 		return nil
 	}
 	var out []wfResultRow
 	for _, res := range results {
+		if !pa.SeesOwned(res.Owner) {
+			// From a private session of somebody else: theirs alone (REQ-833).
+			continue
+		}
 		look := wfDryOutcomes[res.Outcome]
 		row := wfResultRow{ID: res.ID, KindKey: wfKindKeys[res.Kind], StateKey: look.key, Tone: look.tone, State: look.state, Ref: res.Ref, Dry: true}
 		if row.KindKey == "" {
