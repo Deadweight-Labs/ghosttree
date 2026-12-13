@@ -42,7 +42,7 @@ const (
 
 // WorkflowAutoKinds are the kinds of result an owner may let apply without a
 // person's acceptance.
-var WorkflowAutoKinds = []string{"knowledge", "issue", "criterion", "relation", "idea", "pain", "knowledge_retire", "knowledge_promote"}
+var WorkflowAutoKinds = []string{"knowledge", "issue", "criterion", "relation", "idea", "pain"}
 
 var (
 	ErrWorkflowResult = errors.New("unknown or settled workflow result")

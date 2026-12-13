@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,16 +16,20 @@ var ErrNotWhereExpected = errors.New("the entry is no longer on the expected bra
 
 // BranchKnowledge lists the entries of a project that apply to exactly one
 // branch (not to a descendant of it, and never one bound to a machine), oldest
-// first. It leaves the question of who may read an entry to the caller.
-func (s *Store) BranchKnowledge(project, branch string) ([]Knowledge, error) {
+// first. since, when set, keeps only what was written or changed at or after
+// that time: a branch that is merged again and again is not judged from its
+// beginning every time. It leaves the question of who may read an entry to the
+// caller.
+func (s *Store) BranchKnowledge(project, branch, since string) ([]Knowledge, error) {
 	if s.reader != nil {
-		return s.reader.BranchKnowledge(project, branch)
+		return s.reader.BranchKnowledge(project, branch, since)
 	}
 	project = scope.NormalizeRemote(project)
 	if project == "" || strings.TrimSpace(branch) == "" {
 		return []Knowledge{}, nil
 	}
-	rows, err := s.db.Query(`SELECT `+knowledgeCols+` FROM knowledge WHERE project = ? AND branch = ? AND machine = '' ORDER BY id`, project, branch)
+	rows, err := s.db.Query(`SELECT `+knowledgeCols+` FROM knowledge WHERE project = ? AND branch = ? AND machine = '' AND (?='' OR updated_at >= ? OR created_at >= ?) ORDER BY id`,
+		project, branch, since, since, since)
 	if err != nil {
 		return nil, err
 	}
@@ -98,4 +103,61 @@ func (s *Store) WorkflowWaitingKnowledgeIDs(project string) (map[int64]bool, err
 		}
 	}
 	return out, rows.Err()
+}
+
+// LastMergeOfHead is when a pull request from the same head branch was merged
+// last, apart from the one named; empty when there was none. It is the lower
+// bound of what a merge of that branch has to judge.
+func (s *Store) LastMergeOfHead(project, head string, exceptPR int64) string {
+	if s.reader != nil {
+		return s.reader.LastMergeOfHead(project, head, exceptPR)
+	}
+	var at string
+	_ = s.db.QueryRow(`SELECT COALESCE(MAX(merged_at),'') FROM git_pull_requests WHERE project=? AND head_ref=? AND state='merged' AND number<>?`,
+		scope.NormalizeRemote(project), head, exceptPR).Scan(&at)
+	return at
+}
+
+// ensureRetirementUndo adds the column that marks a retirement as taken back.
+func ensureRetirementUndo(db *sql.DB) error {
+	return addColumnIfMissing(db, "knowledge_retirements", "undone_at", "TEXT NOT NULL DEFAULT ''")
+}
+
+// ReactivateRetiredKnowledge takes back a retirement: the entry is active again
+// and the line of the retirement log is marked as undone. It does so only if the
+// newest line of the log is the one with exactly this reason and is not undone
+// yet, so a later retirement by somebody else is never taken back by accident.
+// The right to do it is the caller's to check.
+func (s *Store) ReactivateRetiredKnowledge(id int64, reason, by string) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{id, reason, by}, func(d *Store, p []any) error {
+			return d.ReactivateRetiredKnowledge(p[0].(int64), p[1].(string), p[2].(string))
+		})
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var status string
+	if err := tx.QueryRow(`SELECT status FROM knowledge WHERE id=?`, id).Scan(&status); err != nil {
+		return err
+	}
+	var lineID int64
+	var lastReason, undone string
+	err = tx.QueryRow(`SELECT id, reason, undone_at FROM knowledge_retirements WHERE knowledge_id=? ORDER BY id DESC LIMIT 1`, id).Scan(&lineID, &lastReason, &undone)
+	if err != nil || status != "deprecated" || lastReason != reason || undone != "" {
+		return ErrNotWhereExpected
+	}
+	ts := now()
+	if err := archiveKnowledgeTx(tx, id, by, ts); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE knowledge SET status='active', updated_at=?, last_modified_by=? WHERE id=?`, ts, by, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE knowledge_retirements SET undone_at=? WHERE id=?`, ts, lineID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

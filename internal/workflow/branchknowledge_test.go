@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -81,6 +82,7 @@ func newBranchFixture(t *testing.T) *branchFixture {
 	if _, err := st.ConnectSourceWithInstallation("person:1", p.OrgID, "github", "alpha", 77, nil); err != nil {
 		t.Fatal(err)
 	}
+	st.SetAccessMode(store.AccessMode{Enforce: true})
 	f := &branchFixture{t: t, st: st, org: p.OrgID, model: &fakeModel{answer: `{"entries":[]}`}}
 	cat := DefaultCatalog()
 	d, rep := Check(branchDefText, Env{Catalog: cat})
@@ -318,13 +320,25 @@ func TestAMergeReviewsOnlyTheEntriesOfTheMergedBranchAndProposesOneOutcomeEach(t
 	}
 }
 
-// AC-101.2 and KN-4923: with the owner's automatic approval on, a verdict whose
-// quotes are from the entry itself applies at once and can be undone; one that
-// also rests on text of the pull request (written by whoever opened it) waits for a person.
-func TestAutomaticApprovalAppliesVerdictsFromTheEntryOnlyAndUndoRestores(t *testing.T) {
+// KN-5651: a verdict on an entry never applies by itself, even where an owner
+// has the kinds in the policy (an older policy, or a hand-made one): the quote is
+// from an entry an agent may have written, and lifting widens who reads it. Every
+// verdict waits for a person; the proposal of a lift says who will read it then.
+func TestNoVerdictOnAnEntryAppliesByItself(t *testing.T) {
 	f := newBranchFixture(t)
-	if err := f.st.SetWorkflowPolicy("person:1", f.org, store.WorkflowPolicy{AutoKinds: []string{ResultKnowledgeRetire, ResultKnowledgePromote}}); err != nil {
-		t.Fatal(err)
+	// The store refuses the kinds in a policy; and where an old policy names them anyway, the gate ignores it.
+	if err := f.st.SetWorkflowPolicy("person:1", f.org, store.WorkflowPolicy{AutoKinds: []string{ResultKnowledgeRetire, ResultKnowledgePromote}}); err == nil {
+		t.Error("a policy with the automatic approval of verdicts on entries was stored")
+	}
+	g := Gate{Policy: store.WorkflowPolicy{AutoKinds: []string{ResultKnowledgeRetire, ResultKnowledgePromote}}, Trusted: "Noch den Parser umbauen, bevor"}
+	for _, kind := range []string{ResultKnowledgeRetire, ResultKnowledgePromote} {
+		if g.autoApplies(Result{Kind: kind, Evidence: []string{"Noch den Parser umbauen"}}) {
+			t.Errorf("an old policy applies %s by itself", kind)
+		}
+	}
+	// Counter-check: the same policy still applies what it may.
+	if !(Gate{Policy: store.WorkflowPolicy{AutoKinds: []string{ResultKnowledge}}}).autoApplies(Result{Kind: ResultKnowledge}) {
+		t.Error("the check refuses everything")
 	}
 	e := f.scenario()
 	before := map[int64]store.Knowledge{}
@@ -334,33 +348,97 @@ func TestAutomaticApprovalAppliesVerdictsFromTheEntryOnlyAndUndoRestores(t *test
 	f.answer(
 		map[string]string{"id": kn(e.note), "outcome": "archive", "reason": "ModelReasonArchive", "quote": "Noch den Parser umbauen"},
 		map[string]string{"id": kn(e.pitfall), "outcome": "project", "reason": "ModelReasonProject", "quote": "liefert der Server 410"},
-		// Rests on the title of the pull request, which a stranger may have written.
 		map[string]string{"id": kn(e.decision), "outcome": "project", "reason": "ModelReasonForeign", "quote": "Entschieden fuer SQLite statt Redis", "also": "feat: work on feat/x"},
 	)
 	f.merge(6, "feat/x", "main")
+	run := f.lastRun()
+	if !strings.Contains(run.Result, "3 proposed, 0 applied, 0 refused") {
+		t.Fatalf("run result: %q", run.Result)
+	}
+	res := resultsByKind(t, f.st, run.ID)
+	for _, id := range []int64{e.note, e.pitfall, e.decision} {
+		if res[id].State != store.ResultProposed {
+			t.Errorf("%s: %s", kn(id), res[id].State)
+		}
+		if k := f.get(id); !k.Scope.Same(before[id].Scope) || k.Status != "active" {
+			t.Errorf("%s changed without a person: %+v", kn(id), k)
+		}
+	}
+	if note := f.get(res[e.pitfall].NoteID); !strings.Contains(note.Body, "auch Gäste") {
+		t.Errorf("the proposal to lift does not say who reads it: %q", note.Body)
+	}
+	if note := f.get(res[e.note].NoteID); strings.Contains(note.Body, "auch Gäste") {
+		t.Errorf("the proposal to archive speaks of guests: %q", note.Body)
+	}
+	if contains(store.WorkflowAutoKinds, ResultKnowledgeRetire) || contains(store.WorkflowAutoKinds, ResultKnowledgePromote) {
+		t.Error("an owner can switch on the automatic approval of a verdict on an entry")
+	}
+}
+
+// KN-5651: whoever takes a verdict back needs the rights over the entry; an entry
+// that is held, staged or quarantined is not touched; and only the run's own
+// retirement is taken back, not a later one by hand. Each refusal has its counter-check.
+func TestUndoNeedsTheRightsAndOnlyTakesBackTheRunsOwnVerdict(t *testing.T) {
+	f := newBranchFixture(t)
+	e := f.scenario()
+	f.answer(
+		map[string]string{"id": kn(e.note), "outcome": "archive", "reason": "ModelReasonArchive", "quote": "Noch den Parser umbauen"},
+		map[string]string{"id": kn(e.pitfall), "outcome": "project", "reason": "ModelReasonProject", "quote": "liefert der Server 410"},
+	)
+	f.merge(11, "feat/x", "dev")
 	res := resultsByKind(t, f.st, f.lastRun().ID)
-	if res[e.note].State != store.ResultAuto || res[e.pitfall].State != store.ResultAuto || res[e.decision].State != store.ResultProposed {
-		t.Fatalf("states: %s %s %s", res[e.note].State, res[e.pitfall].State, res[e.decision].State)
+	for _, id := range []int64{e.note, e.pitfall} {
+		if _, err := AcceptProposal(f.st, res[id].NoteID, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.st.AddPerson("mia"); err != nil { // account 2: no role in the project
+		t.Fatal(err)
+	}
+
+	// No account, no undo: nothing changes.
+	if err := UndoAuto(f.st, res[e.pitfall].ID, 0, "nobody"); err == nil {
+		t.Fatal("undo without an account")
+	}
+	if k := f.get(e.pitfall); k.Scope.Branch != "" {
+		t.Fatalf("a refused undo moved the entry: %+v", k)
+	}
+
+	// A staged entry is not touched: the undo is refused. Counter-check: once it is trusted again, it works.
+	if err := f.st.UpdateKnowledge(e.pitfall, map[string]string{"confidence": "staged"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := UndoAuto(f.st, res[e.pitfall].ID, 1, "robin"); err == nil {
+		t.Fatal("undo of a staged entry")
+	}
+	if k := f.get(e.pitfall); k.Scope.Branch != "" {
+		t.Fatalf("a refused undo moved the staged entry: %+v", k)
+	}
+	if err := f.st.UpdateKnowledge(e.pitfall, map[string]string{"confidence": "trusted"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := UndoAuto(f.st, res[e.pitfall].ID, 1, "robin"); err != nil {
+		t.Fatalf("undo by the owner: %v", err)
+	}
+	if k := f.get(e.pitfall); k.Scope.Branch != "feat/x" {
+		t.Fatalf("after undo: %+v", k)
+	}
+
+	// A later retirement by hand is not the run's: it stays. Counter-check: the run's own is taken back.
+	if err := f.st.UpdateKnowledgeFromWeb(e.note, map[string]string{"status": "active"}, "robin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.RetireKnowledge(e.note, "von Hand, aus anderem Grund", "robin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := UndoAuto(f.st, res[e.note].ID, 1, "robin"); err == nil {
+		t.Fatal("undo took back a retirement by hand")
 	}
 	if k := f.get(e.note); k.Status != "deprecated" {
-		t.Errorf("auto archived: %+v", k)
+		t.Fatalf("the retirement by hand was undone: %+v", k)
 	}
-	if k := f.get(e.pitfall); k.Scope.Branch != "" || k.Status != "active" {
-		t.Errorf("auto lifted: %+v", k)
-	}
-	if k := f.get(e.decision); k.Scope.Branch != "feat/x" {
-		t.Errorf("a verdict on foreign evidence applied by itself: %+v", k)
-	}
-	for _, id := range []int64{e.note, e.pitfall} {
-		if err := UndoAuto(f.st, res[id].ID, 1, "robin"); err != nil {
-			t.Fatalf("undo %s: %v", kn(id), err)
-		}
-		if k := f.get(id); !k.Scope.Same(before[id].Scope) || k.Status != "active" || k.Body != before[id].Body || k.Title != before[id].Title {
-			t.Errorf("%s after undo: %+v", kn(id), k)
-		}
-	}
-	if got, _ := f.st.WorkflowResultByID(res[e.note].ID); got.State != store.ResultUndone {
-		t.Errorf("record after undo: %+v", got)
+	if got, _ := f.st.WorkflowResultByID(res[e.note].ID); got.State != store.ResultAccepted {
+		t.Fatalf("record of the refused undo: %+v", got)
 	}
 }
 
@@ -385,9 +463,6 @@ func TestTargetOnTheDefaultBranchIsTheProject(t *testing.T) {
 // what would happen, but no entry, log, note or record changes.
 func TestADryRunOfTheMergeDistillerWritesNothing(t *testing.T) {
 	f := newBranchFixture(t)
-	if err := f.st.SetWorkflowPolicy("person:1", f.org, store.WorkflowPolicy{AutoKinds: []string{ResultKnowledgeRetire}}); err != nil {
-		t.Fatal(err)
-	}
 	e := f.scenario()
 	// A merge without a run of the workflow on it: the pull request is recorded, the dispatcher has not ticked.
 	for _, state := range []string{"open", "merged"} {
@@ -419,7 +494,7 @@ func TestADryRunOfTheMergeDistillerWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _, err := f.st.WorkflowRunByID(run.ID)
-	if err != nil || got.State != store.RunDone || !got.DryRun || !strings.Contains(got.Result, "dry run: 2 would be proposed, 1 would be applied, 0 refused") {
+	if err != nil || got.State != store.RunDone || !got.DryRun || !strings.Contains(got.Result, "dry run: 3 would be proposed, 0 would be applied, 0 refused") {
 		t.Fatalf("run: %+v %v", got, err)
 	}
 	after := snapshot()
@@ -441,7 +516,7 @@ func TestADryRunOfTheMergeDistillerWritesNothing(t *testing.T) {
 		t.Errorf("real results of a dry run: %+v", real)
 	}
 	dry, err := f.st.WorkflowDryResultsOf(run.ID)
-	if err != nil || len(dry) != 3 || dry[0].Outcome != store.DryWouldApply || dry[1].Outcome != store.DryWouldPropose || !dry[0].EvidenceOK {
+	if err != nil || len(dry) != 3 || dry[0].Outcome != store.DryWouldPropose || dry[1].Outcome != store.DryWouldPropose || !dry[0].EvidenceOK {
 		t.Fatalf("dry results: %+v %v", dry, err)
 	}
 	if n := f.st.WorkflowProposalsWaiting(project); n != 0 {
@@ -579,11 +654,135 @@ func TestOnlyTheBlockCreatesVerdictsOnEntries(t *testing.T) {
 		t.Error("the block creates knowledge")
 	}
 	for _, kind := range []string{ResultKnowledgeRetire, ResultKnowledgePromote} {
-		if !contains(store.WorkflowAutoKinds, kind) || !contains(ResultKinds, kind) {
-			t.Errorf("%s is no kind an owner can set", kind)
+		if !contains(ResultKinds, kind) {
+			t.Errorf("%s is no kind of result", kind)
 		}
 	}
-	if spec, ok := InputByName("branch.knowledge"); !ok || spec.Foreign || !spec.Assembled {
+	if spec, ok := InputByName("branch.knowledge"); !ok || !spec.Foreign || !spec.Assembled {
 		t.Errorf("input: %+v", spec)
+	}
+}
+
+// The review of the independent reader: the entries are text an agent may have
+// written, so the input is foreign; a head that is a default or development
+// branch is not judged; a branch that was merged before is judged from its last
+// merge on; entries that do not fit in a run are named; and a run for a pull
+// request the server does not know says what is missing.
+func TestTheMergeDistillerKnowsWhatItMayNotJudge(t *testing.T) {
+	if spec, _ := InputByName("branch.knowledge"); !spec.Foreign {
+		t.Error("the text of the entries is not marked as foreign")
+	}
+	f := newBranchFixture(t)
+	e := f.scenario()
+	f.answer(map[string]string{"id": kn(e.note), "outcome": "archive", "reason": "ModelReasonArchive", "quote": "Noch den Parser umbauen"})
+
+	// dev into main: nothing is judged, no model call.
+	f.entry("dev", "", "trusted", "Notiz auf dev", "Eine Notiz, die auf dem Entwicklungsbranch steht.")
+	f.merge(20, "dev", "main")
+	if got := f.lastRun().Result; !strings.Contains(got, "default or development branch") || f.model.calls() != 0 {
+		t.Fatalf("a development branch: %q, %d calls", got, f.model.calls())
+	}
+
+	// A branch merged before: only what was written since its last merge.
+	time.Sleep(1100 * time.Millisecond)
+	f.merge(21, "feat/x", "dev")
+	if calls := f.model.calls(); calls != 1 {
+		t.Fatalf("calls: %d", calls)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	late := f.entry("feat/x", "", "trusted", "Spaete Notiz nach dem ersten Merge", "Diese Notiz entstand erst, nachdem der Branch einmal gemergt war.")
+	f.answer(map[string]string{"id": kn(late), "outcome": "archive", "reason": "ModelReasonLate", "quote": "entstand erst, nachdem"})
+	f.merge(22, "feat/x", "dev")
+	prompt := f.model.lastPrompt()
+	if !strings.Contains(prompt, "Spaete Notiz nach dem ersten Merge") || strings.Contains(prompt, "Todo auf feat/x") {
+		t.Errorf("the second merge of the branch judged what the first one saw:\n%s", prompt)
+	}
+	if got := f.lastRun().Result; !strings.Contains(got, "1 entries on feat/x") {
+		t.Errorf("run result: %q", got)
+	}
+
+	// More entries than one run takes: the rest is named, not silently dropped.
+	for i := 0; i < maxBranchEntries+2; i++ {
+		f.entry("feat/big", "", "trusted", fmt.Sprintf("Notiz %d auf feat/big", i), fmt.Sprintf("Text der Notiz %d, nur auf feat/big.", i))
+	}
+	f.merge(23, "feat/big", "dev")
+	if got := f.lastRun().Result; !strings.Contains(got, "2 more did not fit in this run") {
+		t.Errorf("run result: %q", got)
+	}
+
+	// A hand start for a pull request the server does not know has no head branch.
+	if _, err := f.st.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: project, Workflow: "melden", PR: 99}); err == nil {
+		if _, err := f.eng.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.lastRun().Result; !strings.Contains(got, "no known head branch") {
+			t.Errorf("run result: %q", got)
+		}
+	}
+}
+
+// Whoever accepts or undoes a verdict needs the rights over the entry, and a
+// change is written in the name of the person who accepted it. Counter-checks:
+// the same call by a lead works.
+func TestAcceptingAndUndoingAVerdictNeedsTheRightsOfThatPerson(t *testing.T) {
+	f := newBranchFixture(t)
+	e := f.scenario()
+	f.answer(
+		map[string]string{"id": kn(e.note), "outcome": "archive", "reason": "ModelReasonArchive", "quote": "Noch den Parser umbauen"},
+		map[string]string{"id": kn(e.pitfall), "outcome": "project", "reason": "ModelReasonProject", "quote": "liefert der Server 410"},
+	)
+	f.merge(30, "feat/x", "dev")
+	res := resultsByKind(t, f.st, f.lastRun().ID)
+	if _, err := f.st.AddAccount("lena", "", false); err != nil { // account 2
+		t.Fatal(err)
+	}
+	if _, err := f.st.AddAccount("mia", "", false); err != nil { // account 3, no role
+		t.Fatal(err)
+	}
+	code, _, err := f.st.CreateInvitation("person:1", 1, "", store.OrgMember, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.AcceptInvitation("person:2", code); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SetProjectRole("person:1", project, "person:2", store.RoleLead, false, store.RoleViaAPI); err != nil {
+		t.Fatal(err)
+	}
+	// mia has no role: she cannot accept, and nothing changes.
+	if _, err := AcceptProposal(f.st, res[e.note].NoteID, 3); err == nil {
+		t.Fatal("a person without a role accepted a verdict")
+	}
+	if k := f.get(e.note); k.Status != "active" {
+		t.Fatalf("a refused acceptance changed the entry: %+v", k)
+	}
+	// lena, a lead, accepts; the change is written in her name.
+	if _, err := AcceptProposal(f.st, res[e.note].NoteID, 2); err != nil {
+		t.Fatalf("accept by a lead: %v", err)
+	}
+	if k := f.get(e.note); k.Status != "deprecated" || !strings.HasPrefix(k.LastModifiedBy, "lena") {
+		t.Fatalf("entry: %+v", k)
+	}
+	if rs, _ := f.st.KnowledgeRetirements(e.note); len(rs) != 1 || !strings.HasPrefix(rs[0].RetiredBy, "lena") {
+		t.Fatalf("retirement log: %+v", rs)
+	}
+	if _, err := AcceptProposal(f.st, res[e.pitfall].NoteID, 2); err != nil {
+		t.Fatal(err)
+	}
+	// mia cannot undo either; the lead can, and the line of the log is marked.
+	if err := UndoAuto(f.st, res[e.note].ID, 3, "mia"); err == nil {
+		t.Fatal("a person without a role undid a retirement")
+	}
+	if err := UndoAuto(f.st, res[e.pitfall].ID, 3, "mia"); err == nil {
+		t.Fatal("a person without a role undid a lift")
+	}
+	if f.get(e.note).Status != "deprecated" || f.get(e.pitfall).Scope.Branch != "" {
+		t.Fatal("a refused undo changed an entry")
+	}
+	if err := UndoAuto(f.st, res[e.note].ID, 2, "lena"); err != nil {
+		t.Fatalf("undo by a lead: %v", err)
+	}
+	if k := f.get(e.note); k.Status != "active" {
+		t.Fatalf("after undo: %+v", k)
 	}
 }

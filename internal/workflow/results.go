@@ -284,6 +284,12 @@ func (g Gate) verdict(r Result, used map[string]int, account int64, person strin
 // approval covers knowledge, issues, criteria and relations, including the link
 // of an idea to a feature, which one click takes back.
 func (g Gate) autoApplies(r Result) bool {
+	// A verdict on an entry never applies by itself, whatever an older policy
+	// says: its quote comes from an entry an agent may have written, and lifting
+	// widens who reads it (REQ-101, KN-5651).
+	if isBranchKnowledgeKind(r.Kind) {
+		return false
+	}
 	return g.Policy.Auto(r.Kind) && (r.Kind == ResultKnowledge || g.trustedEvidence(r)) && (r.IdeaID == 0 || r.Kind == ResultRelation)
 }
 
@@ -436,6 +442,7 @@ func (w writer) note(r Result) store.Knowledge {
 		k.Title = fmt.Sprintf("%sAnforderung? IDEA-%d: %s", ResultTitlePrefix, r.IdeaID, r.Title)
 	case ResultKnowledgeRetire, ResultKnowledgePromote:
 		k.Title = branchNoteTitle(r)
+		k.Body += branchNoteNotice(r)
 	}
 	if k.Body == "" {
 		k.Body = r.Title
@@ -598,8 +605,21 @@ func AcceptProposal(st *store.Store, noteID, by int64) (string, error) {
 		return "", ErrProposalChanged
 	}
 	// A verdict on an entry holds only while the entry is where it was judged.
-	if isBranchKnowledgeKind(r.Kind) && checkBranchKnowledge(st, run.Project, account, r) != "" {
-		return "", ErrProposalChanged
+	if isBranchKnowledgeKind(r.Kind) {
+		if checkBranchKnowledge(st, run.Project, account, r) != "" {
+			return "", ErrProposalChanged
+		}
+		// The person who accepts needs the rights over the entry, too.
+		if ek, err := st.KnowledgeByID(r.KnowledgeID); err != nil || checkVerdictActor(st, run.Project, by, ek, r) != nil {
+			return "", ErrProposalAuthorGone
+		}
+	}
+	if isBranchKnowledgeKind(r.Kind) {
+		// A verdict on an entry changes it in the name of the person who
+		// accepted it, not of the account the run acts for.
+		if acc, err := st.AccountByPrincipalID(fmt.Sprintf("person:%d", by)); err == nil {
+			w.person = acc.Name
+		}
 	}
 	ref, err := w.apply(r, noteID)
 	if err != nil {
@@ -690,7 +710,7 @@ func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 		}
 		err = st.SetCriterionState(id, "waived", requestdomain.Evidence{Kind: "session", Ref: store.WorkflowRunRefPrefix + strconv.FormatInt(res.RunID, 10), Person: person})
 	case ResultKnowledgeRetire, ResultKnowledgePromote:
-		err = undoBranchKnowledge(st, res, person)
+		err = undoBranchKnowledge(st, res, by, person)
 	case ResultRelation:
 		if strings.HasPrefix(res.Ref, "FEAT-") {
 			err = undoIdeaLink(st, res)

@@ -5,6 +5,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -69,9 +71,17 @@ type BranchInput struct {
 	TargetIsProject bool
 	Entries         []BranchEntry
 	// Waiting entries already have a proposal of an earlier run that nobody
-	// decided yet; they are not offered again.
-	Waiting int
+	// decided yet; they are not offered again. Omitted entries did not fit in
+	// one run; they stay on the branch for the next one.
+	Waiting, Omitted int
+	// Since is the lower bound of what is judged (the last merge of the same
+	// head branch); Skip says why this merge judges nothing at all.
+	Since, Skip string
 }
+
+// developmentBranches are heads that are no feature branch: merging one of them
+// (dev into main) would sweep in everything ever written there.
+var developmentBranches = []string{"main", "master", "dev", "develop", "development", "trunk"}
 
 // branchKnowledge assembles the input branch.knowledge: the entries that apply
 // to the head branch alone and that every member of the project may read (an
@@ -98,7 +108,13 @@ func (a *assembler) branchKnowledge() (string, bool) {
 	if bi.Head == "" || a.pa == nil {
 		return "", true
 	}
-	list, err := a.st.BranchKnowledge(a.run.Project, bi.Head)
+	if slices.Contains(developmentBranches, bi.Head) {
+		bi.Skip = fmt.Sprintf("%s is a default or development branch, not a feature branch; its knowledge is not judged at a merge", bi.Head)
+		return "", true
+	}
+	n, _ := strconv.ParseInt(a.ev.SubjectID, 10, 64)
+	bi.Since = a.st.LastMergeOfHead(a.run.Project, bi.Head, n)
+	list, err := a.st.BranchKnowledge(a.run.Project, bi.Head, bi.Since)
 	if err != nil {
 		a.errs = append(a.errs, "branch knowledge: "+err.Error())
 		return "", true
@@ -113,7 +129,8 @@ func (a *assembler) branchKnowledge() (string, bool) {
 			continue
 		}
 		if len(bi.Entries) == maxBranchEntries {
-			break
+			bi.Omitted++
+			continue
 		}
 		bi.Entries = append(bi.Entries, BranchEntry{ID: k.ID, Type: k.Type, Title: oneLine(k.Title), Text: cut(strings.TrimSpace(k.Body), maxBranchEntryChars)})
 	}
@@ -147,9 +164,14 @@ var BranchKnowledge = BlockFunc(func(ctx context.Context, in Input) (store.Workf
 	bi := in.Data.Branch
 	switch {
 	case bi == nil || bi.Head == "":
-		return done("", "", "the head branch of the pull request is not known; nothing judged"), nil
+		return done("", "", "the pull request has no known head branch (GitHub has not reported it to this server); start the run for a pull request that was synchronised"), nil
+	case bi.Skip != "":
+		return done("", "", bi.Skip), nil
 	case len(bi.Entries) == 0:
 		note := fmt.Sprintf("no knowledge bound to %s that members read", bi.Head)
+		if bi.Since != "" {
+			note += " and was written since the last merge of that branch"
+		}
 		if bi.Waiting > 0 {
 			note += fmt.Sprintf("; %d already wait for a decision", bi.Waiting)
 		}
@@ -217,8 +239,12 @@ var BranchKnowledge = BlockFunc(func(ctx context.Context, in Input) (store.Workf
 		in.Propose(r)
 	}
 	kept := len(bi.Entries) - archive - project - target
-	return done(prompt, answer, fmt.Sprintf("%d entries on %s: %d to archive, %d to the project, %d to %s, %d left as they are (%d verdicts discarded, %d of a kind the workflow does not declare)",
-		len(bi.Entries), bi.Head, archive, project, target, orWord(bi.Base, "the target branch"), kept, discarded, undeclared)), nil
+	result := fmt.Sprintf("%d entries on %s: %d to archive, %d to the project, %d to %s, %d left as they are (%d verdicts discarded, %d of a kind the workflow does not declare)",
+		len(bi.Entries), bi.Head, archive, project, target, orWord(bi.Base, "the target branch"), kept, discarded, undeclared)
+	if bi.Omitted > 0 {
+		result += fmt.Sprintf("; %d more did not fit in this run and stay on the branch, start the run again for them", bi.Omitted)
+	}
+	return done(prompt, answer, result), nil
 })
 
 func orWord(s, fallback string) string {
@@ -285,29 +311,63 @@ func (w writer) applyBranchKnowledge(r Result) (string, error) {
 	by := w.actor()
 	var err error
 	if r.Kind == ResultKnowledgeRetire {
-		err = w.st.RetireKnowledge(r.KnowledgeID, fmt.Sprintf("branch %s was merged (workflow run %d); judged a working note of that branch", r.FromBranch, w.run.ID), by)
+		err = w.st.RetireKnowledge(r.KnowledgeID, retireReason(r.FromBranch, w.run.ID), by)
 	} else {
 		err = w.st.RescopeBranchKnowledge(r.KnowledgeID, w.run.Project, r.FromBranch, r.ToBranch, by)
 	}
 	return knref.Format(r.KnowledgeID), err
 }
 
+// retireReason is the fixed sentence written on an entry a run retired; undo
+// recognises the run's own retirement by it.
+func retireReason(branch string, runID int64) string {
+	return fmt.Sprintf("branch %s was merged (workflow run %d); judged a working note of that branch", branch, runID)
+}
+
+// checkVerdictActor is what the person who takes a verdict (accepts or undoes
+// it) must meet for the entry: the right to edit it, an entry the members may
+// know (not held back, not staged or quarantined). A lifted entry is read by
+// everyone who reads the project, so lifting it to the project also needs the
+// right to see the branches of the project: guests do not see branch entries.
+func checkVerdictActor(st *store.Store, project string, by int64, k store.Knowledge, r Result) error {
+	if by <= 0 {
+		return store.ErrWorkflowResult
+	}
+	pa := st.Access(store.Principal{ID: fmt.Sprintf("person:%d", by)})
+	if k.Confidence == "staged" || k.Confidence == "quarantined" || st.HeldFromMembers(store.HeldKnowledge, k.ID) ||
+		k.Scope.Project != project || k.Scope.Machine != "" || pa.CheckKnowledge(k, store.ActEdit) != nil {
+		return store.ErrWorkflowResult
+	}
+	if r.Kind == ResultKnowledgePromote && r.Target == TargetProject && !pa.Can(project, store.RightProjectInside) {
+		return store.ErrWorkflowResult
+	}
+	return nil
+}
+
 // undoBranchKnowledge takes a verdict back: a retired entry is active again, a
-// lifted one is where it was. It does so only if the entry is still as the
-// verdict left it.
-func undoBranchKnowledge(st *store.Store, res store.WorkflowResult, person string) error {
+// lifted one is where it was. It does so only if the person may edit the entry
+// and the entry is still as the verdict left it.
+func undoBranchKnowledge(st *store.Store, res store.WorkflowResult, by int64, person string) error {
 	var r Result
 	if json.Unmarshal([]byte(res.Payload), &r) != nil || r.KnowledgeID <= 0 || !isBranchKnowledgeKind(res.Kind) {
 		return store.ErrWorkflowResult
 	}
+	k, err := st.KnowledgeByID(r.KnowledgeID)
+	if err != nil {
+		return store.ErrWorkflowResult
+	}
+	if err := checkVerdictActor(st, res.Project, by, k, r); err != nil {
+		return err
+	}
 	if r.Kind == ResultKnowledgePromote {
 		return st.RescopeBranchKnowledge(r.KnowledgeID, res.Project, r.ToBranch, r.FromBranch, person)
 	}
-	k, err := st.KnowledgeByID(r.KnowledgeID)
-	if err != nil || k.Status != "deprecated" || k.Scope.Branch != r.FromBranch {
+	// Only this run's own retirement is taken back, not a later one by hand;
+	// the store checks that against the newest line of the retirement log.
+	if k.Status != "deprecated" || k.Scope.Branch != r.FromBranch {
 		return store.ErrWorkflowResult
 	}
-	return st.UpdateKnowledgeFromWeb(r.KnowledgeID, map[string]string{"status": "active"}, person)
+	return st.ReactivateRetiredKnowledge(r.KnowledgeID, retireReason(r.FromBranch, res.RunID), person)
 }
 
 // branchNoteTitle is the title of the staged entry a person accepts.
@@ -319,4 +379,13 @@ func branchNoteTitle(r Result) string {
 		return fmt.Sprintf("%sAuf Branch %s heben? %s: %s", ResultTitlePrefix, r.ToBranch, knref.Format(r.KnowledgeID), r.Title)
 	}
 	return fmt.Sprintf("%sAufs Projekt heben? %s: %s", ResultTitlePrefix, knref.Format(r.KnowledgeID), r.Title)
+}
+
+// branchNoteNotice is the line a proposal to lift an entry to the project
+// carries: who will read it afterwards.
+func branchNoteNotice(r Result) string {
+	if r.Kind == ResultKnowledgePromote && r.Target == TargetProject {
+		return "\n\nHinweis: Nach dem Heben aufs Projekt sieht jede Person mit Leserecht im Projekt den Eintrag, auch Gäste, die Branch-Einträge sonst nicht sehen."
+	}
+	return ""
 }

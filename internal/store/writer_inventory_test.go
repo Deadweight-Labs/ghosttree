@@ -728,6 +728,8 @@ var writerMethodClasses = map[string]string{
 	"MoveKnowledge":                 "write",
 	"RescopeBranchKnowledge":        "write",
 	"BranchKnowledge":               "read",
+	"LastMergeOfHead":               "read",
+	"ReactivateRetiredKnowledge":    "write",
 	"WorkflowWaitingKnowledgeIDs":   "read",
 	"MoveRequest":                   "write",
 	"UpsertSession":                 "write",

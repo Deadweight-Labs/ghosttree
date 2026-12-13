@@ -68,7 +68,7 @@ var Inputs = []InputSpec{
 	{Name: "pr.sessions.user_messages", Events: prEvents, Summary: "what people typed in the sessions of its commits, nothing the agents wrote", Assembled: true},
 	{Name: "pr.sessions.writes", Events: prEvents, Summary: "what the agents recorded in those sessions: ideas, pains, issues, knowledge, met criteria", Assembled: true, Foreign: true},
 	{Name: "pr.sessions.assistant", Events: prEvents, Summary: "what the agents answered in those sessions, shortened: the context of a wish, never a wish", Assembled: true, Foreign: true},
-	{Name: "branch.knowledge", Events: []string{store.EventPRMerged}, Summary: "the entries that applied to the merged branch only, as far as every member reads them", Assembled: true},
+	{Name: "branch.knowledge", Events: []string{store.EventPRMerged}, Summary: "the entries that applied to the merged branch only, as far as every member reads them", Assembled: true, Foreign: true},
 	{Name: "knowledge.related", Events: prEvents, Summary: "knowledge of the project its title finds", Assembled: true},
 	{Name: "requests.open", Summary: "the open issues of the project", Assembled: true},
 	{Name: "requests.criteria", Summary: "the open issues of the project with their criteria, as AC-<issue>.<number>", Assembled: true},

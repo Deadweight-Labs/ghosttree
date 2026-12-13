@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 )
@@ -26,11 +27,11 @@ func TestRescopeBranchKnowledgeChangesOnlyTheScopeAndChecksWhereTheEntryIs(t *te
 	branchEntry(t, s, "p", "", "", "project wide")
 	branchEntry(t, s, "p", "feat/x", "box", "machine bound")
 	branchEntry(t, s, "q", "feat/x", "", "other project")
-	got, err := s.BranchKnowledge("p", "feat/x")
+	got, err := s.BranchKnowledge("p", "feat/x", "")
 	if err != nil || len(got) != 1 || got[0].ID != a {
 		t.Fatalf("branch knowledge: %+v %v", got, err)
 	}
-	if none, _ := s.BranchKnowledge("p", ""); len(none) != 0 {
+	if none, _ := s.BranchKnowledge("p", "", ""); len(none) != 0 {
 		t.Fatalf("no branch is no question: %+v", none)
 	}
 	before, _ := s.KnowledgeByID(a)
@@ -67,5 +68,48 @@ func TestRescopeBranchKnowledgeChangesOnlyTheScopeAndChecksWhereTheEntryIs(t *te
 	// An entry that waits in a proposal is reported, nothing else.
 	if waiting, err := s.WorkflowWaitingKnowledgeIDs("p"); err != nil || len(waiting) != 0 {
 		t.Fatalf("waiting: %+v %v", waiting, err)
+	}
+}
+
+// REQ-101: the lower bound keeps a merge from judging what an earlier merge of
+// the same branch already saw; a retirement is taken back only while it is the
+// newest line of the log and not yet undone.
+func TestBranchKnowledgeSinceAndReactivateRetiredKnowledge(t *testing.T) {
+	s := openTest(t)
+	a := branchEntry(t, s, "p", "feat/x", "", "old note")
+	time.Sleep(1100 * time.Millisecond)
+	cut := time.Now().UTC().Format(time.RFC3339)
+	time.Sleep(1100 * time.Millisecond)
+	b := branchEntry(t, s, "p", "feat/x", "", "new note")
+	if got, _ := s.BranchKnowledge("p", "feat/x", cut); len(got) != 1 || got[0].ID != b {
+		t.Fatalf("since: %+v", got)
+	}
+	if got, _ := s.BranchKnowledge("p", "feat/x", ""); len(got) != 2 {
+		t.Fatalf("without a bound: %+v", got)
+	}
+	if err := s.RetireKnowledge(a, "reason one", "robin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReactivateRetiredKnowledge(a, "another reason", "robin"); !errors.Is(err, ErrNotWhereExpected) {
+		t.Fatalf("a retirement with another reason: %v", err)
+	}
+	if k, _ := s.KnowledgeByID(a); k.Status != "deprecated" {
+		t.Fatalf("a refused reactivation changed the entry: %+v", k)
+	}
+	if err := s.ReactivateRetiredKnowledge(a, "reason one", "robin"); err != nil {
+		t.Fatal(err)
+	}
+	if k, _ := s.KnowledgeByID(a); k.Status != "active" {
+		t.Fatalf("after: %+v", k)
+	}
+	// A second retirement, by hand: the line of the first is no longer the newest.
+	if err := s.RetireKnowledge(a, "by hand", "robin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReactivateRetiredKnowledge(a, "reason one", "robin"); !errors.Is(err, ErrNotWhereExpected) {
+		t.Fatalf("an older line was taken back: %v", err)
+	}
+	if k, _ := s.KnowledgeByID(a); k.Status != "deprecated" {
+		t.Fatalf("entry: %+v", k)
 	}
 }

@@ -240,11 +240,13 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   read, and gives each one outcome with a reason and a quote from the entry:
   archive it (retired with a reason, never deleted), lift it to the project, or
   lift it to the branch the change was merged into. The results are the new
-  kinds `knowledge_retire` and `knowledge_promote`. By default a person
-  accepts each one; the owner may switch on the automatic approval per kind,
-  which applies only when the quotes are from the entry itself. Only where an
-  entry applies, or whether it still does, changes, never its text, and an
-  accepted or automatic verdict can be undone from the run page.
+  kinds `knowledge_retire` and `knowledge_promote`. Every verdict is a
+  proposal that a person with the right to edit the entry accepts; none
+  applies by itself, since an entry's text may come from an agent. Only where
+  an entry applies, or whether it still does, changes, never its text, and an
+  accepted verdict can be undone from the run page. Only entries written since
+  the last merge of the same branch are judged, and default or development
+  branches (such as dev into main) are not.
 
 - Docker: a `Dockerfile` (static `ctx` on a base without a shell, run as an
   unprivileged user, read-only file system), an image per release on
