@@ -205,7 +205,7 @@ func DefaultCatalog() Catalog {
 		{Name: PRReviewName, Version: "v1", Summary: "at the opening of a pull request and at each push: for every criterion of the requests it touches, proven, open or contradicted by the diff, with the place in the diff; shown as the check run 'ghosttree Review'",
 			Events:  reviewEvents,
 			Inputs:  []string{"pr.text", "pr.commits", "pr.files", "pr.diff", "pr.review_scope"},
-			Results: []string{ResultReview}, Model: true, Instruction: true, Run: PRReview},
+			Results: []string{ResultReview, ResultComment}, Model: true, Instruction: true, Run: PRReview},
 		{Name: IdeaMatchName, Version: "v1", Summary: "a new idea next to the ideas and features there are: a comment and links to features", Events: []string{store.EventIdeaCreated},
 			Inputs: []string{"idea.text", "idea.related", "features.related"}, Results: []string{ResultComment, ResultRelation}, Model: true, Instruction: true, Research: true, Run: IdeaMatch},
 		{Name: CriteriaName, Version: "v1", Summary: "a closed discussion: requirements for the concept, nothing while a decision is open", Events: []string{store.EventIdeaDiscussionClosed},

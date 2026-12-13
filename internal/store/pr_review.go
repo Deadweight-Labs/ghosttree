@@ -20,9 +20,16 @@ const (
 	ReviewRunning = "running"
 	ReviewPass    = "pass"
 	ReviewBlock   = "block"
-	// ReviewFailed: the run ended without a verdict. It blocks like a failure,
-	// since a gate that lets an unreviewed commit through is no gate.
+	// ReviewFailed: the run ended without a verdict (model, budget, timeout, a
+	// run that died). GitHub shows it neutral with the reason; ghosttree holds the
+	// merge until an owner releases it or a new run gives a verdict.
 	ReviewFailed = "failed"
+	// ReviewSkipped: no run reviewed this commit (the dispatcher or the engine
+	// skipped it); shown and held like ReviewFailed.
+	ReviewSkipped = "skipped"
+	// ReviewEmpty: the pull request touches no request; there is nothing to
+	// judge. GitHub shows it neutral, ghosttree releases it.
+	ReviewEmpty = "empty"
 )
 
 // Verdicts per criterion.
@@ -38,6 +45,7 @@ const (
 	CheckStateInProgress = "in_progress"
 	CheckStateSuccess    = "success"
 	CheckStateFailure    = "failure"
+	CheckStateNeutral    = "neutral"
 )
 
 // Why nothing is on GitHub (PRReview.PublishNote); the run page and the pull
@@ -93,6 +101,10 @@ type PRReview struct {
 	CheckRunID                          int64
 	CheckState, PublishNote             string
 	CreatedAt, FinishedAt               string
+	// Reason says why a review has no verdict (failed, skipped). Bot: the workflow
+	// asked for the comment and the review of the bot.
+	Reason string
+	Bot    bool
 }
 
 // Passed says the review found nothing that holds the merge.
@@ -145,7 +157,9 @@ CREATE TABLE IF NOT EXISTS pr_reviews(
   pr INTEGER NOT NULL,
   head_sha TEXT NOT NULL,
   run_id INTEGER NOT NULL DEFAULT 0,
-  state TEXT NOT NULL CHECK(state IN ('running','pass','block','failed')),
+  state TEXT NOT NULL CHECK(state IN ('running','pass','block','failed','skipped','empty')),
+  reason TEXT NOT NULL DEFAULT '',
+  bot INTEGER NOT NULL DEFAULT 0,
   items TEXT NOT NULL DEFAULT '[]',
   proven INTEGER NOT NULL DEFAULT 0,
   open_n INTEGER NOT NULL DEFAULT 0,
@@ -179,13 +193,13 @@ func ensurePRReview(db *sql.DB) error {
 	return err
 }
 
-const prReviewCols = `id, run_id, project, pr, head_sha, state, items, proven, open_n, contradicted, blocked, check_run_id, check_state, publish_note, created_at, finished_at`
+const prReviewCols = `id, run_id, project, pr, head_sha, state, items, proven, open_n, contradicted, blocked, check_run_id, check_state, publish_note, created_at, finished_at, reason, bot`
 
 func scanPRReview(r rowScanner) (PRReview, error) {
 	var v PRReview
 	var items string
 	if err := r.Scan(&v.ID, &v.RunID, &v.Project, &v.PR, &v.HeadSHA, &v.State, &items, &v.Proven, &v.Open, &v.Contradicted, &v.Blocked,
-		&v.CheckRunID, &v.CheckState, &v.PublishNote, &v.CreatedAt, &v.FinishedAt); err != nil {
+		&v.CheckRunID, &v.CheckState, &v.PublishNote, &v.CreatedAt, &v.FinishedAt, &v.Reason, &v.Bot); err != nil {
 		return v, err
 	}
 	_ = json.Unmarshal([]byte(items), &v.Items)
@@ -195,10 +209,10 @@ func scanPRReview(r rowScanner) (PRReview, error) {
 // BeginPRReview marks a review of a head commit as running; a review of the
 // same commit that exists is started over (the check run on GitHub stays the
 // same one).
-func (s *Store) BeginPRReview(project string, pr int64, headSHA string, runID int64) (PRReview, error) {
+func (s *Store) BeginPRReview(project string, pr int64, headSHA string, runID int64, bot bool) (PRReview, error) {
 	if s.writer != nil {
-		return queueValue(s, []any{project, pr, headSHA, runID}, func(d *Store, p []any) (PRReview, error) {
-			return d.BeginPRReview(p[0].(string), p[1].(int64), p[2].(string), p[3].(int64))
+		return queueValue(s, []any{project, pr, headSHA, runID, bot}, func(d *Store, p []any) (PRReview, error) {
+			return d.BeginPRReview(p[0].(string), p[1].(int64), p[2].(string), p[3].(int64), p[4].(bool))
 		})
 	}
 	project = scopeNormalize(project)
@@ -206,9 +220,9 @@ func (s *Store) BeginPRReview(project string, pr int64, headSHA string, runID in
 		return PRReview{}, errors.New("pr review: a pull request and a head commit are needed")
 	}
 	ts := now()
-	if _, err := s.db.Exec(`INSERT INTO pr_reviews(project,pr,head_sha,run_id,state,created_at) VALUES(?,?,?,?,?,?)
-		ON CONFLICT(project,pr,head_sha) DO UPDATE SET run_id=excluded.run_id, state=excluded.state, items='[]', proven=0, open_n=0, contradicted=0, blocked=0, finished_at='', publish_note='', created_at=excluded.created_at`,
-		project, pr, headSHA, runID, ReviewRunning, ts); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO pr_reviews(project,pr,head_sha,run_id,state,created_at,bot) VALUES(?,?,?,?,?,?,?)
+		ON CONFLICT(project,pr,head_sha) DO UPDATE SET run_id=excluded.run_id, state=excluded.state, items='[]', proven=0, open_n=0, contradicted=0, blocked=0, finished_at='', reason='', publish_note='', created_at=excluded.created_at, bot=excluded.bot`,
+		project, pr, headSHA, runID, ReviewRunning, ts, boolInt(bot)); err != nil {
 		return PRReview{}, err
 	}
 	return scanPRReview(s.db.QueryRow(`SELECT `+prReviewCols+` FROM pr_reviews WHERE project=? AND pr=? AND head_sha=?`, project, pr, headSHA))
@@ -216,14 +230,14 @@ func (s *Store) BeginPRReview(project string, pr int64, headSHA string, runID in
 
 // FinishPRReview stores the verdict of a review. state is ReviewPass,
 // ReviewBlock or ReviewFailed.
-func (s *Store) FinishPRReview(id int64, state string, items []ReviewItem) (PRReview, error) {
+func (s *Store) FinishPRReview(id int64, state string, items []ReviewItem, reason string) (PRReview, error) {
 	if s.writer != nil {
-		return queueValue(s, []any{id, state, items}, func(d *Store, p []any) (PRReview, error) {
-			return d.FinishPRReview(p[0].(int64), p[1].(string), p[2].([]ReviewItem))
+		return queueValue(s, []any{id, state, items, reason}, func(d *Store, p []any) (PRReview, error) {
+			return d.FinishPRReview(p[0].(int64), p[1].(string), p[2].([]ReviewItem), p[3].(string))
 		})
 	}
 	switch state {
-	case ReviewPass, ReviewBlock, ReviewFailed:
+	case ReviewPass, ReviewBlock, ReviewFailed, ReviewEmpty, ReviewSkipped:
 	default:
 		return PRReview{}, errors.New("pr review: unknown state")
 	}
@@ -242,8 +256,8 @@ func (s *Store) FinishPRReview(id int64, state string, items []ReviewItem) (PRRe
 		}
 	}
 	raw, _ := json.Marshal(items)
-	if _, err := s.db.Exec(`UPDATE pr_reviews SET state=?, items=?, proven=?, open_n=?, contradicted=?, blocked=?, finished_at=? WHERE id=?`,
-		state, string(raw), proven, open, contradicted, blocked, now(), id); err != nil {
+	if _, err := s.db.Exec(`UPDATE pr_reviews SET state=?, items=?, proven=?, open_n=?, contradicted=?, blocked=?, finished_at=?, reason=? WHERE id=?`,
+		state, string(raw), proven, open, contradicted, blocked, now(), cutRunes(reason, 300), id); err != nil {
 		return PRReview{}, err
 	}
 	return scanPRReview(s.db.QueryRow(`SELECT `+prReviewCols+` FROM pr_reviews WHERE id=?`, id))
@@ -406,18 +420,30 @@ func (s *Store) OverridePRGate(actorPrincipal, project string, pr int64, seenHea
 	if seenHead == "" || seenHead != head {
 		return PRReviewOverride{}, fmt.Errorf("%w: the pull request has moved, please look at it again", ErrOverrideRefused)
 	}
+	ts := now()
 	var state string
 	var reviewID int64
-	if err := tx.QueryRow(`SELECT state, id FROM pr_reviews WHERE project=? AND pr=? AND head_sha=?`, project, pr, head).Scan(&state, &reviewID); err != nil {
-		return PRReviewOverride{}, fmt.Errorf("%w: the head commit has no review yet", ErrOverrideRefused)
-	}
-	if seenReview != reviewID {
+	switch err := tx.QueryRow(`SELECT state, id FROM pr_reviews WHERE project=? AND pr=? AND head_sha=?`, project, pr, head).Scan(&state, &reviewID); {
+	case errors.Is(err, sql.ErrNoRows):
+		// No run has reviewed this commit (it is pending, or its run was skipped):
+		// the owner may release it all the same. A placeholder review gives the
+		// check run on GitHub something to be written for.
+		if seenReview != 0 {
+			return PRReviewOverride{}, fmt.Errorf("%w: the review has changed, please look at it again", ErrOverrideRefused)
+		}
+		if _, err := tx.Exec(`INSERT INTO pr_reviews(project,pr,head_sha,state,reason,created_at,finished_at) VALUES(?,?,?,?,?,?,?)`,
+			project, pr, head, ReviewSkipped, "no review ran for this commit", ts, ts); err != nil {
+			return PRReviewOverride{}, err
+		}
+		state = ReviewSkipped
+	case err != nil:
+		return PRReviewOverride{}, err
+	case seenReview != reviewID:
 		return PRReviewOverride{}, fmt.Errorf("%w: the review has changed, please look at it again", ErrOverrideRefused)
 	}
-	if state == ReviewPass || state == ReviewRunning {
+	if state == ReviewPass || state == ReviewEmpty {
 		return PRReviewOverride{}, fmt.Errorf("%w: the review does not block", ErrOverrideRefused)
 	}
-	ts := now()
 	res, err := tx.Exec(`INSERT INTO pr_review_overrides(project,pr,head_sha,person,reason,created_at) VALUES(?,?,?,?,?,?)`, project, pr, head, person, reason, ts)
 	if err != nil {
 		return PRReviewOverride{}, err
@@ -476,23 +502,27 @@ func (s *Store) PRGateFor(project string, pr int64) (PRGate, error) {
 			break
 		}
 	}
-	if cur == nil || cur.State == ReviewRunning {
-		return PRGate{State: GatePending, Review: cur}, nil
-	}
 	g := PRGate{State: GateReleased, Review: cur}
-	if !cur.Passed() {
+	holds := cur == nil || (cur.State != ReviewPass && cur.State != ReviewEmpty)
+	if holds {
 		g.State = GateBlocked
-		for _, i := range cur.Items {
-			if i.Blocks() {
-				g.Blocking = append(g.Blocking, i)
+		if cur == nil || cur.State == ReviewRunning {
+			g.State = GatePending
+		}
+		if cur != nil {
+			for _, i := range cur.Items {
+				if i.Blocks() {
+					g.Blocking = append(g.Blocking, i)
+				}
 			}
 		}
+		// An owner's override of exactly this commit, also while it is pending.
 		overrides, err := s.PRReviewOverrides(project, pr)
 		if err != nil {
 			return g, err
 		}
 		for _, o := range overrides {
-			if o.HeadSHA == cur.HeadSHA {
+			if o.HeadSHA == head {
 				o := o
 				g.State, g.Override = GateOverridden, &o
 				break
@@ -502,6 +532,97 @@ func (s *Store) PRGateFor(project string, pr int64) (PRGate, error) {
 	return g, nil
 }
 
+// FailStalePRReviews ends the reviews that have been running since before the
+// cut (a run that died with the process, a block that never returned): they
+// become failed with a reason, so that the check run does not hang on running
+// and an owner can release the commit. It returns how many there were.
+func (s *Store) FailStalePRReviews(before time.Time) (int, error) {
+	if s.writer != nil {
+		return queueValue(s, []any{before.UTC().Format(time.RFC3339)}, func(d *Store, p []any) (int, error) {
+			t, err := time.Parse(time.RFC3339, p[0].(string))
+			if err != nil {
+				return 0, err
+			}
+			return d.FailStalePRReviews(t)
+		})
+	}
+	ts := now()
+	res, err := s.db.Exec(`UPDATE pr_reviews SET state=?, reason=?, finished_at=? WHERE state=? AND created_at<?`,
+		ReviewFailed, "the run did not finish", ts, ReviewRunning, before.UTC().Format(time.RFC3339))
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+// SkipOrphanPRReviews writes a skipped review for every open pull request whose
+// head commit no run has reviewed although a workflow of the review is switched
+// on: the dispatcher or the engine skipped the run (rate, rights of the author),
+// or it ended without a verdict. The required check would otherwise be missing
+// for ever. A head that waits in the window, has a queued or running run, or is
+// younger than quiet is left alone. It returns the reviews it made.
+func (s *Store) SkipOrphanPRReviews(quiet time.Duration, limit int) ([]PRReview, error) {
+	if s.writer != nil {
+		return queueValue(s, []any{int64(quiet / time.Second), limit}, func(d *Store, p []any) ([]PRReview, error) {
+			return d.SkipOrphanPRReviews(time.Duration(p[0].(int64))*time.Second, p[1].(int))
+		})
+	}
+	cut := time.Now().UTC().Add(-quiet).Format(time.RFC3339)
+	recent := time.Now().UTC().Add(-7 * 24 * time.Hour).Format(time.RFC3339)
+	rows, err := s.db.Query(`SELECT p.project, p.number, p.head_sha FROM git_pull_requests p
+		WHERE p.state='open' AND p.head_sha!='' AND p.head_at<=? AND p.updated_at>=?
+		AND EXISTS(SELECT 1 FROM workflow_defs d WHERE d.project=p.project AND d.enabled=1 AND d.uses LIKE 'ghosttree/pr-review%' AND d.event IN ('pr.opened','pr.pushed'))
+		AND NOT EXISTS(SELECT 1 FROM pr_reviews r WHERE r.project=p.project AND r.pr=p.number AND r.head_sha=p.head_sha)
+		AND NOT EXISTS(SELECT 1 FROM pr_review_pending q WHERE q.project=p.project AND q.pr=p.number)
+		AND NOT EXISTS(SELECT 1 FROM workflow_events e WHERE e.project=p.project AND e.subject_kind='pr' AND e.subject_id=CAST(p.number AS TEXT) AND e.kind IN ('pr.opened','pr.pushed') AND e.dispatched_at='')
+		AND NOT EXISTS(SELECT 1 FROM workflow_runs w JOIN workflow_events e ON e.id=w.event_id WHERE e.project=p.project AND e.subject_kind='pr' AND e.subject_id=CAST(p.number AS TEXT) AND w.state IN ('queued','running'))
+		ORDER BY p.number LIMIT ?`, cut, recent, limit)
+	if err != nil {
+		return nil, err
+	}
+	type orphan struct {
+		project, head string
+		pr            int64
+	}
+	var list []orphan
+	for rows.Next() {
+		var o orphan
+		if err := rows.Scan(&o.project, &o.pr, &o.head); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		list = append(list, o)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []PRReview
+	for _, o := range list {
+		reason := "no run reviewed this commit"
+		var state, why string
+		if err := s.db.QueryRow(`SELECT w.state, w.reason FROM workflow_runs w JOIN workflow_events e ON e.id=w.event_id
+			WHERE e.project=? AND e.subject_kind='pr' AND e.subject_id=? ORDER BY w.id DESC LIMIT 1`, o.project, fmt.Sprint(o.pr)).Scan(&state, &why); err == nil && why != "" {
+			reason = "the run was " + state + ": " + why
+		}
+		ts := now()
+		res, err := s.db.Exec(`INSERT OR IGNORE INTO pr_reviews(project,pr,head_sha,state,reason,created_at,finished_at) VALUES(?,?,?,?,?,?,?)`,
+			o.project, o.pr, o.head, ReviewSkipped, cutRunes(reason, 300), ts, ts)
+		if err != nil {
+			return out, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			rv, err := scanPRReview(s.db.QueryRow(`SELECT `+prReviewCols+` FROM pr_reviews WHERE project=? AND pr=? AND head_sha=?`, o.project, o.pr, o.head))
+			if err != nil {
+				return out, err
+			}
+			out = append(out, rv)
+		}
+	}
+	return out, nil
+}
+
 // PRReviewsToSync lists the reviews whose check run on GitHub differs from what
 // it should show: the verdict is in but the run still says running or nothing,
 // or an owner overrode a blocked head commit. The publisher writes them.
@@ -509,9 +630,9 @@ func (s *Store) PRReviewsToSync(limit int) ([]PRReview, error) {
 	if s.reader != nil {
 		return s.reader.PRReviewsToSync(limit)
 	}
-	rows, err := s.db.Query(`SELECT `+prReviewCols+` FROM pr_reviews r WHERE r.state IN ('pass','block','failed') AND r.publish_note NOT IN ('no_app','commit_gone')
-		AND (r.check_state NOT IN ('success','failure') OR
-		     (r.check_state='failure' AND EXISTS(SELECT 1 FROM pr_review_overrides o WHERE o.project=r.project AND o.pr=r.pr AND o.head_sha=r.head_sha)))
+	rows, err := s.db.Query(`SELECT `+prReviewCols+` FROM pr_reviews r WHERE r.state IN ('pass','block','failed','skipped','empty') AND r.publish_note NOT IN ('no_app','commit_gone')
+		AND (r.check_state NOT IN ('success','failure','neutral') OR
+		     (r.check_state IN ('failure','neutral') AND EXISTS(SELECT 1 FROM pr_review_overrides o WHERE o.project=r.project AND o.pr=r.pr AND o.head_sha=r.head_sha)))
 		AND r.finished_at>=? ORDER BY r.id LIMIT ?`, time.Now().UTC().Add(-24*time.Hour).Format(time.RFC3339), limit)
 	if err != nil {
 		return nil, err

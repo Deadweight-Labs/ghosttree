@@ -40,17 +40,16 @@ type ReviewForge interface {
 }
 
 // ReviewPublisher writes reviews to GitHub. A nil Forge keeps the reviews in
-// ghosttree only (and says so on the run); Bot says the App holds "Pull
-// requests: write".
+// ghosttree only (and says so on the run). The comment and the review of the
+// bot are written only for a review whose workflow declares `results: comment`
+// (PRReview.Bot), and only where the App holds "Pull requests: write".
 type ReviewPublisher struct {
 	Store *store.Store
 	Forge ReviewForge
 	// BaseURL is the address the links of the check run lead to; empty writes
 	// no links, as for the check run of the requirements list.
 	BaseURL string
-	// Bot: write the comment and the review of the bot as well.
-	Bot bool
-	Now func() time.Time
+	Now     func() time.Time
 	// OnError is told about errors that nobody else sees.
 	OnError func(error)
 
@@ -107,8 +106,8 @@ func (p *ReviewPublisher) link(project string, runID int64) string {
 
 // Begin stores a review of a head commit as running and shows it as running on
 // GitHub.
-func (p *ReviewPublisher) Begin(ctx context.Context, runID int64, project string, pr int64, head string) (store.PRReview, error) {
-	rv, err := p.Store.BeginPRReview(project, pr, head, runID)
+func (p *ReviewPublisher) Begin(ctx context.Context, runID int64, project string, pr int64, head string, bot bool) (store.PRReview, error) {
+	rv, err := p.Store.BeginPRReview(project, pr, head, runID, bot)
 	if err != nil {
 		return rv, err
 	}
@@ -116,22 +115,37 @@ func (p *ReviewPublisher) Begin(ctx context.Context, runID int64, project string
 }
 
 // Finish stores the verdict and shows it. A nil outcome means the run ended
-// without one.
-func (p *ReviewPublisher) Finish(ctx context.Context, id int64, o *ReviewOutcome) (store.PRReview, error) {
+// without one, with the reason.
+func (p *ReviewPublisher) Finish(ctx context.Context, id int64, o *ReviewOutcome, reason string) (store.PRReview, error) {
 	state, items := store.ReviewFailed, []store.ReviewItem(nil)
 	if o != nil {
-		state, items = o.State, o.Items
+		state, items, reason = o.State, o.Items, ""
 	}
-	rv, err := p.Store.FinishPRReview(id, state, items)
+	rv, err := p.Store.FinishPRReview(id, state, items, reason)
 	if err != nil {
 		return rv, err
 	}
 	return p.publish(ctx, rv)
 }
 
-// Sweep writes what GitHub does not show yet: a verdict that could not be
-// written (no right at the time, a rate limit), and the override of an owner.
+// reviewStale is how long a review may stay running before it counts as dead.
+const reviewStale = 30 * time.Minute
+
+// reviewQuiet is how long a head commit without a review waits before the sweep
+// writes a skipped one for it: long enough for its run to be made and to finish.
+const reviewQuiet = 3 * time.Minute
+
+// Sweep ends the reviews that run for too long, writes a skipped review for a
+// head commit no run reviewed, and writes what GitHub does not show yet: a
+// verdict that could not be written (no right at the time, a rate limit), the
+// override of an owner.
 func (p *ReviewPublisher) Sweep(ctx context.Context) {
+	if _, err := p.Store.FailStalePRReviews(p.now().Add(-reviewStale)); err != nil {
+		p.report(fmt.Errorf("stale reviews: %w", err))
+	}
+	if _, err := p.Store.SkipOrphanPRReviews(reviewQuiet, 50); err != nil {
+		p.report(fmt.Errorf("skipped reviews: %w", err))
+	}
 	list, err := p.Store.PRReviewsToSync(50)
 	if err != nil {
 		p.report(fmt.Errorf("review sync: %w", err))
@@ -151,6 +165,8 @@ func (p *ReviewPublisher) Sweep(ctx context.Context) {
 func (p *ReviewPublisher) Loop(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
+	// At the start too: runs that died with the last process are ended at once.
+	p.Sweep(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -207,9 +223,12 @@ func (p *ReviewPublisher) publish(ctx context.Context, rv store.PRReview) (store
 		state = store.CheckStateSuccess
 	case forge.CheckFailure:
 		state = store.CheckStateFailure
+	case forge.CheckNeutral:
+		state = store.CheckStateNeutral
 	}
 	rv, err = note(id, state, "")
-	if err != nil || rv.State == store.ReviewRunning || !p.Bot {
+	// Comment and review of the bot only where the workflow asked for them.
+	if err != nil || rv.State == store.ReviewRunning || !rv.Bot {
 		return rv, err
 	}
 	p.bot(ctx, inst, rv, private, overridden)
@@ -247,10 +266,13 @@ func (p *ReviewPublisher) bot(ctx context.Context, inst int64, rv store.PRReview
 	if handle(err) {
 		return
 	}
-	if reviewed != rv.HeadSHA {
-		verdict := forge.ReviewRequestChanges
-		if rv.Passed() || overridden {
-			verdict = forge.ReviewApprove
+	// The App never approves: an approval could satisfy a required review of the
+	// branch protection. It asks for changes while the review blocks, and
+	// otherwise only comments; no verdict (failed, skipped) adds no review.
+	if reviewed != rv.HeadSHA && (rv.State == store.ReviewBlock || rv.State == store.ReviewPass) {
+		verdict := forge.ReviewComment
+		if rv.State == store.ReviewBlock && !overridden {
+			verdict = forge.ReviewRequestChanges
 		}
 		if _, err := p.Forge.SubmitPullReview(ctx, inst, rv.Project, rv.PR, rv.HeadSHA, verdict, reviewHeadline(rv, private, overridden)); handle(err) {
 			return
@@ -281,12 +303,14 @@ func reviewHeadline(rv store.PRReview, private, overridden bool) string {
 	switch {
 	case rv.State == store.ReviewRunning:
 		return "Review is running"
-	case overridden && rv.State != store.ReviewPass:
+	case overridden && rv.State != store.ReviewPass && rv.State != store.ReviewEmpty:
 		return "Released by an owner although the review blocks"
 	case rv.State == store.ReviewFailed:
 		return "The review did not run to its end"
-	case rv.State == store.ReviewPass && total == 0:
-		return "No criterion of a request is touched"
+	case rv.State == store.ReviewSkipped:
+		return "No review ran for this commit"
+	case rv.State == store.ReviewEmpty:
+		return "The pull request touches no request, nothing to review"
 	case rv.State == store.ReviewPass:
 		return fmt.Sprintf("All %s checked, none blocks the merge", plural(total, "criterion", "criteria"))
 	}
@@ -301,10 +325,17 @@ func renderReviewCheck(rv store.PRReview, private, overridden bool, link string)
 		run.Conclusion = forge.CheckInProgress
 		run.Summary = "ghosttree reads the change against the requests this pull request touches."
 		return run
-	case rv.State == store.ReviewPass || overridden:
+	case overridden:
 		run.Conclusion = forge.CheckSuccess
-	default:
+	case rv.State == store.ReviewPass:
+		run.Conclusion = forge.CheckSuccess
+	case rv.State == store.ReviewBlock:
 		run.Conclusion = forge.CheckFailure
+	default:
+		// No verdict (failed, skipped) or nothing to judge (empty): neutral, with
+		// the reason, so that an infrastructure failure never reads as a verdict
+		// on the change.
+		run.Conclusion = forge.CheckNeutral
 	}
 	run.Summary = renderReviewBody(rv, private, overridden, link)
 	return run
@@ -315,8 +346,15 @@ func renderReviewCheck(rv store.PRReview, private, overridden bool, link string)
 func renderReviewBody(rv store.PRReview, private, overridden bool, link string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "**%s**\n\n", reviewHeadline(rv, private, overridden))
-	if rv.State != store.ReviewFailed {
+	switch rv.State {
+	case store.ReviewPass, store.ReviewBlock:
 		fmt.Fprintf(&b, "Criteria: %d proven, %d open, %d contradicted; %d hold the merge.\n", rv.Proven, rv.Open, rv.Contradicted, rv.Blocked)
+	case store.ReviewFailed, store.ReviewSkipped:
+		// The reason may name a model or a rate; a private repository only reads it.
+		if private && rv.Reason != "" {
+			fmt.Fprintf(&b, "Reason: %s.\n", mdText(rv.Reason))
+		}
+		b.WriteString("This is no verdict on the change.\n")
 	}
 	if overridden && rv.State != store.ReviewPass {
 		b.WriteString("\nAn owner released this commit with a reason that is recorded in ghosttree.\n")
@@ -332,11 +370,11 @@ func renderReviewBody(rv store.PRReview, private, overridden bool, link string) 
 			if i.Blocks() {
 				mark = " (holds the merge)"
 			}
-			where := i.Where
-			if where == "" {
-				where = "-"
+			where := "-"
+			if i.Where != "" {
+				where = mdCode(i.Where)
 			}
-			fmt.Fprintf(&b, "| %s | %s%s | %s |\n", i.Ref, i.Verdict, mark, strings.ReplaceAll(where, "|", "\\|"))
+			fmt.Fprintf(&b, "| %s | %s%s | %s |\n", i.Ref, i.Verdict, mark, where)
 		}
 	}
 	if link != "" {
@@ -345,4 +383,18 @@ func renderReviewBody(rv store.PRReview, private, overridden bool, link string) 
 		b.WriteString("\nThe details are in ghosttree.\n")
 	}
 	return b.String()
+}
+
+// mdCode writes a path as inline code that cannot break out of a table cell or
+// the comment: backticks, pipes, newlines and angle brackets (a file name is
+// text of the author of the change) are replaced.
+func mdCode(s string) string {
+	r := strings.NewReplacer("`", "", "|", "/", "\n", " ", "\r", " ", "<", "", ">", "", "[", "(", "]", ")")
+	return "`" + r.Replace(s) + "`"
+}
+
+// mdText writes text of unknown origin so that Markdown shows it as it is.
+func mdText(s string) string {
+	r := strings.NewReplacer("\\", "\\\\", "`", "\\`", "|", "\\|", "*", "\\*", "_", "\\_", "[", "\\[", "]", "\\]", "<", "\\<", ">", "\\>", "\n", " ", "\r", " ")
+	return r.Replace(s)
 }

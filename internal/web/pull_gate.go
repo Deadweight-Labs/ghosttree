@@ -65,7 +65,9 @@ func (a *app) pullGateOf(l lang, r *http.Request, pa *store.ProjectAccess, view 
 		gate.Tone, gate.Icon, gate.Text = "warn", "tri", l.msg("pulls.gate.overridden")
 	default:
 		gate.Tone, gate.Icon = "bad", "drop"
-		if len(g.Blocking) == 1 {
+		if len(g.Blocking) == 0 {
+			gate.Text = l.msg("pulls.gate.blocked_none")
+		} else if len(g.Blocking) == 1 {
 			gate.Text = l.msg("pulls.gate.blocked_one")
 		} else {
 			gate.Text = l.msg("pulls.gate.blocked", len(g.Blocking))
@@ -76,8 +78,12 @@ func (a *app) pullGateOf(l lang, r *http.Request, pa *store.ProjectAccess, view 
 			gate.Items = append(gate.Items, pullGateItem{Ref: i.Ref, Href: view.Href + "/issues/" + strconv.FormatInt(i.RequestID, 10),
 				Text: i.Text, Verdict: l.msg(gateVerdictKeys[i.Verdict])})
 		}
-		if g.Review != nil && g.Review.State == store.ReviewFailed {
-			gate.Items = append(gate.Items, pullGateItem{Ref: "-", Text: l.msg("pulls.gate.failed"), Verdict: ""})
+		if g.Review != nil && (g.Review.State == store.ReviewFailed || g.Review.State == store.ReviewSkipped) {
+			text := l.msg("pulls.gate.failed")
+			if g.Review.Reason != "" {
+				text += " (" + g.Review.Reason + ")"
+			}
+			gate.Items = append(gate.Items, pullGateItem{Ref: "-", Text: text, Verdict: ""})
 		}
 	}
 	if o := g.Override; o != nil {
@@ -86,8 +92,16 @@ func (a *app) pullGateOf(l lang, r *http.Request, pa *store.ProjectAccess, view 
 	if g.Review != nil && g.Review.PublishNote != "" {
 		gate.Note = l.msg(gateNoteKeys[g.Review.PublishNote])
 	}
-	if g.State == store.GateBlocked && pa.Can(remote, store.RightPRGateOverride) {
-		gate.Form = &pullGateForm{Project: remote, PR: n, Token: csrfOf(r), Head: g.Review.HeadSHA, Review: g.Review.ID}
+	// The form names the head commit and the review the page showed; an owner may
+	// release a commit that is still pending (running, or not reviewed) as well.
+	if (g.State == store.GateBlocked || g.State == store.GatePending) && pa.Can(remote, store.RightPRGateOverride) {
+		f := &pullGateForm{Project: remote, PR: n, Token: csrfOf(r), Head: a.store.PRHeadSHA(remote, n)}
+		if g.Review != nil {
+			f.Review = g.Review.ID
+		}
+		if f.Head != "" {
+			gate.Form = f
+		}
 	}
 	st.Gate = gate
 }

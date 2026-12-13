@@ -20,7 +20,7 @@ import (
 
 // Verdicts of a pull request review.
 const (
-	ReviewApprove        = "APPROVE"
+	ReviewComment        = "COMMENT"
 	ReviewRequestChanges = "REQUEST_CHANGES"
 )
 
@@ -105,14 +105,14 @@ func (g *GitHubApp) UpsertPullComment(ctx context.Context, installationID int64,
 	return out.ID, nil
 }
 
-// SubmitPullReview writes a review on a pull request: ReviewApprove or
+// SubmitPullReview writes a review on a pull request: ReviewComment or
 // ReviewRequestChanges, on the commit headSHA. It returns the id of the review.
 func (g *GitHubApp) SubmitPullReview(ctx context.Context, installationID int64, repo string, number int64, headSHA, verdict, body string) (int64, error) {
 	if number <= 0 || !hexSHA(headSHA) {
 		return 0, fmt.Errorf("pull request review: number must be positive and the sha hexadecimal")
 	}
-	if verdict != ReviewApprove && verdict != ReviewRequestChanges {
-		return 0, fmt.Errorf("pull request review: verdict must be %s or %s", ReviewApprove, ReviewRequestChanges)
+	if verdict != ReviewComment && verdict != ReviewRequestChanges {
+		return 0, fmt.Errorf("pull request review: verdict must be %s or %s (the App never approves)", ReviewComment, ReviewRequestChanges)
 	}
 	var out struct {
 		ID int64 `json:"id"`

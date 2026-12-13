@@ -196,14 +196,14 @@ func TestTheGateFollowsTheReviewOfTheHeadAndAnOwnerCanOverrideIt(t *testing.T) {
 	if g, err := st.PRGateFor(prProject, 7); err != nil || g.State != GateNone {
 		t.Fatalf("no review yet: %+v %v", g, err)
 	}
-	rv, err := st.BeginPRReview(prProject, 7, hdA, 1)
+	rv, err := st.BeginPRReview(prProject, 7, hdA, 1, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if g, _ := st.PRGateFor(prProject, 7); g.State != GatePending {
 		t.Fatalf("running: %+v", g)
 	}
-	if _, err := st.FinishPRReview(rv.ID, ReviewBlock, reviewItems()); err != nil {
+	if _, err := st.FinishPRReview(rv.ID, ReviewBlock, reviewItems(), ""); err != nil {
 		t.Fatal(err)
 	}
 	g, _ := st.PRGateFor(prProject, 7)
@@ -241,8 +241,8 @@ func TestTheGateFollowsTheReviewOfTheHeadAndAnOwnerCanOverrideIt(t *testing.T) {
 	if g, _ := st.PRGateFor(prProject, 7); g.State != GatePending {
 		t.Fatalf("new head: %+v", g)
 	}
-	rv2, _ := st.BeginPRReview(prProject, 7, hdB, 2)
-	if _, err := st.FinishPRReview(rv2.ID, ReviewPass, nil); err != nil {
+	rv2, _ := st.BeginPRReview(prProject, 7, hdB, 2, false)
+	if _, err := st.FinishPRReview(rv2.ID, ReviewPass, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if g, _ := st.PRGateFor(prProject, 7); g.State != GateReleased {
@@ -253,8 +253,8 @@ func TestTheGateFollowsTheReviewOfTheHeadAndAnOwnerCanOverrideIt(t *testing.T) {
 		t.Fatalf("override of a passing review: %v", err)
 	}
 	// A review that did not run through blocks like a failure.
-	rv3, _ := st.BeginPRReview(prProject, 7, hdB, 3)
-	if _, err := st.FinishPRReview(rv3.ID, ReviewFailed, nil); err != nil {
+	rv3, _ := st.BeginPRReview(prProject, 7, hdB, 3, false)
+	if _, err := st.FinishPRReview(rv3.ID, ReviewFailed, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if g, _ := st.PRGateFor(prProject, 7); g.State != GateBlocked {
@@ -265,8 +265,8 @@ func TestTheGateFollowsTheReviewOfTheHeadAndAnOwnerCanOverrideIt(t *testing.T) {
 	if _, err := st.RecordPullRequest(prEventAt(7, "synchronize", "open", "feat/x", hdC)); err != nil {
 		t.Fatal(err)
 	}
-	rv4, _ := st.BeginPRReview(prProject, 7, hdC, 4)
-	if _, err := st.FinishPRReview(rv4.ID, ReviewBlock, reviewItems()); err != nil {
+	rv4, _ := st.BeginPRReview(prProject, 7, hdC, 4, false)
+	if _, err := st.FinishPRReview(rv4.ID, ReviewBlock, reviewItems(), ""); err != nil {
 		t.Fatal(err)
 	}
 	const why = "Ein ausreichend langer Grund"

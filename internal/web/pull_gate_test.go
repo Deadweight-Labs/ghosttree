@@ -147,6 +147,6 @@ func TestThePullPageShowsTheGateAndAnOwnerOverridesItWithAReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, page = fetchPage(t, e.Owner, pullURL)
-	mustContain(t, "pull page at a new commit", page, "ghosttree is reviewing")
+	mustContain(t, "pull page at a new commit", page, "ghosttree is reviewing", `action="/ui/pulls/override"`, `name="review" value="0"`, `name="head" value="`+strings.Repeat("b2", 20)+`"`)
 	mustNotContain(t, "pull page at a new commit", page, "Released by an owner")
 }

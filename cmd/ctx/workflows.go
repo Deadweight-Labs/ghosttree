@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"log/slog"
-	"os"
 	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/forge"
@@ -16,10 +15,6 @@ import (
 const workflowTick = 15 * time.Second
 
 const (
-	// envReviewBot: "0" switches off the comment and the review of the bot, which the
-	// main GitHub App writes with its right "Pull requests: write" (REQ-838); without
-	// the right the write is refused once an hour and the check run stands alone.
-	envReviewBot = "GHOSTTREE_REVIEW_BOT"
 	// reviewSyncEvery is how often the server writes what GitHub does not show
 	// yet of a review: a verdict that could not be written, an override.
 	reviewSyncEvery = 30 * time.Second
@@ -48,7 +43,7 @@ func startWorkflows(ctx context.Context, st *store.Store, logger *slog.Logger, a
 			// "ghosttree Review". The comment and the review of the bot need the
 			// right Pull requests: write; the main App has it, a server whose App
 			// lacks it skips them without an error.
-			pub := &workflow.ReviewPublisher{Store: st, Forge: app, BaseURL: checkPublicURL, Bot: os.Getenv(envReviewBot) != "0",
+			pub := &workflow.ReviewPublisher{Store: st, Forge: app, BaseURL: checkPublicURL,
 				OnError: func(err error) { logger.Error("pr_review", "error", err.Error()) }}
 			resolver.Review = pub
 			go pub.Loop(ctx, reviewSyncEvery)

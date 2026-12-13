@@ -183,14 +183,20 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   works, then success (every mandatory criterion proven, met or waived, nothing
   contradicted) or failure, with the link to the run when `--check-public-url`
   is set; a public repository gets numbers only, a private one references and
-  files, never the text of a criterion. Without the right Checks: write the run
-  page and the pull request say so, and the verdict is written once the right is
-  there. Where the GitHub App also holds Pull requests: write the review writes
-  one comment that every push updates and a review that approves or requests
-  changes (`GHOSTTREE_REVIEW_BOT=0` switches that off; without the right it is
-  skipped). The pull request page shows "Released by
+  files, never the text of a criterion. A run that ends without a verdict (model,
+  budget, timeout, a run that died), a head commit no run reviewed and a pull
+  request that touches no request are neutral with the reason, never a failure
+  of the change; ghosttree holds the merge for the first two until a new run or
+  an owner releases it. Without the right Checks: write the run page and the
+  pull request say so, and the verdict is written once the right is there. A
+  workflow that declares `results: comment` also writes one comment that every
+  push updates and, where the App holds Pull requests: write, a review that asks
+  for changes while the review blocks and otherwise only comments (the App never
+  approves). The pull request page shows "Released by
   ghosttree" or "Blocked by ghosttree" with the open criteria in its status line,
-  and an owner can release a blocked head commit with a reason; the override is
+  and an owner can release a blocked or pending head commit with a reason, naming
+  the commit and the review the page showed (a push in between refuses it); the
+  override is
   logged on the requests of the package, shown on the pull request and turns the
   check run to success. A dry run writes no check run, no comment and no review.
   A database of before learns the event `pr.opened`.

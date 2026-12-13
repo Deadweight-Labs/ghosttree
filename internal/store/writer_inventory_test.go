@@ -127,6 +127,8 @@ var writerMethodClasses = map[string]string{
 	"SetPRReviewComment":            "write",
 	"PRReviewComment":               "read",
 	"PRGateFor":                     "read",
+	"FailStalePRReviews":            "write",
+	"SkipOrphanPRReviews":           "write",
 	"SetWorkflowVerdicts":           "write",
 	"WorkflowVerdictsOf":            "read",
 	"SetPackageClose":               "write",

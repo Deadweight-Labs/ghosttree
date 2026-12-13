@@ -59,49 +59,6 @@ type reviewAnswerItem struct {
 	Note    string `json:"note"`
 }
 
-// diffSection is the part of a diff that belongs to one file: the lines it
-// adds and all the lines it touches, without their markers.
-type diffSection struct {
-	path       string
-	added, all string
-}
-
-// parseDiff splits a unified diff into its files. Only lines inside a hunk
-// count as content: a line "+++ b/x" in a hunk is an added line, and a header
-// line cannot be forged by content, since content lines start with +, - or a
-// space.
-func parseDiff(diff string) []diffSection {
-	var out []diffSection
-	var added, all []string
-	path, inHunk := "", false
-	flush := func() {
-		if path != "" {
-			out = append(out, diffSection{path: path, added: strings.Join(added, "\n"), all: strings.Join(all, "\n")})
-		}
-		added, all = nil, nil
-	}
-	for _, line := range strings.Split(diff, "\n") {
-		switch {
-		case strings.HasPrefix(line, "diff --git "):
-			flush()
-			path, inHunk = "", false
-			if i := strings.LastIndex(line, " b/"); i >= 0 {
-				path = strings.TrimSpace(line[i+3:])
-			}
-		case strings.HasPrefix(line, "@@"):
-			inHunk = true
-		case !inHunk:
-		case strings.HasPrefix(line, "+"):
-			added = append(added, line[1:])
-			all = append(all, line[1:])
-		case strings.HasPrefix(line, "-"):
-			all = append(all, line[1:])
-		}
-	}
-	flush()
-	return out
-}
-
 // quoteLines makes a quote comparable: whitespace made single, and a leading
 // + of a line that the model copied with its marker removed.
 func quoteLines(q string) string {
@@ -120,7 +77,9 @@ func findInDiff(sections []diffSection, quote string, anyLine bool) (string, boo
 		return "", false
 	}
 	for _, s := range sections {
-		text := s.added
+		// Proof stands on code that is added, not on a comment (which may say
+		// anything) and not on a line the change removes.
+		text := s.code
 		if anyLine {
 			text = s.all
 		}
@@ -133,15 +92,35 @@ func findInDiff(sections []diffSection, quote string, anyLine bool) (string, boo
 
 // commitOf names the commit of the pull request a short SHA stands for, from
 // the commits the server knows, never from a commit message.
-func commitOf(pr *store.WorkflowPR, short string) string {
-	short = strings.ToLower(strings.Trim(strings.TrimSpace(short), ".,;:()[]\"'`"))
-	if len(short) < 7 || !hexToken.MatchString(short) || pr == nil {
+//
+// The commit is one that touches the file the quoted line is in: the model's own
+// answer is taken if it names such a commit; otherwise the commit is named only
+// when exactly one commit of the pull request touches that file. The patch the
+// server holds is the whole pull request's, so with several commits on the file
+// no commit can be told from the others, and none is named.
+func commitOf(pr *store.WorkflowPR, said, where string) string {
+	if pr == nil || where == "" {
 		return ""
 	}
+	var touching []string
 	for _, c := range pr.Commits {
-		if strings.HasPrefix(strings.ToLower(c.SHA), short) {
-			return short
+		for _, f := range c.Files {
+			if f == where {
+				touching = append(touching, strings.ToLower(c.SHA))
+				break
+			}
 		}
+	}
+	said = strings.ToLower(strings.Trim(strings.TrimSpace(said), ".,;:()[]\"'`"))
+	if len(said) >= 7 && hexToken.MatchString(said) {
+		for _, sha := range touching {
+			if strings.HasPrefix(sha, said) {
+				return short(sha)
+			}
+		}
+	}
+	if len(touching) == 1 {
+		return short(touching[0])
 	}
 	return ""
 }
@@ -184,7 +163,7 @@ func judgeReview(scope []store.ReviewItem, answer []reviewAnswerItem, diff strin
 				it.Note = "no passage of the diff backs the verdict"
 			default:
 				it.Verdict, it.Where, it.Quote = v, where, cut(quoteLines(a.Quote), 300)
-				it.Commit = commitOf(pr, a.Commit)
+				it.Commit = commitOf(pr, a.Commit, where)
 			}
 		}
 		out = append(out, it)
@@ -235,13 +214,14 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 	}
 	o := &ReviewOutcome{Items: items, HeadSHA: pr.HeadSHA, State: store.ReviewPass}
 	proven, open, contradicted, blocking := o.Counts()
-	if blocking > 0 {
-		o.State = store.ReviewBlock
+	verdict := "releases the merge"
+	switch {
+	case len(items) == 0:
+		// Nothing was touched, so nothing was reviewed: no approval, only a note.
+		o.State, verdict = store.ReviewEmpty, "touches no request; nothing reviewed"
+	case blocking > 0:
+		o.State, verdict = store.ReviewBlock, fmt.Sprintf("blocks the merge (%d)", blocking)
 	}
 	in.Data.Review = o
-	verdict := "releases the merge"
-	if o.State == store.ReviewBlock {
-		verdict = fmt.Sprintf("blocks the merge (%d)", blocking)
-	}
 	return done(prompt, answer, fmt.Sprintf("%d criteria: %d proven, %d open, %d contradicted; %s", len(items), proven, open, contradicted, verdict)), nil
 }

@@ -56,7 +56,9 @@ func (r DefResolver) beginReview(ctx context.Context, run store.WorkflowRun, d *
 		pub = &ReviewPublisher{Store: r.Store}
 	}
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reviewPublishTimeout)
-	rv, err := pub.Begin(pctx, run.ID, run.Project, pr.Number, pr.HeadSHA)
+	// The comment and the review of the bot are on only where the definition
+	// declares `results: comment`.
+	rv, err := pub.Begin(pctx, run.ID, run.Project, pr.Number, pr.HeadSHA, d.MaxOf(ResultComment) > 0)
 	cancel()
 	if err != nil {
 		return func(_ context.Context, _ error, out *store.WorkflowRunOutcome) {
@@ -65,12 +67,23 @@ func (r DefResolver) beginReview(ctx context.Context, run store.WorkflowRun, d *
 	}
 	return func(ctx context.Context, runErr error, out *store.WorkflowRunOutcome) {
 		var o *ReviewOutcome
-		if runErr == nil && ctx.Err() == nil {
+		reason := "the run ended without a verdict"
+		switch {
+		case runErr != nil || ctx.Err() != nil:
+			reason = "the run failed or ran out of time or budget"
+		case asm.data.Review == nil:
+		case r.Store.PRHeadSHA(run.Project, pr.Number) != pr.HeadSHA:
+			// The diff is read from GitHub when the block runs, the head commit
+			// from ghosttree when it begins: a push in between makes the verdict
+			// one on a diff nobody can tie to this commit. The new commit is
+			// reviewed on its own.
+			reason = "the pull request moved during the review"
+		default:
 			o = asm.data.Review
 		}
 		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reviewPublishTimeout)
 		defer cancel()
-		done, ferr := pub.Finish(fctx, rv.ID, o)
+		done, ferr := pub.Finish(fctx, rv.ID, o, reason)
 		switch {
 		case ferr != nil:
 			out.Result += "; review not stored: " + ferr.Error()

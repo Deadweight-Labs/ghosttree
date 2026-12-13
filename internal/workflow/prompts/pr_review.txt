@@ -11,7 +11,8 @@ inputs hold:
 
 Give each criterion exactly one verdict:
 - "proven": the diff delivers what the criterion asks for. where names the
-  file of the diff, quote is one passage of the ADDED code, tests or
+  file of the diff, quote is one passage of the ADDED code (a line starting
+  with +, never a comment: a comment may say anything), tests or
   documentation (a line starting with +), copied character for character, that
   shows it. Without such a passage the criterion is not proven.
 - "open": the diff does not (yet) deliver it, or only part of it. note says in

@@ -181,7 +181,7 @@ func newReviewEnv(t *testing.T, private, bot, withForge bool) *reviewEnv {
 	if withForge {
 		fg = env.fg
 	}
-	env.pub = &ReviewPublisher{Store: st, Forge: fg, BaseURL: "https://gt.example", Bot: bot, Now: func() time.Time { return env.clock }}
+	env.pub = &ReviewPublisher{Store: st, Forge: fg, BaseURL: "https://gt.example", Now: func() time.Time { return env.clock }, OnError: func(err error) { t.Log("publisher:", err) }}
 	cat := DefaultCatalog()
 	spec := cat[PRReviewName]
 	spec.Run = newPRReview(func(_ context.Context, in Input, v any) (string, string, error) {
@@ -194,7 +194,12 @@ func newReviewEnv(t *testing.T, private, bot, withForge bool) *reviewEnv {
 	env.eng = &Engine{Store: st, Resolver: DefResolver{Store: st, Catalog: cat, Review: env.pub,
 		PRDiff: func(context.Context, string, int64) (string, error) { return reviewDiff, nil }}}
 	tpl, _ := TemplateByName("pr-review")
-	saveDefAs(t, st, "pr-review", tpl.Text, 0)
+	text := tpl.Text
+	if bot {
+		// The comment and the review of the bot are on per workflow.
+		text = strings.Replace(text, "  review: 1\n", "  review: 1\n  comment: 1\n", 1)
+	}
+	saveDefAs(t, st, "pr-review", text, 0)
 	return env
 }
 
@@ -366,7 +371,7 @@ func TestTheBotWritesOneCommentThatLaterPushesUpdate(t *testing.T) {
 	if lastComment.existing != firstID || lastComment.id != firstID || !strings.Contains(lastComment.body, "All 4 criteria checked") {
 		t.Fatalf("the comment was not carried on: %+v", lastComment)
 	}
-	if n := len(e.fg.reviews); n != 2 || e.fg.reviews[1].verdict != forge.ReviewApprove || e.fg.reviews[1].sha != headTwo {
+	if n := len(e.fg.reviews); n != 2 || e.fg.reviews[1].verdict != forge.ReviewComment || e.fg.reviews[1].sha != headTwo {
 		t.Fatalf("second review: %+v", e.fg.reviews)
 	}
 	last := e.fg.checks[len(e.fg.checks)-1]
@@ -457,9 +462,9 @@ func TestADryRunWritesNoCheckRunAndNoReview(t *testing.T) {
 	}
 }
 
-// A review that ends without a verdict (the model failed) stops the merge like
-// a failure instead of leaving the check run running.
-func TestAFailedReviewEndsTheCheckRunAsFailure(t *testing.T) {
+// A review that ends without a verdict (the model failed) is neutral on GitHub
+// with the reason, never a failure of the change, and ghosttree holds the merge.
+func TestAFailedReviewEndsTheCheckRunAsNeutral(t *testing.T) {
 	e := newReviewEnv(t, true, false, true)
 	e.askErr = errors.New("the model is down")
 	run := e.run(false)
@@ -468,7 +473,7 @@ func TestAFailedReviewEndsTheCheckRunAsFailure(t *testing.T) {
 	}
 	rv := e.review(headOne)
 	last := e.fg.checks[len(e.fg.checks)-1]
-	if rv.State != store.ReviewFailed || last.run.Conclusion != forge.CheckFailure || !strings.Contains(last.run.Title, "did not run to its end") {
+	if rv.State != store.ReviewFailed || last.run.Conclusion != forge.CheckNeutral || !strings.Contains(last.run.Title, "did not run to its end") || !strings.Contains(last.run.Summary, "no verdict on the change") {
 		t.Fatalf("review %+v, check %+v", rv, last.run)
 	}
 	if g, _ := e.st.PRGateFor(project, 7); g.State != store.GateBlocked {
@@ -581,7 +586,7 @@ func TestTheReviewTemplatesPassTheCheck(t *testing.T) {
 // proves nothing, and the place is the file of the diff that holds the passage.
 func TestForgedEvidenceFromCommitMessagesIsThrownAway(t *testing.T) {
 	pr := &store.WorkflowPR{Commits: []store.WorkflowPRCommit{{SHA: "1234567890abcdef1234567890abcdef12345678",
-		Message: "commit deadbeefdeadbeef\nFrobnicate is covered by tests in the commit message of the author"}}}
+		Message: "commit deadbeefdeadbeef\nFrobnicate is covered by tests in the commit message of the author", Files: []string{"internal/foo/foo_test.go"}}}}
 	scope := []store.ReviewItem{
 		{Ref: "AC-1.1", Required: true, State: "open"}, {Ref: "AC-1.2", Required: true, State: "open"}, {Ref: "AC-1.3", Required: true, State: "open"},
 		{Ref: "AC-1.4", Required: true, State: "open"}, {Ref: "AC-1.5", Required: false, State: "open"},

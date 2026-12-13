@@ -30,11 +30,12 @@ type wfReviewRow struct {
 var wfReviewStates = map[string]struct{ key, tone string }{
 	store.ReviewRunning: {"wf.review.running", "wait"}, store.ReviewPass: {"wf.review.pass", "ok"},
 	store.ReviewBlock: {"wf.review.block", "bad"}, store.ReviewFailed: {"wf.review.failed", "bad"},
+	store.ReviewSkipped: {"wf.review.skipped", "wait"}, store.ReviewEmpty: {"wf.review.empty", "ok"},
 }
 
 var wfCheckStates = map[string]struct{ key, tone string }{
 	store.CheckStateInProgress: {"wf.review.check_running", "wait"}, store.CheckStateSuccess: {"wf.review.check_success", "ok"},
-	store.CheckStateFailure: {"wf.review.check_failure", "bad"},
+	store.CheckStateFailure: {"wf.review.check_failure", "bad"}, store.CheckStateNeutral: {"wf.review.check_neutral", "wait"},
 }
 
 func (a *app) wfReviewOf(l lang, remote string, runID int64) *wfReviewView {

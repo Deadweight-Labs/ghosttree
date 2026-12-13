@@ -92,10 +92,10 @@ func TestTheBotCommentIsAddedOnceAndThenUpdated(t *testing.T) {
 			t.Errorf("the token asked for %q, not for pull requests only", key)
 		}
 	}
-	if _, err := app.SubmitPullReview(ctx, 5, "github.com/a/b", 7, detailSHA, "COMMENT", "x"); err == nil {
+	if _, err := app.SubmitPullReview(ctx, 5, "github.com/a/b", 7, detailSHA, "APPROVE", "x"); err == nil {
 		t.Error("a verdict that is none was accepted")
 	}
-	if _, err := app.SubmitPullReview(ctx, 5, "github.com/a/b", 7, "nothex", ReviewApprove, "x"); err == nil {
+	if _, err := app.SubmitPullReview(ctx, 5, "github.com/a/b", 7, "nothex", ReviewComment, "x"); err == nil {
 		t.Error("a sha that is not hexadecimal was accepted")
 	}
 
@@ -112,7 +112,7 @@ func TestTheBotCommentIsAddedOnceAndThenUpdated(t *testing.T) {
 	f3.srv.Config.Handler.(*http.ServeMux).HandleFunc("POST /repos/{o}/{r}/pulls/{n}/reviews", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Resource not accessible by integration", http.StatusForbidden)
 	})
-	if _, err := f3.app().SubmitPullReview(ctx, 5, "github.com/a/b", 7, detailSHA, ReviewApprove, "x"); !errors.Is(err, ErrPermissionMissing) {
+	if _, err := f3.app().SubmitPullReview(ctx, 5, "github.com/a/b", 7, detailSHA, ReviewComment, "x"); !errors.Is(err, ErrPermissionMissing) {
 		t.Fatalf("forbidden: %v", err)
 	}
 }
