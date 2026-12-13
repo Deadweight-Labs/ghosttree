@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 	"github.com/Deadweight-Labs/ghosttree/internal/workflow"
@@ -45,24 +46,90 @@ type wfReachWarn struct {
 	Alias string
 }
 
-// wfReachFor says why a model cannot be reached for an alias in a project, nil
-// when it can.
-func (a *app) wfReachFor(l lang, r *http.Request, remote, alias string) *wfReachWarn {
-	reach := a.store.AliasReach(remote, alias)
+// wfOrgOf is the organization of a project, only when the viewer is a member
+// of it. Unlike orgOfProject it never falls back to another organization of the
+// viewer: a project of an unknown organization has no gardener state to show.
+func (a *app) wfOrgOf(r *http.Request, remote string) (store.Org, bool) {
+	p, ok := a.store.ProjectByRemote(remote)
+	if !ok {
+		return store.Org{}, false
+	}
+	orgs, err := a.store.ListOrgs(browserPrincipal(r).ID)
+	if err != nil {
+		return store.Org{}, false
+	}
+	for _, o := range orgs {
+		if o.ID == p.OrgID && !o.Guest {
+			return o, true
+		}
+	}
+	return store.Org{}, false
+}
+
+// wfOwnerOf says whether the viewer manages the AI settings of the project's
+// organization: only then the page names what is missing and where to set it.
+func (a *app) wfOwnerOf(r *http.Request, remote string) (store.Org, bool) {
+	org, ok := a.wfOrgOf(r, remote)
+	return org, ok && store.OrgRoleHas(org.Role, store.RightOrgAI)
+}
+
+// wfReachFor says why a model cannot be reached for what a workflow asks for
+// (an alias, "connection/model" or a model name) in a project, nil when it can.
+// Only someone who manages the AI settings gets the cause and the link to them;
+// everyone else reads that the workflow cannot run.
+func (a *app) wfReachFor(l lang, r *http.Request, remote, model, workflowName string) *wfReachWarn {
+	reach := a.store.AliasReach(remote, model, workflowName)
 	key, bad := wfReachKeys[reach]
 	if !bad {
 		return nil
 	}
-	w := &wfReachWarn{Alias: alias}
+	org, owner := a.wfOwnerOf(r, remote)
+	if !owner {
+		return &wfReachWarn{Text: l.msg("wf.reach.neutral"), Alias: model}
+	}
+	w := &wfReachWarn{Alias: model, Href: orgSettingsHref(org, "#ai")}
 	if reach != store.ReachNoConnection {
-		w.Text = l.msg(key, alias)
+		w.Text = l.msg(key, model)
 	} else {
 		w.Text = l.msg(key)
 	}
-	if org, ok := a.orgOfProject(r, remote); ok && org.Slug != "" {
-		w.Href = orgSettingsHref(org, "#ai")
-	}
 	return w
+}
+
+// wfGardenReach is wfReachFor for the gardener: its runner falls back to the
+// key in llm.json when the server's proxy gives no way to a model, so a
+// server that has that connection raises no warning.
+func (a *app) wfGardenReach(l lang, r *http.Request, remote string, g store.GardenSettings) *wfReachWarn {
+	if a.store.GardenFallback() {
+		return nil
+	}
+	return a.wfReachFor(l, r, remote, g.ModelAlias, "")
+}
+
+// wfGardenWindow is how far back a recorded gardener run counts as "running".
+const wfGardenWindow = 48 * time.Hour
+
+// wfGardenState is what the gardener does in a project, as far as it is
+// recorded: the switch alone does not prove a run. Running needs a recorded run
+// in the last 48 hours; work of the gardener's harness outside any recorded
+// run means it runs by a path the settings do not govern.
+func (a *app) wfGardenState(l lang, r *http.Request, org store.Org, remote string, g store.GardenSettings) (key, tone string, warn *wfReachWarn, outside int) {
+	on := wfGardenOn(g, remote)
+	recorded, outside := a.store.GardenActivity(org.ID, overviewNow().UTC().Add(-wfGardenWindow))
+	switch {
+	case outside > 0 && (!on || !recorded):
+		return "wf.sys.state.outside", "warn", nil, outside
+	case !on:
+		return "wf.sys.state.off", "out", nil, 0
+	}
+	key, tone = "wf.sys.state.idle", "out"
+	if recorded {
+		key, tone = "wf.sys.state.on", "ok"
+	}
+	if warn = a.wfGardenReach(l, r, remote, g); warn != nil {
+		key, tone = "wf.sys.state.blocked", "warn"
+	}
+	return key, tone, warn, 0
 }
 
 // wfSideItem is one entry of the list of workflows.
@@ -101,6 +168,9 @@ type wfSystemView struct {
 	Next               string
 	Warn               *wfReachWarn
 	SettingsHref, Need string
+	// Note says, beside the state, what the record shows that the switch does
+	// not explain.
+	Note string
 }
 
 // wfSelectedView is the head of a chosen workflow of the project: its switch
@@ -211,7 +281,7 @@ func wfGardenOn(g store.GardenSettings, remote string) bool {
 // wfSystemSide lists the system workflows for the side, with what they do now.
 func (a *app) wfSystemSide(l lang, r *http.Request, base, remote string, f store.WorkflowRunFilter, last map[string]store.WorkflowRun) []wfSideItem {
 	var out []wfSideItem
-	org, hasOrg := a.orgOfProject(r, remote)
+	org, hasOrg := a.wfOrgOf(r, remote)
 	for _, k := range []string{wfSysGarden, wfSysDistill} {
 		it := wfSideItem{Name: k, Label: l.msg(wfSystemKeys[k]), System: true, Current: f.Workflow == k,
 			Href: wfListHref(base, store.WorkflowRunFilter{Workflow: k})}
@@ -221,11 +291,13 @@ func (a *app) wfSystemSide(l lang, r *http.Request, base, remote string, f store
 		}
 		if k == wfSysGarden && hasOrg {
 			g, _ := a.store.GardenSettingsFor(org.ID)
-			it.Off = !wfGardenOn(g, remote)
-			if !it.Off {
-				if w := a.wfReachFor(l, r, remote, g.ModelAlias); w != nil {
-					it.Warn = w.Text
-				}
+			key, _, warn, _ := a.wfGardenState(l, r, org, remote, g)
+			it.Off = key == "wf.sys.state.off"
+			switch {
+			case warn != nil:
+				it.Warn = warn.Text
+			case key == "wf.sys.state.outside":
+				it.Warn = l.msg(key)
 			}
 		}
 		out = append(out, it)
@@ -236,23 +308,20 @@ func (a *app) wfSystemSide(l lang, r *http.Request, base, remote string, f store
 // wfSystemHead builds the head of a chosen system workflow.
 func (a *app) wfSystemHead(l lang, r *http.Request, remote, key string) *wfSystemView {
 	v := &wfSystemView{Key: key, Label: l.msg(wfSystemKeys[key]), Desc: l.msg(wfSystemDescKeys[key])}
-	org, ok := a.orgOfProject(r, remote)
 	switch key {
 	case wfSysGarden:
 		v.Jobs = []string{l.msg("wf.sys.job.ghosts"), l.msg("wf.sys.job.check"), l.msg("wf.sys.job.ledger"), l.msg("wf.sys.job.idle")}
+		org, ok := a.wfOrgOf(r, remote)
 		if !ok {
 			return v
 		}
 		g, _ := a.store.GardenSettingsFor(org.ID)
-		switch {
-		case !wfGardenOn(g, remote):
-			v.StateKey, v.Tone = "wf.sys.state.off", "out"
-		default:
-			v.StateKey, v.Tone = "wf.sys.state.on", "ok"
-			v.Warn = a.wfReachFor(l, r, remote, g.ModelAlias)
-			if v.Warn != nil {
-				v.StateKey, v.Tone = "wf.sys.state.blocked", "warn"
-			}
+		var outside int
+		v.StateKey, v.Tone, v.Warn, outside = a.wfGardenState(l, r, org, remote, g)
+		if outside > 0 {
+			v.Note = l.msg("wf.sys.outside_note", outside)
+		}
+		if wfGardenOn(g, remote) {
 			if next := store.NextGardenRun(g, overviewNow().UTC()); !next.IsZero() {
 				v.Next = l.dateTime(next.Local())
 			}
@@ -263,7 +332,7 @@ func (a *app) wfSystemHead(l lang, r *http.Request, remote, key string) *wfSyste
 			v.Need = l.msg("wf.sys.owner_only")
 		}
 	case wfSysDistill:
-		v.StateKey, v.Tone = "wf.sys.state.own", "out"
+		v.StateKey, v.Tone = "wf.sys.state.none", "out"
 	}
 	return v
 }
@@ -285,13 +354,36 @@ func (a *app) wfSideDefs(l lang, r *http.Request, base string, f store.WorkflowR
 	return out
 }
 
-// wfDefaultBranches are the branches a template for pr.merged proposes.
-func (a *app) wfDefaultBranches(pa *store.ProjectAccess, remote string) []string {
+// wfDefaultBranches are the branches a template for pr.merged proposes, and
+// whether the default branch is known. It is known only when GitHub reported
+// it with a pull request; nothing is guessed (the list is empty otherwise).
+func (a *app) wfDefaultBranches(remote string) ([]string, bool) {
 	known, _ := a.store.ProjectBranches(remote)
 	reported, bases := a.store.PullRequestBranches(remote)
-	def := pa.DefaultBranch(remote)
-	if reported != "" {
-		def = reported
+	if reported == "" {
+		return nil, false
 	}
-	return workflow.BranchesFor(def, slices.Concat(known, bases))
+	return workflow.BranchesFor(reported, slices.Concat(known, bases)), true
+}
+
+// wfTemplateWarns are the warnings before "From template": what keeps the
+// aliases of the templates from being reached, each text once.
+func (a *app) wfTemplateWarns(l lang, r *http.Request, remote string) []*wfReachWarn {
+	var out []*wfReachWarn
+	seen := map[string]bool{}
+	for _, name := range workflow.TemplateNames {
+		tpl, ok := workflow.TemplateByName(name)
+		if !ok {
+			continue
+		}
+		parsed, _ := workflow.Parse(tpl.Text)
+		if parsed.Model == "" {
+			continue
+		}
+		if w := a.wfReachFor(l, r, remote, parsed.Model, ""); w != nil && !seen[w.Text] {
+			seen[w.Text] = true
+			out = append(out, w)
+		}
+	}
+	return out
 }

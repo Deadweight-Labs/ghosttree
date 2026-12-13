@@ -78,6 +78,9 @@ type workflowDefView struct {
 	Start *wfStartView
 	// Reach warns, switched on or not, that a run would not reach a model.
 	Reach *wfReachWarn
+	// BranchWarn says a trigger for pr.merged has no branches because the
+	// default branch is not known.
+	BranchWarn *wfReachWarn
 }
 
 type workflowFormView struct {
@@ -132,7 +135,6 @@ func (a *app) workflowDefRows(l lang, r *http.Request, pa *store.ProjectAccess, 
 	}
 	last, _ := a.store.LastWorkflowRuns(remote)
 	env := workflow.EnvFor(a.store, remote)
-	reach := map[string]*wfReachWarn{}
 	var out []wfDefRow
 	for _, d := range defs {
 		row := wfDefRow{Name: d.Name, Href: workflowHref(remote, d.Name), Summary: d.Summary, Uses: d.Uses, EventKey: wfEventKeys[d.Event],
@@ -142,10 +144,7 @@ func (a *app) workflowDefRows(l lang, r *http.Request, pa *store.ProjectAccess, 
 		}
 		if parsed, _ := workflow.Parse(d.Text); parsed.Model != "" {
 			row.Model = parsed.Model
-			if _, done := reach[parsed.Model]; !done {
-				reach[parsed.Model] = a.wfReachFor(l, r, remote, parsed.Model)
-			}
-			row.Reach = reach[parsed.Model]
+			row.Reach = a.wfReachFor(l, r, remote, parsed.Model, d.Name)
 		}
 		if run, ok := last[d.Name]; ok {
 			r := a.wfRow(l, base, run)
@@ -205,7 +204,7 @@ func (a *app) workflowDefPage(w http.ResponseWriter, r *http.Request, remote, na
 	parsed, _ := workflow.Parse(shown.Text)
 	v.Summary, v.Uses, v.EventKey, v.Branches = parsed.Description, parsed.Uses, wfEventKeys[parsed.On], strings.Join(parsed.Branches, ", ")
 	if cur, _ := workflow.Parse(def.Text); cur.Model != "" {
-		v.Reach = a.wfReachFor(l, r, remote, cur.Model)
+		v.Reach = a.wfReachFor(l, r, remote, cur.Model, name)
 	}
 	if from, to := q.Get("from"), q.Get("to"); from != "" {
 		f, errF := strconv.Atoi(from)
@@ -250,6 +249,9 @@ func (a *app) workflowDefPage(w http.ResponseWriter, r *http.Request, remote, na
 		v.Result = &requestResult{Text: l.msg("wf.def.created"), Kind: "done"}
 	case "unchanged":
 		v.Result = &requestResult{Text: l.msg("wf.def.unchanged"), Kind: "done"}
+	}
+	if q.Get("branches") == "unknown" && parsed.On == store.EventPRMerged && len(parsed.Branches) == 0 {
+		v.BranchWarn = &wfReachWarn{Text: l.msg("wf.branches.unknown")}
 	}
 	switch q.Get("start") {
 	case "rate":
@@ -377,7 +379,12 @@ func (a *app) workflowFromTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	// A trigger without branches fires on the default branch only; merges go to
 	// the development branch first (KN-5614): the text names both.
-	text := workflow.WithBranches(tpl.Text, a.wfDefaultBranches(pa, project))
+	branches, known := a.wfDefaultBranches(project)
+	text := workflow.WithBranches(tpl.Text, branches)
+	unknownDefault := false
+	if parsed, _ := workflow.Parse(tpl.Text); parsed.On == store.EventPRMerged && !known {
+		unknownDefault = true
+	}
 	saved, rep, err := workflow.SaveDef(a.store, browserPrincipal(r).ID, project, name, text, "", store.WorkflowViaWeb, 0)
 	switch {
 	case errors.Is(err, workflow.ErrCheck):
@@ -390,7 +397,11 @@ func (a *app) workflowFromTemplate(w http.ResponseWriter, r *http.Request) {
 		a.renderWorkflowForm(w, r, &workflowFormView{New: true, Project: project, Name: name, Text: text, ErrorKey: "wf.def.err.failed"}, http.StatusConflict)
 		return
 	}
-	http.Redirect(w, r, workflowHref(project, saved.Def.Name)+"?done=created", http.StatusSeeOther)
+	to := workflowHref(project, saved.Def.Name) + "?done=created"
+	if unknownDefault {
+		to += "&branches=unknown"
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 // workflowEnable is POST /ui/workflows/enabled: switch a workflow on or off.

@@ -1041,7 +1041,11 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   its one switch runs. Before a workflow is switched on, its page and "From
   template" say when no AI connection or alias is reachable, and templates for
   pr.merged propose the default and the development branch instead of firing on
-  the default branch only.
+  the default branch only (and none when the default branch is not known).
+  The gardener shows "Running" only with a recorded run in the last 48 hours,
+  and "Runs outside the settings" when it wrote entries no recorded run covers.
+  `ctx garden check-knowledge` warns on stderr when the switch is off for the
+  project (`--force` silences it); a timer should call `ctx garden run-due`.
 - Every permission check asks one named right from a catalog (REQ-722). The
   browser, the CLI and MCP now ask the same right for the same action: a
   session from a pasted token may in the browser what its token may over the

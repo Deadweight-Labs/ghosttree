@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,9 +60,9 @@ type workflowsView struct {
 	// chosen workflow of the project.
 	System   *wfSystemView
 	Selected *wfSelectedView
-	// TplWarn warns, before "From template", that the templates' alias cannot
-	// be reached.
-	TplWarn *wfReachWarn
+	// TplWarns warn, before "From template", that the aliases of the templates
+	// cannot be reached.
+	TplWarns []*wfReachWarn
 	// Total is how many runs the filter lets through.
 	Total   int
 	NewHref string
@@ -347,7 +348,16 @@ func (a *app) workflowsPage(w http.ResponseWriter, r *http.Request) {
 				v.Templates = append(v.Templates, wfTemplateOption{Name: t, Key: key})
 			}
 		}
-		v.TplWarn = a.wfReachFor(l, r, rv.Project, "mittel")
+		v.TplWarns = a.wfTemplateWarns(l, r, rv.Project)
+		// The head of a chosen workflow says the same already; once is enough.
+		var head string
+		switch {
+		case v.System != nil && v.System.Warn != nil:
+			head = v.System.Warn.Text
+		case v.Selected != nil && v.Selected.Warn != nil:
+			head = v.Selected.Warn.Text
+		}
+		v.TplWarns = slices.DeleteFunc(v.TplWarns, func(w *wfReachWarn) bool { return w.Text == head })
 	}
 	for _, run := range runs {
 		row := a.wfRow(l, rv.Href, run)

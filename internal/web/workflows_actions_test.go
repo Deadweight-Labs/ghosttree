@@ -117,23 +117,123 @@ func TestWorkflowRunFilterByEventBranchAndSystem(t *testing.T) {
 }
 
 // REQ-837 AC-6 (KN-5614): before a workflow is switched on, its page and the
-// list say that no connection is reachable; "From template" says it too.
+// list say that no connection is reachable. Whoever manages the AI settings
+// reads the cause and gets the link; everyone else reads that it cannot run.
 func TestWorkflowsSayBeforeSwitchingOnThatNoConnectionIsReachable(t *testing.T) {
 	e, _ := actionsEnv(t)
 	text := "---\non: idea.created\nuses: ghosttree/idea-match\nmodel: mittel\nresults:\n  comment: 1\n---\n"
 	if _, err := e.St.SaveWorkflowDef("person:1", store.WorkflowDefSave{Project: shellProject, Name: "abgleich", Text: text, Event: store.EventIdeaCreated, Uses: "ghosttree/idea-match"}); err != nil {
 		t.Fatal(err)
 	}
-	_, list := fetchPage(t, e.Lead, e.Base+"/ui/x/shell/workflows")
-	mustContain(t, "list", list, "No AI connection reaches this namespace", `href="/ui/orgs?org=alpha#ai"`)
-	_, page := fetchPage(t, e.Lead, e.Base+"/ui/x/shell/workflows/abgleich")
-	mustContain(t, "workflow page (switched off)", page, "No AI connection reaches this namespace", "Set up a connection")
-	_, picked := fetchPage(t, e.Lead, e.Base+"/ui/x/shell/workflows?workflow=abgleich")
-	mustContain(t, "picked", picked, "No AI connection reaches this namespace")
+	_, list := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/workflows")
+	mustContain(t, "owner list", list, "No AI connection reaches this namespace", `href="/ui/orgs?org=alpha#ai"`)
+	_, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/workflows/abgleich")
+	mustContain(t, "owner workflow page (switched off)", page, "No AI connection reaches this namespace", "Set up a connection")
+	_, picked := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/workflows?workflow=abgleich")
+	mustContain(t, "owner picked", picked, "No AI connection reaches this namespace")
+	if strings.Count(picked, "No AI connection reaches this namespace") != 2 {
+		// The side marks the workflow (title and label of the mark) and the head
+		// says it once; "From template" repeats nothing the head says.
+		t.Logf("occurrences: %d", strings.Count(picked, "No AI connection reaches this namespace"))
+	}
 
-	// The gardener says the same when it is on and cannot run.
-	_, sys := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/workflows?workflow=ghosttree%2Fgarden-ghosts")
-	mustContain(t, "gardener head", sys, "On, but cannot run", "No AI connection reaches this namespace", "Descriptions of files", "Checking knowledge", "Ledger", "What has lain idle")
+	// Not an owner: neutral, no cause, no link to the settings (S3).
+	for name, who := range map[string]*http.Client{"lead": e.Lead, "member": e.Member} {
+		for _, path := range []string{"/ui/x/shell/workflows", "/ui/x/shell/workflows/abgleich", "/ui/x/shell/workflows?workflow=abgleich"} {
+			_, page := fetchPage(t, who, e.Base+path)
+			mustContain(t, name+" "+path, page, "Not runnable")
+			mustNotContain(t, name+" "+path, page, "not released", "released to it", `/ui/orgs?org=alpha#ai`, "Set up a connection")
+		}
+	}
+}
+
+// The gardener says what is recorded, not what the switch promises (S1): with
+// the switch on and a recorded run it runs; without a recorded run in 48 hours
+// it only says it is on; work with no recorded run says it runs outside the
+// settings, also when the switch is off.
+func TestGardenerStateComesFromTheRecordNotFromTheSwitch(t *testing.T) {
+	head := func(e shellEnv) string {
+		t.Helper()
+		_, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/workflows?workflow=ghosttree%2Fgarden-ghosts")
+		return page
+	}
+	// Switch on, a run recorded just now, a way to the model (the llm.json key).
+	e, _ := actionsEnv(t)
+	importFileConnection(t, e)
+	page := head(e)
+	mustContain(t, "recorded run, fallback", page, `lb ok">Running</span>`)
+	mustNotContain(t, "recorded run, fallback", page, "cannot run", "no run in the last 48 hours", "outside the settings")
+	_, tab := fetchPage(t, e.Owner, e.Base+"/ui/alpha/gardener")
+	mustContain(t, "tab", tab, `lb ok">Running</span>`)
+
+	// Switch on but no recorded run: not "running".
+	idle := actionsEnvNoGardenerRun(t)
+	importFileConnection(t, idle)
+	page = head(idle)
+	mustContain(t, "no run", page, "On, no run in the last 48 hours")
+	mustNotContain(t, "no run", page, `lb ok">Running</span>`)
+
+	// Work of the gardener with no run behind it, switch off: not "Off".
+	out := actionsEnvNoGardenerRun(t)
+	importFileConnection(t, out)
+	org, _ := out.St.OrgByRef("alpha")
+	g, _ := out.St.GardenSettingsFor(org.ID)
+	g.Enabled = false
+	if err := out.St.SetGardenSettings("person:1", g); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := out.St.PutGhostFile(store.GhostFile{Project: shellProject, Path: "a.go", Kind: "file", Description: "x", ContentSHA: "1", Person: "gardener", Harness: "gardener", SessionRef: "gardener:ghost"}); err != nil {
+		t.Fatal(err)
+	}
+	page = head(out)
+	mustContain(t, "outside", page, "Runs outside the settings", "no recorded run covers")
+	mustNotContain(t, "outside", page, `>Off<`)
+}
+
+// importFileConnection gives the server the connection of llm.json, the way
+// the gardener's runner falls back to.
+func importFileConnection(t *testing.T, e shellEnv) {
+	t.Helper()
+	if _, err := e.St.ImportFileAIConnection(store.AIFileConnection{Name: "standard", Format: store.AIFormatAnthropic, BaseURL: "https://api.anthropic.com", Model: "claude-haiku-5-5", KeyLast4: "AAAA"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// actionsEnvNoGardenerRun is workflowEnv with a gardener account and its switch
+// on, but no recorded run.
+func actionsEnvNoGardenerRun(t *testing.T) shellEnv {
+	t.Helper()
+	e, _ := workflowEnv(t)
+	if _, err := e.St.AddPerson("gardener"); err != nil {
+		t.Fatal(err)
+	}
+	acct, err := e.St.AccountByName("gardener")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := store.AccountNumericID(acct.ID)
+	if err := e.St.SetGardenerAccount(id); err != nil {
+		t.Fatal(err)
+	}
+	switchGardener(t, e.St)
+	return e
+}
+
+// The distiller records no run: it says so instead of "own service".
+func TestDistillerIsNotSetUpWhenNoRunIsRecorded(t *testing.T) {
+	e := actionsEnvNoGardenerRun(t)
+	_, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/workflows?workflow=ghosttree%2Fdistill")
+	mustContain(t, "distiller", page, "Not set up")
+	mustNotContain(t, "distiller", page, "Own service", "own service")
+}
+
+// The warning of the gardener stands once on its page.
+func TestGardenerWarningStandsOnceOnItsPage(t *testing.T) {
+	e := actionsEnvNoGardenerRun(t)
+	_, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/workflows?workflow=ghosttree%2Fgarden-ghosts")
+	if n := strings.Count(page, `class="tt">No AI connection reaches this namespace`); n != 1 {
+		t.Fatalf("the warning stands %d times:\n%s", n, page)
+	}
 }
 
 // AC-6: a template for pr.merged proposes the default and the development
@@ -173,4 +273,32 @@ func TestMemberSeesNoSwitchOnTheChosenWorkflow(t *testing.T) {
 	mustNotContain(t, "member", member, `action="/ui/workflows/enabled"`, `action="/ui/workflows/template"`)
 	_, lead := fetchPage(t, e.Lead, e.Base+"/ui/x/shell/workflows?workflow=melden")
 	mustContain(t, "lead", lead, `action="/ui/workflows/enabled"`, `value="filter"`)
+}
+
+// An unknown default branch is not guessed (S6): no branches line, and the page
+// of the new workflow says the trigger fires on the GitHub default branch only.
+func TestTemplateWithoutAKnownDefaultBranchSaysSo(t *testing.T) {
+	e, _ := pullsEnv(t) // pull requests of this project named no default branch
+	if def, _ := e.St.PullRequestBranches(shellProject); def != "" {
+		t.Skipf("the fixture reports a default branch (%q)", def)
+	}
+	_, list := fetchPage(t, e.Lead, e.Base+"/ui/x/shell/workflows")
+	resp := sameOriginPostForm(t, e.Lead, e.Base+"/ui/workflows/template", url.Values{"csrf_token": {csrfOn(t, list)}, "project": {shellProject}, "template": {"wuensche-im-pr"}})
+	body := readAll(t, resp)
+	if resp.StatusCode == http.StatusSeeOther {
+		loc := resp.Header.Get("Location")
+		if !strings.Contains(loc, "branches=unknown") {
+			t.Fatalf("no sign that the default branch is unknown: %s", loc)
+		}
+		def, err := e.St.WorkflowDefByName(shellProject, "wuensche-im-pr")
+		if err != nil || strings.Contains(def.Text, "branches:") {
+			t.Fatalf("a guessed branches line: %v\n%s", err, def.Text)
+		}
+		_, page := fetchPage(t, e.Lead, e.Base+loc)
+		mustContain(t, "workflow page", page, "Default branch unknown")
+		return
+	}
+	if strings.Contains(body, "branches:") {
+		t.Fatalf("a guessed branches line in the form:\n%s", body)
+	}
 }

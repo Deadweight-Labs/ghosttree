@@ -219,8 +219,10 @@ func (a *app) gardenTab(w http.ResponseWriter, r *http.Request, org store.Org) {
 		}
 		v.Runs = append(v.Runs, row)
 	}
-	v.StateKey, v.Tone = "wf.sys.state.on", "ok"
 	v.Jobs = []string{l.msg("wf.sys.job.ghosts"), l.msg("wf.sys.job.check"), l.msg("wf.sys.job.ledger"), l.msg("wf.sys.job.idle")}
+	// The state is that of a repository the gardener covers (the first one the
+	// viewer sees runs of); the link leads to the list of the first one seen.
+	var covered string
 	for _, p := range a.orgProjects(r, org) {
 		if !pa.CanSeeWorkflows(p.Remote) {
 			continue
@@ -228,10 +230,12 @@ func (a *app) gardenTab(w http.ResponseWriter, r *http.Request, org store.Org) {
 		if v.WorkflowsHref == "" {
 			v.WorkflowsHref = wfListHref(repoHref(p.Remote), store.WorkflowRunFilter{System: true})
 		}
-		if v.Warn = a.wfReachFor(l, r, p.Remote, g.ModelAlias); v.Warn != nil {
-			v.StateKey, v.Tone = "wf.sys.state.blocked", "warn"
+		if covered == "" || (!wfGardenOn(g, covered) && wfGardenOn(g, p.Remote)) {
+			covered = p.Remote
 		}
-		break
+	}
+	if covered != "" {
+		v.StateKey, v.Tone, v.Warn, _ = a.wfGardenState(l, r, org, covered, g)
 	}
 	log, _ := a.store.GardenAutoLog(org.ID, 30)
 	for _, e := range log {
