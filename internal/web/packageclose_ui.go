@@ -51,6 +51,8 @@ func packageCloseOf(l lang, base string, p requestdomain.Package, readable func(
 	return v, true
 }
 
+var verdictKeys = map[string]string{store.VerdictMet: "wf.verdict.met", store.VerdictNotMet: "wf.verdict.not_met", store.VerdictUncertain: "wf.verdict.uncertain"}
+
 // wfVerdictRow is one verdict of a merge close on the page of its run.
 type wfVerdictRow struct {
 	Ref, Href, Proof, Reason string
@@ -72,7 +74,7 @@ func (a *app) wfVerdictRows(pa *store.ProjectAccess, project string, runID int64
 			continue
 		}
 		row := wfVerdictRow{Ref: v.Ref(), Href: repoHref(project) + "/issues/" + strconv.FormatInt(v.RequestID, 10) + "#criterion-" + strconv.Itoa(v.Number),
-			Optional: v.Role == requestdomain.RoleOptional, Reason: v.Reason, VerdictKey: "wf.verdict." + v.Verdict, Tone: "warn"}
+			Optional: v.Role == requestdomain.RoleOptional, Reason: v.Reason, VerdictKey: verdictKeys[v.Verdict], Tone: "warn"}
 		switch v.Verdict {
 		case store.VerdictMet:
 			row.Tone = "ok"

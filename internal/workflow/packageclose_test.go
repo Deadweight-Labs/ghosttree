@@ -47,11 +47,11 @@ func TestFollowUpCarriesExactlyTheOpenCriteria(t *testing.T) {
 		{a, CloseCriterion{Number: 3, Text: "Probelauf auf prod", State: "open"}},
 		{b, CloseCriterion{Number: 1, Text: "Board zeigt den Stand", State: "open"}},
 	}
-	r := followUpOf(pk, open, map[string]string{"AC-3.3": "not visible in the diff"})
+	r := followUpOf(pk, open)
 	if r.Kind != ResultFollowUp || r.PackageID != 7 || r.PR != 51 || len(r.Criteria) != 3 || len(r.Origins) != 2 || r.Origins[0] != 3 || r.Origins[1] != 4 {
 		t.Fatalf("follow-up: %+v", r)
 	}
-	if !strings.Contains(r.Title, "PR #51") || !strings.Contains(r.Title, "+1 weitere") || !strings.Contains(r.Body, "Grund: not visible in the diff") {
+	if !strings.Contains(r.Title, "PR #51") || !strings.Contains(r.Title, "+1 weitere") || strings.Contains(r.Body, "Grund") {
 		t.Errorf("title and body: %q %q", r.Title, r.Body)
 	}
 	if r.Evidence[0] != "AC-3.2 [open] Ohne Beleg nie erfüllt" || len(r.Evidence) != 3 {

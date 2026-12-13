@@ -327,6 +327,15 @@ func TestMergeCloseAppliesTheFollowUpAtOnceWhereThePolicyAllowsIt(t *testing.T) 
 	if err != nil || len(d.Criteria) != 2 || len(d.Relations) != 1 || d.Relations[0].Kind != "derived" || d.Relations[0].OtherRequestID != w.a {
 		t.Fatalf("follow-up: %+v %v", d, err)
 	}
+	// KN-4923: what the model wrote never reaches an issue that applies by itself.
+	for _, model := range []string{"A trial run on production", "cannot be seen in the diff", "looks tested"} {
+		if strings.Contains(d.Request.Description, model) {
+			t.Errorf("model text in the follow-up: %q", d.Request.Description)
+		}
+	}
+	if !strings.Contains(d.Request.Description, fmt.Sprintf("AC-%d.3 %s", w.a, closeCriterionProd)) {
+		t.Errorf("the follow-up names its criteria: %q", d.Request.Description)
+	}
 	var task humantask.Task
 	for _, tk := range e.openTasks(t) {
 		if strings.Contains(tk.Title, fmt.Sprintf("Folgeauftrag REQ-%d prüfen", follow)) {
@@ -571,4 +580,48 @@ func TestMergeCloseReadsOnlyWhatMembersMayRead(t *testing.T) {
 	}
 	_, runPage := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/workflows/runs/"+itoa(run.ID))
 	mustNotContain(t, "run page", runPage, "PRIVAT")
+}
+
+// A package larger than the input may be is never called complete: what was
+// left out may hold an open required criterion.
+func TestMergeCloseNeverCallsATruncatedPackageComplete(t *testing.T) {
+	e := closeEnv(t)
+	e.fromTemplate(t, "merge-abschluss")
+	w := newCloseWorld(t, e, 58, false)
+	// Forty issues fill the input; the 42nd, with an open required criterion, does not fit.
+	var members []requestdomain.PackageMember
+	for _, id := range []int64{w.a, w.b} {
+		d, _ := e.St.RequestByID(id)
+		for _, c := range d.Criteria {
+			if err := e.St.SetCriterionState(c.ID, "waived", requestdomain.Evidence{Kind: "decision", Ref: "not needed", Person: "alice"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for i := 0; i < 40; i++ {
+		id := closeRequest(t, e, fmt.Sprintf("Mitglied %d", i), "Schon erledigt und erlassen")
+		d, _ := e.St.RequestByID(id)
+		if err := e.St.SetCriterionState(d.Criteria[0].ID, "waived", requestdomain.Evidence{Kind: "decision", Ref: "not needed", Person: "alice"}); err != nil {
+			t.Fatal(err)
+		}
+		members = append(members, requestdomain.PackageMember{RequestID: id, Role: requestdomain.RolePflicht})
+	}
+	last := closeRequest(t, e, "Zu weit hinten", "Dieses Pflichtkriterium bleibt offen")
+	members = append(members, requestdomain.PackageMember{RequestID: last, Role: requestdomain.RolePflicht})
+	if _, err := e.St.AddPackageRequests(w.pkg, members, "", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	calls := len(e.provider.users)
+	e.close(t, 58, "feat: merge close")
+	e.tick(t)
+	if len(e.provider.users) != calls {
+		t.Error("nothing visible is open, the model is not called")
+	}
+	run := e.lastRunOf(t, "merge-abschluss")
+	if run.State != store.RunDone {
+		t.Fatalf("run: %+v", run)
+	}
+	if p := e.packageOf(t, w); p.CloseState != requestdomain.CloseUnchecked {
+		t.Fatalf("a truncated package is not complete: %+v", p)
+	}
 }

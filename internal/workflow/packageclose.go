@@ -53,6 +53,10 @@ type ClosePackage struct {
 	// Hidden counts required issues the members may not read: they are not
 	// judged, and a package with one is never called complete.
 	Hidden int
+	// Truncated counts issues and criteria left out because the package is
+	// larger than the input may be; like Hidden, it keeps the package from being
+	// called complete.
+	Truncated int
 }
 
 // CloseMember is one issue of the package.
@@ -91,8 +95,8 @@ func (p *ClosePackage) Text() string {
 			b.WriteString("\n")
 		}
 	}
-	if p.Hidden > 0 {
-		fmt.Fprintf(&b, "(%d required issues are not shown)\n", p.Hidden)
+	if p.Hidden+p.Truncated > 0 {
+		fmt.Fprintf(&b, "(%d issues or criteria are not shown)\n", p.Hidden+p.Truncated)
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -155,7 +159,8 @@ func (a *assembler) closePackage() *ClosePackage {
 			continue
 		}
 		if len(p.Members) >= maxCloseMembers {
-			break
+			p.Truncated++
+			continue
 		}
 		det, err := a.st.RequestByID(m.RequestID)
 		if err != nil {
@@ -167,10 +172,11 @@ func (a *assembler) closePackage() *ClosePackage {
 			for _, e := range c.Evidence {
 				cc.Proofs = append(cc.Proofs, cut(oneLine(e.Kind+" "+e.Ref), 80))
 			}
-			cm.Criteria = append(cm.Criteria, cc)
 			if len(cm.Criteria) >= maxCloseCriteria {
-				break
+				p.Truncated++
+				continue
 			}
+			cm.Criteria = append(cm.Criteria, cc)
 		}
 		p.Members = append(p.Members, cm)
 	}
@@ -232,7 +238,7 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 		switch {
 		case remainder:
 			return requestdomain.CloseRemainder
-		case pk.Hidden > 0:
+		case pk.Hidden > 0 || pk.Truncated > 0:
 			return requestdomain.CloseUnchecked
 		}
 		return requestdomain.CloseComplete
@@ -269,7 +275,6 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 	var (
 		verdicts            []store.WorkflowVerdict
 		remain              []closeOpen
-		reasons             = map[string]string{}
 		met, notMet, unsure int
 	)
 	for _, o := range open {
@@ -308,23 +313,24 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 		verdicts = append(verdicts, row)
 		if verdict != store.VerdictMet && o.Member.Role == requestdomain.RolePflicht {
 			remain = append(remain, o)
-			reasons[o.ref()] = reason
 		}
 	}
 	in.Data.Verdicts = verdicts
 	in.Data.Close = &CloseOutcome{PackageID: pk.ID, State: closed(len(remain) > 0), FollowUp: pk.FollowUp}
 	if len(remain) > 0 {
-		in.Propose(followUpOf(pk, remain, reasons))
+		in.Propose(followUpOf(pk, remain))
 	}
 	return done(prompt, answer, fmt.Sprintf("%d open criteria: %d met with proof, %d not met, %d uncertain; %d answers discarded",
 		len(open), met, notMet, unsure, discarded)), nil
 })
 
 // followUpOf is the follow-up issue for the required criteria that stayed open:
-// exactly those, with the reason each stayed open. Its evidence is the lines of
-// the criteria in the package input, which the block builds, so the model's
-// words never decide whether a member's text vouches for it.
-func followUpOf(pk *ClosePackage, remain []closeOpen, reasons map[string]string) Result {
+// exactly those. Its text is built from what members wrote (criteria, titles)
+// and numbers (REQ, PKG, PR), never from the model's words, so that the owner's
+// automatic approval applies no model text (KN-4923); the model's reasons stay
+// with the verdicts on the run page. Its evidence is the lines of the criteria
+// in the package input, which the block builds.
+func followUpOf(pk *ClosePackage, remain []closeOpen) Result {
 	r := Result{Kind: ResultFollowUp, PackageID: pk.ID, PR: pk.PR, SameAs: pk.FollowUp}
 	var body strings.Builder
 	fmt.Fprintf(&body, "Aus PKG-%d, PR #%d (gemergt). Nach dem Merge sind diese Pflichtkriterien offen:\n", pk.ID, pk.PR)
@@ -333,9 +339,6 @@ func followUpOf(pk *ClosePackage, remain []closeOpen, reasons map[string]string)
 		r.Criteria = append(r.Criteria, o.Criterion.Text)
 		r.Evidence = append(r.Evidence, o.Criterion.Line(o.Member.RequestID))
 		fmt.Fprintf(&body, "\n- %s %s", o.ref(), cut(oneLine(o.Criterion.Text), 240))
-		if why := reasons[o.ref()]; why != "" {
-			fmt.Fprintf(&body, "\n  Grund: %s", why)
-		}
 		if !seen[o.Member.RequestID] {
 			seen[o.Member.RequestID] = true
 			r.Origins = append(r.Origins, o.Member.RequestID)
