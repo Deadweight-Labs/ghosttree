@@ -139,23 +139,6 @@ func agentState(now, signal time.Time) string {
 	return "idle"
 }
 
-// shortAge schreibt ein Alter knapp: now, 5m, 3h, 2d.
-func shortAge(l lang, now, t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	d := now.Sub(t)
-	switch {
-	case d < time.Minute:
-		return l.msg("age.now")
-	case d < time.Hour:
-		return l.msg("age.short.min", int(d/time.Minute))
-	case d < 48*time.Hour:
-		return l.msg("age.short.hours", int(d/time.Hour))
-	}
-	return l.msg("age.short.days", int(d/(24*time.Hour)))
-}
-
 func parseTime(s string) time.Time {
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {

@@ -170,10 +170,10 @@ func packageName(l lang, p requestdomain.Package) string {
 func packageRowOf(l lang, pa *store.ProjectAccess, view *repoView, p requestdomain.PackageSummary) uiRow {
 	row := uiRow{Icon: "list", Tone: packageRowTone[p.State], StateLabel: label(l, packageStateKeys, p.State), Num: "#" + strconv.FormatInt(p.ID, 10), Title: packageName(l, p.Package),
 		Href:    view.Href + "/packages/" + strconv.FormatInt(p.ID, 10),
-		Excerpt: l.msg("packages.row", p.Requests, p.OpenCriteria)}
+		Excerpt: l.msg("packages.line", l.msg("packages.n_issues", p.Requests), l.msg("packages.n_criteria", p.OpenCriteria))}
 	if at := parseTime(p.UpdatedAt); !at.IsZero() {
 		now := overviewNow().UTC()
-		row.Age, row.AgeTitle = shortAge(l, now, at), l.dateTime(at.Local())
+		row.setAge(l, now, at)
 	}
 	if b := pa.BranchView(view.Project, p.Branch); b != "" {
 		row.Meta = append(row.Meta, branchChipHTML(l, b, ""))

@@ -243,7 +243,7 @@ func (a *app) orgMachinesPage(w http.ResponseWriter, r *http.Request, org store.
 	v := &orgMachinesView{User: org.IsUser()}
 	for _, m := range a.orgMachines(r, org) {
 		row := uiRow{Icon: "server", Tone: "feat", StateLabel: l.msg("machine.title"), Title: m.Name, Href: base + url.PathEscape(m.Name),
-			Kind: label(l, machineRelationKeys, m.Relation), Age: shortAge(l, now, parseTime(m.LastSeen)), AgeTitle: l.dateTime(parseTime(m.LastSeen).Local()),
+			Kind: label(l, machineRelationKeys, m.Relation), Age: shortAge(l, now, parseTime(m.LastSeen)), AgeTitle: fullStamp(l, parseTime(m.LastSeen)), AgeStamp: rfcStamp(parseTime(m.LastSeen)),
 			Person: m.Owner, Pill: ownerPill(l, m, org), PillTone: machineRelationTone[m.Relation]}
 		// REQ-623: what the org owns, and apart from it what people share with it.
 		if org.IsUser() || strings.EqualFold(m.OwnerOrg, org.Slug) {

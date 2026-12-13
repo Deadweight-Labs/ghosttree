@@ -448,7 +448,7 @@ func (a *app) pullRow(l lang, base, q string, it store.PullSummary, pkg pullPack
 	row := uiRow{Icon: icon, Tone: tone, StateLabel: label(l, pullStLabelKeys, it.State), Num: "#" + strconv.FormatInt(it.Number, 10), Title: it.Title,
 		Href: base + "/" + strconv.FormatInt(it.Number, 10), Kind: pullKind(l, it.Title), Age: shortAge(l, now, t), Person: it.Author}
 	if !t.IsZero() {
-		row.AgeTitle = l.msg(titleKey, l.dateTime(t.Local()))
+		row.AgeTitle, row.AgeStamp = l.msg(titleKey, fullStamp(l, t)), rfcStamp(t)
 	}
 	switch {
 	case it.Head == "":

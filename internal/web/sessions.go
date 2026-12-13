@@ -385,20 +385,7 @@ func formatDuration(l lang, from, to string) string {
 	return l.msg("sessions.dur_hm", int(d.Hours()), int(d.Minutes())%60)
 }
 
-func dayLabel(l lang, t, now time.Time) string {
-	t, now = t.In(time.Local), now.In(time.Local)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-	switch {
-	case day.Equal(today):
-		return l.msg("sessions.today")
-	case day.Equal(today.AddDate(0, 0, -1)):
-		return l.msg("sessions.yesterday")
-	case t.Year() == now.Year():
-		return l.weekdayDate(t)
-	}
-	return l.date(t, true)
-}
+func dayLabel(l lang, t, now time.Time) string { return dayHeading(l, t, now) }
 
 func clock(stamp string) string {
 	if t := parseStamp(stamp); !t.IsZero() {

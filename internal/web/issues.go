@@ -187,6 +187,8 @@ type issueRow struct {
 	// Icon and Tone draw the state (open, closed, pain, drop), Branch is the
 	// branch of the issue, Opened the line "opened 3 d ago by Robin".
 	Icon, Tone, Branch, Opened string
+	// Stamp is the time the Age counts from, as RFC 3339.
+	Stamp string
 	// Live is the agent that works on the issue right now (live.go).
 	Live liveAgent
 	// Labels are the pills after the title; Excerpt, ExLead, Pill and PillTone
@@ -551,7 +553,7 @@ func (a *app) issuePainRows(l lang, pa *store.ProjectAccess, project string, iq 
 			continue
 		}
 		row := issueRow{Kind: "pain", N: p.ID, Href: base + "/pains/" + strconv.FormatInt(p.ID, 10), Title: p.Title, State: p.State, StateLabel: label(l, painStateKeys, p.State),
-			Person: p.Person, Age: shortAge(l, now, parseTime(p.UpdatedAt)), Icon: "pain", Tone: "pain", Labels: rowLabels(labels[p.ID], v.Base)}
+			Person: p.Person, Age: shortAge(l, now, parseTime(p.UpdatedAt)), Stamp: rfcStamp(parseTime(p.UpdatedAt)), Icon: "pain", Tone: "pain", Labels: rowLabels(labels[p.ID], v.Base)}
 		switch p.State {
 		case pain.Mitigated:
 			row.Tone, row.Pill, row.PillTone = "warn", row.StateLabel, "p-warn"
@@ -612,7 +614,7 @@ func (a *app) issueIdeaRows(l lang, pa *store.ProjectAccess, project string, iq 
 			continue
 		}
 		row := issueRow{Kind: "idea", N: i.ID, Href: base + "/ideas/" + strconv.FormatInt(i.ID, 10), Title: i.Title, State: i.State, StateLabel: label(l, ideaStateKeys, i.State),
-			Person: i.Person, Age: shortAge(l, now, parseTime(i.UpdatedAt)), Icon: "idea", Tone: "idea", Labels: rowLabels(labels, v.Base), Excerpt: firstLineCut(l, i.Body, 160)}
+			Person: i.Person, Age: shortAge(l, now, parseTime(i.UpdatedAt)), Stamp: rfcStamp(parseTime(i.UpdatedAt)), Icon: "idea", Tone: "idea", Labels: rowLabels(labels, v.Base), Excerpt: firstLineCut(l, i.Body, 160)}
 		switch i.State {
 		case idea.Open:
 			// The "open" tab already says it; only a mixed list needs the word on each row.
@@ -730,7 +732,7 @@ func (a *app) issueRequestRows(r *http.Request, pa *store.ProjectAccess, project
 		h := pa.RequestHitView(raw)
 		req := h.Request
 		row := issueRow{Kind: "request", N: req.ID, Href: v.Base + "/" + strconv.FormatInt(req.ID, 10), Title: req.Title, State: req.State, StateLabel: requestStateLabel(l, req.State),
-			TypeLabel: requestTypeLabel(l, req.Type), Person: req.Person, Age: shortAge(l, now, parseTime(req.CreatedAt)), Icon: "issue", Tone: "open", Branch: req.Scope.Branch}
+			TypeLabel: requestTypeLabel(l, req.Type), Person: req.Person, Age: shortAge(l, now, parseTime(req.CreatedAt)), Stamp: rfcStamp(parseTime(req.CreatedAt)), Icon: "issue", Tone: "open", Branch: req.Scope.Branch}
 		switch req.State {
 		case "done":
 			row.Icon, row.Tone = "done", "closed"

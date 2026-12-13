@@ -191,7 +191,7 @@ func (a *app) featuresPage(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			v.Gap.Rows = append(v.Gap.Rows, uiRow{Icon: "done", Tone: "closed", StateLabel: l.msg("requests.state.done"), Num: "#" + strconv.FormatInt(c.ID, 10),
-				Title: c.Title, Href: view.Href + "/issues/" + strconv.FormatInt(c.ID, 10), Age: shortAge(l, now, parseTime(c.UpdatedAt)), AgeTitle: l.dateTime(parseTime(c.UpdatedAt).Local())})
+				Title: c.Title, Href: view.Href + "/issues/" + strconv.FormatInt(c.ID, 10), Age: shortAge(l, now, parseTime(c.UpdatedAt)), AgeTitle: fullStamp(l, parseTime(c.UpdatedAt)), AgeStamp: rfcStamp(parseTime(c.UpdatedAt))})
 		}
 	}
 	v.Bar = a.leadBar(r, l, pa, project, store.ResFeature, store.ActCreate)
@@ -250,7 +250,7 @@ func featurePRs(versions []feature.Version) []int64 {
 func (a *app) featureRowOf(l lang, pa *store.ProjectAccess, view *repoView, f feature.Feature, pkgs map[int64]string, now time.Time) uiRow {
 	row := uiRow{Icon: "feature", Tone: "feat", StateLabel: label(l, featureStateKeys, f.State), Num: "#" + strconv.FormatInt(f.ID, 10),
 		Title: f.Name, Href: view.Href + "/features/" + strconv.FormatInt(f.ID, 10), Kind: l.msg("features.rev", f.Revision),
-		Age: shortAge(l, now, parseTime(f.UpdatedAt)), AgeTitle: l.dateTime(parseTime(f.UpdatedAt).Local()), Person: f.Person,
+		Age: shortAge(l, now, parseTime(f.UpdatedAt)), AgeTitle: fullStamp(l, parseTime(f.UpdatedAt)), AgeStamp: rfcStamp(parseTime(f.UpdatedAt)), Person: f.Person,
 		Excerpt: plainSnippet(l, f.Summary, 180)}
 	for _, ref := range f.Affects {
 		if ref.Kind != feature.KindIdea {

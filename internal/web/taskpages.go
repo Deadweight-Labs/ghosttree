@@ -199,7 +199,7 @@ func taskRowOf(l lang, t humantask.Task, now time.Time, withRepo bool) uiRow {
 		Title: t.Title, Href: taskHrefOf(t), Kind: label(l, taskKindKeys, t.Kind), Person: firstNonEmpty(t.Assignee, t.CreatedBy),
 		Excerpt: plainSnippet(l, firstNonEmpty(t.Location, t.Description), 160)}
 	if at := parseTime(t.CreatedAt); !at.IsZero() {
-		row.Age, row.AgeTitle = shortAge(l, now, at), l.dateTime(at.Local())
+		row.setAge(l, now, at)
 	}
 	// The open list says "open" in its tab; only a state that differs from it gets a pill.
 	if t.State != humantask.Open {

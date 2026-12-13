@@ -233,6 +233,14 @@ func (l lang) weekdayDate(t time.Time) string {
 	return weekdaysDE[t.Weekday()] + " " + l.date(t, false)
 }
 
+// weekdayYearDate schreibt Wochentag, Datum und Jahr: "Sat 13 Dec 2025" bzw. "Sa 13. Dez 2025".
+func (l lang) weekdayYearDate(t time.Time) string {
+	if l != langDE {
+		return t.Format("Mon 2 Jan 2006")
+	}
+	return weekdaysDE[t.Weekday()] + " " + l.date(t, true)
+}
+
 // dateTime schreibt Datum und Uhrzeit: "2 Jan 15:04" bzw. "2. Jan 15:04".
 func (l lang) dateTime(t time.Time) string {
 	return l.date(t, false) + " " + t.Format("15:04")
