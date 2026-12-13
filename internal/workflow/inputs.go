@@ -63,6 +63,8 @@ type Data struct {
 	Review      *ReviewOutcome
 	// ScopeErr is set when the touched requests could not be read.
 	ScopeErr string
+	// Chronicle is what the chronicle block decides on (REQ-836).
+	Chronicle *ChronicleData
 	// Package is the work package of the pull request as the merge close
 	// reads it, Close what that block found, Verdicts its judgement per open
 	// criterion (REQ-834).
@@ -397,6 +399,8 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 			return "", false
 		}
 		return a.reviewScopeText(), true
+	case "chronicle.context", "chronicle.recent":
+		return a.chronicleValue(name)
 	case "pr.package":
 		if p := a.closePackage(); p != nil {
 			return p.Text(), true

@@ -45,6 +45,8 @@ type repoView struct {
 	// Waiting are the people the open tasks of the repository wait for; the band
 	// shows them as one stack that leads to the task list.
 	Waiting []string
+	// Watch is the menu "Watch" at the right end of the band (REQ-836); nil without an account.
+	Watch *watchMenu
 }
 
 type repoTab struct {
@@ -77,11 +79,11 @@ type sideItem struct {
 }
 
 // repoTabIcons names the icon of each tab of the band.
-var repoTabIcons = map[string]string{"code": "code", "issues": "issue", "pulls": "pr", "knowledge": "book", "docs": "file", "runbooks": "play", "workflows": "sprout", "rooms": "chat", "sessions": "term", "commits": "commit", "tasks": "tasks", "packages": "list", "insights": "chart", "settings": "gear", "ideas": "idea", "pains": "pain", "branches": "branch", "features": "star", "review": "check", "context": "bot"}
+var repoTabIcons = map[string]string{"code": "code", "issues": "issue", "pulls": "pr", "knowledge": "book", "docs": "file", "runbooks": "play", "workflows": "sprout", "rooms": "chat", "sessions": "term", "commits": "commit", "tasks": "tasks", "packages": "list", "insights": "chart", "chronicle": "book", "settings": "gear", "ideas": "idea", "pains": "pain", "branches": "branch", "features": "star", "review": "check", "context": "bot"}
 
 // Band is the tab band under the header: one row of at most seven tabs in a fixed order.
 func (v *repoView) Band() *bandView {
-	b := &bandView{Label: "repo.tabs", Waiting: v.Waiting}
+	b := &bandView{Label: "repo.tabs", Waiting: v.Waiting, Watch: v.Watch}
 	for _, t := range v.Tabs {
 		b.Tabs = append(b.Tabs, bandTab{Key: t.Key, Label: t.Label, Href: t.Href, Icon: repoTabIcons[t.Key], Count: t.Count, Dot: t.Attention, Current: t.Current})
 	}
@@ -307,6 +309,9 @@ func (a *app) repoRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Redirect(w, r, target, http.StatusMovedPermanently)
 		return
+	case tab == "chronicle.atom" && len(rest) == 1:
+		a.chronicleFeed(w, r, remote)
+		return
 	case len(rest) == 2 && tab != "code":
 		a.repoDetail(w, r, remote, tab, rest[1])
 		return
@@ -346,6 +351,8 @@ func (a *app) repoRoute(w http.ResponseWriter, r *http.Request) {
 		h = a.repoPackagesPage
 	case "insights":
 		h = a.insightsPage
+	case "chronicle":
+		h = a.chroniclePage
 	case "features":
 		h = a.featuresPage
 	case "knowledge":
@@ -493,6 +500,7 @@ func (a *app) repoViewFor(r *http.Request, pa *store.ProjectAccess, kind viewerK
 	if org, ok := a.holdingOrg(r, remote); ok {
 		v.Org, v.Initials, v.OrgHref = org.Name, initialsOf(org.Name), "/ui/"+pathEscapeAll(org.Slug)
 	}
+	v.Watch = a.watchMenuFor(r, pa, remote)
 	return a.fillRepoTabs(r, v, pa, kind, remote, current)
 }
 
@@ -506,12 +514,13 @@ var repoAreas = []struct {
 	{"code", []string{"code", "commits", "branches"}},
 	{"issues", []string{"issues", "ideas", "pains", "packages", "tasks"}},
 	{"knowledge", []string{"knowledge", "review", "context", "docs", "features", "runbooks", "sessions", "rooms"}},
+	{"insights", []string{"insights", "chronicle"}},
 }
 
 // repoPageLabels are the catalog keys of the names of the pages of a repository.
 var repoPageLabels = map[string]string{
 	"code": "repo.tab.code", "issues": "repo.tab.issues", "pulls": "repo.tab.pulls", "knowledge": "repo.tab.knowledge",
-	"workflows": "repo.tab.workflows", "insights": "repo.tab.insights", "settings": "repo.tab.settings",
+	"workflows": "repo.tab.workflows", "insights": "repo.tab.insights", "chronicle": "repo.tab.chronicle", "settings": "repo.tab.settings",
 	"commits": "repo.tab.commits", "branches": "repo.tab.branches", "ideas": "repo.tab.ideas", "pains": "repo.tab.pains",
 	"packages": "repo.tab.packages", "tasks": "repo.tab.tasks", "review": "repo.tab.review", "context": "repo.tab.context",
 	"docs": "repo.tab.docs", "features": "repo.tab.features", "runbooks": "repo.tab.runbooks", "sessions": "repo.tab.sessions", "rooms": "repo.tab.rooms",

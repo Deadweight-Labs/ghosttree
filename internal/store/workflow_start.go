@@ -44,6 +44,9 @@ type WorkflowStartInput struct {
 	Idea     int64
 	Event    string
 	DryRun   bool
+	// Chapter asks the chronicle block for a chapter as well (REQ-836): the stand-in
+	// for a release tag, which is no event of its own yet.
+	Chapter bool
 }
 
 var manualSeq atomic.Int64
@@ -115,6 +118,9 @@ func (s *Store) StartWorkflowRun(actorPrincipal string, in WorkflowStartInput) (
 		return WorkflowRun{}, fmt.Errorf("%w (%d runs in the last hour)", ErrWorkflowStartRate, WorkflowTriggerHourlyCap)
 	}
 	data[ManualEventKey] = "1"
+	if in.Chapter {
+		data["chapter"] = "1"
+	}
 	ev, _, err := recordWorkflowEventTx(tx, WorkflowEventInput{Kind: trig.EventKind, Project: in.Project, SubjectKind: subjectKind, SubjectID: subjectID,
 		Data: data, Origin: EventOrigin{Kind: OriginHuman, Person: actorPrincipal}, DedupeKey: manualEventKey(in.Project, name)})
 	if err != nil {

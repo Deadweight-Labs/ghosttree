@@ -28,6 +28,7 @@ const (
 	langHash                  // #
 	langPython                // # and """ """ / ''' '''
 	langPHP                   // //, # and /* */; strings with " and '
+	langRuby                  // # and =begin / =end
 	langSQL                   // -- and /* */
 	langMarkup                // <!-- --> and {{/* */}}
 )
@@ -37,7 +38,7 @@ var sourceExt = map[string]lang{
 	".php": langPHP,
 	".go":  langSlashChar, ".java": langSlashChar, ".kt": langSlashChar, ".kts": langSlashChar, ".swift": langSlashChar, ".c": langSlashChar, ".h": langSlashChar,
 	".cc": langSlashChar, ".cpp": langSlashChar, ".hpp": langSlashChar, ".cs": langSlashChar, ".rs": langSlashChar,
-	".py": langPython, ".rb": langHash, ".sh": langHash, ".bash": langHash,
+	".py": langPython, ".rb": langRuby, ".sh": langHash, ".bash": langHash,
 	".sql": langSQL,
 	// Markup (.html, .tmpl, .gohtml) is not here on purpose: the visible text
 	// between its tags is prose, and a page can say anything in it.
@@ -62,6 +63,16 @@ func langOf(p string) lang {
 	return sourceExt[path.Ext(lp)]
 }
 
+// rubyEnd marks the state of a Ruby block comment, which ends only with a line
+// that starts with =end.
+const rubyEnd = "\x00=end"
+
+// rubyKeyword says whether the line starts with the keyword and then ends or has
+// a blank.
+func rubyKeyword(line, kw string) bool {
+	return strings.HasPrefix(line, kw) && (len(line) == len(kw) || line[len(kw)] == ' ' || line[len(kw)] == '\t' || line[len(kw)] == '\r')
+}
+
 // commentState follows a block comment from line to line.
 type commentState struct{ closer string }
 
@@ -71,6 +82,14 @@ func stripComments(line string, l lang, st *commentState) string {
 	var out strings.Builder
 	var quote byte
 	quoteAt := 0
+	if st.closer == rubyEnd {
+		// Only a line that starts with =end (and then ends or has blanks) closes
+		// it; anywhere else in a line the text is still comment.
+		if rubyKeyword(line, "=end") {
+			st.closer = ""
+		}
+		return ""
+	}
 	for i := 0; i < len(line); {
 		if st.closer != "" {
 			j := strings.Index(line[i:], st.closer)
@@ -98,14 +117,14 @@ func stripComments(line string, l lang, st *commentState) string {
 		}
 		switch {
 		case (l == langSlash || l == langSlashChar || l == langPHP) && strings.HasPrefix(rest, "//"),
-			(l == langHash || l == langPython || l == langPHP) && c == '#',
+			(l == langHash || l == langRuby || l == langPython || l == langPHP) && c == '#',
 			l == langSQL && strings.HasPrefix(rest, "--"):
 			return out.String()
-		case l == langHash && i == 0 && strings.HasPrefix(rest, "=begin"):
-			// A block comment of Ruby: from =begin at the start of a line to =end.
-			st.closer = "=end"
-			i += 6
-			continue
+		case l == langRuby && i == 0 && rubyKeyword(rest, "=begin"):
+			// A block comment of Ruby: from =begin at the start of a line to the
+			// line that starts with =end. The whole of both lines is comment.
+			st.closer = rubyEnd
+			return ""
 		case (l == langSlash || l == langSlashChar || l == langPHP || l == langSQL) && strings.HasPrefix(rest, "/*"):
 			st.closer = "*/"
 			i += 2

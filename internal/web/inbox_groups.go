@@ -37,6 +37,19 @@ type inboxGroup struct {
 // Total is the number of rows in the group, the folded ones included.
 func (g inboxGroup) Total() int { return len(g.Rows) + len(g.Stale) }
 
+// Open is the number of rows that wait for the person: the quiet cards of a subscription do not.
+func (g inboxGroup) Open() int {
+	n := 0
+	for _, rows := range [][]inboxRow{g.Rows, g.Stale} {
+		for _, row := range rows {
+			if row.Mark != "watch" {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 // Pickable counts the rows of the group (folded ones too) that carry a tick.
 func (g inboxGroup) Pickable() int {
 	n := 0
@@ -95,6 +108,8 @@ func groupInbox(rows []inboxRow, now time.Time) []inboxGroup {
 // not a tick, and have none.
 func inboxPick(f forYouRow) string {
 	switch {
+	case f.chronicleID != 0:
+		return "chronicle:" + strconv.FormatInt(f.chronicleID, 10)
 	case f.taskID != 0:
 		return "task:" + strconv.FormatInt(f.taskID, 10)
 	case f.attentionID != 0:
@@ -107,7 +122,7 @@ func inboxPick(f forYouRow) string {
 // a notice is something to take note of, not something to do or to answer. Only
 // these can be cleared by age; a task or a question never leaves by that way.
 func inboxQuiet(f forYouRow) bool {
-	return f.attentionID != 0 && f.Mark != "ask" && f.Mark != "approve" && f.Mark != "warn"
+	return f.chronicleID != 0 || f.attentionID != 0 && f.Mark != "ask" && f.Mark != "approve" && f.Mark != "warn"
 }
 
 // inboxDroppedNote is the reason a task gets when it leaves through the inbox:
@@ -143,7 +158,7 @@ func (a *app) inboxBulk(w http.ResponseWriter, r *http.Request) {
 	for _, v := range r.Form["item"] {
 		wanted[v] = true
 	}
-	var tasks, attention []int64
+	var tasks, attention, chron []int64
 	var picks []string
 	for _, row := range data.Waiting {
 		pick := inboxPick(row)
@@ -161,7 +176,9 @@ func (a *app) inboxBulk(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		picks = append(picks, pick)
-		if row.taskID != 0 {
+		if row.chronicleID != 0 {
+			chron = append(chron, row.chronicleID)
+		} else if row.taskID != 0 {
 			tasks = append(tasks, row.taskID)
 		} else {
 			attention = append(attention, row.attentionID)
@@ -194,6 +211,12 @@ func (a *app) inboxBulk(w http.ResponseWriter, r *http.Request) {
 		// A task of the person's own is dropped; any other only leaves this inbox.
 		if _, err := pa.DiscardTask(id, inboxDroppedNote, actor); err == nil {
 			done++
+		}
+	}
+	if len(chron) > 0 {
+		// A card of a subscription only leaves the inbox: the chronicle keeps the entry.
+		if err := a.store.MarkChronicleSeen(browserPrincipal(r).ID, chron...); err == nil {
+			done += len(chron)
 		}
 	}
 	access := a.browserCoord(r)
