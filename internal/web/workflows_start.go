@@ -26,17 +26,23 @@ type wfStartView struct {
 	Project string
 	Name    string
 	Token   string
+	// Chapter: the workflow writes the chronicle, so the form offers "as a chapter" (REQ-836).
+	Chapter bool
 }
 
 // wfStartFor builds the form for a workflow whose newest text is given; nil
 // when the event of the workflow is not one a run can be started for.
 func (a *app) wfStartFor(pa *store.ProjectAccess, r *http.Request, remote, name, text string) *wfStartView {
 	parsed, _ := workflow.Parse(text)
-	v := &wfStartView{Project: remote, Name: name, Token: csrfOf(r)}
+	v := &wfStartView{Project: remote, Name: name, Token: csrfOf(r), Chapter: strings.HasPrefix(parsed.Uses, workflow.ChronicleName)}
 	switch parsed.On {
 	case store.EventPRMerged:
 		v.Kind = "pr"
 		v.PRs, _ = pa.MergedPullRequests(remote, wfStartPRs)
+	case store.EventPROpened, store.EventPRPushed:
+		// A run by hand on a pull request that is still open (REQ-833, REQ-838).
+		v.Kind = "pr"
+		v.PRs, _ = pa.OpenPullRequests(remote, wfStartPRs)
 	case store.EventIdeaCreated, store.EventIdeaDiscussionClosed:
 		v.Kind = "idea"
 	case store.EventSchedule:
@@ -56,7 +62,7 @@ func (a *app) workflowStart(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	in := store.WorkflowStartInput{Project: project, Workflow: name, DryRun: r.FormValue("dry_run") == "1"}
+	in := store.WorkflowStartInput{Project: project, Workflow: name, DryRun: r.FormValue("dry_run") == "1", Chapter: r.FormValue("chapter") == "1"}
 	var badNumber bool
 	number := func(raw, prefix string) int64 {
 		raw = strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(raw)), prefix)

@@ -47,6 +47,11 @@ type Result struct {
 	// SameAs is the open issue that already carries a proposed issue: the run
 	// points to it instead of proposing a second one.
 	SameAs int64 `json:"same_as,omitempty"`
+	// Refs, Open, Branch and PR belong to a chronicle result (Title is the headline,
+	// Body the sentences, Type "entry" or "chapter"); see chronicle.go.
+	Refs   []string `json:"refs,omitempty"`
+	Open   []string `json:"open_after,omitempty"`
+	Branch string   `json:"branch,omitempty"`
 	// KnowledgeID is the entry a verdict of the merge distiller is about
 	// (knowledge_retire, knowledge_promote); FromBranch the branch it is on and
 	// ToBranch where it goes ("" for the project); Target says which of the two.
@@ -319,6 +324,12 @@ func (g Gate) autoApplies(r Result) bool {
 	if r.Kind == ResultHint {
 		return true
 	}
+	// A chronicle entry is model text written from foreign input (a pull request, commits): it
+	// never applies by itself, whatever the policy says. An owner accepts it, and only then
+	// does it reach those who follow the repository (REQ-836).
+	if r.Kind == ResultChronicle {
+		return false
+	}
 	// A verdict on an entry never applies by itself, whatever an older policy
 	// says: its quote comes from an entry an agent may have written, and lifting
 	// widens who reads it (REQ-101, KN-5651).
@@ -360,6 +371,8 @@ func validResult(st *store.Store, project string, r Result) string {
 			return store.ResultInvalid
 		}
 	case ResultIssue, ResultIdea, ResultPain:
+	case ResultChronicle:
+		return validChronicle(st, project, r)
 	case ResultCriterion:
 		if !inProject(r.RequestID) {
 			return store.ResultBadTarget
@@ -485,6 +498,8 @@ func (w writer) note(r Result) store.Knowledge {
 		k.Title = fmt.Sprintf("%sKommentar? IDEA-%d", ResultTitlePrefix, r.IdeaID)
 	case ResultRequirement:
 		k.Title = fmt.Sprintf("%sAnforderung? IDEA-%d: %s", ResultTitlePrefix, r.IdeaID, r.Title)
+	case ResultChronicle:
+		k.Title, k.Body = chronicleNote(r)
 	case ResultKnowledgeRetire, ResultKnowledgePromote:
 		k.Title = branchNoteTitle(r)
 		k.Body += branchNoteNotice(r)
@@ -573,6 +588,8 @@ func (w writer) apply(r Result, noteID int64) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("IDEA-%d", r.IdeaID), nil
+	case ResultChronicle:
+		return w.applyChronicle(r, noteID)
 	case ResultRequirement:
 		pa := w.access()
 		cur, _, err := pa.IdeaConcept(r.IdeaID, 0)
@@ -654,6 +671,13 @@ func AcceptProposal(st *store.Store, noteID, by int64) (string, error) {
 		return "", ErrProposalChanged
 	}
 	// A verdict on an entry holds only while the entry is where it was judged.
+	// A chronicle entry reaches everybody who follows the repository: only a
+	// person who may edit the chronicle accepts one (REQ-836).
+	if r.Kind == ResultChronicle {
+		if !st.Access(store.Principal{ID: fmt.Sprintf("person:%d", by)}).CanEditChronicle(run.Project) {
+			return "", ErrProposalAuthorGone
+		}
+	}
 	if isBranchKnowledgeKind(r.Kind) {
 		if checkBranchKnowledge(st, run.Project, account, r) != "" {
 			return "", ErrProposalChanged
@@ -758,6 +782,12 @@ func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 			return store.ErrWorkflowResult
 		}
 		err = st.SetCriterionState(id, "waived", requestdomain.Evidence{Kind: "session", Ref: store.WorkflowRunRefPrefix + strconv.FormatInt(res.RunID, 10), Person: person})
+	case ResultChronicle:
+		id, perr := strconv.ParseInt(strings.TrimPrefix(res.Ref, ChronicleRefPrefix), 10, 64)
+		if perr != nil {
+			return store.ErrWorkflowResult
+		}
+		err = st.RetireChronicle(id)
 	case ResultKnowledgeRetire, ResultKnowledgePromote:
 		err = undoBranchKnowledge(st, res, by, person)
 	case ResultRelation:

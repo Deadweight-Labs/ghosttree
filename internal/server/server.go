@@ -204,6 +204,7 @@ func (a *api) registerRoutes(mux *http.ServeMux) {
 	a.registerInboxRoutes(mux)
 	a.registerRequestCountRoutes(mux)
 	a.registerInsightsRoutes(mux)
+	a.registerChronicleRoutes(mux)
 	a.registerLabelRoutes(mux)
 	a.registerIdeaWorkshopRoutes(mux)
 	a.registerFeatureRoutes(mux)

@@ -34,6 +34,8 @@ const (
 	rankHandoff
 	rankTask
 	rankProposals
+	// rankWatch: the quiet cards of the chronicle one follows (REQ-836) come last.
+	rankWatch
 )
 
 // forYouRow is one line of "Für dich": mark, title, source and one action.
@@ -71,6 +73,8 @@ type forYouRow struct {
 	roomKey                string
 	explainKind            string
 	explainID              int64
+	// chronicleID names the chronicle entry a card "Subscription" stands for (0 for other rows).
+	chronicleID int64
 	// decisionID names the open decision a row stands for (0 for other rows);
 	// Brief is its short text.
 	decisionID int64

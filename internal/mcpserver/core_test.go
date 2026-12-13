@@ -18,7 +18,7 @@ import (
 // it makes growth visible. Before the core tools (REQ-436) the list was
 // 100,709 bytes for 76 tools, with them 41,588; raising the ceiling should be
 // a decision.
-const maxToolListBytes = 42_000
+const maxToolListBytes = 42_050 // 42_000 before chronicle_get (REQ-836)
 
 // Claude Code cuts a description of a tool it loads up front at 4,096
 // characters.
