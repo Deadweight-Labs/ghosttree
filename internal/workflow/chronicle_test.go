@@ -217,39 +217,66 @@ func TestTheGateRefusesAChronicleResultWithAReferenceThatDoesNotExist(t *testing
 	}
 }
 
-// KN-4923: the automatic approval applies a chronicle entry only when its quotes stand in what
-// members wrote (the context the machine put together); it then carries the mark "automatic,
-// unchecked", and the owner may take it back. A quote from the pull request alone waits.
-func TestAnAutomaticChronicleEntryIsMarkedAndCanBeUndone(t *testing.T) {
+// REQ-836 (supersedes KN-5661): a chronicle entry never applies by itself. The owner cannot even switch the
+// automatic approval on for the kind, and a quote from the lines the machine put into the context (the one
+// source that is no foreign text) does not change it: the entry is a proposal until an owner accepts it.
+func TestAChronicleEntryNeverAppliesByItself(t *testing.T) {
 	w := chronicleWorld(t, 1)
 	p, _ := w.st.ProjectByRemote(project)
-	if err := w.st.SetWorkflowPolicy("person:1", p.OrgID, store.WorkflowPolicy{AutoKinds: []string{"chronicle"}}); err != nil {
-		t.Fatal(err)
+	if err := w.st.SetWorkflowPolicy("person:1", p.OrgID, store.WorkflowPolicy{AutoKinds: []string{"chronicle"}}); err == nil {
+		t.Fatal("the owner could switch on the automatic approval for the chronicle")
+	}
+	// Even a policy that got there by another way (an old setting) does not apply it.
+	g := Gate{Policy: store.WorkflowPolicy{AutoKinds: []string{"chronicle"}}, Trusted: "PR#1 merged into main", Inputs: "PR#1 merged into main"}
+	if g.autoApplies(Result{Kind: ResultChronicle, Evidence: []string{"PR#1 merged into main"}}) {
+		t.Fatal("the gate applied a chronicle entry")
 	}
 	w.model.set(map[string]any{"entry": map[string]any{"headline": "Die Chronik kommt", "body": "Repos haben eine Geschichte.", "refs": []string{},
 		"evidence": []string{"PR#1 merged into main"}}})
 	run := w.merge(t)
 	results, _ := w.st.WorkflowResultsOf(run.ID)
-	if len(results) != 1 || results[0].State != store.ResultAuto || !strings.HasPrefix(results[0].Ref, ChronicleRefPrefix) {
+	if len(results) != 1 || results[0].State != store.ResultProposed {
 		t.Fatalf("results: %+v", results)
 	}
-	got := chronicleOf(t, w.st, "main")
-	if len(got) != 1 || !got[0].Auto || got[0].RunID != run.ID {
-		t.Fatalf("entry: %+v", got)
+	if got := chronicleOf(t, w.st, "main"); len(got) != 0 {
+		t.Fatalf("an entry exists before an owner accepted it: %+v", got)
 	}
-	if err := UndoAuto(w.st, results[0].ID, 1, "robin"); err != nil {
+	// Gegenprobe: a person accepts it, and then it is an entry that carries no mark.
+	if _, err := AcceptProposal(w.st, results[0].NoteID, 1); err != nil {
 		t.Fatal(err)
 	}
-	if got := chronicleOf(t, w.st, "main"); len(got) != 0 {
-		t.Fatalf("undone entry stays: %+v", got)
+	if got := chronicleOf(t, w.st, "main"); len(got) != 1 || got[0].Auto {
+		t.Fatalf("after acceptance: %+v", got)
 	}
 }
 
-// KN-4923: with the automatic approval on, a quote from the text of the pull request still waits.
-func TestAChronicleEntryQuotingAPullRequestWaitsEvenWithTheAutomaticApproval(t *testing.T) {
+// REQ-836: the text names a feature or package by its number, never by its title: whoever reads the entry
+// may not be allowed to read the object. A title the model repeated is replaced; a title that is not
+// one of the objects of the run stays (nothing is known about it).
+func TestTheEntryNamesObjectsByNumberNotByTitle(t *testing.T) {
 	w := chronicleWorld(t, 1)
-	p, _ := w.st.ProjectByRemote(project)
-	_ = w.st.SetWorkflowPolicy("person:1", p.OrgID, store.WorkflowPolicy{AutoKinds: []string{"chronicle"}})
+	w.model.set(map[string]any{"entry": map[string]any{
+		"headline": "Die repo-chronik ist da", "body": "Das Feature Repo-Chronik ist fertig. Mehr dazu später.", "open_after": []string{"REPO-CHRONIK prüfen"},
+		"evidence": []string{"Chronik für Repos"}}})
+	run := w.merge(t)
+	results, _ := w.st.WorkflowResultsOf(run.ID)
+	if _, err := AcceptProposal(w.st, results[0].NoteID, 1); err != nil {
+		t.Fatal(err)
+	}
+	e := chronicleOf(t, w.st, "main")[0]
+	want := fmt.Sprintf("FEAT-%d", w.feature)
+	if strings.Contains(strings.ToLower(e.Headline+e.Body+strings.Join(e.OpenAfter, "")), "repo-chronik") ||
+		!strings.Contains(e.Headline, want) || !strings.Contains(e.Body, want) || !strings.Contains(e.OpenAfter[0], want) {
+		t.Fatalf("titles stayed: %q / %q / %v", e.Headline, e.Body, e.OpenAfter)
+	}
+	if !strings.Contains(e.Body, "Mehr dazu später") {
+		t.Fatalf("the rest of the text changed: %q", e.Body)
+	}
+}
+
+// A quote from the text of the pull request waits for a person.
+func TestAChronicleEntryQuotingAPullRequestWaitsForAPerson(t *testing.T) {
+	w := chronicleWorld(t, 1)
 	w.model.set(map[string]any{"entry": map[string]any{"headline": "x", "evidence": []string{"Chronik für Repos"}}})
 	run := w.merge(t)
 	if results, _ := w.st.WorkflowResultsOf(run.ID); len(results) != 1 || results[0].State != store.ResultProposed {

@@ -293,3 +293,44 @@ func TestAFollowedPackageDeliversTheEntriesThatNameIt(t *testing.T) {
 	_, inbox := fetchPage(t, e.Member, e.Base+"/ui/inbox")
 	mustContain(t, "inbox", inbox, "Karte mit Paket")
 }
+
+// REQ-836: every way out of the chronicle shows only the references the viewer may read: the list of the
+// store (which page, API, feed, MCP, CLI and inbox use), the page and the feed. A reference to something that is
+// not there, or not readable, is left out; one that is readable stays.
+func TestOnlyReadableReferencesLeaveTheChronicle(t *testing.T) {
+	e, _ := pullsEnv(t)
+	hiddenPull := int64(99) // a pull request of the other repository
+	if _, err := e.St.InsertChronicle(store.ChronicleEntryRow{Project: shellProject, Branch: "main", Kind: store.ChronicleEntry, Headline: "Mit Verweisen",
+		Refs: []string{"PR#13", "PR#999", "PKG-9999", "FEAT-9999", "PR#" + itoa(hiddenPull)}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, who := range []string{"person:1", "person:2", "person:3"} {
+		pa := e.St.Access(store.Principal{ID: who, Label: who, TokenKind: store.WebSessionKind})
+		list, err := pa.ChronicleList(shellProject, store.ChronicleFilter{})
+		if err != nil || len(list) != 1 {
+			t.Fatalf("%s: %v %v", who, list, err)
+		}
+		if got := strings.Join(list[0].Refs, ","); got != "PR#13" {
+			t.Errorf("%s reads the references %q", who, got)
+		}
+		one, err := pa.ChronicleEntry(list[0].ID)
+		if err != nil || strings.Join(one.Refs, ",") != "PR#13" {
+			t.Errorf("%s reads one entry with %v %v", who, one.Refs, err)
+		}
+	}
+	if err := e.St.SetRepoWatch("person:2", shellProject, store.RepoWatch{Level: store.WatchBranches, Branches: []string{"main"}}); err != nil {
+		t.Fatal(err)
+	}
+	pa := e.St.Access(store.Principal{ID: "person:2", Label: "anna", TokenKind: store.WebSessionKind})
+	if cards, err := pa.ChronicleInbox(14, 10); err != nil || len(cards) != 1 || strings.Join(cards[0].Refs, ",") != "PR#13" {
+		t.Errorf("inbox: %+v %v", cards, err)
+	}
+	_, feed := fetchPage(t, e.Member, e.Base+chronBase()+".atom?branch=main")
+	if !strings.Contains(feed, "PR#13") || strings.Contains(feed, "9999") || strings.Contains(feed, "PR#999") {
+		t.Errorf("feed:\n%s", feed)
+	}
+	_, page := fetchPage(t, e.Member, e.Base+chronBase()+"?branch=main")
+	if strings.Contains(page, "9999") || strings.Contains(page, "PKG-") {
+		t.Errorf("page shows an unreadable reference")
+	}
+}

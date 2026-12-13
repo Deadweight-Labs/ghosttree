@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strconv"
 	"strings"
 )
 
@@ -37,12 +38,71 @@ func (a *ProjectAccess) ChronicleList(project string, f ChronicleFilter) ([]Chro
 		return nil, err
 	}
 	out := list[:0]
+	read := a.chronicleRefReader(project)
 	for _, e := range list {
 		if a.ChronicleBranchVisible(project, e.Branch) {
-			out = append(out, e)
+			out = append(out, read.filter(e))
 		}
 	}
 	return out, nil
+}
+
+// chronicleRefs says which references of an entry the viewer may read. It is the one place
+// every way out of the chronicle (page, API, feed, MCP, CLI, inbox) goes through, so that
+// none shows a reference the viewer could not open: a feature through FeatureView, a package
+// through the packages of the project the viewer sees, a pull request through PullRequestView.
+type chronicleRefs struct {
+	a       *ProjectAccess
+	project string
+	pkgs    map[int64]bool
+	cache   map[string]bool
+}
+
+func (a *ProjectAccess) chronicleRefReader(project string) *chronicleRefs {
+	return &chronicleRefs{a: a, project: project, cache: map[string]bool{}}
+}
+
+// Readable says whether the viewer may see the reference.
+func (c *chronicleRefs) Readable(ref string) bool {
+	if ok, seen := c.cache[ref]; seen {
+		return ok
+	}
+	ok := false
+	n, err := strconv.ParseInt(strings.TrimLeft(ref, "FEATPKGR-#"), 10, 64)
+	if err == nil && n > 0 && ChronicleRefOK(ref) {
+		switch {
+		case strings.HasPrefix(ref, "FEAT-"):
+			f, err := c.a.FeatureView(n)
+			ok = err == nil && f.Project == c.project
+		case strings.HasPrefix(ref, "PKG-"):
+			if c.pkgs == nil {
+				c.pkgs = map[int64]bool{}
+				if list, err := c.a.PackagesOfProject(c.project, ""); err == nil {
+					for _, p := range list {
+						c.pkgs[p.ID] = true
+					}
+				}
+			}
+			ok = c.pkgs[n]
+		default:
+			_, err := c.a.PullRequestView(c.project, n)
+			ok = err == nil
+		}
+	}
+	c.cache[ref] = ok
+	return ok
+}
+
+// filter returns the entry with the references the viewer may read.
+func (c *chronicleRefs) filter(e ChronicleEntryRow) ChronicleEntryRow {
+	var refs []string
+	for _, r := range e.Refs {
+		if c.Readable(r) {
+			refs = append(refs, r)
+		}
+	}
+	e.Refs = refs
+	return e
 }
 
 // ChronicleBranches are the branches with entries that the viewer sees.
@@ -76,7 +136,7 @@ func (a *ProjectAccess) ChronicleEntry(id int64) (ChronicleEntryRow, error) {
 		a.Filtered()
 		return ChronicleEntryRow{}, ErrChronicleNotFound
 	}
-	return e, nil
+	return a.chronicleRefReader(e.Project).filter(e), nil
 }
 
 // ChronicleVersions reads the versions of an entry the viewer may read.
@@ -130,9 +190,13 @@ func (a *ProjectAccess) ChronicleInbox(days, limit int) ([]ChronicleEntryRow, er
 		return nil, err
 	}
 	out := list[:0]
+	readers := map[string]*chronicleRefs{}
 	for _, e := range list {
 		if a.ChronicleReadable(e.Project) && a.ChronicleBranchVisible(e.Project, e.Branch) {
-			out = append(out, e)
+			if readers[e.Project] == nil {
+				readers[e.Project] = a.chronicleRefReader(e.Project)
+			}
+			out = append(out, readers[e.Project].filter(e))
 		}
 	}
 	return out, nil

@@ -4,6 +4,8 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -22,9 +24,9 @@ import (
 // model's answer, and the gate checks again that each exists in the project.
 // The pull request and its package are added by the block itself, since the entry
 // is about them. The text is model text from foreign text (a pull request from
-// GitHub): it is never applied by itself unless the quotes that carry it stand in
-// what members wrote (Gate.autoApplies), and what is applied that way is marked
-// "automatic, unchecked" until a person reads it (store.ChronicleEntryRow.Auto).
+// GitHub): it is never applied by itself (Gate.autoApplies refuses the kind), an owner
+// accepts it on the review page, and only then does it reach those who follow the repository.
+// The text names features and packages by number, never by title (numbersOnly).
 
 // ChronicleName is the block of the chronicle.
 const ChronicleName = "ghosttree/chronicle"
@@ -97,8 +99,8 @@ var Chronicle = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRun
 	if ans.Entry != nil && !cd.Have {
 		refs, n := cd.keepRefs(ans.Entry.Refs)
 		dropped += n
-		in.Propose(Result{Kind: ResultChronicle, Type: store.ChronicleEntry, Title: LimitHeadline(ans.Entry.Headline), Body: LimitSentences(ans.Entry.Body),
-			Refs: append(append([]string{}, cd.Fixed...), refs...), Open: limitOpen(ans.Entry.Open), Branch: cd.Branch, PR: cd.PR, Evidence: ans.Entry.Evidence})
+		in.Propose(Result{Kind: ResultChronicle, Type: store.ChronicleEntry, Title: LimitHeadline(cd.numbersOnly(ans.Entry.Headline)), Body: LimitSentences(cd.numbersOnly(ans.Entry.Body)),
+			Refs: append(append([]string{}, cd.Fixed...), refs...), Open: cd.numbersOnlyAll(limitOpen(ans.Entry.Open)), Branch: cd.Branch, PR: cd.PR, Evidence: ans.Entry.Evidence})
 	}
 	if ans.Chapter != nil && cd.Chapter {
 		refs := chapterRefs(cd.Recent)
@@ -107,8 +109,8 @@ var Chronicle = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRun
 				refs = append(refs, r)
 			}
 		}
-		in.Propose(Result{Kind: ResultChronicle, Type: store.ChronicleChapter, Title: LimitHeadline(ans.Chapter.Headline), Body: LimitSentences(ans.Chapter.Body),
-			Refs: refs, Open: limitOpen(ans.Chapter.Open), Branch: cd.Branch, PR: cd.PR, Evidence: ans.Chapter.Evidence})
+		in.Propose(Result{Kind: ResultChronicle, Type: store.ChronicleChapter, Title: LimitHeadline(cd.numbersOnly(ans.Chapter.Headline)), Body: LimitSentences(cd.numbersOnly(ans.Chapter.Body)),
+			Refs: refs, Open: cd.numbersOnlyAll(limitOpen(ans.Chapter.Open)), Branch: cd.Branch, PR: cd.PR, Evidence: ans.Chapter.Evidence})
 	}
 	text := "entry for " + cd.Branch
 	if cd.Chapter {
@@ -119,6 +121,34 @@ var Chronicle = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRun
 	}
 	return done(prompt, answer, text), nil
 })
+
+// numbersOnly replaces the title of a feature or package, where the text repeats it, with its
+// number. The model reads the titles in the context; the entry is read by people who may not
+// read the object, and a number tells them nothing they could not guess.
+func (d *ChronicleData) numbersOnly(text string) string {
+	type pair struct{ ref, label string }
+	var list []pair
+	for ref, label := range d.Allowed {
+		if strings.HasPrefix(ref, "PR#") || len([]rune(label)) < 3 || label == "work package" {
+			continue
+		}
+		list = append(list, pair{ref, label})
+	}
+	// Longer titles first, so that a title that contains another is replaced whole.
+	sort.Slice(list, func(i, j int) bool { return len(list[i].label) > len(list[j].label) })
+	for _, p := range list {
+		text = regexp.MustCompile(`(?i)`+regexp.QuoteMeta(p.label)).ReplaceAllString(text, p.ref)
+	}
+	return text
+}
+
+func (d *ChronicleData) numbersOnlyAll(in []string) []string {
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = d.numbersOnly(s)
+	}
+	return out
+}
 
 // keepRefs keeps the references of an answer that the run may name, once each,
 // and says how many it dropped.

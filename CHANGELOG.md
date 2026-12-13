@@ -169,8 +169,10 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   merge into `dev` or `main`: a headline of at most 90 characters, up to four
   sentences, the features, package and pull request it touches, and up to three
   open points. Invented references are dropped and the gate checks that each exists;
-  the text counts as foreign text, so an entry waits for an owner unless the
-  automatic approval applies it, and then it is marked "automatic, unchecked".
+  the text counts as foreign text, so an entry always waits for an owner on the
+  review page (the automatic approval cannot be switched on for it), and names
+  features and packages by number only. Every way out of the chronicle shows only
+  the references the viewer may read.
   A merged package with three requests or more, or a run started by hand as a
   chapter, adds a chapter that sums up the entries since the last one. The page
   "Chronicle" (sidebar of the Insights tab) shows a timeline per branch with the

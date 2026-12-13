@@ -44,6 +44,13 @@ func TestTheChronicleAPIAndFeedFollowTheRightsOfTheViewer(t *testing.T) {
 			t.Errorf("%s: %d %s", who, code, body)
 		}
 	}
+	// The references of the entries (PR#1 is no pull request of this repository) are not readable: none leaves.
+	read("robin", "")
+	for _, e := range out.Entries {
+		if len(e.Refs) != 0 {
+			t.Errorf("entry %d shows the references %v", e.ID, e.Refs)
+		}
+	}
 	// Newest first, narrowed by branch and kind.
 	read("robin", "?branch=main")
 	if len(out.Entries) != 2 || out.Entries[0].Headline != "Kapitel auf main" {
@@ -96,6 +103,9 @@ func TestTheChronicleAPIAndFeedFollowTheRightsOfTheViewer(t *testing.T) {
 		if !strings.Contains(feed, want) {
 			t.Errorf("feed lacks %q:\n%s", want, feed)
 		}
+	}
+	if strings.Contains(feed, "PR#1") {
+		t.Errorf("the feed names a reference that is not readable:\n%s", feed)
 	}
 	if strings.Contains(feed, "<b>") || strings.Contains(feed, "GEHEIM-AUF-BRANCH") {
 		t.Errorf("feed leaks or carries markup:\n%s", feed)

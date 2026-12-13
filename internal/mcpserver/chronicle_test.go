@@ -36,9 +36,13 @@ func TestChronicleToolOverTheWireKeepsItsByteBudget(t *testing.T) {
 	s := &Server{client: c, ctxAxes: scope.Axes{Project: linkProject, Branch: "main", Machine: "workstation-a"}}
 
 	got := wireText(t, s, "chronicle_get", map[string]any{"branch": "main"})
-	mustHave(t, "chronicle_get", got, "main: 8 entries", "Schlagzeile 30", "[chapter]", "(PR#30, PKG-3)")
+	mustHave(t, "chronicle_get", got, "main: 8 entries", "Schlagzeile 30", "[chapter]")
 	if strings.Contains(got, "Nur auf dev") || strings.Contains(got, "Der Satz zum Eintrag") {
 		t.Errorf("the short form carries the other branch or the sentences:\n%s", got)
+	}
+	// The references are not readable here (there is no such pull request or package): none leaves.
+	if strings.Contains(got, "PKG-3") || strings.Contains(got, "PR#30") {
+		t.Errorf("an unreadable reference reached the tool:\n%s", got)
 	}
 	if len(got) > chronicleBudget+200 {
 		t.Errorf("%d bytes over the budget %d", len(got), chronicleBudget)

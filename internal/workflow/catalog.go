@@ -81,7 +81,7 @@ var Inputs = []InputSpec{
 	{Name: "features.related", Events: ideaEvents, Summary: "features of the project with words of its title", Assembled: true},
 	// The chronicle (REQ-836): what a merge touched, as far as every member reads it,
 	// and the entries since the last chapter (text an earlier run wrote from foreign text).
-	{Name: "chronicle.context", Events: []string{store.EventPRMerged}, Summary: "the target branch, the pull request, its package and the features it touches: the only references an entry may name", Assembled: true},
+	{Name: "chronicle.context", Events: []string{store.EventPRMerged}, Summary: "the target branch, the pull request, its package and the features it touches: the only references an entry may name; fixed lines of the machine, never a source of evidence", Assembled: true, Foreign: true},
 	{Name: "chronicle.recent", Events: []string{store.EventPRMerged}, Summary: "the chronicle entries of the branch since its last chapter", Assembled: true, Foreign: true},
 }
 

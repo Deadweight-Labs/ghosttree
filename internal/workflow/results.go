@@ -276,6 +276,12 @@ func (g Gate) verdict(r Result, used map[string]int, account int64, person strin
 // approval covers knowledge, issues, criteria and relations, including the link
 // of an idea to a feature, which one click takes back.
 func (g Gate) autoApplies(r Result) bool {
+	// A chronicle entry is model text written from foreign input (a pull request, commits): it
+	// never applies by itself, whatever the policy says. An owner accepts it, and only then
+	// does it reach those who follow the repository (REQ-836).
+	if r.Kind == ResultChronicle {
+		return false
+	}
 	return g.Policy.Auto(r.Kind) && (r.Kind == ResultKnowledge || g.trustedEvidence(r)) && (r.IdeaID == 0 || r.Kind == ResultRelation)
 }
 

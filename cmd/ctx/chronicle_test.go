@@ -30,7 +30,7 @@ func TestChronicleCLIPrintsTheTimelineAndTheDocument(t *testing.T) {
 		t.Fatalf("table: %d %s", code, out)
 	}
 	code, out = do("chronicle", "--project", cliHere, "--branch", "main", "--full")
-	if code != 0 || strings.Contains(out, "Kapitel auf dev") || !strings.Contains(out, "Ein Satz.") || !strings.Contains(out, "open: Noch offen") || !strings.Contains(out, "PR#3") {
+	if code != 0 || strings.Contains(out, "Kapitel auf dev") || !strings.Contains(out, "Ein Satz.") || !strings.Contains(out, "open: Noch offen") || strings.Contains(out, "PR#3") {
 		t.Fatalf("main: %d %s", code, out)
 	}
 	code, out = do("chronicle", "--project", cliHere, "--since", "7d", "--kind", "chapter", "--json")
