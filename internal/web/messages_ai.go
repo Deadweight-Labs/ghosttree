@@ -147,7 +147,7 @@ var messagesAIDE = map[string]string{
 	"ai.saved":                 "Gespeichert",
 	"models.title":             "Sprachmodell des Servers",
 	"models.allow":             "Das Sprachmodell des Servers darf die Texte dieser Organisation lesen",
-	"models.covers":            "Betrifft Kurz erklärt, die Auswertung von Sitzungen und die Suche nach Bedeutung.",
+	"models.covers":            "Betrifft Kurz erklärt, die Auswertung von Sessions und die Suche nach Bedeutung.",
 	"ai.err.no_secret":         "Der Server hat keinen Server-Schlüssel, darum lässt sich kein Schlüssel speichern.",
 	"ai.err.name_taken":        "Eine Anbindung mit diesem Namen gibt es schon.",
 	"ai.err.from_file":         "Adresse und Schlüssel dieser Anbindung stehen in llm.json.",
