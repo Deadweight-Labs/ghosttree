@@ -5,6 +5,7 @@ package web
 var messagesInsights = map[string]string{
 	"repo.tab.insights":        "Insights",
 	"insights.pulse":           "Last %d days",
+	"insights.pulse_one":       "Last day",
 	"insights.done":            "Done",
 	"insights.new":             "New",
 	"insights.dropped":         "Dropped",
@@ -35,6 +36,7 @@ var messagesInsights = map[string]string{
 var messagesInsightsDE = map[string]string{
 	"repo.tab.insights":        "Insights",
 	"insights.pulse":           "Letzte %d Tage",
+	"insights.pulse_one":       "Letzter Tag",
 	"insights.done":            "Erledigt",
 	"insights.new":             "Neu",
 	"insights.dropped":         "Verworfen",

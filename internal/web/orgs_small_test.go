@@ -72,9 +72,9 @@ func TestANewOrganizationIsNotCreatedFromTheSettings(t *testing.T) {
 			t.Fatalf("the settings of an organization offer a new one (%s)", gone)
 		}
 	}
-	// The ways in: the "+" menu and the organization menu of the header.
-	if strings.Count(page, `data-new="org" href="/ui/orgs/new"`) != 2 {
-		t.Fatalf("the header leads to the form twice (+ menu, organization menu): %s", page)
+	// The way in is the "+" menu of the header; the account menu lists organizations, it makes none.
+	if strings.Count(page, `data-new="org" href="/ui/orgs/new"`) != 1 {
+		t.Fatalf("the header must lead to the form once (+ menu): %s", page)
 	}
 	resp, err := alice.Get(base + "/ui/orgs/new")
 	if err != nil || resp.StatusCode != http.StatusOK {

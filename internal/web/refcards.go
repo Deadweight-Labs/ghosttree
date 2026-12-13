@@ -103,7 +103,7 @@ func refCardBase(l lang, kind string, id int64, title, state string, stateKeys m
 func (a *app) resolveRefCard(l lang, pa *store.ProjectAccess, now time.Time, prefix string, id int64) (card refCardView, href string, ok bool) {
 	when := func(at string) string {
 		if t := parseTime(at); !t.IsZero() {
-			return shortAgo(l, now, t)
+			return longAge(l, now, t)
 		}
 		return ""
 	}

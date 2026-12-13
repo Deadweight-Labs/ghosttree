@@ -39,6 +39,7 @@ type app struct {
 	publicOrigin  string // scheme://host of GHOSTTREE_PUBLIC_URL, or empty
 	publicHTTPS   bool
 	joinLimits    *joinLimiter
+	paletteRate   paletteLimiter
 	inviteNames   *inviteNameGuard
 	inviteLinks   *inviteLinks
 	distSums      distCache
@@ -132,6 +133,9 @@ type pageData struct {
 	Agents               agentsView
 	Profile              profileView
 	InboxV               *inboxView
+	DashV                *dashboardView
+	NewPickV             *newPickView
+	InboxConfirm         *inboxConfirmView
 	NewIssueV            *newIssueView
 	IdeaV                *ideaPageView
 	DecisionV            *decisionPageView
@@ -353,6 +357,8 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "POST /ui/labels/assign", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.labelAssign)))))
 	a.registerPainTaskPages(mux)
 	a.handle(mux, "GET /ui/search", a.requirePerson(http.HandlerFunc(a.searchPage)))
+	a.handle(mux, "GET /ui/palette", a.requirePerson(http.HandlerFunc(a.palette)))
+	a.handle(mux, "GET /ui/new", a.requirePerson(http.HandlerFunc(a.newPickPage)))
 	a.handle(mux, "GET /ui/search/stream", a.requirePerson(http.HandlerFunc(a.searchStream)))
 	a.handle(mux, "GET /ui/search/suggest", a.requirePerson(http.HandlerFunc(a.searchSuggest)))
 	a.handle(mux, "GET /ui/knowledge", a.requirePerson(http.HandlerFunc(a.knowledgePage)))
@@ -443,7 +449,8 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 		// on the invitation page: not by a pasted or device token.
 		a.handle(mux, "POST "+path, a.requirePerson(a.requireSignIn(store.RightAccountSecurity, limitBody(a.requireCSRF(h)))))
 	}
-	a.handle(mux, "GET /ui/{$}", a.uiRoot)
+	a.handle(mux, "GET /ui/{$}", a.requirePerson(http.HandlerFunc(a.dashboardPage)))
+	a.handle(mux, "POST /ui/inbox/bulk", a.requirePerson(a.requireSignIn(store.RightDecideHuman, limitBody(a.requireCSRF(http.HandlerFunc(a.inboxBulk))))))
 	a.registerRepoPages(mux)
 	a.registerNewPages(mux)
 	return &appHandler{Handler: mux, app: a}
@@ -498,6 +505,8 @@ func (a *app) renderBrowser(w http.ResponseWriter, r *http.Request, name string,
 	switch name {
 	case "inbox":
 		data.NavSection = "inbox"
+	case "dashboard":
+		data.NavSection = "dashboard"
 	case "overview", "setup":
 		data.NavSection = "overview"
 	case "agents", "agentmodels":
@@ -767,6 +776,8 @@ var webRoutes = map[string]webClass{
 	"GET /ui/search":                            webProject,
 	"GET /ui/search/stream":                     webProject,
 	"GET /ui/search/suggest":                    webProject,
+	"GET /ui/palette":                           webProject,
+	"GET /ui/new":                               webProject,
 	"POST /ui/review/bulk":                      webAdmin,
 	"POST /ui/review/held":                      webAdmin,
 	"POST /ui/review/{id}/{verdict}":            webAdmin,
@@ -807,8 +818,6 @@ var webRoutes = map[string]webClass{
 	"GET /ui/profile":                           webAccount,
 	"POST /ui/profile":                          webAdmin,
 	"POST /ui/profile/notifications":            webAdmin,
-	"POST /ui/profile/session-sharing":          webAdmin,
-	"POST /ui/profile/session-sharing/backfill": webAdmin,
 	"POST /ui/profile/github/link":              webAdmin,
 	"POST /ui/profile/github/unlink":            webAdmin,
 	"GET /ui/orgs":                              webAccount,
@@ -849,10 +858,13 @@ var webRoutes = map[string]webClass{
 	"POST /ui/orgs/create":                      webAdmin,
 	"POST /ui/orgs/rename":                      webAdmin,
 	"POST /ui/orgs/accept":                      webAccount,
+	"POST /ui/profile/session-sharing":          webAdmin,
+	"POST /ui/profile/session-sharing/backfill": webAdmin,
 
 	"GET /ui/tasks":               webProject,
 	"POST /ui/tasks/done":         webAdmin,
 	"POST /ui/inbox/answer":       webAdmin,
+	"POST /ui/inbox/bulk":         webAdmin,
 	"GET /ui/pains":               webProject,
 	"GET /ui/pains/{id}":          webProject,
 	"POST /ui/pains/{id}/state":   webAdmin,

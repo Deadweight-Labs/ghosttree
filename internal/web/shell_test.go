@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -108,16 +107,16 @@ func navKeys(page string) map[string]bool {
 
 func TestShellNavigationFollowsTheRole(t *testing.T) {
 	base, owner, member, guest := shellWeb(t)
-	workspace := []string{"overview", "agents", "rooms", "knowledge", "requests"}
+	workspace := []string{"agents"}
 	for _, tc := range []struct {
 		name   string
 		client *http.Client
 		want   []string
 		absent []string
 	}{
-		{"owner", owner, workspace, []string{"sessions"}},
-		{"member", member, workspace, []string{"sessions"}},
-		{"guest", guest, []string{"overview", "sessions", "knowledge", "requests"}, []string{"agents", "rooms"}},
+		{"owner", owner, workspace, []string{"sessions", "overview", "requests", "knowledge", "rooms"}},
+		{"member", member, workspace, []string{"sessions", "overview", "requests", "knowledge", "rooms"}},
+		{"guest", guest, []string{"sessions"}, []string{"agents", "rooms", "overview", "requests", "knowledge"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, page := fetchPage(t, tc.client, base+"/ui/inbox")
@@ -134,9 +133,6 @@ func TestShellNavigationFollowsTheRole(t *testing.T) {
 				if keys[k] {
 					t.Errorf("navigation shows %q to a %s", k, tc.name)
 				}
-			}
-			if !strings.Contains(page, `data-nav="overview" aria-current="page"`) {
-				t.Error("overview is not marked current on the overview page")
 			}
 		})
 	}
@@ -233,11 +229,7 @@ func TestEveryBrowserPageUsesTheShell(t *testing.T) {
 
 func TestShellMarksTheCurrentSection(t *testing.T) {
 	base, owner, _, _ := shellWeb(t)
-	for path, key := range map[string]string{
-		"/ui/inbox": "overview", "/ui/sessions": "agents", "/ui/coord": "rooms",
-		"/ui/knowledge": "knowledge", "/ui/review": "knowledge", "/ui/context": "knowledge",
-		"/ui/x/shell/issues": "requests",
-	} {
+	for path, key := range map[string]string{"/ui/sessions": "agents"} {
 		_, page := fetchPage(t, owner, base+path)
 		if !strings.Contains(page, `data-nav="`+key+`" aria-current="page"`) {
 			t.Errorf("GET %s does not mark %s current", path, key)
@@ -287,11 +279,8 @@ func TestEveryShellPageHasLogoutWithCSRFAndMarksDetailPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	navSession, _ := e.St.SessionByID(sid)
-	for path, key := range map[string]string{
-		"/ui/inbox": "overview", "/ui/x/shell/issues": "requests", "/ui/x/shell/issues/" + strconv.FormatInt(detail.Request.ID, 10): "requests",
-		"/ui/sessions": "agents", "/ui/sessions/" + navSession.PublicID: "agents",
-		"/ui/knowledge": "knowledge", "/ui/coord": "rooms",
-	} {
+	_ = detail
+	for path, key := range map[string]string{"/ui/sessions": "agents", "/ui/sessions/" + navSession.PublicID: "agents"} {
 		_, page := fetchPage(t, e.Owner, e.Base+path)
 		if !strings.Contains(page, `data-nav="`+key+`" aria-current="page"`) {
 			t.Errorf("GET %s does not mark %s current", path, key)
@@ -343,16 +332,21 @@ func TestOldMenuRowIsGoneAndEveryEntryIsStillReachableFromTheAccountMenu(t *test
 		if !strings.Contains(menu, `<nav class="shell-nav"`) {
 			t.Errorf("%s: the entries are not in the account menu", name)
 		}
-		want := []string{"overview", "knowledge", "requests"}
-		if name != "guest" {
-			want = append(want, "agents", "rooms")
-		} else {
-			want = append(want, "sessions")
+		// Two groups: what is yours (profile, repositories, agents) and what is set.
+		want := []string{`data-account="settings"`, `data-nav="agents"`}
+		if name == "guest" {
+			want[1] = `data-nav="sessions"`
 		}
 		for _, key := range want {
-			if !strings.Contains(menu, `data-nav="`+key+`"`) {
+			if !strings.Contains(menu, key) {
 				t.Errorf("%s: the account menu lacks %s", name, key)
 			}
+		}
+		if n := strings.Count(menu, "<hr>"); n != 1 {
+			t.Errorf("%s: the account menu has %d separators, want one between its two groups", name, n)
+		}
+		if regexp.MustCompile(`>\s*\d+\s*<`).MatchString(menu) {
+			t.Errorf("%s: the account menu carries a number", name)
 		}
 		if strings.Count(page, `role="search"`) != 1 || strings.Contains(page, "hsearch-btn") {
 			t.Errorf("%s: the header must have exactly one search field and no extra search button", name)

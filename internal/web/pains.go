@@ -101,7 +101,7 @@ func (a *app) painPageIn(w http.ResponseWriter, r *http.Request, remote string) 
 		return
 	}
 	v := &painView{ID: p.ID, Human: p.HumanID(), Title: p.Title, Project: a.projectShort(r, p.Project), Person: p.Person,
-		State: p.State, StateLabel: label(l, painStateKeys, p.State), Remaining: p.Remaining, Accepted: p.AcceptedReason, Age: shortAgo(l, overviewNow().UTC(), parseTime(p.CreatedAt)),
+		State: p.State, StateLabel: label(l, painStateKeys, p.State), Remaining: p.Remaining, Accepted: p.AcceptedReason, Age: longAge(l, overviewNow().UTC(), parseTime(p.CreatedAt)),
 		Blocks: bodyBlocks(p.Body, 0), Token: csrfOf(r), Back: "/ui/pains?project=" + url.QueryEscape(p.Project)}
 	v.Actor = a.actorViewOf(l, pa, actor.Pain, p.ID, p.Person, true)
 	v.CanWork = pa.CheckPain(p, store.ActWork) == nil
@@ -146,7 +146,7 @@ func (a *app) painPageIn(w http.ResponseWriter, r *http.Request, remote string) 
 	now := overviewNow().UTC()
 	v.Viewer, v.StateTone = browserPrincipal(r).Label, painStateTone[p.State]
 	v.Base = repoHref(p.Project)
-	ago := func(at string) string { return shortAgo(l, now, parseTime(at)) }
+	ago := func(at string) string { return longAge(l, now, parseTime(at)) }
 	comments := a.commentTimeline(r, l, pa, store.CommentOnPain, p.ID, p.Person, v.Base+"/pains/"+strconv.FormatInt(p.ID, 10), editingComment(r), ago)
 	events := withoutRepeatedPainNotes(detail.Events, comments)
 	var createdGit *anchorView

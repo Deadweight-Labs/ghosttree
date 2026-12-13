@@ -33,6 +33,14 @@ type SessionFilter struct {
 	Since time.Time
 	// Mine: nur eigene Sessions.
 	Mine bool
+	// State picks the half of the list (REQ-842): "open" are the sessions that
+	// run (activity within LiveWithin, not closed by the agent), "closed" the
+	// ones that ended; "" is both. The counts of both come back with the page.
+	State      string
+	LiveWithin time.Duration
+	// excluded are the sessions of the other half, set by the search so that
+	// matchFilter keeps the state in a transcript search too.
+	excluded map[int64]bool
 }
 
 type FacetOption struct {
@@ -58,6 +66,9 @@ type SessionListPage struct {
 	Rows   []SessionRow
 	Next   string
 	Facets Facets
+	// Open and Closed are how many sessions the filter leaves in each half, the
+	// state of the filter not counted: the numbers of the state switch.
+	Open, Closed int
 }
 
 const (
@@ -70,6 +81,9 @@ const (
 )
 
 func (a *ProjectAccess) matchFilter(s Session, f SessionFilter, skip int) bool {
+	if f.excluded[s.ID] {
+		return false
+	}
 	if skip != dimProject && f.Project != "" && s.Scope.Project != f.Project {
 		return false
 	}
@@ -284,6 +298,9 @@ func (s *Store) BrowseSessions(pa *ProjectAccess, f SessionFilter, cursor string
 			kept = append(kept, sess)
 		}
 	}
+	if f.LiveWithin > 0 {
+		kept, page.Open, page.Closed = s.splitByState(kept, f)
+	}
 	stamp := func(i int) string { return kept[i].LastSeenAt }
 	start := timePosition(len(kept), cursor, stamp)
 	end := min(start+limit, len(kept))
@@ -294,6 +311,41 @@ func (s *Store) BrowseSessions(pa *ProjectAccess, f SessionFilter, cursor string
 		page.Next = encodeTimeCursor(stamp(end-1), countSameStamp(end, stamp))
 	}
 	return page, nil
+}
+
+// splitByState counts the sessions that run and the ones that ended and keeps
+// the half the filter asks for. A session runs while it was active within the
+// window and its agent has not closed it (the SessionEnd hook).
+func (s *Store) splitByState(kept []Session, f SessionFilter) ([]Session, int, int) {
+	now := time.Now().UTC()
+	var recent []int64
+	for _, sess := range kept {
+		if t, err := time.Parse(time.RFC3339, sess.LastSeenAt); err == nil && now.Sub(t) < f.LiveWithin {
+			recent = append(recent, sess.ID)
+		}
+	}
+	states, _ := s.SessionRunStates(recent)
+	live := map[int64]bool{}
+	for _, id := range recent {
+		if !states[id].Ended {
+			live[id] = true
+		}
+	}
+	var open, closed []Session
+	for _, sess := range kept {
+		if live[sess.ID] {
+			open = append(open, sess)
+		} else {
+			closed = append(closed, sess)
+		}
+	}
+	switch f.State {
+	case "open":
+		return open, len(open), len(closed)
+	case "closed":
+		return closed, len(open), len(closed)
+	}
+	return kept, len(open), len(closed)
 }
 
 // row bereitet eine Session für den Betrachter auf.
@@ -490,6 +542,20 @@ func (s *Store) SearchTranscripts(pa *ProjectAccess, q SearchQuery) (SearchPage,
 	}
 	if len(readable) == 0 {
 		return SearchPage{}, nil
+	}
+	if q.Filter.State != "" && q.Filter.LiveWithin > 0 {
+		// The state of the list (running or ended) holds for a search as well.
+		keepHalf, _, _ := s.splitByState(readable, q.Filter)
+		in := map[int64]bool{}
+		for _, sess := range keepHalf {
+			in[sess.ID] = true
+		}
+		q.Filter.excluded = map[int64]bool{}
+		for _, sess := range readable {
+			if !in[sess.ID] {
+				q.Filter.excluded[sess.ID] = true
+			}
+		}
 	}
 	ctx := q.ctx()
 	queryVec := s.transcriptQueryVector(q)

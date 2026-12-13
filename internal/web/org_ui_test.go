@@ -220,11 +220,11 @@ func TestHandoverOfAProjectUnderALaterPrefix(t *testing.T) {
 		t.Error("a member sees another person's waiting project")
 	}
 	ns, _ := e.St.UserNamespace("person:2")
-	_, mine := fetchPage(t, e.Member, e.Base+"/ui/"+ns.Slug)
+	_, mine := fetchPage(t, e.Member, e.Base+"/ui/"+ns.Slug+"/repositories")
 	if !strings.Contains(mine, `action="/ui/handover"`) {
 		t.Fatal("the person cannot hand it over")
 	}
-	form := url.Values{"remote": {"github.com/alpha-gh/x"}, "csrf_token": {renderedCSRFToken(t, e.Member, e.Base+"/ui/"+ns.Slug)}}
+	form := url.Values{"remote": {"github.com/alpha-gh/x"}, "csrf_token": {renderedCSRFToken(t, e.Member, e.Base+"/ui/"+ns.Slug+"/repositories")}}
 	if resp := sameOriginPostForm(t, e.Member, e.Base+"/ui/handover", form); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("hand over = %d", resp.StatusCode)
 	}

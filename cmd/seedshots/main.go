@@ -67,8 +67,10 @@ func main() {
 	must(err)
 	_, err = st.CoordinationFor(store.Principal{ID: "person:1", Label: "Robin"}, robinAgent).Send(store.CoordMessage{DestinationKind: store.DestinationRoom, DestinationID: room, SenderExternalID: robinAgent, ClientID: "a1", Body: "On it.", ReplyTo: first})
 	must(err)
-	_, err = st.CoordinationFor(store.Principal{ID: "person:4", Label: "Gus", TokenKind: store.WebSessionKind}, "").Send(store.CoordMessage{DestinationKind: store.DestinationRoom, DestinationID: room, ClientID: "g1", Body: "Thanks, looks good to me.", ReplyTo: first, Intent: store.IntentQuestion, Mentions: []string{robinAgent}})
-	must(err)
+	// Gus is a guest; whether a guest may write in the room depends on the access rules of the day.
+	if _, err = st.CoordinationFor(store.Principal{ID: "person:4", Label: "Gus", TokenKind: store.WebSessionKind}, "").Send(store.CoordMessage{DestinationKind: store.DestinationRoom, DestinationID: room, ClientID: "g1", Body: "Thanks, looks good to me.", ReplyTo: first, Intent: store.IntentQuestion, Mentions: []string{robinAgent}}); err != nil {
+		fmt.Fprintln(os.Stderr, "seed: the guest's message was refused:", err)
+	}
 	out := map[string]string{"room": room, "project": project}
 	for k, n := range map[string]string{"robin": "Robin", "lena": "Lena Berger", "ben": "Ben Kraft", "gus": "Gus"} {
 		c, _, err := st.CreateAccountCode(store.CodeLogin, n)
@@ -89,6 +91,13 @@ func main() {
 		after = seedPulls(st, project)
 		seedSessionLinks(st, project)
 		seedPolishC(st, project, room)
+	}
+	if len(os.Args) > 2 && os.Args[2] == "home" {
+		// A long-used instance for the home page: repositories of different age,
+		// many agents that stopped long ago, an inbox with six weeks of cards.
+		seedPainTasks(st, project, out)
+		seedInbox(st, room)
+		after = seedHome(st, project, room, org.ID, out)
 	}
 	json.NewEncoder(os.Stdout).Encode(out)
 	if after != nil {

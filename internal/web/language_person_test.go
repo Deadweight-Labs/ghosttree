@@ -182,7 +182,7 @@ func TestLanguageSwitchSavesOnTheAccountAndHoldsOnAnotherDevice(t *testing.T) {
 	if p := e.page(t, laptop, "/ui/inbox"); !strings.Contains(p, `<html lang="de"`) {
 		t.Fatal("the choice must hold on another device")
 	}
-	if p := e.page(t, laptop, "/ui/profile"); !strings.Contains(p, `id="sprache"`) || !strings.Contains(p, "Sprache der Oberfläche") || !strings.Contains(p, `value="de" lang="de" aria-pressed="true">Deutsch<`) {
+	if p := e.page(t, laptop, "/ui/profile?view=settings"); !strings.Contains(p, `id="sprache"`) || !strings.Contains(p, "Sprache der Oberfläche") || !strings.Contains(p, `value="de" lang="de" aria-pressed="true">Deutsch<`) {
 		t.Fatalf("the profile lacks the language section: %s", p)
 	}
 }

@@ -11,20 +11,9 @@
   & .sday { padding: 8px 16px; font-size: 12px; font-weight: 600; color: var(--fg-muted); background: var(--canvas-subtle); border-top: 1px solid var(--border-muted); }
   & .box > .sday:first-of-type { border-top: 0; }
 
-  /* List row: state icon, logo 28 px and title on one line of 28 px, so their middles are one; line two starts under the logo; the time stands in the first line at the right */
-  & .srow { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 0 12px; align-items: start; padding: 8px 16px; }
-  & .srow .st { display: inline-flex; align-items: center; height: 28px; }
-  & .srow .stt { display: flex; align-items: center; gap: 12px; min-height: 28px; min-width: 0; }
-  & .srow .gav.lg { flex: none; width: 28px; height: 28px; border-radius: 6px; }
-  & .srow .gav.lg .i { width: 16px; height: 16px; }
-  & .sinfo { min-width: 0; }
-  & .stt .title { min-width: 0; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--fg-default); overflow-wrap: anywhere; }
-  & .stt a.title:hover { color: var(--accent-fg); }
+  /* The rows are the shared list row (ui-parts.css); a session without a readable transcript is grey and italic. */
   & .srow.is-private .title { color: var(--fg-muted); font-weight: 400; font-style: italic; }
-  & .srow .meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: 12px; color: var(--fg-muted); }
-  & .srow .meta .bn, & .srow .meta .dur { display: inline-flex; align-items: center; gap: 4px; }
-  & .srow .meta .i { width: 14px; height: 14px; }
-  & .srow .stime { display: flex; align-items: center; height: 28px; font-size: 12px; color: var(--fg-muted); white-space: nowrap; }
+  & .srow .meta .dur { display: inline-flex; align-items: center; gap: 4px; }
   & .st.open { color: var(--success-fg); }
   & .st.closed { color: var(--done-fg); }
 
@@ -143,8 +132,6 @@
 
 @media (max-width: 767px) {
   :is(.g2.sess) {
-    & .srow { grid-template-columns: 16px minmax(0, 1fr); }
-    & .srow .stime { grid-column: 2; }
     & .shit { grid-template-columns: 56px minmax(0, 1fr); }
     & .sh-seq { display: none; }
     & .blk-user { max-width: 100%; }

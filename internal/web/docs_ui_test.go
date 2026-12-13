@@ -53,9 +53,9 @@ func TestDocsRightsByRole(t *testing.T) {
 	e := newDocsEnv(t)
 	readers := map[string]*http.Client{"owner": e.Owner, "member": e.Member, "guest": e.Guest}
 	for name, c := range readers {
-		code, page := fetchPage(t, c, e.Base+"/ui/x/shell")
-		if code != http.StatusOK || !strings.Contains(page, `href="/ui/x/shell/docs"`) {
-			t.Errorf("%s: repository page %d without the docs tab", name, code)
+		code, page := fetchPage(t, c, e.Base+"/ui/x/shell/knowledge")
+		if code != http.StatusOK || !strings.Contains(page, `data-side="docs" href="/ui/x/shell/docs"`) {
+			t.Errorf("%s: knowledge page %d without the docs entry in its sidebar", name, code)
 		}
 		code, page = fetchPage(t, c, e.Base+"/ui/x/shell/docs")
 		if code != http.StatusOK || !strings.Contains(page, "Zebra report") || !strings.Contains(page, `href="/ui/x/shell/docs/zebra-report"`) {
@@ -112,9 +112,9 @@ func TestDocsRightsByRole(t *testing.T) {
 // the empty list.
 func TestDocsTabOnlyWithDocuments(t *testing.T) {
 	e := ovEnv(t)
-	_, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell")
-	if strings.Contains(page, `href="/ui/x/shell/docs"`) {
-		t.Error("docs tab without documents")
+	_, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/knowledge")
+	if !strings.Contains(page, `data-side="knowledge"`) || strings.Contains(page, `href="/ui/x/shell/docs"`) {
+		t.Error("docs entry without documents")
 	}
 	if code, page := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/docs"); code != http.StatusOK || !strings.Contains(page, "No documents yet.") {
 		t.Errorf("empty list: %d", code)

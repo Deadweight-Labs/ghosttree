@@ -119,6 +119,22 @@
   });
 })();
 
+// "Done" for the ticked rows: the button stands disabled until a row is ticked and says how many.
+(() => {
+  const button = document.querySelector("[data-bulk-selected]");
+  if (!button) return;
+  const ticks = [...document.querySelectorAll("input[data-pick]")];
+  const label = button.querySelector(".gb-n") || null;
+  const refresh = () => {
+    const picked = ticks.filter((t) => t.checked);
+    button.disabled = picked.length === 0;
+    for (const t of ticks) t.closest(".nrow")?.classList.toggle("picked", t.checked);
+    if (label) label.textContent = picked.length ? String(picked.length) : "";
+  };
+  for (const t of ticks) t.addEventListener("change", refresh);
+  refresh();
+})();
+
 // The old address of a task was /ui/tasks#task-N, which leads to the inbox with
 // that anchor. A task has its own page now (/ui/t/N leads to it in its repository).
 (() => {

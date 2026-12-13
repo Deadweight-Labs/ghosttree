@@ -546,7 +546,7 @@ func TestJoinSignInThroughTheJoinPageMakesOneSessionForThatAccountOnly(t *testin
 	other := projectInvite(t, e.st, e.org, store.RoleMember)
 	resp = sameOriginPostForm(t, anonClient(), e.srv+"/ui/login/code", url.Values{"code": {other}, "name": {"paula"}})
 	resp.Body.Close()
-	if resp.Header.Get("Location") != "/ui/inbox" || e.st.Join().Sessions() != 1 {
+	if resp.Header.Get("Location") != "/ui/" || e.st.Join().Sessions() != 1 {
 		t.Fatalf("without marker: %s sessions=%d", resp.Header.Get("Location"), e.st.Join().Sessions())
 	}
 	// Ein zweiter Eingeladener bekommt seine eigene Sitzung und einen anderen Code.

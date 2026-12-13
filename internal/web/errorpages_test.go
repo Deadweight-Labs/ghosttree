@@ -22,13 +22,13 @@ func TestUnknownLinkAnswersWithAPageInTheShellAndSaysNothingAboutRights(t *testi
 			t.Errorf("the 404 says something about rights: %q", leak)
 		}
 	}
-	// A room speaks of the room and leads back to the rooms.
+	// A room speaks of the room and leads back: to the rooms when the viewer has any, else to the inbox.
 	status, room := fetchPage(t, e.Owner, e.Base+"/ui/coord?room=project%3Agithub.com%2Fnobody%2Fnothing")
 	if status != http.StatusNotFound && status != http.StatusForbidden {
 		t.Fatalf("room status %d", status)
 	}
-	if !strings.Contains(room, `href="/ui/coord"`) {
-		t.Error("the room error does not lead back to the rooms")
+	if !strings.Contains(room, `href="/ui/coord"`) && !strings.Contains(room, `href="/ui/inbox"`) {
+		t.Error("the room error leads nowhere")
 	}
 }
 

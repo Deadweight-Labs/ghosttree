@@ -465,7 +465,8 @@ func (p *searchPlan) sizeGroup(g *searchGroup) {
 	g.Count = strconv.Itoa(g.Total)
 	g.TotalLabel = p.l.msg("search.total", g.Total)
 	if g.Capped {
-		g.Count += "+"
+		// The real number is not known: the facet shows none.
+		g.Count = ""
 		g.TotalLabel = p.l.msg("search.total_capped", g.Total)
 	}
 	if len(g.Hits) > p.shown {
@@ -493,7 +494,7 @@ func allCount(groups []searchGroup) string {
 		capped = capped || g.Capped
 	}
 	if capped {
-		return strconv.Itoa(total) + "+"
+		return ""
 	}
 	return strconv.Itoa(total)
 }
