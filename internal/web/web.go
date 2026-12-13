@@ -39,6 +39,7 @@ type app struct {
 	publicOrigin  string // scheme://host of GHOSTTREE_PUBLIC_URL, or empty
 	publicHTTPS   bool
 	joinLimits    *joinLimiter
+	paletteRate   paletteLimiter
 	inviteNames   *inviteNameGuard
 	inviteLinks   *inviteLinks
 	distSums      distCache

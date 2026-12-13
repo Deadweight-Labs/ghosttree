@@ -37,10 +37,13 @@
 
   // What was visited last: the address and the title of the page, per person, in the
   // storage of this browser. The page that is open does not list itself.
+  // Storage is the browser's, but anything may stand in it: only an address of this
+  // interface is followed (no javascript:, no //host, no backslash).
+  const safeHref = (h) => typeof h === "string" && h.startsWith("/ui/") && !h.includes("//") && !h.includes("\\");
   const readRecent = () => {
     try {
       const rows = JSON.parse(localStorage.getItem(storeKey) || "[]");
-      return Array.isArray(rows) ? rows.filter((r) => r && typeof r.href === "string" && typeof r.title === "string") : [];
+      return Array.isArray(rows) ? rows.filter((r) => r && safeHref(r.href) && typeof r.title === "string") : [];
     } catch (_) { return []; }
   };
   const here = () => location.pathname + location.search;
@@ -235,6 +238,13 @@
       const text = header.value;
       header.value = "";
       open(text);
+    });
+  }
+  // Signing out forgets what was visited.
+  for (const form of document.querySelectorAll("form")) {
+    if ((form.getAttribute("action") || "") !== "/ui/logout") continue;
+    form.addEventListener("submit", () => {
+      try { localStorage.removeItem(storeKey); } catch (_) {}
     });
   }
   remember();

@@ -215,3 +215,32 @@ test("a visit is remembered per person, newest first, without duplicates; search
   const q = page({ url: "http://localhost/ui/search?q=a", seed: {} });
   assert.equal(q.window.localStorage.getItem("gt-recent:alice"), null);
 });
+
+test("only addresses of the interface are taken from the storage: no javascript:, //host or backslash", async () => {
+  const key = "gt-recent:alice";
+  const p = page({ seed: { [key]: [
+    { href: "javascript:alert(1)", title: "js" },
+    { href: "//evil.example/x", title: "proto" },
+    { href: "/ui//evil.example", title: "double" },
+    { href: "/ui/\\evil", title: "back" },
+    { href: "/elsewhere", title: "outside" },
+    { href: "/ui/x/ok", title: "fine" },
+  ] } });
+  p.key("k", { ctrlKey: true }, p.document.body);
+  await tick();
+  const titles = p.options().slice(0, 3).map((li) => li.querySelector(".pal-t").textContent);
+  assert.equal(titles[0], "fine");
+  assert.ok(!titles.some((t) => ["js", "proto", "double", "back", "outside"].includes(t)), "unsafe addresses are dropped: " + titles);
+  const hrefs = p.options().map((li) => li.querySelector("a").getAttribute("href"));
+  assert.ok(hrefs.every((h) => h.startsWith("/ui/") && !h.includes("//") && !h.includes("\\")), hrefs.join(" "));
+});
+
+test("signing out forgets what was visited", () => {
+  const html = SHELL + `<form method="post" action="/ui/logout"><button>Sign out</button></form>`;
+  const p = loadPage(html, { url: "http://localhost/ui/x/shell/issues", scripts: [], hooks: { fetch: () => Promise.resolve({ ok: true, text: () => Promise.resolve("") }), setTimeout: (fn) => { fn(); return 1; }, clearTimeout: () => {} } });
+  p.document.title = "Issues · ghosttree";
+  p.run("ui-palette.js");
+  assert.ok(p.window.localStorage.getItem("gt-recent:alice"));
+  p.document.querySelector('form[action="/ui/logout"]').dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  assert.equal(p.window.localStorage.getItem("gt-recent:alice"), null);
+});

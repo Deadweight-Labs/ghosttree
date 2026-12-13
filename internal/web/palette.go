@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/links"
@@ -35,6 +37,52 @@ const (
 	paletteReposMax   = 6
 	paletteReposIdle  = 5
 )
+
+// The palette asks on every key; one account may ask paletteRatePerSecond times a second,
+// the rest is answered with 429 and an empty list (the script shows no rows).
+const (
+	paletteRatePerSecond = 10
+	paletteRateMax       = 10000
+)
+
+type paletteLimiter struct {
+	mu     sync.Mutex
+	now    func() time.Time
+	counts map[string]paletteCount
+}
+
+type paletteCount struct {
+	second int64
+	n      int
+}
+
+// allow counts a call of the account in the current second.
+func (l *paletteLimiter) allow(account string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now
+	if l.now != nil {
+		now = l.now
+	}
+	sec := now().Unix()
+	if l.counts == nil {
+		l.counts = map[string]paletteCount{}
+	}
+	if len(l.counts) >= paletteRateMax {
+		for k, c := range l.counts {
+			if c.second != sec {
+				delete(l.counts, k)
+			}
+		}
+	}
+	c := l.counts[account]
+	if c.second != sec {
+		c = paletteCount{second: sec}
+	}
+	c.n++
+	l.counts[account] = c
+	return c.n <= paletteRatePerSecond
+}
 
 // paletteRow is one line of the palette: where it leads, its icon, the number
 // of an object (ID), the title and the quiet text behind it.
@@ -84,6 +132,11 @@ func paletteMatch(words []string, text string) bool {
 func (a *app) palette(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if !a.paletteRate.allow(browserPrincipal(r).ID) {
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
 	l := a.langFor(r)
 	pa := a.access(r)
 	base := a.shellBaseFor(r)
@@ -367,8 +420,22 @@ func (a *app) newPickPage(w http.ResponseWriter, r *http.Request) {
 			remotes = append(remotes, p.Remote)
 		}
 	}
+	// What the form was asked to start with (title, body, ...) goes on to the repository's form.
+	extra := r.URL.Query()
+	extra.Del("kind")
+	form := func(remote string) string {
+		href := newFormHref(repoHref(remote), kind)
+		if len(extra) == 0 {
+			return href
+		}
+		sep := "?"
+		if strings.Contains(href, "?") {
+			sep = "&"
+		}
+		return href + sep + extra.Encode()
+	}
 	if len(remotes) == 1 {
-		http.Redirect(w, r, newFormHref(repoHref(remotes[0]), kind), http.StatusFound)
+		http.Redirect(w, r, form(remotes[0]), http.StatusFound)
 		return
 	}
 	activity, _ := a.store.ProjectActivity(remotes)
@@ -380,7 +447,7 @@ func (a *app) newPickPage(w http.ResponseWriter, r *http.Request) {
 	})
 	v := &newPickView{Title: l.msg(newKindTitle[kind])}
 	for _, remote := range remotes {
-		v.Repos = append(v.Repos, paletteRow{Href: newFormHref(repoHref(remote), kind), Title: repoFullName(remote), Mark: "repo"})
+		v.Repos = append(v.Repos, paletteRow{Href: form(remote), Title: repoFullName(remote), Mark: "repo"})
 	}
 	a.renderBrowser(w, r, "newpick", pageData{Title: v.Title, NewPickV: v})
 }

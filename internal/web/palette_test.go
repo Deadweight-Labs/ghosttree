@@ -338,3 +338,57 @@ func TestPaletteIsOnThePageAndTheHeaderFieldStaysASearch(t *testing.T) {
 		t.Error("a page outside a repository names one for the palette")
 	}
 }
+
+// The query of the old "new issue" address (title, body, ...) reaches the form, also when the
+// page that asks is passed through and when only one repository is left to choose.
+func TestNewIssueQuerySurvivesThePageThatAsks(t *testing.T) {
+	e := ovEnv(t)
+	hop := func(c *http.Client, path string) string {
+		nf := &http.Client{Jar: c.Jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := nf.Get(e.Base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.Header.Get("Location")
+	}
+	q := "title=" + url.QueryEscape("Fix & go") + "&body=text"
+	// Member: one repository, two hops straight to the form.
+	loc := hop(e.Member, "/ui/requests/new?"+q)
+	if loc != "/ui/new?"+q {
+		t.Fatalf("first hop: %q", loc)
+	}
+	if got := hop(e.Member, loc); got != "/ui/x/shell/issues/new?body=text&title="+url.QueryEscape("Fix & go") {
+		t.Errorf("one repository: the form lost the query: %q", got)
+	}
+	// Owner: two repositories, the page lists forms that carry the query.
+	_, page := fetchPage(t, e.Owner, e.Base+"/ui/new?kind=idea&"+q)
+	if !strings.Contains(page, `href="/ui/x/shell/issues/new?kind=idea&amp;body=text&amp;title=Fix&#43;%26&#43;go"`) {
+		t.Errorf("the list drops the query:\n%s", page)
+	}
+}
+
+func TestPaletteIsLimitedPerAccount(t *testing.T) {
+	e := ovEnv(t)
+	limited := 0
+	for i := 0; i < 40; i++ {
+		resp, err := e.Owner.Get(e.Base + "/ui/palette?q=a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := body(t, resp)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			limited++
+			if strings.TrimSpace(b) != "" {
+				t.Errorf("a limited answer carries rows: %q", b)
+			}
+		}
+	}
+	if limited == 0 {
+		t.Error("40 calls in a row were never limited")
+	}
+	// Another account has its own count.
+	if status, _ := fetchPage(t, e.Member, e.Base+"/ui/palette?q=a"); status != http.StatusOK {
+		t.Errorf("the limit of one account hit another: %d", status)
+	}
+}
