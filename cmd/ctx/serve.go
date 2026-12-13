@@ -131,6 +131,9 @@ var indexGapDelay = 2 * time.Minute
 // database has a dictionary for packing transcript lines.
 var rawDictDelay = 90 * time.Second
 
+// webSessionPruneEvery is how often ended browser sessions are removed.
+const webSessionPruneEvery = time.Hour
+
 type snapshotRootValues []string
 
 func (v *snapshotRootValues) String() string { return strings.Join(*v, ",") }
@@ -494,6 +497,24 @@ func runServer(ctx context.Context, st *store.Store, cfg serveConfig, stdout, st
 		}
 		logger.Info("session_index_gaps", "checked", rep.Checked, "missing", rep.Missing, "sessions", rep.Sessions, "repaired", rep.Repaired, "seconds", int(time.Since(started).Seconds()))
 	}()
+	// Browser sessions that ended are removed at the start and then every hour,
+	// so the table stays small without a sign-in having to happen.
+	pruneDone := make(chan struct{})
+	go func() {
+		defer close(pruneDone)
+		t := time.NewTicker(webSessionPruneEvery)
+		defer t.Stop()
+		for {
+			if err := st.PruneWebSessions(); err != nil && indexCtx.Err() == nil {
+				slog.New(slog.NewJSONHandler(stderr, nil)).Warn("web_session_prune", "error", err.Error())
+			}
+			select {
+			case <-indexCtx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
 	// Transcript lines are packed with a dictionary learned from the database
 	// itself (REQ-622). A database without one learns it once, a little after
 	// the start; until then lines are packed without one. The sample is read
@@ -550,6 +571,7 @@ func runServer(ctx context.Context, st *store.Store, cfg serveConfig, stdout, st
 	stopIndex()
 	<-indexDone
 	<-dictDone
+	<-pruneDone
 	if err != nil {
 		fmt.Fprintf(stdout, "serve: %v\n", err)
 		return 1

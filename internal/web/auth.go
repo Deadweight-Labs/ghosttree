@@ -504,7 +504,13 @@ func (a *app) startSessionAt(w http.ResponseWriter, r *http.Request, principal s
 
 func (a *app) startSessionLink(w http.ResponseWriter, r *http.Request, principal store.Principal, next string, link bool) {
 	if old, err := a.sessionCookieOf(r); err == nil {
-		a.sessions.remove(old.Value)
+		// The old session must end before a new cookie is given out; if it
+		// cannot, it would stay valid next to the new one.
+		if err := a.sessions.remove(old.Value); err != nil {
+			slog.Warn("session_remove_failed", "error", err)
+			http.Error(w, "could not end the previous session", http.StatusInternalServerError)
+			return
+		}
 	}
 	id, err := a.sessions.createWith(principal, link)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 )
 
@@ -38,7 +39,12 @@ func webSessionHash(id string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func webTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+// webTimeLayout has a fixed width (nine fractional digits, always), so the
+// stored text sorts like the time it names; RFC3339Nano drops trailing zeros,
+// which breaks a text comparison.
+const webTimeLayout = "2006-01-02T15:04:05.000000000Z"
+
+func webTime(t time.Time) string { return t.UTC().Format(webTimeLayout) }
 
 // CreateWebSession stores a session under the hash of id. Sessions that ended are
 // removed on the way, so the table does not grow.
@@ -67,8 +73,18 @@ func (s *Store) CreateWebSession(id string, p Principal, link bool, expires time
 	return tx.Commit()
 }
 
+// PruneWebSessions removes the sessions that have ended. It runs on the index
+// web_sessions_expiry, so it touches only what expired since the last run.
+func (s *Store) PruneWebSessions() error {
+	if s.writer != nil {
+		return queueWrite(s, []any{}, func(d *Store, _ []any) error { return d.PruneWebSessions() })
+	}
+	_, err := s.db.Exec(`DELETE FROM web_sessions WHERE expires_at < ?`, webTime(time.Now()))
+	return err
+}
+
 // WebSession returns the session stored for id. A session that has ended is not
-// returned (and is removed by the next create).
+// returned (and is removed by the next prune or create).
 func (s *Store) WebSession(id string) (WebSession, bool) {
 	if s.reader != nil {
 		return s.reader.WebSession(id)
@@ -76,7 +92,10 @@ func (s *Store) WebSession(id string) (WebSession, bool) {
 	var raw, expires string
 	var link bool
 	err := s.db.QueryRow(`SELECT principal, link, expires_at FROM web_sessions WHERE id_hash=?`, webSessionHash(id)).Scan(&raw, &link, &expires)
-	if errors.Is(err, sql.ErrNoRows) || err != nil {
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			slog.Warn("web_session_read_failed", "error", err)
+		}
 		return WebSession{}, false
 	}
 	end, err := time.Parse(time.RFC3339Nano, expires)

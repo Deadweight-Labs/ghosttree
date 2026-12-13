@@ -199,10 +199,11 @@ func (a *app) coordEvents(w http.ResponseWriter, r *http.Request) {
 			case <-poll.C:
 			}
 		}
-		_, live := a.sessions.get(cookie.Value)
-		if live && time.Since(lastRecheck) >= sessionRecheckInterval {
+		live := true
+		if time.Since(lastRecheck) >= sessionRecheckInterval {
 			lastRecheck = time.Now()
-			if !a.store.PrincipalValid(principal) {
+			_, live = a.sessions.get(cookie.Value)
+			if live && !a.store.PrincipalValid(principal) {
 				_ = a.sessions.remove(cookie.Value)
 				live = false
 			}
