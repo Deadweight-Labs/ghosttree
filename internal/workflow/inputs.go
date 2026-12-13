@@ -46,9 +46,9 @@ type Data struct {
 	// Research is what a research step found; empty without one.
 	Research string
 	// Proposed are the wishes earlier runs of the project already proposed or
-	// applied, by kind and quote (ProposedKey): a check-in does not propose
+	// applied, by session and quote (ProposedKey): a check-in does not propose
 	// them a second time (REQ-833).
-	Proposed map[string]bool
+	Proposed map[string][]string
 	// Balances is what an intake block tallied per session; the engine stores
 	// it with the run.
 	Balances []store.WorkflowBalance

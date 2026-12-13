@@ -28,6 +28,12 @@ func cmdDistillSessions(args []string, stdout io.Writer) int {
 	if fs.Parse(args) != nil || *idle <= 0 || *limit <= 0 {
 		return 2
 	}
+	if *requests && *collect {
+		// Batches of the old mode may still be running: collecting them goes on,
+		// and nothing new is submitted.
+		fmt.Fprintln(stdout, "distill-sessions --requests is gone (wishes are read by the workflow block ghosttree/intake): only collecting finished batches, nothing is submitted")
+		*requests, *submit = false, false
+	}
 	if *requests {
 		// The wishes of a session are read by the workflow block
 		// ghosttree/intake now (REQ-833): it judges each wish against what the

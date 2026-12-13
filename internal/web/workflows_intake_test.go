@@ -320,3 +320,60 @@ func TestIntakeIdeaAndPainApplyByPolicyAndComeBack(t *testing.T) {
 		t.Fatalf("pain after undo: %+v", d.Pain)
 	}
 }
+
+// The old name runs the intake with what it sees: an idea or a pain becomes a
+// proposed issue (the definition declares no other kind), and a wish counts as
+// captured only by an open issue, REQ-n, never by a criterion it cannot see.
+func TestIntakeUnderTheOldNameProposesIssuesAndCapturesByIssueOnly(t *testing.T) {
+	e := e3Web(t)
+	text := "---\non: pr.merged\nuses: ghosttree/pr-wishes@v1\nresults:\n  issue: 5\nmodel: mittel\n---\n"
+	if _, err := e.St.SaveWorkflowDef("person:1", store.WorkflowDefSave{Project: shellProject, Name: "alt", Text: text, Event: store.EventPRMerged, Uses: "ghosttree/pr-wishes@v1"}); err != nil {
+		t.Fatal(err)
+	}
+	turns := []intakeTurn{{"typed", "Es wäre schön, die Läufe als CSV zu exportieren. Das Laden der Liste ist viel zu langsam. Die Auswertung der Sessions erweitern."}}
+	w := newIntakeWorld(t, e, 43, turns)
+	e.provider.answer = func(system, user string) string {
+		return jsonText(map[string]any{"wishes": []map[string]any{
+			{"session": w.session.PublicID, "quote": "die Läufe als CSV zu exportieren", "title": "CSV-Export", "verdict": "new", "kind": "idea"},
+			{"session": w.session.PublicID, "quote": "Das Laden der Liste ist viel zu langsam", "title": "Liste langsam", "verdict": "new", "kind": "pain"},
+			{"session": w.session.PublicID, "quote": "Die Auswertung der Sessions erweitern", "title": "Auswertung", "verdict": "captured", "ref": fmt.Sprintf("REQ-%d", w.req)},
+			{"session": w.session.PublicID, "quote": "Die Auswertung der Sessions erweitern", "title": "Auswertung", "verdict": "captured", "ref": fmt.Sprintf("AC-%d.1", w.req)},
+		}})
+	}
+	e.close(t, 43, "feat: intake")
+	e.tick(t)
+	run := e.lastRunOf(t, "alt")
+	results := e.resultsOf(t, run)
+	if countResults(results, "issue", store.ResultProposed) != 2 || countResults(results, "idea", store.ResultProposed)+countResults(results, "pain", store.ResultProposed) != 0 {
+		t.Fatalf("results: %+v", results)
+	}
+	bal, _ := e.St.WorkflowBalanceOf(run.ID)
+	if len(bal) != 1 || bal[0].Wishes != 3 || bal[0].NewRequest != 2 || bal[0].NewIdea+bal[0].NewPain != 0 || bal[0].Captured != 1 || bal[0].Discarded != 1 {
+		t.Fatalf("balance: %+v", bal)
+	}
+}
+
+// Gegenprobe: an entry that only the text of the pull request names is no
+// entry the session or the open issues show, and a "done" needs a commit or a
+// file of the change.
+func TestIntakeChecksReferencesAgainstTheRecordsAndTheChange(t *testing.T) {
+	e := e3Web(t)
+	e.fromTemplate(t, "wuensche-im-pr")
+	turns := []intakeTurn{{"typed", "Die Auswertung der Sessions erweitern. Das Laden der Liste ist viel zu langsam. Den Export als CSV anbieten."}}
+	w := newIntakeWorld(t, e, 44, turns)
+	e.provider.answer = func(system, user string) string {
+		return jsonText(map[string]any{"wishes": []map[string]any{
+			// AC-777.1 stands only in the title of the pull request.
+			{"session": w.session.PublicID, "quote": "Die Auswertung der Sessions erweitern", "title": "a", "verdict": "captured", "ref": "AC-777.1"},
+			// "intake" is a word of the commit message, no commit and no file.
+			{"session": w.session.PublicID, "quote": "Das Laden der Liste ist viel zu langsam", "title": "b", "verdict": "done", "ref": "feat intake"},
+			{"session": w.session.PublicID, "quote": "Den Export als CSV anbieten", "title": "c", "verdict": "done", "ref": "b2b2b2b"},
+		}})
+	}
+	e.close(t, 44, "feat: AC-777.1 intake")
+	e.tick(t)
+	bal, _ := e.St.WorkflowBalanceOf(e.lastRunOf(t, "wuensche-im-pr").ID)
+	if len(bal) != 1 || bal[0].Wishes != 1 || bal[0].Done != 1 || bal[0].Captured != 0 || bal[0].Discarded != 2 {
+		t.Fatalf("balance: %+v", bal)
+	}
+}

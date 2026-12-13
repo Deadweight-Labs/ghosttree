@@ -6,10 +6,25 @@ import (
 )
 
 // REQ-833: the wishes of a session are read by the workflow block
-// ghosttree/intake; the old mode of the distiller says so and does nothing.
+// ghosttree/intake; the old mode of the distiller says so and submits nothing.
 func TestDistillSessionsRequestsModeIsGone(t *testing.T) {
 	code, out := runCtx("distill-sessions", "--requests", "--submit", "--db", t.TempDir()+"/x.db")
 	if code != 2 || !strings.Contains(out, "ghosttree/intake") {
 		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
+// Batches of the old mode may still be running: --requests together with
+// --collect goes on to collect them, with a notice, and never submits.
+func TestDistillSessionsRequestsWithCollectStillCollects(t *testing.T) {
+	code, out := runCtx("distill-sessions", "--requests", "--submit", "--collect", "--db", t.TempDir()+"/x.db")
+	if code == 2 {
+		t.Fatalf("--collect was refused: %q", out)
+	}
+	if !strings.Contains(out, "only collecting finished batches, nothing is submitted") {
+		t.Fatalf("no notice: %q", out)
+	}
+	if strings.Contains(out, "submitted batch") {
+		t.Fatalf("a batch was submitted: %q", out)
 	}
 }

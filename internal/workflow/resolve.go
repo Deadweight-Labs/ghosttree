@@ -126,7 +126,11 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		in.Data = &asm.data
 		if spec.Alias == IntakeName || spec.Name == IntakeName {
 			// A check-in does not propose again what an earlier run proposed.
-			if earlier, err := r.Store.WorkflowProposedWishes(run.Project); err == nil {
+			var refs []string
+			for _, s := range asm.data.Sessions {
+				refs = append(refs, s.Ref)
+			}
+			if earlier, err := r.Store.WorkflowProposedWishes(run.Project, refs); err == nil {
 				asm.data.Proposed = ProposedSet(earlier)
 			}
 		}

@@ -188,7 +188,11 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   most one per pull request in 30 minutes) starts check-ins that propose
   nothing twice; a run by hand also takes an open pull request. `pr-wishes`
   stays as an alias, the template "Wishes in the pull request" now uses the
-  intake, and `ctx distill-sessions --requests` is gone.
+  intake, and `ctx distill-sessions --requests` is gone (`--requests
+  --collect` still collects batches of the old mode that are running, and
+  submits nothing). Check-ins compare a wish by session and passage, without a
+  limit on how far back they look. A database of before learns the new event
+  at start-up in one write transaction.
 
 - Workflows can be started by hand, like `workflow_dispatch` at GitHub: the
   button "Start run" on the page of a workflow, `ctx workflow run <name> --pr N

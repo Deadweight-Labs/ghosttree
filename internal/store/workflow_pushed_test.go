@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 	"time"
@@ -68,7 +69,9 @@ func TestADatabaseOfBeforeLearnsThePushEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(1)
+	// A pool of several connections: all of them must see the new definition.
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(4)
 	for _, q := range []string{
 		`CREATE TABLE workflow_events(id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('pr.merged','idea.created','idea.discussion_closed','schedule')), project TEXT NOT NULL)`,
 		`CREATE TABLE workflow_triggers(id INTEGER PRIMARY KEY, event_kind TEXT NOT NULL CHECK(event_kind IN ('pr.merged','idea.created','idea.discussion_closed','schedule')))`,
@@ -91,8 +94,29 @@ func TestADatabaseOfBeforeLearnsThePushEvent(t *testing.T) {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
+	// Every connection of the pool reads the widened definition, and none was
+	// left with the schema writable.
+	ctx := context.Background()
+	var conns []*sql.Conn
+	for i := 0; i < 4; i++ {
+		c, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conns = append(conns, c)
+		if _, err := c.ExecContext(ctx, `INSERT INTO workflow_events(kind,project) VALUES('pr.pushed','q')`); err != nil {
+			t.Fatalf("connection %d: %v", i, err)
+		}
+		var on int
+		if err := c.QueryRowContext(ctx, `PRAGMA writable_schema`).Scan(&on); err != nil || on != 0 {
+			t.Fatalf("connection %d writable_schema=%d %v", i, on, err)
+		}
+	}
+	for _, c := range conns {
+		c.Close()
+	}
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM workflow_events`).Scan(&n); err != nil || n != 2 {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM workflow_events`).Scan(&n); err != nil || n != 6 {
 		t.Fatalf("rows: %d %v", n, err)
 	}
 	if _, err := db.Exec(`INSERT INTO workflow_events(kind,project) VALUES('nonsense','p')`); err == nil {

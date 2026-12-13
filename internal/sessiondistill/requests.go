@@ -100,7 +100,8 @@ func UserChunks(chunks []store.Chunk) []store.Chunk {
 var (
 	// injectedBlock: a block a harness or a hook puts into a user turn. It is
 	// cut out of a turn that also holds typed words.
-	injectedBlock = regexp.MustCompile(`(?s)<(system-reminder|task-notification|command-name|command-message|command-args|local-command-stdout|local-command-caveat|user-prompt-submit-hook)[^>]*>.*?</(system-reminder|task-notification|command-name|command-message|command-args|local-command-stdout|local-command-caveat|user-prompt-submit-hook)>`)
+	injectedBlock     = regexp.MustCompile(`(?s)<(system-reminder|task-notification|command-name|command-message|command-args|local-command-stdout|local-command-caveat|user-prompt-submit-hook)[^>]*>.*?</(system-reminder|task-notification|command-name|command-message|command-args|local-command-stdout|local-command-caveat|user-prompt-submit-hook)>`)
+	openInjectedBlock = regexp.MustCompile(`(?s)<(system-reminder|task-notification|local-command-stdout|user-prompt-submit-hook)[^>]*>.*$`)
 	// quoteLink: the quote of an agent's answer that the T3 client turns into
 	// a link; the person's own words are its comment parameter.
 	quoteLink = regexp.MustCompile(`^\[[^\]]*\]\(t3-citation://[^?)]*\?([^)]*)\)`)
@@ -130,7 +131,9 @@ func HumanText(raw string) (string, bool) {
 		}
 		text = strings.TrimSpace(comment + "\n" + strings.TrimSpace(strings.TrimPrefix(text, m[0])))
 	}
-	text = strings.TrimSpace(injectedBlock.ReplaceAllString(text, ""))
+	text = injectedBlock.ReplaceAllString(text, "")
+	// A block that is never closed (cut off, or typed as it stands) runs to the end.
+	text = strings.TrimSpace(openInjectedBlock.ReplaceAllString(text, ""))
 	if text == "" || strings.HasPrefix(text, "<") {
 		return "", false
 	}

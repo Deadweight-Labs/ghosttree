@@ -67,6 +67,44 @@ func TestPRWishesIsTheIntakeUnderItsOldName(t *testing.T) {
 	}
 }
 
+// AC-833.7: the same wish of the same session is found again though its quote
+// is cut a little differently; another session's wish, or a short passage, is not.
+func TestAlreadyProposedByContainmentInTheSameSession(t *testing.T) {
+	set := ProposedSet([]store.ProposedWish{{Session: "s1", Quotes: []string{"Mini-Check-ins während der Arbeit an einem PR und beim Pushen"}}})
+	for _, tc := range []struct {
+		session, quote string
+		want           bool
+	}{
+		{"s1", "Mini-Check-ins während der Arbeit an einem PR und beim Pushen", true},
+		{"s1", "mini-check-ins   während der Arbeit an einem PR", true},
+		{"s1", "Mini-Check-ins während der Arbeit an einem PR und beim Pushen? Oder ein Trigger", true},
+		{"s2", "Mini-Check-ins während der Arbeit an einem PR", false},
+		{"s1", "ein PR", false},
+		{"s1", "Pflicht-Reviews von PRs", false},
+	} {
+		if got := alreadyProposed(set, tc.session, tc.quote); got != tc.want {
+			t.Errorf("%s %q: %v, want %v", tc.session, tc.quote, got, tc.want)
+		}
+	}
+}
+
+// "done" needs a commit of the change or a file it touches.
+func TestDeliveredByNeedsACommitOrAFileOfTheChange(t *testing.T) {
+	shas, paths := changeAnchors(map[string]string{
+		"pr.commits": "commit b2b2b2b2b2b2\nfeat: intake\n\ncommit 0123456789ab\nfix: x",
+		"pr.diff":    "diff --git a/internal/workflow/intake.go b/internal/workflow/intake.go\n--- a/internal/workflow/intake.go\n+++ b/internal/workflow/intake.go\n@@ -1 +1 @@",
+		"pr.files":   "cmd/ctx/main.go",
+	})
+	for ref, want := range map[string]bool{
+		"b2b2b2b": true, "commit 0123456789ab": true, "intake.go": true, "internal/workflow/intake.go": true, "cmd/ctx/main.go": true,
+		"feat intake": false, "deadbeef": false, "b2b2": false, "other.go": false, "REQ-5": false, "": false,
+	} {
+		if got := deliveredBy(ref, shas, paths); got != want {
+			t.Errorf("deliveredBy(%q) = %v, want %v", ref, got, want)
+		}
+	}
+}
+
 func contains(list []string, s string) bool {
 	for _, x := range list {
 		if x == s {

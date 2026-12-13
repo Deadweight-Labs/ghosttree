@@ -31,20 +31,36 @@ const (
 	VerdictNew      = "new"
 )
 
-// ProposedKey is how an earlier proposal and a new wish are compared: the
-// quote, in lower case, with its whitespace made single.
+// ProposedKey is how a quote is compared: in lower case, whitespace made single.
 func ProposedKey(quote string) string { return strings.ToLower(normalizeSpace(quote)) }
 
-// ProposedSet reads earlier results (store.WorkflowProposedWishes) as the set
-// of wishes a check-in must not propose again.
-func ProposedSet(earlier []store.ProposedWish) map[string]bool {
-	out := map[string]bool{}
+// minContained is the shortest quote that counts as contained in another: a
+// few words would be found in almost any passage.
+const minContained = MinEvidenceRunes
+
+// ProposedSet reads earlier results (store.WorkflowProposedWishes) as the
+// quotes, by session, that a check-in must not propose again.
+func ProposedSet(earlier []store.ProposedWish) map[string][]string {
+	out := map[string][]string{}
 	for _, w := range earlier {
 		for _, q := range w.Quotes {
-			out[ProposedKey(q)] = true
+			out[w.Session] = append(out[w.Session], ProposedKey(q))
 		}
 	}
 	return out
+}
+
+// alreadyProposed says whether an earlier check-in proposed this wish: the
+// same session and a passage that holds the quote or is held by it, so that a
+// quote cut a little differently the second time is still the same wish.
+func alreadyProposed(set map[string][]string, session, quote string) bool {
+	q := ProposedKey(quote)
+	for _, e := range set[session] {
+		if e == q || (utf8.RuneCountInString(q) >= minContained && utf8.RuneCountInString(e) >= minContained && (strings.Contains(e, q) || strings.Contains(q, e))) {
+			return true
+		}
+	}
+	return false
 }
 
 // intakeWish is one entry of the model's answer. The old answer of pr-wishes
@@ -115,18 +131,50 @@ func requestOf(ref string) int64 {
 	return 0
 }
 
-// deliveredBy says whether a reference names something the change shows: a
-// commit or file that stands in the commits, the files or the diff, or an
-// entry the session recorded.
-func deliveredBy(ref, changes, known string) bool {
-	if _, ok := refOf(ref, known); ok {
-		return true
+var (
+	hexToken   = regexp.MustCompile(`^[0-9a-f]+$`)
+	commitLine = regexp.MustCompile(`(?m)^commit ([0-9a-f]{7,40})\b`)
+	diffPath   = regexp.MustCompile(`(?m)^(?:diff --git a/(\S+) b/\S+|\+\+\+ b/(\S+)|--- a/(\S+))`)
+)
+
+// changeAnchors are the commit SHAs and file paths the change shows: the
+// commits input and the files and diff inputs, nothing else.
+func changeAnchors(values map[string]string) (shas, paths []string) {
+	for _, m := range commitLine.FindAllStringSubmatch(values["pr.commits"], -1) {
+		shas = append(shas, strings.ToLower(m[1]))
 	}
-	changes = strings.ToLower(changes)
+	for _, m := range diffPath.FindAllStringSubmatch(values["pr.diff"], -1) {
+		for _, g := range m[1:] {
+			if g != "" {
+				paths = append(paths, g)
+			}
+		}
+	}
+	for _, l := range strings.Split(values["pr.files"], "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			paths = append(paths, l)
+		}
+	}
+	return shas, paths
+}
+
+// deliveredBy says whether a reference names a commit of the change (by SHA,
+// full or at least seven characters of it) or a file the change touches.
+func deliveredBy(ref string, shas, paths []string) bool {
 	for _, tok := range strings.Fields(strings.ToLower(ref)) {
 		tok = strings.Trim(tok, ".,;:()[]\"'`")
-		if len(tok) >= 6 && strings.Contains(changes, tok) {
-			return true
+		if len(tok) >= 7 && hexToken.MatchString(tok) {
+			for _, sha := range shas {
+				if strings.HasPrefix(sha, tok) || strings.HasPrefix(tok, sha) {
+					return true
+				}
+			}
+		}
+		for _, p := range paths {
+			lp := strings.ToLower(p)
+			if tok == lp || (strings.ContainsAny(tok, "/.") && len(tok) >= 4 && (strings.HasSuffix(lp, "/"+tok) || strings.HasSuffix(tok, "/"+lp))) {
+				return true
+			}
 		}
 	}
 	return false
@@ -148,8 +196,21 @@ var Intake = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOut
 	if err != nil {
 		return store.WorkflowRunOutcome{Inputs: prompt, Output: answer}, err
 	}
-	known := inputsText(in.Def, in.Values)
-	changes := in.Values["pr.commits"] + "\n" + in.Values["pr.diff"] + "\n" + in.Values["pr.files"]
+	// An entry is named only if what the session recorded or the open issues
+	// show it. The old name sees no such input but the list of open issues, and
+	// knows no criterion: there a wish is captured by an issue, REQ-n.
+	alias := strings.HasPrefix(in.Def.Uses, PRWishesName)
+	known := in.Values["pr.sessions.writes"] + "\n" + in.Values["requests.criteria"]
+	if alias {
+		known = in.Values["requests.open"]
+	}
+	shas, paths := changeAnchors(in.Values)
+	asRequest := func(kind string) string {
+		if alias && (kind == ResultIdea || kind == ResultPain) {
+			return ResultIssue
+		}
+		return kind
+	}
 	typed := map[string]string{}
 	rows := map[string]*store.WorkflowBalance{}
 	var order []string
@@ -202,7 +263,7 @@ var Intake = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOut
 		if !quoteOK {
 			b.Discarded++
 			if verdict == VerdictNew && title != "" {
-				kind := kindOfNew(w.Kind)
+				kind := asRequest(kindOfNew(w.Kind))
 				if session == "" {
 					session = "-"
 				}
@@ -211,7 +272,7 @@ var Intake = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOut
 			continue
 		}
 		key := ProposedKey(quote)
-		if in.Data.Proposed[key] || seen[key] {
+		if alreadyProposed(in.Data.Proposed, session, quote) || seen[key] {
 			// Already proposed by an earlier check-in, or the same passage
 			// twice in this answer: one wish, one verdict.
 			if seen[key] {
@@ -239,7 +300,7 @@ var Intake = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOut
 				continue
 			}
 			ref, ok := refOf(w.Ref, known)
-			if !ok || strings.HasPrefix(ref, "REQ-") {
+			if !ok || (strings.HasPrefix(ref, "REQ-") != alias) {
 				// The criterion that carries the wish is named, not only its
 				// issue (AC-833.8): a title match hides what is missing.
 				discard()
@@ -260,14 +321,14 @@ var Intake = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOut
 				propose(Result{Kind: ResultCriterion, Title: gap, Body: strings.TrimSpace(w.Body), Evidence: []string{quote}, Session: session, RequestID: req})
 			}
 		case VerdictDone:
-			if !legacy && !deliveredBy(w.Ref, changes, known) {
+			if !legacy && !deliveredBy(w.Ref, shas, paths) {
 				discard()
 				continue
 			}
 			b.Wishes++
 			b.Done++
 		case VerdictNew:
-			kind := kindOfNew(w.Kind)
+			kind := asRequest(kindOfNew(w.Kind))
 			if title == "" || kind == "" {
 				discard()
 				continue

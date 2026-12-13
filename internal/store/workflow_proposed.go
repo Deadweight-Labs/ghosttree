@@ -6,50 +6,59 @@ import (
 )
 
 // ProposedWish is the part of an earlier result that tells which wish it was
-// about: its kind and the quotes that carried it.
+// about: the session it was said in and the quotes that carried it.
 type ProposedWish struct {
-	Kind   string
-	Quotes []string
+	Kind    string
+	Session string
+	Quotes  []string
 }
 
-// maxProposedScan bounds how many earlier results a check-in compares with.
-const maxProposedScan = 2000
-
 // WorkflowProposedWishes lists what the workflows of a project already
-// proposed, applied or had accepted, newest first: kind and quotes of each
-// result. A run that checks in again leaves these out, so that a wish is
-// proposed once however many times a pull request is checked (REQ-833).
-// Results that were refused or taken back do not count: they may be proposed
-// again.
-func (s *Store) WorkflowProposedWishes(project string) ([]ProposedWish, error) {
+// proposed, applied or had accepted for the given sessions (their public
+// addresses): kind, session and quotes of each result. A run that checks in
+// again leaves these out, so that a wish is proposed once however many times a
+// pull request is checked (REQ-833). The query is aimed at the sessions of the
+// run, so it has no bound that an old wish could fall out of. Results that were
+// refused or taken back do not count: they may be proposed again.
+func (s *Store) WorkflowProposedWishes(project string, sessions []string) ([]ProposedWish, error) {
 	if s.reader != nil {
-		return s.reader.WorkflowProposedWishes(project)
+		return s.reader.WorkflowProposedWishes(project, sessions)
 	}
-	rows, err := s.db.QueryContext(s.ctx(), `SELECT kind, payload FROM workflow_run_results
-		WHERE project=? AND state IN ('proposed','accepted','auto') AND payload<>'' ORDER BY id DESC LIMIT ?`, scopeNormalize(project), maxProposedScan)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []ProposedWish
-	for rows.Next() {
-		var kind, payload string
-		if err := rows.Scan(&kind, &payload); err != nil {
+	for _, session := range sessions {
+		rows, err := s.db.QueryContext(s.ctx(), `SELECT kind, payload FROM workflow_run_results
+			WHERE project=? AND state IN ('proposed','accepted','auto') AND payload<>'' AND json_valid(payload) AND json_extract(payload,'$.session')=?
+			ORDER BY id DESC`, scopeNormalize(project), session)
+		if err != nil {
 			return nil, err
 		}
-		var p struct {
-			Evidence []string `json:"evidence"`
-		}
-		if json.Unmarshal([]byte(payload), &p) != nil || len(p.Evidence) == 0 {
-			continue
-		}
-		w := ProposedWish{Kind: kind}
-		for _, q := range p.Evidence {
-			if q = strings.TrimSpace(q); q != "" {
-				w.Quotes = append(w.Quotes, q)
+		for rows.Next() {
+			var kind, payload string
+			if err := rows.Scan(&kind, &payload); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			var p struct {
+				Evidence []string `json:"evidence"`
+			}
+			if json.Unmarshal([]byte(payload), &p) != nil {
+				continue
+			}
+			w := ProposedWish{Kind: kind, Session: session}
+			for _, q := range p.Evidence {
+				if q = strings.TrimSpace(q); q != "" {
+					w.Quotes = append(w.Quotes, q)
+				}
+			}
+			if len(w.Quotes) > 0 {
+				out = append(out, w)
 			}
 		}
-		out = append(out, w)
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
