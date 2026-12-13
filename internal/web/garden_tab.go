@@ -303,6 +303,7 @@ func (a *app) orgGardenSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.ModelAlias = strings.TrimSpace(r.FormValue("model_alias"))
+	g.Distill = r.FormValue("distill") == "1"
 	g.Repos, g.Rules = nil, nil
 	if r.FormValue("repos_all") != "1" {
 		g.Repos = r.Form["repo"]
@@ -405,6 +406,17 @@ func (a *app) gardenAutoUndo(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if err := a.undoGardenAuto(e, browserPrincipal(r).ID); err != nil {
+		http.Error(w, "could not undo", http.StatusConflict)
+		return
+	}
+	http.Redirect(w, r, "/ui/"+url.PathEscape(org.Slug)+"/gardener#auto", http.StatusSeeOther)
+}
+
+// undoGardenAuto takes back one logged automatic approval and settles the
+// result of the run it belongs to. Callers check the right first (the gardener's
+// tab and the run page of the tab Workflows).
+func (a *app) undoGardenAuto(e store.GardenAuto, actor string) (err error) {
 	switch e.TargetKind {
 	case "criterion":
 		// The rule only added a proof; the undo takes exactly that one back.
@@ -425,14 +437,14 @@ func (a *app) gardenAutoUndo(w http.ResponseWriter, r *http.Request) {
 		err = a.store.SetRegressionCover(kid, state, test)
 	}
 	if err != nil {
-		http.Error(w, "could not undo", http.StatusConflict)
-		return
+		return err
 	}
-	if err := a.store.MarkGardenAutoUndone(e.ID, browserPrincipal(r).ID); err != nil {
-		http.Error(w, "could not undo", http.StatusConflict)
-		return
+	if err := a.store.MarkGardenAutoUndone(e.ID, actor); err != nil {
+		return err
 	}
-	http.Redirect(w, r, "/ui/"+url.PathEscape(org.Slug)+"/gardener#auto", http.StatusSeeOther)
+	by, _ := store.AccountNumericID(actor)
+	_ = a.store.SettleSystemResultOfNote(e.NoteID, store.ResultAuto, store.ResultUndone, by)
+	return nil
 }
 
 // orgByID finds an organization of the viewer by its number.
@@ -490,6 +502,9 @@ func (a *app) applyGardenAuto(g store.GardenSettings) int {
 				e.OrgID, e.NoteID, e.Project, e.EnabledBy = g.OrgID, note.ID, note.Scope.Project, g.UpdatedBy
 				if _, err := a.store.RecordGardenAuto(e); err == nil {
 					applied++
+					// The result of the run it came from was settled as accepted by
+					// the confirmation; by a rule it counts as automatic.
+					_ = a.store.SettleSystemResultOfNote(note.ID, store.ResultAccepted, store.ResultAuto, g.UpdatedBy)
 				}
 			}
 		}
@@ -534,7 +549,7 @@ func (a *app) autoApprove(pa *store.ProjectAccess, g store.GardenSettings, note 
 		if err != nil {
 			return store.GardenAuto{}, false
 		}
-		_ = a.confirmGardenNote(note, by)
+		_ = a.confirmGardenNote(note, by, g.UpdatedBy)
 		return store.GardenAuto{Rule: store.GardenRuleProof, TargetKind: "criterion",
 			TargetID: strconv.FormatInt(criterion, 10) + ":" + strconv.FormatInt(evID, 10), After: evidence}, true
 	case strings.HasPrefix(note.SessionRef, gardenGhostRef) && g.HasRule(store.GardenRuleDescription):
@@ -552,7 +567,7 @@ func (a *app) autoApprove(pa *store.ProjectAccess, g store.GardenSettings, note 
 		}); err != nil {
 			return store.GardenAuto{}, false
 		}
-		_ = a.confirmGardenNote(note, by)
+		_ = a.confirmGardenNote(note, by, g.UpdatedBy)
 		return store.GardenAuto{Rule: store.GardenRuleDescription, TargetKind: "ghost", TargetID: plan.path, After: ellipsize(plan.facts.Description, 200)}, true
 	case strings.HasPrefix(note.SessionRef, gardenRegressionRef) && g.HasRule(store.GardenRuleTest):
 		plan, err := a.planCover(pa, note)
@@ -563,7 +578,7 @@ func (a *app) autoApprove(pa *store.ProjectAccess, g store.GardenSettings, note 
 		if err := a.store.SetRegressionCover(plan.pitfall.ID, plan.state, plan.test); err != nil {
 			return store.GardenAuto{}, false
 		}
-		_ = a.confirmGardenNote(note, by)
+		_ = a.confirmGardenNote(note, by, g.UpdatedBy)
 		return store.GardenAuto{Rule: store.GardenRuleTest, TargetKind: "regression", TargetID: strconv.FormatInt(plan.pitfall.ID, 10),
 			Before: strings.TrimSpace(before), After: plan.test}, true
 	}

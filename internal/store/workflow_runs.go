@@ -1114,7 +1114,9 @@ func (s *Store) WorkflowRunsIn(project string, f WorkflowRunFilter) ([]WorkflowR
 		args = append(args, f.Branch)
 	}
 	if f.System {
-		q += ` AND r.workflow IN (` + strings.TrimSuffix(strings.Repeat("?,", len(SystemWorkflows)), ",") + `)`
+		// Only runs outside the engine: a user's workflow may use a block of the
+		// catalogue under the same name (trigger_id >= 0).
+		q += ` AND r.trigger_id<0 AND r.workflow IN (` + strings.TrimSuffix(strings.Repeat("?,", len(SystemWorkflows)), ",") + `)`
 		for _, name := range SystemWorkflows {
 			args = append(args, name)
 		}

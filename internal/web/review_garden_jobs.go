@@ -281,7 +281,7 @@ func (a *app) reviewCriterion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not save", http.StatusInternalServerError)
 		return
 	}
-	if err := a.confirmGardenNote(note, person); err != nil {
+	if err := a.confirmGardenNote(note, person, a.accountNumber(r)); err != nil {
 		http.Error(w, "could not save", http.StatusInternalServerError)
 		return
 	}
@@ -421,7 +421,7 @@ func (a *app) reviewDescribe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not save", http.StatusInternalServerError)
 		return
 	}
-	if err := a.confirmGardenNote(note, person); err != nil {
+	if err := a.confirmGardenNote(note, person, a.accountNumber(r)); err != nil {
 		http.Error(w, "could not save", http.StatusInternalServerError)
 		return
 	}
