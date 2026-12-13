@@ -232,7 +232,7 @@ func (a *app) liveEvents(w http.ResponseWriter, r *http.Request) {
 		if live && time.Since(lastRecheck) >= sessionRecheckInterval {
 			lastRecheck = time.Now()
 			if !a.store.PrincipalValid(principal) {
-				a.sessions.remove(cookie.Value)
+				_ = a.sessions.remove(cookie.Value)
 				live = false
 			}
 		}

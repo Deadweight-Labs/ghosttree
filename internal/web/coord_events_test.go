@@ -587,7 +587,7 @@ func TestCoordSSEStopsWhenRequestContextIsCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	a := &app{store: st, sessions: newSessions()}
+	a := &app{store: st, sessions: newSessions(st)}
 	principal := store.Principal{ID: "person:1", Label: "robin"}
 	sessionID, err := a.sessions.create(principal)
 	if err != nil {
@@ -616,7 +616,7 @@ func TestCoordSSESignalsTerminalBrowserSessionRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	a := &app{store: st, sessions: newSessions()}
+	a := &app{store: st, sessions: newSessions(st)}
 	principal := store.Principal{ID: "person:1", Label: "robin"}
 	sessionID, err := a.sessions.create(principal)
 	if err != nil {
@@ -688,7 +688,7 @@ func TestCoordSSEEndsWhenTokenIsRevoked(t *testing.T) {
 	if !ok {
 		t.Fatal("token rejected")
 	}
-	a := &app{store: st, sessions: newSessions()}
+	a := &app{store: st, sessions: newSessions(st)}
 	sessionID, err := a.sessions.create(principal)
 	if err != nil {
 		t.Fatal(err)

@@ -635,7 +635,10 @@ func (a *app) redeemMail(w http.ResponseWriter, r *http.Request, l lang, in stor
 		// Ein neues Passwort beendet alle Sitzungen des Kontos, auch gestohlene.
 		// Die Person landet dort, wo sie es geändert sieht: am Passwortformular
 		// ihres Profils, mit der Bestätigung.
-		a.sessions.dropAccount(account.ID)
+		if err := a.sessions.dropAccount(account.ID); err != nil {
+			http.Error(w, "could not end the sessions", http.StatusInternalServerError)
+			return
+		}
 		a.takeNext(w, r, "")
 		a.startSessionAt(w, r, store.Principal{ID: account.ID, Label: account.Name, TokenKind: store.WebSessionKind}, "/ui/profile?notice=password_reset#"+profilePasswordSection)
 	default:
@@ -842,7 +845,10 @@ func (a *app) profilePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	// Andere Sitzungen enden; die jetzige bleibt.
 	if c, err := a.sessionCookieOf(r); err == nil {
-		a.sessions.dropAccountExcept(me.ID, c.Value)
+		if err := a.sessions.dropAccountExcept(me.ID, c.Value); err != nil {
+			http.Error(w, "could not end the other sessions", http.StatusInternalServerError)
+			return
+		}
 	}
 	http.Redirect(w, r, "/ui/profile?notice=password_saved", http.StatusSeeOther)
 }
