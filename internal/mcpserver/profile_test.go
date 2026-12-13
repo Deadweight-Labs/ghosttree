@@ -19,7 +19,7 @@ import (
 // the ceilings of REQ-643. Like maxToolListBytes they make growth visible;
 // raising one should be a decision.
 const (
-	maxFullUpfrontBytes = 35_100 // 35_000 before the chronicle action of REQ-836
+	maxFullUpfrontBytes = 35_050 // 35_000 before the chronicle action of REQ-836
 	maxLeanUpfrontBytes = 16_000
 )
 

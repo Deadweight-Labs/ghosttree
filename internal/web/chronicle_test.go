@@ -334,3 +334,46 @@ func TestOnlyReadableReferencesLeaveTheChronicle(t *testing.T) {
 		t.Errorf("page shows an unreadable reference")
 	}
 }
+
+// The history of an entry is for owners: a member reads the entry, not the earlier texts, and the store refuses them.
+func TestTheHistoryOfAnEntryIsForOwners(t *testing.T) {
+	e := ovEnv(t)
+	id := chronEntry(t, e.St, "main", store.ChronicleEntry, "Erster Wortlaut")
+	if err := e.St.EditChronicle(id, "alice", "Zweiter Wortlaut", "Text.", nil); err != nil {
+		t.Fatal(err)
+	}
+	_, owner := fetchPage(t, e.Owner, e.Base+chronBase()+"?branch=main")
+	mustContain(t, "owner", owner, "History", "Erster Wortlaut", "Zweiter Wortlaut")
+	for name, c := range map[string]*http.Client{"member": e.Member, "lead": e.Lead, "guest": e.Guest} {
+		_, page := fetchPage(t, c, e.Base+chronBase()+"?branch=main")
+		mustContain(t, name, page, "Zweiter Wortlaut")
+		mustNotContain(t, name, page, "Erster Wortlaut", "History", "Version 1")
+	}
+	if _, err := e.St.Access(store.Principal{ID: "person:2", Label: "anna", TokenKind: store.WebSessionKind}).ChronicleVersions(id); err == nil {
+		t.Error("a member read the versions")
+	}
+	if vs, err := e.St.Access(store.Principal{ID: "person:1", Label: "alice", TokenKind: store.WebSessionKind}).ChronicleVersions(id); err != nil || len(vs) != 2 {
+		t.Errorf("the owner reads %v %v", vs, err)
+	}
+}
+
+// A card of a subscription is quiet: the bell and the count of "waiting" do not count it, and its "Open" is no
+// main button; the switches say in a few words what they deliver.
+func TestSubscriptionCardsAreQuietAndTheSwitchesSayWhatTheyDeliver(t *testing.T) {
+	e := ovEnv(t)
+	chronEntry(t, e.St, "main", store.ChronicleEntry, "Stille Karte")
+	if err := e.St.SetRepoWatch("person:2", shellProject, store.RepoWatch{Level: store.WatchBranches, Branches: []string{"main"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, inbox := fetchPage(t, e.Member, e.Base+"/ui/inbox")
+	mustContain(t, "inbox", inbox, "Stille Karte", "Subscription")
+	mustNotContain(t, "inbox", inbox, `class="top-count"`, `pri" href="/ui/x/shell/chronicle`)
+	if strings.Contains(inbox, `<span class="counter">1</span>`) && strings.Contains(inbox, `id="waiting-h">Waiting for you</h2><span class="counter">1`) {
+		t.Error("the card counts as waiting")
+	}
+	d := rqMake(t, e.St, rqSpec{Title: "Etwas"}) // the switch of an issue says what it delivers
+	_, page := fetchPage(t, e.Member, e.Base+"/ui/x/shell")
+	mustContain(t, "band", page, `title="Participating: entries about the issues, packages and pull requests you follow"`)
+	_, issue := fetchPage(t, e.Member, e.Base+"/ui/x/shell/issues/"+itoa(d.Request.ID))
+	mustContain(t, "issue", issue, `title="Entries about the packages that hold this issue"`)
+}

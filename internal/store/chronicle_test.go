@@ -238,3 +238,50 @@ func TestChapterSumsUpTheEntriesAfterTheLastChapter(t *testing.T) {
 		t.Fatalf("timeline: %q", headlines(timeline))
 	}
 }
+
+// A chapter sums up only entries a person accepted: one that an older version applied by itself and nobody
+// confirmed is not among them.
+func TestAChapterLeavesOutUncheckedEntries(t *testing.T) {
+	st := chronicleStore(t)
+	addChron(t, st, "main", ChronicleEntry, "angenommen")
+	if _, err := st.InsertChronicle(ChronicleEntryRow{Project: chronProject, Branch: "main", Kind: ChronicleEntry, Headline: "ungeprüft", Auto: true}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := st.ChronicleSinceChapter(chronProject, "main", 50)
+	if headlines(list) != "angenommen" {
+		t.Fatalf("recent: %q", headlines(list))
+	}
+}
+
+// The deliveries are filtered first and limited after: a busy repository nobody follows, and many entries of
+// branches one does not follow, cannot push out the one entry that is for the person.
+func TestDeliveriesAreFilteredBeforeTheyAreLimited(t *testing.T) {
+	st := chronicleStore(t)
+	if _, err := st.InsertChronicle(ChronicleEntryRow{Project: "github.com/x/quiet", Branch: "main", Kind: ChronicleEntry, Headline: "der eine"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 250; i++ {
+		if _, err := st.InsertChronicle(ChronicleEntryRow{Project: "github.com/x/quiet", Branch: "dev", Kind: ChronicleEntry, Headline: "dev"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 700; i++ {
+		if _, err := st.InsertChronicle(ChronicleEntryRow{Project: "github.com/x/busy", Branch: "main", Kind: ChronicleEntry, Headline: "busy"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetRepoWatch("person:1", "github.com/x/quiet", RepoWatch{Level: WatchBranches, Branches: []string{"main"}}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := st.ChronicleDeliveries("person:1", 14, 10)
+	if err != nil || headlines(list) != "der eine" {
+		t.Fatalf("deliveries: %q %v", headlines(list), err)
+	}
+	// Gegenprobe: following the busy repository too delivers up to the limit.
+	if err := st.SetRepoWatch("person:1", "github.com/x/busy", RepoWatch{Level: WatchBranches, Branches: []string{"main"}}); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ = st.ChronicleDeliveries("person:1", 14, 10); len(list) != 10 {
+		t.Fatalf("limit: %d", len(list))
+	}
+}

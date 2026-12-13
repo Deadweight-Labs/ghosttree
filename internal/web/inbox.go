@@ -139,6 +139,17 @@ type inboxFilterChip struct {
 }
 
 // inboxSection is one box of the inbox: Title is a catalog key.
+// Open is the number of rows that wait for the person; the quiet cards of a subscription do not count.
+func (s inboxSection) Open() int {
+	n := 0
+	for _, row := range s.Rows {
+		if row.Mark != "watch" {
+			n++
+		}
+	}
+	return n
+}
+
 type inboxSection struct {
 	ID, Title string
 	// None is the catalog key of the line for a box without rows ("" reads "nothing here").
@@ -203,7 +214,16 @@ type inboxData struct {
 }
 
 // Count is the number of rows under "All".
-func (d *inboxData) Count() int { return len(d.Waiting) + len(d.Said) }
+func (d *inboxData) Count() int {
+	n := len(d.Said)
+	for _, f := range d.Waiting {
+		// A card of a subscription is quiet: it is in the list, but it does not count as waiting.
+		if f.chronicleID == 0 {
+			n++
+		}
+	}
+	return n
+}
 
 // inboxFor reads the inbox for project ("" for all repos), once per request and filter (shellMemo).
 func (a *app) inboxFor(r *http.Request, project string) *inboxData {
@@ -624,7 +644,7 @@ func (a *app) inboxRows(r *http.Request, forYou []forYouRow) []inboxRow {
 				row.Actions = []inboxAction{{Label: f.Action, Href: f.Href, Primary: true}}
 			}
 		case f.chronicleID != 0:
-			row.Actions = []inboxAction{{Label: f.Action, Href: f.Href, Primary: true}}
+			row.Actions = []inboxAction{{Label: f.Action, Href: f.Href}}
 			if forms {
 				row.Actions = append(row.Actions, inboxAction{Label: l.msg("inbox.act.seen"), Short: l.msg("inbox.short.seen"), ChronicleID: f.chronicleID})
 			}
@@ -724,7 +744,12 @@ func (a *app) inboxPage(w http.ResponseWriter, r *http.Request) {
 			v.AllHref += "&f=" + v.Filter
 		}
 	}
-	counts := map[string]int{"alle": len(v.Waiting) + len(v.Mentioned)}
+	counts := map[string]int{"alle": len(v.Mentioned)}
+	for _, row := range v.Waiting {
+		if row.Mark != "watch" {
+			counts["alle"]++
+		}
+	}
 	for _, rows := range [][]inboxRow{v.Waiting, v.Mentioned} {
 		for _, row := range rows {
 			for _, c := range row.Cats {

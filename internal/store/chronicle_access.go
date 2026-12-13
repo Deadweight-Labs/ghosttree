@@ -139,10 +139,15 @@ func (a *ProjectAccess) ChronicleEntry(id int64) (ChronicleEntryRow, error) {
 	return a.chronicleRefReader(e.Project).filter(e), nil
 }
 
-// ChronicleVersions reads the versions of an entry the viewer may read.
+// ChronicleVersions reads the versions of an entry; only an owner (chronicle.edit) may.
 func (a *ProjectAccess) ChronicleVersions(id int64) ([]ChronicleVersion, error) {
-	if _, err := a.ChronicleEntry(id); err != nil {
+	e, err := a.ChronicleEntry(id)
+	if err != nil {
 		return nil, err
+	}
+	// Earlier texts are for those who may edit: what an owner took out stays out for everybody else.
+	if !a.CanEditChronicle(e.Project) {
+		return nil, ErrAccessForbidden
 	}
 	return a.st.ChronicleVersions(id)
 }

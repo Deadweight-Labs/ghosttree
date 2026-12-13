@@ -183,7 +183,7 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   person; new entries of the chosen branches reach the inbox as quiet
   "Subscription" cards that can be switched off and cleared in bulk. Issues,
   packages and pull requests have a subscription switch in their sidebar. The MCP
-  tool list ceilings grew by 100 bytes for it.
+  tool list ceilings grew by 50 bytes for it.
 
 - Issue, idea, pain, work package and pull request pages share one column of
   facts in a fixed order (assignees, labels, work package, features, development),

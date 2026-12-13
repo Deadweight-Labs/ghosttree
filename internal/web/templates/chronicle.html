@@ -1,5 +1,5 @@
 {{/* The chronicle of a repository (chronicle.go) and the menu "Watch" of the band (REQ-836). */}}
-{{define "uiwatch"}}<details class="dd watch"><summary class="gbtn sm" aria-label="{{t "repo.watch.aria"}}">{{mi "bell"}}<span class="watch-t">{{t "repo.watch.button"}}</span><span class="watch-lv">{{.LevelLabel}}</span>{{mi "chev"}}</summary>
+{{define "uiwatch"}}<details class="dd watch"><summary class="gbtn sm" aria-label="{{t "repo.watch.aria"}}" title="{{.Tip}}">{{mi "bell"}}<span class="watch-t">{{t "repo.watch.button"}}</span><span class="watch-lv">{{.LevelLabel}}</span>{{mi "chev"}}</summary>
 <div class="pop r"><form class="watchm" method="post" action="/ui/watch"><input type="hidden" name="csrf_token" value="{{.Token}}"><input type="hidden" name="project" value="{{.Project}}"><input type="hidden" name="back" value="{{.Back}}">
 <label class="wsel"><span class="sr">{{t "repo.watch.aria"}}</span><select class="gfield" name="level" aria-label="{{t "repo.watch.aria"}}">{{range .Levels}}<option value="{{.Key}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
 <div class="wbr">{{range .Branches}}<label class="wopt"><input type="checkbox" name="branch" value="{{.Name}}"{{if .On}} checked{{end}}><span class="mono">{{.Name}}</span></label>{{end}}</div>

@@ -11,14 +11,14 @@
 <div class="acts">{{if and .Reply (not .Options)}}<a class="gbtn sm" href="{{.Href}}" data-reply aria-expanded="false">{{mi "reply"}}{{t "inbox.act.reply"}}</a>{{end}}{{range .Actions}}{{template "ibbtn" .}}{{end}}</div>
 {{with .Reply}}<div class="inreply" hidden>{{template "uicomposer" .}}</div>{{end}}</div>{{end}}
 
-{{define "ibsection"}}<section class="box" id="{{.ID}}" aria-labelledby="{{.ID}}-h"><div class="box-h"><h2 class="t" id="{{.ID}}-h">{{t .Title}}</h2>{{if .Rows}}<span class="counter">{{len .Rows}}</span>{{end}}</div>
+{{define "ibsection"}}<section class="box" id="{{.ID}}" aria-labelledby="{{.ID}}-h"><div class="box-h"><h2 class="t" id="{{.ID}}-h">{{t .Title}}</h2>{{if .Open}}<span class="counter">{{.Open}}</span>{{end}}</div>
 {{if .Rows}}{{range .Rows}}{{template "ibrow" .}}{{end}}{{else}}<div class="box-empty">{{t .None}}</div>{{end}}</section>{{end}}
 
-{{define "ibgroup"}}{{$g := .}}<div class="ibg" data-grp="{{.Key}}"><div class="ibgh"><h3 class="t">{{t .Title}}</h3><span class="counter">{{.Total}}</span></div>
+{{define "ibgroup"}}{{$g := .}}<div class="ibg" data-grp="{{.Key}}"><div class="ibgh"><h3 class="t">{{t .Title}}</h3>{{if .Open}}<span class="counter">{{.Open}}</span>{{end}}</div>
 {{range .Rows}}{{template "ibrow" .}}{{end}}
 {{with .Stale}}<details class="ibstale" data-grp="stale"><summary><span class="chv">{{mi "chev"}}</span><span class="t">{{t "inbox.grp.stale"}}</span><span class="counter">{{len .}}</span></summary>{{if $g.StalePickable}}<div class="ibstale-acts"><button class="gbtn sm" form="inbox-bulk" name="op" value="old">{{mi "check"}}{{t "inbox.bulk.old"}}</button></div>{{end}}{{range .}}{{template "ibrow" .}}{{end}}</details>{{end}}</div>{{end}}
 
-{{define "ibwaiting"}}<section class="box" id="{{.ID}}" aria-labelledby="{{.ID}}-h"><div class="box-h"><h2 class="t" id="{{.ID}}-h">{{t .Title}}</h2>{{if .Rows}}<span class="counter">{{len .Rows}}</span>{{end}}{{with .Bulk}}<span class="sp"></span><form id="inbox-bulk" method="post" action="/ui/inbox/bulk"><input type="hidden" name="csrf_token" value="{{.Token}}"><input type="hidden" name="project" value="{{.Project}}"><input type="hidden" name="f" value="{{.Filter}}"><button class="gbtn sm" name="op" value="selected" data-bulk-selected disabled>{{mi "check"}}{{t "inbox.bulk.selected"}}</button></form>{{end}}</div>
+{{define "ibwaiting"}}<section class="box" id="{{.ID}}" aria-labelledby="{{.ID}}-h"><div class="box-h"><h2 class="t" id="{{.ID}}-h">{{t .Title}}</h2>{{if .Open}}<span class="counter">{{.Open}}</span>{{end}}{{with .Bulk}}<span class="sp"></span><form id="inbox-bulk" method="post" action="/ui/inbox/bulk"><input type="hidden" name="csrf_token" value="{{.Token}}"><input type="hidden" name="project" value="{{.Project}}"><input type="hidden" name="f" value="{{.Filter}}"><button class="gbtn sm" name="op" value="selected" data-bulk-selected disabled>{{mi "check"}}{{t "inbox.bulk.selected"}}</button></form>{{end}}</div>
 {{if .Groups}}{{range .Groups}}{{template "ibgroup" .}}{{end}}{{else}}<div class="box-empty">{{t .None}}</div>{{end}}</section>{{end}}
 
 {{define "inboxconfirm"}}{{template "head" .}}{{template "nav" .}}<main class="g2 ib"><div class="wrap">{{with .InboxConfirm}}<div class="box"><div class="box-h"><h2 class="t">{{t "inbox.bulk.confirm_title"}}</h2></div>

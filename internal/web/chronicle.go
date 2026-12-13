@@ -152,7 +152,9 @@ func (a *app) chroniclePage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		ev.CanEdit = pa.CanEditChronicle(project) && fromSignIn(r)
-		if vs, err := pa.ChronicleVersions(e.ID); err == nil && len(vs) > 1 {
+		if !ev.CanEdit {
+			// The history is for owners.
+		} else if vs, err := pa.ChronicleVersions(e.ID); err == nil && len(vs) > 1 {
 			for _, ver := range vs {
 				text, title, stamp := ageParts(l, now, parseTime(ver.At))
 				who := ver.By
@@ -332,8 +334,10 @@ type watchBranchOpt struct {
 type watchMenu struct {
 	Project, Token, Back string
 	Level, LevelLabel    string
-	Levels               []watchLevelOpt
-	Branches             []watchBranchOpt
+	// Tip is the tooltip of the menu: what "Participating" delivers.
+	Tip      string
+	Levels   []watchLevelOpt
+	Branches []watchBranchOpt
 }
 
 var watchLevelKeys = map[string]string{store.WatchParticipating: "repo.watch.participating", store.WatchBranches: "repo.watch.branches",
@@ -354,7 +358,7 @@ func (a *app) watchMenuFor(r *http.Request, pa *store.ProjectAccess, remote stri
 		return nil
 	}
 	l := a.langFor(r)
-	m := &watchMenu{Project: remote, Token: csrfOf(r), Back: r.URL.Path, Level: cur.Level, LevelLabel: l.msg(watchLevelKeys[cur.Level])}
+	m := &watchMenu{Project: remote, Token: csrfOf(r), Back: r.URL.Path, Level: cur.Level, LevelLabel: l.msg(watchLevelKeys[cur.Level]), Tip: l.msg("repo.watch.tip.menu")}
 	for _, lv := range store.WatchLevels {
 		m.Levels = append(m.Levels, watchLevelOpt{Key: lv, Label: l.msg(watchLevelKeys[lv]), On: lv == cur.Level})
 	}
@@ -440,7 +444,12 @@ type watchToggle struct {
 	On                         bool
 	Next                       string
 	StateText, ButtonText      string
+	// Tip says in a few words what a subscription delivers (a tooltip, no explanation).
+	Tip string
 }
+
+// watchTipKeys say in a few words what the subscription of an object delivers.
+var watchTipKeys = map[string]string{store.WatchRequest: "repo.watch.tip.request", store.WatchPackage: "repo.watch.tip.package", store.WatchPull: "repo.watch.tip.pull"}
 
 var watchObjectKinds = map[string]bool{store.WatchRequest: true, store.WatchPackage: true, store.WatchPull: true}
 
@@ -476,7 +485,7 @@ func (a *app) watchSide(r *http.Request, l lang, s *sideBar, pa *store.ProjectAc
 	}
 	on := a.store.ObjectWatched(principal.ID, kind, id)
 	t := &watchToggle{Project: project, Kind: kind, ID: id, On: on, Token: csrfOf(r), Back: r.URL.Path, Next: "1",
-		StateText: l.msg("repo.watch.not"), ButtonText: l.msg("repo.watch.sub")}
+		StateText: l.msg("repo.watch.not"), ButtonText: l.msg("repo.watch.sub"), Tip: l.msg(watchTipKeys[kind])}
 	if on {
 		t.Next, t.StateText, t.ButtonText = "0", l.msg("repo.watch.on"), l.msg("repo.watch.unsub")
 	}

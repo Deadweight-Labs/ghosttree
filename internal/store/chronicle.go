@@ -354,7 +354,7 @@ func (s *Store) ChronicleSinceChapter(project, branch string, limit int) ([]Chro
 	if limit <= 0 || limit > 200 {
 		limit = 60
 	}
-	return s.chronicleQuery(`SELECT `+chronicleCols+` FROM chronicle_entries WHERE project=? AND branch=? AND kind='entry'
+	return s.chronicleQuery(`SELECT `+chronicleCols+` FROM chronicle_entries WHERE project=? AND branch=? AND kind='entry' AND auto=0
 		AND id>COALESCE((SELECT MAX(id) FROM chronicle_entries WHERE project=? AND branch=? AND kind='chapter'),0) ORDER BY id LIMIT ?`,
 		scopeNormalize(project), branch, scopeNormalize(project), branch, limit)
 }
@@ -673,39 +673,71 @@ func (s *Store) ChronicleDeliveries(principalID string, days, limit int) ([]Chro
 		limit = 100
 	}
 	cut := time.Now().UTC().AddDate(0, 0, -days).Format(time.RFC3339)
-	all, err := s.chronicleQuery(`SELECT `+chronicleCols+` FROM chronicle_entries WHERE created_at>=?
-		AND id NOT IN (SELECT entry_id FROM chronicle_seen WHERE account_id=?) ORDER BY created_at DESC, id DESC LIMIT 600`, cut, id)
-	if err != nil {
-		return nil, err
+	// Only projects the person follows can deliver anything: one with a level other than off, or
+	// with an object they follow. Filter first, then limit: the entries that count are found
+	// in pages of the newest, so that a busy repository nobody follows cannot crowd out a quiet
+	// one somebody does.
+	var projects []string
+	for p := range objects {
+		if w, has := watch[p]; !has || w.Level != WatchOff {
+			projects = append(projects, p)
+		}
 	}
+	for p, w := range watch {
+		if w.Level != WatchOff && !slices.Contains(projects, p) {
+			projects = append(projects, p)
+		}
+	}
+	if len(projects) == 0 {
+		return nil, nil
+	}
+	slices.Sort(projects)
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(projects)), ",")
+	const page, maxScan = 200, 5000
 	var out []ChronicleEntryRow
-	for _, e := range all {
-		w, has := watch[e.Project]
-		if !has {
-			w = RepoWatch{Level: WatchParticipating}
+	for offset := 0; offset < maxScan; offset += page {
+		args := []any{cut, id}
+		for _, p := range projects {
+			args = append(args, p)
 		}
-		hit := false
-		switch w.Level {
-		case WatchOff:
-			continue
-		case WatchBranches:
-			hit = slices.Contains(w.Branches, e.Branch)
-		case WatchReleases:
-			hit = e.Kind == ChronicleChapter
+		args = append(args, page, offset)
+		batch, err := s.chronicleQuery(`SELECT `+chronicleCols+` FROM chronicle_entries WHERE created_at>=?
+			AND id NOT IN (SELECT entry_id FROM chronicle_seen WHERE account_id=?) AND project IN (`+marks+`)
+			ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`, args...)
+		if err != nil {
+			return nil, err
 		}
-		if !hit {
-			for _, r := range e.Refs {
-				if objects[e.Project][r] {
-					hit = true
-					break
+		for _, e := range batch {
+			w, has := watch[e.Project]
+			if !has {
+				w = RepoWatch{Level: WatchParticipating}
+			}
+			hit := false
+			switch w.Level {
+			case WatchOff:
+				continue
+			case WatchBranches:
+				hit = slices.Contains(w.Branches, e.Branch)
+			case WatchReleases:
+				hit = e.Kind == ChronicleChapter
+			}
+			if !hit {
+				for _, r := range e.Refs {
+					if objects[e.Project][r] {
+						hit = true
+						break
+					}
+				}
+			}
+			if hit {
+				out = append(out, e)
+				if len(out) == limit {
+					return out, nil
 				}
 			}
 		}
-		if hit {
-			out = append(out, e)
-			if len(out) == limit {
-				break
-			}
+		if len(batch) < page {
+			break
 		}
 	}
 	return out, nil

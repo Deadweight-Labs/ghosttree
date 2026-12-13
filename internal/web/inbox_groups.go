@@ -37,6 +37,19 @@ type inboxGroup struct {
 // Total is the number of rows in the group, the folded ones included.
 func (g inboxGroup) Total() int { return len(g.Rows) + len(g.Stale) }
 
+// Open is the number of rows that wait for the person: the quiet cards of a subscription do not.
+func (g inboxGroup) Open() int {
+	n := 0
+	for _, rows := range [][]inboxRow{g.Rows, g.Stale} {
+		for _, row := range rows {
+			if row.Mark != "watch" {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 // Pickable counts the rows of the group (folded ones too) that carry a tick.
 func (g inboxGroup) Pickable() int {
 	n := 0
