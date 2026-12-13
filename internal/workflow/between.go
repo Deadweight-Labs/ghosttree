@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -101,19 +102,38 @@ func canRead(st *store.Store, project string, account int64) bool {
 	return account > 0 && st.ProjectRole(project, "person:"+strconv.FormatInt(account, 10)).Has(store.RightRequestRead)
 }
 
+// RunHintMax is the most hints one run tells one person, the newest cases
+// first: a project that has gone unlooked at for months does not pour all its
+// old cases into an inbox at the first run. The rest follow with the next runs.
+const RunHintMax = 10
+
+// hinter writes the hints of one run.
+type hinter struct {
+	st              *store.Store
+	project, source string
+	used            map[int64]int
+}
+
+func newHinter(st *store.Store, project, source string) *hinter {
+	return &hinter{st: st, project: project, source: source, used: map[int64]int{}}
+}
+
 // tell writes a hint of the server (a code, in the reader's language) to the
-// accounts that can read the project, once per key and person.
-func tell(st *store.Store, project, source, code string, args []string, subject, key string, to ...int64) int {
-	var ok []int64
+// accounts that can read the project, once per key and person, at most
+// RunHintMax a person in this run and InboxHintDayMax a person and day for the
+// workflow. It returns how many it wrote.
+func (h *hinter) tell(code string, args []string, subject, key string, to ...int64) int {
+	n := 0
 	for _, a := range to {
-		if canRead(st, project, a) {
-			ok = append(ok, a)
+		if h.used[a] >= RunHintMax || !canRead(h.st, h.project, a) {
+			continue
+		}
+		k, _ := h.st.AddInboxHint(store.InboxHint{Project: h.project, Source: h.source, Code: code, Args: args, Subject: subject, Dedupe: key, DayMax: store.InboxHintDayMax}, []int64{a})
+		if k > 0 {
+			h.used[a]++
+			n += k
 		}
 	}
-	if len(ok) == 0 {
-		return 0
-	}
-	n, _ := st.AddInboxHint(store.InboxHint{Project: project, Source: source, Code: code, Args: args, Subject: subject, Dedupe: key}, ok)
 	return n
 }
 
@@ -172,6 +192,7 @@ var Watchdog = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunO
 // counts what it would do.
 func Watch(ctx context.Context, st *store.Store, project, source string, now time.Time, write bool) WatchTally {
 	var t WatchTally
+	h := newHinter(st, project, source)
 	// The work of sessions that are proven over. The handover comes first; this
 	// is for what it left (the workflow is off, the run failed).
 	if ended, err := st.EndedSessionWork(project, "", stamp(now.Add(-EndedGrace))); err == nil {
@@ -190,36 +211,39 @@ func Watch(ctx context.Context, st *store.Store, project, source string, now tim
 	}
 	// A question an agent asked a person, unanswered.
 	if qs, err := st.WaitingQuestions(project, stamp(now.Add(-WaitHintAfter)), now); err == nil {
+		slices.Reverse(qs)
 		for _, q := range qs {
 			if !write {
 				t.Questions++
 				continue
 			}
 			sub := reqRef(q.Request)
-			t.Questions += tell(st, project, source, "watch_question", []string{arg(q.Agent, 60), waited(since(q.Asked, now)), arg(project, 80)}, sub,
+			t.Questions += h.tell("watch_question", []string{arg(q.Agent, 60), waited(since(q.Asked, now)), arg(project, 80)}, sub,
 				fmt.Sprintf("watch:q:%d", q.AttentionID), q.Person)
 		}
 	}
 	// A task for a person on which running work hangs.
 	if ts, err := st.WaitingTasks(project, stamp(now.Add(-WaitHintAfter))); err == nil {
+		slices.Reverse(ts)
 		for _, k := range ts {
 			if !write {
 				t.Tasks++
 				continue
 			}
-			t.Tasks += tell(st, project, source, "watch_task", []string{arg(k.Title, 100), waited(since(k.Created, now)), reqRef(k.Request)}, reqRef(k.Request),
+			t.Tasks += h.tell("watch_task", []string{arg(k.Title, 100), waited(since(k.Created, now)), reqRef(k.Request)}, reqRef(k.Request),
 				fmt.Sprintf("watch:t:%d", k.ID), k.Person)
 		}
 	}
 	// An agent that began a turn, works on an issue and has gone silent: the
 	// limit is reached, or the terminal is gone. Nothing is restarted.
 	if as, err := st.StuckAgents(project, stamp(now.Add(-StuckHintAfter)), stamp(now.Add(-StuckHintMax))); err == nil {
+		slices.Reverse(as)
 		for _, a := range as {
 			if !write {
 				t.Stuck++
 				continue
 			}
-			t.Stuck += tell(st, project, source, "watch_stuck", []string{arg(a.Agent, 60), waited(since(a.Last, now)), reqRef(a.Request)}, reqRef(a.Request),
+			t.Stuck += h.tell("watch_stuck", []string{arg(a.Agent, 60), waited(since(a.Last, now)), reqRef(a.Request)}, reqRef(a.Request),
 				fmt.Sprintf("watch:s:%s:%s", a.Session, a.Last), a.Person)
 		}
 	}
@@ -399,10 +423,12 @@ var Tidy = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOutco
 // it. The one thing it does itself is to empty status lines.
 func TidyUp(ctx context.Context, st *store.Store, project, source string, now time.Time, write bool) (TidyTally, error) {
 	var t TidyTally
+	h := newHinter(st, project, source)
 	pkgs, err := st.ClosablePackages(project, stamp(now.Add(-MergedPackageGrace)))
 	if err != nil {
 		return t, err
 	}
+	slices.Reverse(pkgs)
 	for _, p := range pkgs {
 		if ctx.Err() != nil {
 			return t, ctx.Err()
@@ -416,23 +442,24 @@ func TidyUp(ctx context.Context, st *store.Store, project, source string, now ti
 			code = "tidy_package_merged"
 		}
 		// Who can close a package: the people who decide the proposals of the project.
-		t.Packages += tell(st, project, source, code, []string{fmt.Sprintf("PKG-%d", p.ID), arg(p.Name, 80), strconv.FormatInt(p.PR, 10)}, "",
+		t.Packages += h.tell(code, []string{fmt.Sprintf("PKG-%d", p.ID), arg(p.Name, 80), strconv.FormatInt(p.PR, 10)}, "",
 			fmt.Sprintf("tidy:pkg:%d:%s", p.ID, p.PRState), st.ProposalReviewers(project)...)
 	}
 	tasks, err := st.UnconfirmedTasks(project, stamp(now.Add(-TaskConfirmAfter)))
 	if err != nil {
 		return t, err
 	}
+	slices.Reverse(tasks)
 	for _, k := range tasks {
 		if !write {
 			t.Tasks++
 			continue
 		}
-		t.Tasks += tell(st, project, source, "tidy_task", []string{fmt.Sprintf("TASK-%d", k.ID), arg(k.Title, 100)}, reqRef(k.Request),
+		t.Tasks += h.tell("tidy_task", []string{fmt.Sprintf("TASK-%d", k.ID), arg(k.Title, 100)}, reqRef(k.Request),
 			fmt.Sprintf("tidy:task:%d", k.ID), k.Person)
 	}
-	// Status lines are of no project: they are cleared once, for all, by the
-	// first project's run of the day, which is harmless to repeat.
+	// Only the status lines of this project's agents, and only of those that are over
+	// or have been silent as long as the lines are old.
 	before := stamp(now.Add(-StatusClearAfter))
 	var n int
 	if write {
@@ -519,20 +546,27 @@ var Resurface = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRun
 // the small model; nil checks dates only.
 func Resubmit(ctx context.Context, st *store.Store, project, source string, now time.Time, write bool, ask func(ctx context.Context, system, user string) (string, error)) (ResurfaceTally, error) {
 	var t ResurfaceTally
+	h := newHinter(st, project, source)
 	decisions, err := st.DeferredDecisions(project)
 	if err != nil {
 		return t, err
 	}
 	to := st.ProposalReviewers(project)
 	var words []store.DeferredDecision
+	slices.Reverse(decisions)
 	for _, d := range decisions {
+		// A decision made in a session the members cannot read is not shown to
+		// them, nor to the model (KN-5650).
+		if st.SessionRefPrivate(d.SessionRef) {
+			continue
+		}
 		if date, ok := triggerDate(d.Trigger); ok {
 			if !date.After(now) {
 				if !write {
 					t.Dated++
 					continue
 				}
-				t.Dated += tell(st, project, source, "resurface_date", []string{fmt.Sprintf("DEC-%d", d.ID), arg(d.Question, 100), date.Format("2006-01-02")}, "",
+				t.Dated += h.tell("resurface_date", []string{fmt.Sprintf("DEC-%d", d.ID), arg(d.Question, 100), date.Format("2006-01-02")}, "",
 					fmt.Sprintf("resurface:date:%d:%s", d.ID, date.Format("2006-01-02")), to...)
 			}
 			continue
@@ -604,21 +638,21 @@ func Resubmit(ctx context.Context, st *store.Store, project, source string, now 
 	for _, d := range words {
 		byID[d.ID] = d
 	}
-	for _, h := range ans.Hits {
-		d, ok := byID[int64(h.Decision)]
-		body, there := texts[strings.TrimSpace(h.Ref)]
-		quote := oneLine(h.Quote)
+	for _, hit := range ans.Hits {
+		d, ok := byID[int64(hit.Decision)]
+		body, there := texts[strings.TrimSpace(hit.Ref)]
+		quote := oneLine(hit.Quote)
 		// Only with a quote that is in the text, word for word, and only for what
 		// came after the deferral: no quote, no note.
-		if !ok || !there || madeAt[strings.TrimSpace(h.Ref)] <= d.DeferredAt || utf8.RuneCountInString(quote) < 20 || !strings.Contains(strings.ToLower(body), strings.ToLower(quote)) {
+		if !ok || !there || madeAt[strings.TrimSpace(hit.Ref)] <= d.DeferredAt || utf8.RuneCountInString(quote) < 20 || !strings.Contains(strings.ToLower(body), strings.ToLower(quote)) {
 			continue
 		}
 		if !write {
 			t.Words++
 			continue
 		}
-		t.Words += tell(st, project, source, "resurface_words", []string{fmt.Sprintf("DEC-%d", d.ID), arg(d.Question, 100), strings.TrimSpace(h.Ref), arg(quote, 160)}, "",
-			fmt.Sprintf("resurface:words:%d:%s", d.ID, strings.TrimSpace(h.Ref)), to...)
+		t.Words += h.tell("resurface_words", []string{fmt.Sprintf("DEC-%d", d.ID), arg(d.Question, 100), strings.TrimSpace(hit.Ref), arg(quote, 160)}, "",
+			fmt.Sprintf("resurface:words:%d:%s", d.ID, strings.TrimSpace(hit.Ref)), to...)
 	}
 	return t, nil
 }

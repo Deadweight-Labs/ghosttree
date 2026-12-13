@@ -345,7 +345,7 @@ func (s *Store) CountOldWorkNotes(project, setBefore string) (int, error) {
 		return s.reader.CountOldWorkNotes(project, setBefore)
 	}
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM coord_agents WHERE work_note<>'' AND work_note_at<>'' AND work_note_at<? AND (room_key=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.external_id=coord_agents.session_id AND s.project=?))`, setBefore, RoomKeyForProject(scopeNormalize(project)), scopeNormalize(project)).Scan(&n)
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM coord_agents WHERE work_note<>'' AND work_note_at<>'' AND work_note_at<? AND (ended_at<>'' OR COALESCE(NULLIF(last_hook_at,''),last_seen_at)<?) AND (room_key=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.external_id=coord_agents.session_id AND s.project=? AND s.account_id<>0 AND s.account_id=CAST(substr(coord_agents.principal_id,8) AS INTEGER)))`, setBefore, setBefore, RoomKeyForProject(scopeNormalize(project)), scopeNormalize(project)).Scan(&n)
 	return n, err
 }
 
@@ -356,7 +356,7 @@ func (s *Store) ClearOldWorkNotes(project, setBefore string) (int, error) {
 	if s.writer != nil {
 		return queueValue(s, []any{project, setBefore}, func(d *Store, p []any) (int, error) { return d.ClearOldWorkNotes(p[0].(string), p[1].(string)) })
 	}
-	res, err := s.db.Exec(`UPDATE coord_agents SET work_note='', work_note_at='' WHERE work_note<>'' AND work_note_at<>'' AND work_note_at<? AND (room_key=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.external_id=coord_agents.session_id AND s.project=?))`, setBefore, RoomKeyForProject(scopeNormalize(project)), scopeNormalize(project))
+	res, err := s.db.Exec(`UPDATE coord_agents SET work_note='', work_note_at='' WHERE work_note<>'' AND work_note_at<>'' AND work_note_at<? AND (ended_at<>'' OR COALESCE(NULLIF(last_hook_at,''),last_seen_at)<?) AND (room_key=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.external_id=coord_agents.session_id AND s.project=? AND s.account_id<>0 AND s.account_id=CAST(substr(coord_agents.principal_id,8) AS INTEGER)))`, setBefore, setBefore, RoomKeyForProject(scopeNormalize(project)), scopeNormalize(project))
 	if err != nil {
 		return 0, err
 	}
@@ -370,6 +370,7 @@ type DeferredDecision struct {
 	Project, SubjectKind string
 	SubjectID            int64
 	Question, Trigger    string
+	SessionRef           string
 	DeferredAt           string
 }
 
@@ -379,7 +380,7 @@ func (s *Store) DeferredDecisions(project string) ([]DeferredDecision, error) {
 	if s.reader != nil {
 		return s.reader.DeferredDecisions(project)
 	}
-	rows, err := s.db.Query(`SELECT id, project, subject_kind, subject_id, question, trigger_text, COALESCE(NULLIF(decided_at,''),updated_at)
+	rows, err := s.db.Query(`SELECT id, project, subject_kind, subject_id, question, trigger_text, session_ref, COALESCE(NULLIF(decided_at,''),updated_at)
 		FROM open_decisions WHERE project=? AND state='deferred' AND trim(trigger_text)<>'' ORDER BY id`, scopeNormalize(project))
 	if err != nil {
 		return nil, err
@@ -388,7 +389,7 @@ func (s *Store) DeferredDecisions(project string) ([]DeferredDecision, error) {
 	var out []DeferredDecision
 	for rows.Next() {
 		var d DeferredDecision
-		if err := rows.Scan(&d.ID, &d.Project, &d.SubjectKind, &d.SubjectID, &d.Question, &d.Trigger, &d.DeferredAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.Project, &d.SubjectKind, &d.SubjectID, &d.Question, &d.Trigger, &d.SessionRef, &d.DeferredAt); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -435,4 +436,25 @@ func (s *Store) NewIssuesAndPains(project, after string, limit int) ([]NewTextSi
 		}
 	}
 	return out, nil
+}
+
+// SessionRefPrivate says whether the session a thing was written in is not
+// open to the members: its reference names a session (as "session:<n>" or by
+// the id the agent uses) that is not shared with the project. No reference
+// means a person wrote it in the web page, and it is not private. A reference
+// of a session that was never uploaded counts as private, the safe side.
+func (s *Store) SessionRefPrivate(ref string) bool {
+	if s.reader != nil {
+		return s.reader.SessionRefPrivate(ref)
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return false
+	}
+	if m := originSessionPattern.FindStringSubmatch(ref); m != nil {
+		return s.privateOrigin(ref)
+	}
+	var open int
+	err := s.db.QueryRow(`SELECT COALESCE(MAX(shared=1 OR COALESCE(visibility,'') NOT IN ('','private')),0) FROM sessions WHERE external_id=?`, ref).Scan(&open)
+	return err != nil || open == 0
 }

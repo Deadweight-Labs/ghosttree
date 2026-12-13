@@ -427,7 +427,7 @@ func TestTheTidierSuggestsAndOnlyEmptiesStatusLines(t *testing.T) {
 	if _, err := w.st.SetCoordWorkNote("claude:k", "person:1", "baue den Wächter"); err != nil {
 		t.Fatal(err)
 	}
-	w.sql(t, `UPDATE coord_agents SET work_note_at=? WHERE external_id='claude:k'`, now.Add(-72*time.Hour).Format(time.RFC3339))
+	w.sql(t, `UPDATE coord_agents SET work_note_at=?, last_hook_at=? WHERE external_id='claude:k'`, now.Add(-72*time.Hour).Format(time.RFC3339), now.Add(-72*time.Hour).Format(time.RFC3339))
 
 	ctx := context.Background()
 	dry, err := TidyUp(ctx, w.st, project, "aufraeumer", now, false)
@@ -616,7 +616,7 @@ func TestTheTidierAndTheWatchdogStayInTheirProject(t *testing.T) {
 		if _, err := w.st.SetCoordWorkNote(a.id, "person:1", "arbeite"); err != nil {
 			t.Fatal(err)
 		}
-		w.sql(t, `UPDATE coord_agents SET work_note_at=? WHERE external_id=?`, old, a.id)
+		w.sql(t, `UPDATE coord_agents SET work_note_at=?, last_hook_at=? WHERE external_id=?`, old, old, a.id)
 	}
 	got, err := TidyUp(context.Background(), w.st, project, "aufraeumer", now, true)
 	if err != nil || got.Notes != 1 {
@@ -657,5 +657,140 @@ func TestTheTidierAndTheWatchdogStayInTheirProject(t *testing.T) {
 		if h.Code == "watch_question" && h.Subject != "" {
 			t.Fatalf("the hint names an issue of another project: %+v", h)
 		}
+	}
+}
+
+// A client cannot raise session.ended in a project through a session that is
+// not its own: an agent in its own machine room that names another account's
+// session id causes no event; its own session does, and a hook that fires in a
+// loop causes one event a minute at most.
+func TestSessionEndedNeedsTheAgentsOwnSessionAndIsRateLimited(t *testing.T) {
+	w := betweenWorld(t)
+	w.save(t, "uebergabe-bei-session-ende")
+	if _, err := w.st.AddPerson("fremd"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.st.UpsertSession(store.Session{Harness: "claude", ExternalID: "sess-own", AccountID: 1, Scope: scope.Axes{Project: project}}); err != nil {
+		t.Fatal(err)
+	}
+	end := func(agent, principal, session, at string) {
+		t.Helper()
+		if _, err := w.st.RegisterCoordAgent(store.CoordAgent{ExternalID: agent, Provider: "claude", RoomKey: store.RoomKeyForMachine("laptop"), DisplayName: agent,
+			PrincipalID: principal, Role: "member", SessionID: session, HookActivity: true, HookEvent: store.HookSessionEnd, RegisteredAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events := func() int {
+		var n int
+		if err := w.st.DB().QueryRow(`SELECT COUNT(*) FROM workflow_events WHERE kind='session.ended'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	end("claude:evil", "person:2", "sess-own", "2026-12-14T10:00:00Z")
+	if events() != 0 {
+		t.Fatal("a foreign session id raised an event in the project")
+	}
+	end("claude:own", "person:1", "sess-own", "2026-12-14T10:00:01Z")
+	if events() != 1 {
+		t.Fatalf("the agent's own session raised %d events", events())
+	}
+	end("claude:own", "person:1", "sess-own", "2026-12-14T10:00:02Z")
+	if events() != 1 {
+		t.Fatalf("a second end within a minute raised an event: %d", events())
+	}
+}
+
+// Status lines are emptied only for agents that are over or silent as long as
+// the line is old: an agent that works on keeps its line.
+func TestOldStatusLinesOfAliveAgentsStay(t *testing.T) {
+	w := betweenWorld(t)
+	now := time.Now().UTC()
+	old := now.Add(-72 * time.Hour).Format(time.RFC3339)
+	for _, id := range []string{"claude:alive", "claude:over", "claude:silent"} {
+		if _, err := w.st.RegisterCoordAgent(store.CoordAgent{ExternalID: id, Provider: "claude", RoomKey: store.RoomKeyForProject(project), DisplayName: id, PrincipalID: "person:1", Role: "member"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.st.SetCoordWorkNote(id, "person:1", "arbeite"); err != nil {
+			t.Fatal(err)
+		}
+		w.sql(t, `UPDATE coord_agents SET work_note_at=? WHERE external_id=?`, old, id)
+	}
+	w.sql(t, `UPDATE coord_agents SET last_hook_at=? WHERE external_id='claude:alive'`, now.Add(-time.Minute).Format(time.RFC3339))
+	w.sql(t, `UPDATE coord_agents SET last_hook_at=?, ended_at=? WHERE external_id='claude:over'`, old, old)
+	w.sql(t, `UPDATE coord_agents SET last_hook_at=? WHERE external_id='claude:silent'`, old)
+	got, err := TidyUp(context.Background(), w.st, project, "aufraeumer", now, true)
+	if err != nil || got.Notes != 2 {
+		t.Fatalf("tally: %+v %v", got, err)
+	}
+	var note string
+	if err := w.st.DB().QueryRow(`SELECT work_note FROM coord_agents WHERE external_id='claude:alive'`).Scan(&note); err != nil || note != "arbeite" {
+		t.Fatalf("the line of a working agent: %q", note)
+	}
+}
+
+// A run tells one person ten cases at most, the newest first; the rest follow
+// with the next run, and a case already told is not told again.
+func TestARunTellsAtMostTenCasesToOnePersonNewestFirst(t *testing.T) {
+	w := betweenWorld(t)
+	req := w.work(t, "claude:cap", "sess-cap", true)
+	now := time.Now().UTC()
+	for i := 1; i <= 12; i++ {
+		w.sql(t, `INSERT INTO human_tasks(project,request_id,kind,title,state,assignee_account,created_by_account,done_at,created_at,updated_at) VALUES(?,?,'action',?,'done',2,1,?,?,?)`,
+			project, req, fmt.Sprintf("Aufgabe %d", i), now.Add(-48*time.Hour).Format(time.RFC3339), now.Add(-72*time.Hour).Format(time.RFC3339), now.Format(time.RFC3339))
+	}
+	first, err := TidyUp(context.Background(), w.st, project, "aufraeumer", now, true)
+	if err != nil || first.Tasks != RunHintMax {
+		t.Fatalf("first run: %+v %v", first, err)
+	}
+	for _, h := range w.hints(t, 1) {
+		if h.Args[1] == "Aufgabe 1" || h.Args[1] == "Aufgabe 2" {
+			t.Fatalf("an older case came before the newer ones: %+v", h)
+		}
+	}
+	second, err := TidyUp(context.Background(), w.st, project, "aufraeumer", now, true)
+	if err != nil || second.Tasks != 2 {
+		t.Fatalf("second run: %+v %v", second, err)
+	}
+}
+
+// A decision from a session that is not shared goes neither to the model nor
+// into a hint; one from a shared session does. The same holds for pains
+// (HeldFromMembers).
+func TestTheResubmissionLeavesOutWhatCameFromPrivateSessions(t *testing.T) {
+	w := betweenWorld(t)
+	for _, s := range []struct {
+		id     string
+		shared bool
+	}{{"sess-priv", false}, {"sess-open", true}} {
+		sid, err := w.st.UpsertSession(store.Session{Harness: "claude", ExternalID: s.id, AccountID: 1, Scope: scope.Axes{Project: project}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.shared {
+			w.sql(t, `UPDATE sessions SET shared=1 WHERE id=?`, sid)
+		}
+	}
+	priv := w.defer_(t, "Privat?", "ab 2020-01-01", "2019-01-01T00:00:00Z")
+	open := w.defer_(t, "Offen?", "ab 2020-01-01", "2019-01-01T00:00:00Z")
+	w.sql(t, `UPDATE open_decisions SET session_ref='sess-priv' WHERE id=?`, priv)
+	w.sql(t, `UPDATE open_decisions SET session_ref='sess-open' WHERE id=?`, open)
+	got, err := Resubmit(context.Background(), w.st, project, "wiedervorlage", time.Now().UTC(), true, nil)
+	if err != nil || got.Dated != 1 {
+		t.Fatalf("tally: %+v %v", got, err)
+	}
+	if h := w.hints(t, 1); len(h) != 1 || h[0].Args[0] != fmt.Sprintf("DEC-%d", open) {
+		t.Fatalf("hints: %+v", h)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, ref := range []string{"sess-priv", "sess-open", ""} {
+		w.sql(t, `INSERT INTO pains(project,title,body,state,session_ref,created_at,updated_at) VALUES(?,?,'','active',?,?,?)`, project, "Pain "+ref, ref, now, now)
+	}
+	held := map[string]bool{}
+	for i, ref := range []string{"sess-priv", "sess-open", ""} {
+		held[ref] = w.st.HeldFromMembers(store.HeldPain, int64(i+1))
+	}
+	if !held["sess-priv"] || held["sess-open"] || held[""] {
+		t.Fatalf("held pains: %v", held)
 	}
 }

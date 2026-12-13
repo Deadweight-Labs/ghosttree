@@ -41,15 +41,29 @@ func allowEventSession(db *sql.DB) error {
 
 // sessionEventProjectTx is the project an event of a session belongs to: the
 // project room the agent registered in, else the project of the uploaded
-// session. "" when neither is known.
-func sessionEventProjectTx(tx *sql.Tx, roomKey, sessionID string) string {
+// session. The session must be the agent's own: a row of another account is
+// never used, so that nobody can raise an event in a project through a
+// session id that is not theirs. "" when no project is known.
+func sessionEventProjectTx(tx *sql.Tx, roomKey, sessionID string, account int64) string {
+	if account <= 0 {
+		return ""
+	}
 	if remote, ok := strings.CutPrefix(roomKey, "project:"); ok {
+		var foreign int
+		_ = tx.QueryRow(`SELECT COUNT(*) FROM sessions WHERE external_id=? AND account_id<>0 AND account_id<>?`, sessionID, account).Scan(&foreign)
+		if foreign > 0 {
+			return ""
+		}
 		return scopeNormalize(remote)
 	}
 	var project string
-	_ = tx.QueryRow(`SELECT project FROM sessions WHERE external_id=? AND project<>'' ORDER BY last_seen_at DESC LIMIT 1`, sessionID).Scan(&project)
+	_ = tx.QueryRow(`SELECT project FROM sessions WHERE external_id=? AND project<>'' AND account_id=? ORDER BY last_seen_at DESC LIMIT 1`, sessionID, account).Scan(&project)
 	return scopeNormalize(project)
 }
+
+// sessionEndedMinGap is the least time between two session.ended events of one
+// session: a hook that fires in a loop writes one event a minute at most.
+const sessionEndedMinGap = time.Minute
 
 // projectHasTriggerTx says whether a project has an enabled trigger on the
 // kind of event. An event nobody waits for is not written: sessions end all
@@ -59,34 +73,23 @@ func projectHasTriggerTx(tx *sql.Tx, project, kind string) bool {
 	return tx.QueryRow(`SELECT 1 FROM workflow_triggers WHERE project=? AND event_kind=? AND enabled=1 LIMIT 1`, project, kind).Scan(&one) == nil
 }
 
-// sessionPrivateTx says whether the session is private to its owner: not
-// shared, not visible to the project. A session that was not uploaded (yet)
-// counts as private, the safe side.
-func sessionPrivateTx(tx *sql.Tx, sessionID string) bool {
-	var shared int
-	err := tx.QueryRow(`SELECT COALESCE(MAX(shared=1 OR COALESCE(visibility,'') NOT IN ('','private')),0) FROM sessions WHERE external_id=?`, sessionID).Scan(&shared)
-	return err != nil || shared == 0
-}
-
 // recordSessionEndedTx writes session.ended for an agent whose SessionEnd hook
 // just arrived, inside the transaction of the registration. It is best effort:
 // the hook must never fail on it.
 func recordSessionEndedTx(tx *sql.Tx, a CoordAgent, at string) {
-	project := sessionEventProjectTx(tx, a.RoomKey, a.SessionID)
+	account := AccountIDOf(a.PrincipalID)
+	project := sessionEventProjectTx(tx, a.RoomKey, a.SessionID, account)
 	if project == "" || !projectHasTriggerTx(tx, project, EventSessionEnded) {
 		return
 	}
-	data := map[string]string{"session": a.SessionID, "agent": a.ExternalID, "ended_at": at,
-		"account": strconv.FormatInt(AccountIDOf(a.PrincipalID), 10), "private": boolFlag(sessionPrivateTx(tx, a.SessionID))}
-	_, _, _ = recordWorkflowEventTx(tx, WorkflowEventInput{Kind: EventSessionEnded, Project: project, SubjectKind: "session", SubjectID: a.SessionID,
-		Data: data, Origin: EventOrigin{Kind: OriginSystem, Person: "hook"}, DedupeKey: fmt.Sprintf("%s:%s:%s", EventSessionEnded, a.SessionID, at)})
-}
-
-func boolFlag(b bool) string {
-	if b {
-		return "1"
+	var recent int
+	cut := time.Now().UTC().Add(-sessionEndedMinGap).Format(time.RFC3339)
+	if tx.QueryRow(`SELECT COUNT(*) FROM workflow_events WHERE kind=? AND project=? AND subject_id=? AND created_at>?`, EventSessionEnded, project, a.SessionID, cut).Scan(&recent) == nil && recent > 0 {
+		return
 	}
-	return "0"
+	data := map[string]string{"session": a.SessionID, "agent": a.ExternalID, "ended_at": at, "account": strconv.FormatInt(account, 10)}
+	_, _, _ = recordWorkflowEventTx(tx, WorkflowEventInput{Kind: EventSessionEnded, Project: project, SubjectKind: "session", SubjectID: a.SessionID,
+		Data: data, Origin: EventOrigin{Kind: OriginSystem, Person: "hook"}, DedupeKey: fmt.Sprintf("%s:%s:%s:%s", EventSessionEnded, project, a.SessionID, at)})
 }
 
 // idleCandidate is an agent that has been quiet for a trigger's threshold.
@@ -112,7 +115,7 @@ func idleCandidates(q interface {
 		rows, err := q.Query(`SELECT a.external_id, a.session_id, a.principal_id, COALESCE(NULLIF(a.last_hook_at,''), a.last_seen_at), a.turn_open
 			FROM coord_agents a
 			WHERE a.ended_at='' AND a.session_id<>'' AND COALESCE(a.parent_external_id,'')=''
-			AND (a.room_key=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.external_id=a.session_id AND s.project=?))`, RoomKeyForProject(t.Project), t.Project)
+			AND (a.room_key=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.external_id=a.session_id AND s.project=? AND s.account_id<>0 AND s.account_id=CAST(substr(a.principal_id,8) AS INTEGER)))`, RoomKeyForProject(t.Project), t.Project)
 		if err != nil {
 			return nil, err
 		}
@@ -144,7 +147,7 @@ func idleCandidates(q interface {
 }
 
 func idleKey(c idleCandidate) string {
-	return fmt.Sprintf("%s:%s:%s:%d", EventSessionIdle, c.session, c.last, c.threshold)
+	return fmt.Sprintf("%s:%s:%s:%s:%d", EventSessionIdle, c.project, c.session, c.last, c.threshold)
 }
 
 // SessionIdleDue says whether a session has gone quiet for the threshold of a
@@ -186,7 +189,7 @@ func (s *Store) EmitSessionIdle(at time.Time) (int, error) {
 	n := 0
 	for _, c := range cands {
 		data := map[string]string{"session": c.session, "agent": c.agent, "last": c.last, "threshold": strconv.Itoa(c.threshold),
-			"account": strconv.FormatInt(AccountIDOf(c.principal), 10), "private": boolFlag(sessionPrivateTx(tx, c.session)), "mid_turn": boolFlag(c.turnOpen)}
+			"account": strconv.FormatInt(AccountIDOf(c.principal), 10), "mid_turn": boolFlag(c.turnOpen)}
 		_, created, err := recordWorkflowEventTx(tx, WorkflowEventInput{Kind: EventSessionIdle, Project: c.project, SubjectKind: "session", SubjectID: c.session,
 			Data: data, Origin: EventOrigin{Kind: OriginSystem, Person: "clock"}, DedupeKey: idleKey(c)})
 		if err != nil {
@@ -197,4 +200,11 @@ func (s *Store) EmitSessionIdle(at time.Time) (int, error) {
 		}
 	}
 	return n, tx.Commit()
+}
+
+func boolFlag(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
 }

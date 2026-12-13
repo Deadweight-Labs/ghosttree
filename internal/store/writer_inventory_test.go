@@ -194,6 +194,7 @@ var writerMethodClasses = map[string]string{
 	"NewIssuesAndPains":             "read",
 	"SessionIdleDue":                "read",
 	"EmitSessionIdle":               "write",
+	"SessionRefPrivate":             "read",
 	"SetWorkflowSettings":           "write",
 	"PurgeWorkflowRunTexts":         "write",
 	"UndoGardenGhost":               "write",

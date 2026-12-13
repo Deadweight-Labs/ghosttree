@@ -468,18 +468,22 @@ var ErrInboxHint = fmt.Errorf("%w: a hint needs a title or a code, and somebody 
 // Dedupe keeps the same hint from coming twice to one person: the second with
 // the same key is not written, whether the first was read or not.
 type InboxHint struct {
-	ID        int64    `json:"id"`
-	Account   int64    `json:"account"`
-	Project   string   `json:"project,omitempty"`
-	Source    string   `json:"source,omitempty"`
-	Code      string   `json:"code,omitempty"`
-	Args      []string `json:"args,omitempty"`
-	Title     string   `json:"title,omitempty"`
-	Body      string   `json:"body,omitempty"`
-	Subject   string   `json:"subject,omitempty"`
-	Dedupe    string   `json:"dedupe,omitempty"`
-	CreatedAt string   `json:"created_at"`
-	ReadAt    string   `json:"read_at,omitempty"`
+	ID      int64    `json:"id"`
+	Account int64    `json:"account"`
+	Project string   `json:"project,omitempty"`
+	Source  string   `json:"source,omitempty"`
+	Code    string   `json:"code,omitempty"`
+	Args    []string `json:"args,omitempty"`
+	Title   string   `json:"title,omitempty"`
+	Body    string   `json:"body,omitempty"`
+	Subject string   `json:"subject,omitempty"`
+	Dedupe  string   `json:"dedupe,omitempty"`
+	// DayMax, when set on a hint with a code, bounds how many hints of the same
+	// Source one person is sent in a day; the hints the server writes about
+	// itself (caps, acceptance rate) leave it unset.
+	DayMax    int    `json:"-"`
+	CreatedAt string `json:"created_at"`
+	ReadAt    string `json:"read_at,omitempty"`
 }
 
 // AddInboxHint puts a hint into the inbox of each of the accounts and says how
@@ -506,6 +510,12 @@ func (s *Store) AddInboxHint(h InboxHint, accounts []int64) (int, error) {
 			// day for each person, so that no workflow can fill an inbox.
 			var today int
 			if s.db.QueryRow(`SELECT COUNT(*) FROM inbox_hints WHERE account=? AND code='' AND created_at>=?`, account, dayAgo).Scan(&today) == nil && today >= InboxHintDayMax {
+				continue
+			}
+		}
+		if h.Code != "" && h.DayMax > 0 {
+			var today int
+			if s.db.QueryRow(`SELECT COUNT(*) FROM inbox_hints WHERE account=? AND source=? AND code<>'' AND created_at>=?`, account, cutRunes(h.Source, 100), dayAgo).Scan(&today) == nil && today >= h.DayMax {
 				continue
 			}
 		}
