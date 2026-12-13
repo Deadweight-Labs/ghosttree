@@ -603,6 +603,11 @@ type pullView struct {
 	KnowEmptyKey string
 	// Runs are the workflow runs the pull request started (REQ-693).
 	Runs []wfRunRow
+	// Status is the line above the conversation, ChecksTab the tab "Checks", Bar the
+	// column of facts every detail page shares (sidebar.go).
+	Status    *pullStatus
+	ChecksTab *pullChecksTab
+	Bar       *sideBar
 }
 
 // pullDetail ist /ui/{org}/{repo}/pulls/{n}.
@@ -672,6 +677,12 @@ func (a *app) pullDetail(w http.ResponseWriter, r *http.Request, remote, id stri
 	v.HasPackage = d.Checklist.HasPackage
 	a.pullChecklist(l, pa, view, d, v)
 	v.Checks = pullChecks(l, d, v)
+	pullStatusOf(l, view, d, cl.Items, v)
+	if !a.seesAllBranches(pa, remote) {
+		// The state of the checks is not told to a guest (it belongs to the code), so the line stays away.
+		v.Status = nil
+	}
+	v.Bar = a.pullSide(l, view, visible, d, v)
 	for _, k := range d.Brief.Knowledge {
 		if len(v.Know) >= pullKnowledgeMax {
 			v.KnowMore = len(d.Brief.Knowledge) - len(v.Know)
@@ -694,7 +705,9 @@ func (a *app) pullDetail(w http.ResponseWriter, r *http.Request, remote, id stri
 	v.Items = a.pullItems(l, view, d, cl.Items, v)
 	// The text of the pull request is the first post of the conversation, and the
 	// line "opened the pull request" it would repeat goes.
-	if v.Blocks = bodyBlocks(d.Body, 0); len(v.Blocks) > 0 {
+	// The text comes from GitHub: its tags (a template's comments, <br>, links) are
+	// shown as Markdown or left out, never written out.
+	if v.Blocks = bodyBlocks(foreignMarkdown(d.Body), 0); len(v.Blocks) > 0 {
 		opened := parseTime(d.OpenedAt)
 		v.First = firstOf(l, actorView{}, firstNonEmpty(d.Author, l.msg("pulls.author_unknown")), l.msg("pulls.ev.opened"), longAge(l, now, opened), "", "")
 		if !opened.IsZero() {
@@ -723,7 +736,7 @@ func (a *app) pullDetail(w http.ResponseWriter, r *http.Request, remote, id stri
 	}
 
 	tab := r.URL.Query().Get("tab")
-	if !slices.Contains([]string{pullTabTalk, pullTabChecklist, pullTabKnowledge, pullTabCommits}, tab) {
+	if !slices.Contains([]string{pullTabTalk, pullTabChecklist, pullTabChecks, pullTabKnowledge, pullTabCommits}, tab) {
 		tab = pullTabTalk
 	}
 	v.Tab = tab
@@ -746,6 +759,7 @@ func (a *app) pullDetail(w http.ResponseWriter, r *http.Request, remote, id stri
 	}
 	mk(pullTabTalk, "pulls.tab.talk", "chat", said)
 	mk(pullTabChecklist, "pulls.tab.checklist", "tasks", len(v.Members)+len(v.Features)+len(v.Uncovered))
+	mk(pullTabChecks, "pulls.tab.checks", "check", 0)
 	mk(pullTabKnowledge, "pulls.tab.knowledge", "book", len(v.Know)+v.KnowMore)
 	mk(pullTabCommits, "pulls.tab.commits", "commit", count)
 	a.renderBrowser(w, r2, "pull", pageData{Title: "#" + strconv.FormatInt(n, 10) + " " + d.Title, Project: remote, PullV: v})
@@ -893,9 +907,6 @@ func pullChecks(l lang, d store.PullDetail, v *pullView) []pullCheck {
 	c := d.Checklist
 	if c.HasPackage {
 		add(c.RequiredOpen == 0, packageName(l, d.Package.Package), l.msg("pulls.chk.criteria", v.Stat.Done, v.Stat.Total))
-		if c.RequiredTotal > 0 && c.RequiredOpen > 0 {
-			add(false, l.msg("pulls.chk.required"), l.msg("pulls.chk.required_open", c.RequiredOpen, c.RequiredTotal))
-		}
 	}
 	if len(d.Features) > 0 {
 		if c.FeaturesOpen > 0 {

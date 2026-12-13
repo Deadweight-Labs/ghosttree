@@ -63,13 +63,8 @@ var messagesGaps = map[string]string{
 	"packages.sessions":      "Sessions",
 	"packages.side.facts":    "Facts about the package",
 	"packages.side.state":    "State",
-	"packages.side.branch":   "Branch",
-	"packages.side.pull":     "Pull request",
-	"packages.side.required": "Required issues",
 	"packages.side.list":     "Packages",
 	"packages.side.all":      "All packages of this repository",
-	"packages.inherited":     "inherited from %s",
-	"packages.on_github":     "On GitHub",
 	"packages.required_open": "%[1]d of %[2]d still open",
 }
 
@@ -129,13 +124,8 @@ var messagesGapsDE = map[string]string{
 	"packages.sessions":      "Sessions",
 	"packages.side.facts":    "Angaben zum Paket",
 	"packages.side.state":    "Stand",
-	"packages.side.branch":   "Branch",
-	"packages.side.pull":     "Pull Request",
-	"packages.side.required": "Pflicht-Issues",
 	"packages.side.list":     "Pakete",
 	"packages.side.all":      "Alle Pakete dieses Repositories",
-	"packages.inherited":     "geerbt von %s",
-	"packages.on_github":     "Auf GitHub",
 	"packages.required_open": "%[1]d von %[2]d noch offen",
 }
 
