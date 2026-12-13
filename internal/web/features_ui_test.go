@@ -106,7 +106,7 @@ func TestFeaturePageShowsDescriptionVersionsIdeasAndPullRequests(t *testing.T) {
 		}
 	}
 	// The same page reads for a guest, without anything to change.
-	if code, guest := fetchPage(t, e.Guest, e.Base+path); code != http.StatusOK || strings.Contains(guest, "<form") && strings.Contains(guest, "/features/") && strings.Contains(guest, "method=\"post\"") {
+	if code, guest := fetchPage(t, e.Guest, e.Base+path); code != http.StatusOK || strings.Contains(guest, `action="/ui/features/`) {
 		t.Errorf("guest feature page = %d", code)
 	}
 }

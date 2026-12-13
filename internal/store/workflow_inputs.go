@@ -26,7 +26,9 @@ type WorkflowPR struct {
 	// it does only for one of the project's own repository, never for a fork.
 	Known                   bool
 	Title, Body, Base, Head string
-	Commits                 []WorkflowPRCommit
+	// HeadSHA is the head commit ghosttree knows; State is open, closed or merged.
+	HeadSHA, State string
+	Commits        []WorkflowPRCommit
 	// Paths are the changed paths a client reported for the pull request.
 	Paths []string
 	// Knowledge are the entries written on its commits.
@@ -49,7 +51,7 @@ func (s *Store) WorkflowPRInput(project string, pr int64) (WorkflowPR, error) {
 		return out, err
 	}
 	out.Known, out.Title, out.Base, out.Head, out.Knowledge = brief.Known, brief.Title, brief.Base, brief.Head, brief.Knowledge
-	_ = s.db.QueryRow(`SELECT body FROM git_pull_requests WHERE project=? AND number=?`, project, pr).Scan(&out.Body)
+	_ = s.db.QueryRow(`SELECT body, head_sha, state FROM git_pull_requests WHERE project=? AND number=?`, project, pr).Scan(&out.Body, &out.HeadSHA, &out.State)
 	rows, err := s.db.Query(`SELECT c.sha, c.title, COALESCE(m.message,''), COALESCE(m.files,'[]') FROM git_pr_commits c
 		LEFT JOIN git_commit_meta m ON m.project=c.project AND m.sha=c.sha
 		WHERE c.project=? AND c.pr=? AND c.in_pr=1 ORDER BY c.position, c.committed_at`, project, pr)

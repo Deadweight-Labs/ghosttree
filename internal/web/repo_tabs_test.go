@@ -90,7 +90,7 @@ func TestRepoSidebarsHoldTheOtherAreas(t *testing.T) {
 		}
 	}
 	// A tab with one page has no sidebar.
-	for _, path := range []string{"/pulls", "/insights", "/settings", "/workflows"} {
+	for _, path := range []string{"/pulls", "/settings", "/workflows"} {
 		if status, page := fetchPage(t, e.Lead, e.Base+"/ui/x/shell"+path); status == http.StatusOK && len(sideKeys(page)) > 0 {
 			t.Errorf("%s: a sidebar %v", path, sideKeys(page))
 		}

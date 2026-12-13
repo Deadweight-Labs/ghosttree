@@ -21,12 +21,14 @@ import (
 
 // notifyKeys sind die Texte der Arten.
 var notifyKeys = map[string]string{store.NotifyMention: "notify.mention", store.NotifyQuestion: "notify.question",
-	store.NotifyDecision: "notify.decision", store.NotifyTask: "notify.task", store.NotifyGardener: "notify.gardener"}
+	store.NotifyDecision: "notify.decision", store.NotifyTask: "notify.task", store.NotifyGardener: "notify.gardener", store.NotifyWatch: "notify.watch"}
 
 // notifyKindOf sagt, zu welcher Art eine Zeile des Posteingangs gehört: dieselbe
 // Reihenfolge wie bei den Filtern des Posteingangs (inboxCats).
 func notifyKindOf(f forYouRow) string {
 	switch {
+	case f.chronicleID != 0:
+		return store.NotifyWatch
 	case f.taskID != 0:
 		return store.NotifyTask
 	case f.decisionID != 0:

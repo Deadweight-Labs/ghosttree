@@ -107,7 +107,7 @@ var messagesOwnerDE = map[string]string{
 
 	"gardener.title":                 "Gärtner",
 	"gardener.on":                    "Gärtner arbeitet hier (ein Schalter für Beschreibungen, Wissensprüfung, Ledger und Liegengebliebenes)",
-	"gardener.distill":               "Destillierer arbeitet hier (Wissen aus beendeten Sessions aller Projekte dieses Namensraums, auch private Sessions; was daraus wird, sieht nur ihr Besitzer)",
+	"gardener.distill":               "Destillierer arbeitet hier (Wissen aus beendeten Sessions aller Projekte dieses Namensraums, auch private Sessions; was daraus wird, sieht nur, wem die Session gehört)",
 	"gardener.when":                  "Wie oft",
 	"gardener.weekday":               "Wochentag",
 	"gardener.at":                    "Uhrzeit",

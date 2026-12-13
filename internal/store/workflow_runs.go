@@ -25,6 +25,9 @@ import (
 // Kinds of events.
 const (
 	EventPRMerged = "pr.merged"
+	// EventPROpened: a pull request was opened or reopened (REQ-838); with a
+	// push it shares the window of EventPRPushed.
+	EventPROpened = "pr.opened"
 	// EventPRPushed: new commits on a pull request that is still open
 	// (GitHub's synchronize), at most one per pull request in a window.
 	EventPRPushed             = "pr.pushed"
@@ -34,11 +37,11 @@ const (
 )
 
 // WorkflowEventKinds lists every kind of event the log accepts.
-var WorkflowEventKinds = []string{EventPRMerged, EventPRPushed, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule}
+var WorkflowEventKinds = []string{EventPRMerged, EventPROpened, EventPRPushed, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule}
 
 // WorkflowTriggerKinds lists the kinds of event a trigger may be set on:
 // all of them since stage E3, which writes idea.discussion_closed (DEC-46).
-var WorkflowTriggerKinds = []string{EventPRMerged, EventPRPushed, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule}
+var WorkflowTriggerKinds = []string{EventPRMerged, EventPROpened, EventPRPushed, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule}
 
 // Where an event came from.
 const (
@@ -299,7 +302,7 @@ type WorkflowDispatchReport struct {
 const workflowSchema = `
 CREATE TABLE IF NOT EXISTS workflow_events(
   id INTEGER PRIMARY KEY,
-  kind TEXT NOT NULL CHECK(kind IN ('pr.merged','pr.pushed','idea.created','idea.discussion_closed','schedule')),
+  kind TEXT NOT NULL CHECK(kind IN ('pr.merged','pr.opened','pr.pushed','idea.created','idea.discussion_closed','schedule')),
   project TEXT NOT NULL,
   org_id INTEGER NOT NULL DEFAULT 0,
   subject_kind TEXT NOT NULL DEFAULT '',
@@ -318,7 +321,7 @@ CREATE TABLE IF NOT EXISTS workflow_triggers(
   id INTEGER PRIMARY KEY,
   project TEXT NOT NULL,
   workflow TEXT NOT NULL,
-  event_kind TEXT NOT NULL CHECK(event_kind IN ('pr.merged','pr.pushed','idea.created','idea.discussion_closed','schedule')),
+  event_kind TEXT NOT NULL CHECK(event_kind IN ('pr.merged','pr.opened','pr.pushed','idea.created','idea.discussion_closed','schedule')),
   branch TEXT NOT NULL DEFAULT '',
   every_minutes INTEGER NOT NULL DEFAULT 0,
   allow_chain INTEGER NOT NULL DEFAULT 0 CHECK(allow_chain IN (0,1)),
@@ -365,6 +368,12 @@ func ensureWorkflows(db *sql.DB) error {
 		return err
 	}
 	if err := allowEventPRPushed(db); err != nil {
+		return err
+	}
+	if err := allowEventPROpened(db); err != nil {
+		return err
+	}
+	if err := ensurePRReview(db); err != nil {
 		return err
 	}
 	// The tool calls of an own prompt (REQ-698) go with the full text.
@@ -479,6 +488,9 @@ func (s *Store) WorkflowWorkPending() (events, runs bool) {
 	}
 	var n int
 	if s.db.QueryRowContext(s.ctx(), `SELECT 1 FROM workflow_events WHERE dispatched_at='' LIMIT 1`).Scan(&n) == nil {
+		events = true
+	}
+	if !events && s.db.QueryRowContext(s.ctx(), `SELECT 1 FROM pr_review_pending WHERE due_at<=? LIMIT 1`, now()).Scan(&n) == nil {
 		events = true
 	}
 	if s.db.QueryRowContext(s.ctx(), `SELECT 1 FROM workflow_runs WHERE state='queued' LIMIT 1`).Scan(&n) == nil {
@@ -682,6 +694,10 @@ func (s *Store) DispatchWorkflowEvents(limit int) (WorkflowDispatchReport, error
 		return WorkflowDispatchReport{}, err
 	}
 	defer tx.Rollback()
+	// A push that waited out the window of its pull request becomes its event first.
+	if _, err := flushPRPendingTx(tx); err != nil {
+		return WorkflowDispatchReport{}, err
+	}
 	rows, err := tx.Query(`SELECT `+workflowEventCols+` FROM workflow_events WHERE dispatched_at='' ORDER BY id LIMIT ?`, limit)
 	if err != nil {
 		return WorkflowDispatchReport{}, err

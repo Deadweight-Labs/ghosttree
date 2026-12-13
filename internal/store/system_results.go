@@ -80,7 +80,7 @@ func recordSystemResultsTx(tx *sql.Tx, runID int64, project, since, column, valu
 		return 0, err
 	}
 	type filed struct {
-		id          int64
+		id                  int64
 		ref, confid, status string
 	}
 	var list []filed

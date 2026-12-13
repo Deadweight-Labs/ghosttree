@@ -83,6 +83,7 @@ var table = []Core{
 			{Name: "pull", Tool: "pull_get", Line: "one pull request with package, checklist and anchored knowledge (pr)"},
 			{Name: "pulls", Rare: true, Tool: "pull_list", Line: "pull requests (state, branch, author)"},
 			{Name: "insights", Rare: true, Tool: "insights_get", Line: "per week or month: created, done, lead time, workflow cost"},
+			{Name: "chronicle", Rare: true, Tool: "chronicle_get", Line: "repo story per branch"},
 			{Name: "machine", Rare: true, Tool: "machine_get", Line: "a machine and its sharing (name; none lists yours)"},
 			{Name: "snapshot_list", Rare: true, Tool: "context_snapshot_list", Line: "named snapshots"},
 			{Name: "snapshot_get", Rare: true, Tool: "context_snapshot_get", Line: "one snapshot (name; domain, key)"},

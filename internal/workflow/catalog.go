@@ -25,6 +25,13 @@ const (
 	// a new idea of the project. ResultPain is a problem without a solution.
 	ResultIdea = "idea"
 	ResultPain = "pain"
+	// ResultReview is the verdict of a review on the criteria of a pull request
+	// (REQ-838): proven, open or contradicted, with a place in the diff. It is
+	// stored as a review, never written as a met criterion.
+	ResultReview = "review"
+	// ResultChronicle is an entry or a chapter of the chronicle of a repository
+	// (REQ-836); chronicle.go says what it is checked against.
+	ResultChronicle = "chronicle"
 	// ResultFollowUp is the follow-up issue of a merge close (REQ-834): it
 	// carries the open criteria a merged package left. ResultCriterionMet is the
 	// proposal that a criterion was met by the merge, with a checked proof.
@@ -33,7 +40,7 @@ const (
 )
 
 // ResultKinds lists every kind of result, in the order the pages show them.
-var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultCriterionMet, ResultFollowUp, ResultRequirement, ResultRelation, ResultComment, ResultDescription, ResultKnowledgeRetire, ResultKnowledgePromote}
+var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultCriterionMet, ResultFollowUp, ResultRequirement, ResultRelation, ResultComment, ResultDescription, ResultKnowledgeRetire, ResultKnowledgePromote, ResultChronicle, ResultReview}
 
 // InputSpec is one input the machine puts together for a run: a fixed piece of
 // the event or of the project. Events lists the events that provide it; empty
@@ -73,6 +80,7 @@ var Inputs = []InputSpec{
 	{Name: "pr.sessions.user_messages", Events: prEvents, Summary: "what people typed in the sessions of its commits, nothing the agents wrote", Assembled: true},
 	{Name: "pr.sessions.writes", Events: prEvents, Summary: "what the agents recorded in those sessions: ideas, pains, issues, knowledge, met criteria", Assembled: true, Foreign: true},
 	{Name: "pr.sessions.assistant", Events: prEvents, Summary: "what the agents answered in those sessions, shortened: the context of a wish, never a wish", Assembled: true, Foreign: true},
+	{Name: "pr.review_scope", Events: reviewEvents, Summary: "the requests the pull request touches (its package, REQ-n in its texts and commits, the work of its sessions) with their criteria as AC-<issue>.<number>", Assembled: true, Foreign: true},
 	{Name: "branch.knowledge", Events: []string{store.EventPRMerged}, Summary: "the entries that applied to the merged branch only, as far as every member reads them", Assembled: true, Foreign: true},
 	{Name: "knowledge.related", Events: prEvents, Summary: "knowledge of the project its title finds", Assembled: true},
 	{Name: "pr.package", Events: []string{store.EventPRMerged}, Summary: "the work package of the pull request with its issues, open criteria and their proofs", Assembled: true},
@@ -83,11 +91,18 @@ var Inputs = []InputSpec{
 	{Name: "idea.decisions", Events: ideaEvents, Summary: "its decisions with outcome and reason", Assembled: true},
 	{Name: "idea.related", Events: ideaEvents, Summary: "other ideas of the project with words of its title", Assembled: true},
 	{Name: "features.related", Events: ideaEvents, Summary: "features of the project with words of its title", Assembled: true},
+	// The chronicle (REQ-836): what a merge touched, as far as every member reads it,
+	// and the entries since the last chapter (text an earlier run wrote from foreign text).
+	{Name: "chronicle.context", Events: []string{store.EventPRMerged}, Summary: "the target branch, the pull request, its package and the features it touches: the only references an entry may name; fixed lines of the machine, never a source of evidence", Assembled: true, Foreign: true},
+	{Name: "chronicle.recent", Events: []string{store.EventPRMerged}, Summary: "the chronicle entries of the branch since its last chapter", Assembled: true, Foreign: true},
 }
 
 // prEvents are the events about a pull request: its merge and, while it is
 // open, a push to it (REQ-833).
-var prEvents = []string{store.EventPRMerged, store.EventPRPushed}
+var prEvents = []string{store.EventPRMerged, store.EventPROpened, store.EventPRPushed}
+
+// reviewEvents are the events of a pull request that is still open.
+var reviewEvents = []string{store.EventPROpened, store.EventPRPushed}
 
 // ideaEvents are the events about an idea.
 var ideaEvents = []string{store.EventIdeaCreated, store.EventIdeaDiscussionClosed}
@@ -191,6 +206,19 @@ func DefaultCatalog() Catalog {
 		{Name: PRWishesName, Version: "v1", Summary: "alias of ghosttree/intake, kept for workflows that name it: wishes not delivered become a proposed issue", Events: prEvents,
 			Inputs:  []string{"pr.sessions.user_messages", "pr.text", "pr.commits", "pr.diff", "requests.open"},
 			Results: []string{ResultIssue}, Model: true, Instruction: true, Alias: IntakeName, Run: Intake},
+		// The review (REQ-838): at the opening of a pull request and at its head
+		// commits, every criterion of the requests it touches is proven, open or
+		// contradicted by the diff. The verdict is stored as a review and shown
+		// as a check run; it never meets a criterion.
+		{Name: PRReviewName, Version: "v1", Summary: "at the opening of a pull request and at each push: for every criterion of the requests it touches, proven, open or contradicted by the diff, with the place in the diff; shown as the check run 'ghosttree Review'",
+			Events:  reviewEvents,
+			Inputs:  []string{"pr.text", "pr.commits", "pr.files", "pr.diff", "pr.review_scope"},
+			Results: []string{ResultReview, ResultComment}, Model: true, Instruction: true, Run: PRReview},
+		// The chronicle (REQ-836): one entry per merge into a followed branch and, when a
+		// package of three requests or more is merged or a person starts it, a chapter.
+		{Name: ChronicleName, Version: "v1", Summary: "after a merge: one chronicle entry with a headline, up to four sentences, the features, package and pull request it touches and what stays open; a chapter when a package of three requests or more is merged",
+			Events: []string{store.EventPRMerged}, Inputs: []string{"pr.text", "pr.commits", "pr.files", "pr.knowledge", "chronicle.context", "chronicle.recent"},
+			Results: []string{ResultChronicle}, Model: true, Instruction: true, Run: Chronicle},
 		// The merge distiller (REQ-101): what applied to the merged branch only is
 		// archived, lifted to the project or to the branch it was merged into.
 		{Name: BranchKnowledgeName, Version: "v1", Summary: "after a merge: every entry that applied to the merged branch only is archived, lifted to the project or lifted to the target branch, with a reason and a quote",
