@@ -138,7 +138,7 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 - Hybrid search is off unless `GHOSTTREE_EMBED_URL` is set. Sessions are only
   sent to the embedding server when `session` is named in
   `GHOSTTREE_EMBED_KINDS` (`all` does not include it; `all,session` does).
-- Building from source needs Go 1.26.11 or newer.
+- Building from source needs Go 1.26.12 or newer (security fixes in net/http and mime/multipart).
 - The first start after the upgrade builds a narrow index from chunks to
   sessions (`chunk_index_chunk`). On a large database this takes about as long
   as reading `chunk_index` once (around a minute for three million chunks on
