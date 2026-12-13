@@ -1,6 +1,8 @@
 package workflow
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -42,7 +44,12 @@ func (a *assembler) reviewScope() []store.ReviewItem {
 	}
 	a.loaded["review_scope"] = true
 	pr := a.pr()
-	if pr == nil || a.pa == nil {
+	if pr == nil {
+		return nil
+	}
+	if a.pa == nil {
+		// Not "touches nothing": nobody may read the requests for this run.
+		a.data.ScopeErr = "no account acts for the run"
 		return nil
 	}
 	type touched struct {
@@ -66,6 +73,9 @@ func (a *assembler) reviewScope() []store.ReviewItem {
 		for _, m := range pkg.Members {
 			add(m.RequestID, scopePackage, m.Role == requestdomain.RolePflicht)
 		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		// No package is an answer; an error is none.
+		a.data.ScopeErr = "work package: " + err.Error()
 	}
 	text := pr.Title + "\n" + pr.Body
 	for _, c := range pr.Commits {
@@ -84,19 +94,25 @@ func (a *assembler) reviewScope() []store.ReviewItem {
 	// What the sessions of the commits worked on, as far as they are shared
 	// with the project, like every other input made from sessions.
 	if len(pr.Sessions) > 0 {
-		if owners, err := a.st.SessionsWithOwners(pr.Sessions); err == nil {
+		if owners, err := a.st.SessionsWithOwners(pr.Sessions); err != nil {
+			a.data.ScopeErr = "sessions: " + err.Error()
+		} else {
 			var shared []int64
 			for _, id := range pr.Sessions {
 				if sess, ok := owners[id]; ok && sess.Scope.Project == a.run.Project && sharedWithProject(sess) && a.pa.CanSeeTranscript(sess) {
 					shared = append(shared, id)
-					if res, err := a.st.SessionResults(sess); err == nil {
+					if res, err := a.st.SessionResults(sess); err != nil {
+						a.data.ScopeErr = "session results: " + err.Error()
+					} else {
 						for _, c := range res.Criteria {
 							add(c.RequestID, scopeSession, false)
 						}
 					}
 				}
 			}
-			if worked, err := a.st.RequestsWorkedBy(shared); err == nil {
+			if worked, err := a.st.RequestsWorkedBy(shared); err != nil {
+				a.data.ScopeErr = "work of the sessions: " + err.Error()
+			} else {
 				for _, id := range worked {
 					add(id, scopeSession, false)
 				}
@@ -113,7 +129,11 @@ func (a *assembler) reviewScope() []store.ReviewItem {
 			continue
 		}
 		d, err := a.st.RequestByID(t.id)
-		if err != nil || d.Request.State == "dropped" {
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && d.Request.State == "dropped") {
+			continue
+		}
+		if err != nil {
+			a.data.ScopeErr = fmt.Sprintf("REQ-%d: %s", t.id, err.Error())
 			continue
 		}
 		requests++

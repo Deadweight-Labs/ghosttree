@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -252,7 +253,7 @@ func renderInputs(d *Def, values map[string]string) string {
 	}
 	var b strings.Builder
 	for _, n := range d.Inputs {
-		fmt.Fprintf(&b, "<input name=%q>\n%s\n</input>\n", n, values[n])
+		fmt.Fprintf(&b, "<input name=%q>\n%s\n</input>\n", n, neutralizeInput(values[n]))
 	}
 	return b.String()
 }
@@ -292,3 +293,11 @@ func inputsText(d *Def, values map[string]string) string {
 	}
 	return b.String()
 }
+
+// inputTag finds a tag of the prompt inside the text of an input.
+var inputTag = regexp.MustCompile(`(?i)<(/?\s*input\b)`)
+
+// neutralizeInput makes text of an input (a diff, a commit message, a page: text
+// of strangers) unable to close its own <input> and open a new one, which would
+// let it write what looks like the machine's own text in the prompt.
+func neutralizeInput(s string) string { return inputTag.ReplaceAllString(s, "&lt;$1") }

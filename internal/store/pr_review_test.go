@@ -214,14 +214,14 @@ func TestTheGateFollowsTheReviewOfTheHeadAndAnOwnerCanOverrideIt(t *testing.T) {
 		t.Fatalf("counts: %+v", g.Review)
 	}
 	// A reason is needed; a person without the right is refused.
-	if _, err := st.OverridePRGate("person:1", prProject, 7, hdA, rv.ID, "kurz"); !errors.Is(err, ErrOverrideRefused) {
+	if _, err := st.OverridePRGate("person:1", prProject, 7, hdA, revAt(t, st, hdA), "kurz"); !errors.Is(err, ErrOverrideRefused) {
 		t.Fatalf("override without a reason: %v", err)
 	}
-	if _, err := st.OverridePRGate("person:99", prProject, 7, hdA, rv.ID, "Ein ausreichend langer Grund"); err == nil {
+	if _, err := st.OverridePRGate("person:99", prProject, 7, hdA, revAt(t, st, hdA), "Ein ausreichend langer Grund"); err == nil {
 		t.Fatal("a stranger overrode the gate")
 	}
 	// The request of the package gets the activity.
-	o, err := st.OverridePRGate("person:1", prProject, 7, hdA, rv.ID, "Ein ausreichend langer Grund")
+	o, err := st.OverridePRGate("person:1", prProject, 7, hdA, revAt(t, st, hdA), "Ein ausreichend langer Grund")
 	if err != nil || o.HeadSHA != hdA || o.Reason == "" {
 		t.Fatalf("override: %+v %v", o, err)
 	}
@@ -249,7 +249,7 @@ func TestTheGateFollowsTheReviewOfTheHeadAndAnOwnerCanOverrideIt(t *testing.T) {
 		t.Fatalf("released: %+v", g)
 	}
 	// Nothing to override on a review that passes.
-	if _, err := st.OverridePRGate("person:1", prProject, 7, hdB, rv2.ID, "Ein ausreichend langer Grund"); !errors.Is(err, ErrOverrideRefused) {
+	if _, err := st.OverridePRGate("person:1", prProject, 7, hdB, revAt(t, st, hdB), "Ein ausreichend langer Grund"); !errors.Is(err, ErrOverrideRefused) {
 		t.Fatalf("override of a passing review: %v", err)
 	}
 	// A review that did not run through blocks like a failure.
@@ -270,10 +270,10 @@ func TestTheGateFollowsTheReviewOfTheHeadAndAnOwnerCanOverrideIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	const why = "Ein ausreichend langer Grund"
-	if _, err := st.OverridePRGate("person:1", prProject, 7, hdB, rv3.ID, why); !errors.Is(err, ErrOverrideRefused) || !strings.Contains(err.Error(), "moved") {
+	if _, err := st.OverridePRGate("person:1", prProject, 7, hdB, revAt(t, st, hdB), why); !errors.Is(err, ErrOverrideRefused) || !strings.Contains(err.Error(), "moved") {
 		t.Fatalf("override of a head that was left: %v", err)
 	}
-	if _, err := st.OverridePRGate("person:1", prProject, 7, hdC, rv3.ID, why); !errors.Is(err, ErrOverrideRefused) {
+	if _, err := st.OverridePRGate("person:1", prProject, 7, hdC, revAt(t, st, hdB), why); !errors.Is(err, ErrOverrideRefused) {
 		t.Fatalf("override with another review: %v", err)
 	}
 	if _, err := st.OverridePRGate("person:1", prProject, 7, "", 0, why); !errors.Is(err, ErrOverrideRefused) {
@@ -282,7 +282,7 @@ func TestTheGateFollowsTheReviewOfTheHeadAndAnOwnerCanOverrideIt(t *testing.T) {
 	if g, _ := st.PRGateFor(prProject, 7); g.State != GateBlocked || g.Override != nil {
 		t.Fatalf("a refused override moved the gate: %+v", g)
 	}
-	if _, err := st.OverridePRGate("person:1", prProject, 7, hdC, rv4.ID, why); err != nil {
+	if _, err := st.OverridePRGate("person:1", prProject, 7, hdC, revAt(t, st, hdC), why); err != nil {
 		t.Fatalf("override of what was seen: %v", err)
 	}
 }
@@ -305,4 +305,18 @@ func TestWhichCriteriaHoldTheMerge(t *testing.T) {
 			t.Errorf("%+v blocks=%v, want %v", c.item, got, c.block)
 		}
 	}
+}
+
+func revAt(t *testing.T, st *Store, head string) int64 {
+	t.Helper()
+	all, err := st.PRReviewsOf(prProject, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range all {
+		if r.HeadSHA == head {
+			return r.Rev
+		}
+	}
+	return 0
 }

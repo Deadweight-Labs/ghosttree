@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -26,8 +27,9 @@ const PRReviewName = "ghosttree/pr-review"
 // ReviewOutcome is what the block concluded, for the engine to store.
 type ReviewOutcome struct {
 	Items []store.ReviewItem
-	// State is store.ReviewPass or store.ReviewBlock.
-	State string
+	// State is store.ReviewPass, ReviewBlock, ReviewEmpty or ReviewFailed (then
+	// Reason says why there is no verdict).
+	State, Reason string
 	// HeadSHA is the commit the review is about.
 	HeadSHA string
 }
@@ -195,6 +197,11 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 	if !pr.Known || pr.HeadSHA == "" {
 		return done("", "", "the pull request or its head commit is not known to ghosttree; nothing reviewed"), nil
 	}
+	if in.Data.ScopeErr != "" {
+		// An error is not "touches nothing": the run fails, and the review ends
+		// without a verdict instead of passing as empty.
+		return store.WorkflowRunOutcome{}, errors.New("the touched requests could not be read: " + in.Data.ScopeErr)
+	}
 	scope := in.Data.ReviewScope
 	var items []store.ReviewItem
 	prompt, answer := "", ""
@@ -214,6 +221,11 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 	}
 	o := &ReviewOutcome{Items: items, HeadSHA: pr.HeadSHA, State: store.ReviewPass}
 	proven, open, contradicted, blocking := o.Counts()
+	required := false
+	for _, i := range items {
+		required = required || i.Required
+	}
+	diff := in.Values["pr.diff"]
 	verdict := "releases the merge"
 	switch {
 	case len(items) == 0:
@@ -221,6 +233,14 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 		o.State, verdict = store.ReviewEmpty, "touches no request; nothing reviewed"
 	case blocking > 0:
 		o.State, verdict = store.ReviewBlock, fmt.Sprintf("blocks the merge (%d)", blocking)
+	case diffIncomplete(diff, parseDiff(diff)):
+		// What was read is not the whole change (cut, or a file without a patch): a
+		// contradiction or a missing criterion may lie in the rest, so nothing passes.
+		o.State, o.Reason = store.ReviewFailed, "the diff is incomplete (cut, or a file without a patch), so no verdict can pass"
+		verdict = "no verdict: the diff is incomplete"
+	case !required && proven == 0:
+		// No mandatory request and not one criterion proven: nothing was shown.
+		o.State, verdict = store.ReviewEmpty, "no mandatory request and nothing proven; nothing holds the merge"
 	}
 	in.Data.Review = o
 	return done(prompt, answer, fmt.Sprintf("%d criteria: %d proven, %d open, %d contradicted; %s", len(items), proven, open, contradicted, verdict)), nil

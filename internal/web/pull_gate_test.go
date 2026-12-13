@@ -102,7 +102,7 @@ func TestThePullPageShowsTheGateAndAnOwnerOverridesItWithAReason(t *testing.T) {
 	g0, _ := e.St.PRGateFor(shellProject, 50)
 	override := func(c *http.Client, reason string) *http.Response {
 		return postForm(t, e.shellEnv, c, "/ui/pulls/override", url.Values{"project": {shellProject}, "pr": {"50"}, "reason": {reason},
-			"head": {head}, "review": {fmt.Sprint(g0.Review.ID)}})
+			"head": {head}, "review": {fmt.Sprint(g0.Review.Rev)}})
 	}
 	if r := override(e.Member, "Ein ausreichend langer Grund"); r.StatusCode == http.StatusSeeOther {
 		t.Fatalf("a member overrode the gate: %d", r.StatusCode)
@@ -126,7 +126,7 @@ func TestThePullPageShowsTheGateAndAnOwnerOverridesItWithAReason(t *testing.T) {
 	}
 	// A form of a page that was read before a push names another commit: refused.
 	if r := postForm(t, e.shellEnv, e.Owner, "/ui/pulls/override", url.Values{"project": {shellProject}, "pr": {"50"}, "head": {strings.Repeat("c3", 20)},
-		"review": {fmt.Sprint(g0.Review.ID)}, "reason": {"Ein ausreichend langer Grund"}}); !strings.Contains(r.Header.Get("Location"), "gate=refused") {
+		"review": {fmt.Sprint(g0.Review.Rev)}, "reason": {"Ein ausreichend langer Grund"}}); !strings.Contains(r.Header.Get("Location"), "gate=refused") {
 		t.Fatalf("a stale form: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
 	if g, _ := e.St.PRGateFor(shellProject, 50); g.State != store.GateBlocked {

@@ -52,6 +52,8 @@ type fakeReviewForge struct {
 	reviews  []fakeReview
 	checkErr error
 	nextID   int64
+	// dismissed are the ids of the reviews taken back.
+	dismissed []int64
 }
 
 type fakeCheck struct {
@@ -107,6 +109,13 @@ func (f *fakeReviewForge) SubmitPullReview(_ context.Context, _ int64, _ string,
 	return int64(len(f.reviews)), nil
 }
 
+func (f *fakeReviewForge) DismissPullReview(_ context.Context, _ int64, _ string, pr, reviewID int64, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dismissed = append(f.dismissed, reviewID)
+	return nil
+}
+
 func (f *fakeReviewForge) created() (comments int) {
 	for _, c := range f.comments {
 		if c.existing == 0 {
@@ -125,6 +134,8 @@ type reviewEnv struct {
 	answer string
 	askErr error
 	clock  time.Time
+	// diff is what the App returns for the pull request.
+	diff string
 }
 
 func recorded(t *testing.T, name string) string {
@@ -175,7 +186,7 @@ func newReviewEnv(t *testing.T, private, bot, withForge bool) *reviewEnv {
 	if _, err := st.CreatePackage(requestdomain.PackageInput{Project: project, Branch: "feat/x", Members: []requestdomain.PackageMember{{RequestID: reqA}}}); err != nil {
 		t.Fatal(err)
 	}
-	env := &reviewEnv{t: t, st: st, fg: &fakeReviewForge{}, answer: recorded(t, "pr_review_answer.txt"), clock: time.Now()}
+	env := &reviewEnv{t: t, st: st, fg: &fakeReviewForge{}, answer: recorded(t, "pr_review_answer.txt"), clock: time.Now(), diff: reviewDiff}
 	env.push("opened", headOne, private, time.Now())
 	var fg ReviewForge
 	if withForge {
@@ -192,7 +203,7 @@ func newReviewEnv(t *testing.T, private, bot, withForge bool) *reviewEnv {
 	})
 	cat[PRReviewName] = spec
 	env.eng = &Engine{Store: st, Resolver: DefResolver{Store: st, Catalog: cat, Review: env.pub,
-		PRDiff: func(context.Context, string, int64) (string, error) { return reviewDiff, nil }}}
+		PRDiff: func(context.Context, string, int64) (string, error) { return env.diff, nil }}}
 	tpl, _ := TemplateByName("pr-review")
 	text := tpl.Text
 	if bot {
@@ -368,7 +379,7 @@ func TestTheBotWritesOneCommentThatLaterPushesUpdate(t *testing.T) {
 		t.Fatalf("a push made a new comment: %+v", e.fg.comments)
 	}
 	lastComment := e.fg.comments[len(e.fg.comments)-1]
-	if lastComment.existing != firstID || lastComment.id != firstID || !strings.Contains(lastComment.body, "All 4 criteria checked") {
+	if lastComment.existing != firstID || lastComment.id != firstID || !strings.Contains(lastComment.body, "3 of 4 criteria proven") {
 		t.Fatalf("the comment was not carried on: %+v", lastComment)
 	}
 	if n := len(e.fg.reviews); n != 2 || e.fg.reviews[1].verdict != forge.ReviewComment || e.fg.reviews[1].sha != headTwo {
@@ -487,7 +498,7 @@ func TestAFailedReviewEndsTheCheckRunAsNeutral(t *testing.T) {
 func TestAnOverrideReleasesTheGateAndTheCheckRun(t *testing.T) {
 	e := newReviewEnv(t, true, true, true)
 	e.run(false)
-	if _, err := e.st.OverridePRGate("person:1", project, 7, headOne, e.review(headOne).ID, "Hotfix, die Kriterien folgen im naechsten PR"); err != nil {
+	if _, err := e.st.OverridePRGate("person:1", project, 7, headOne, e.review(headOne).Rev, "Hotfix, die Kriterien folgen im naechsten PR"); err != nil {
 		t.Fatal(err)
 	}
 	g, _ := e.st.PRGateFor(project, 7)

@@ -97,7 +97,7 @@ func (a *app) pullGateOf(l lang, r *http.Request, pa *store.ProjectAccess, view 
 	if (g.State == store.GateBlocked || g.State == store.GatePending) && pa.Can(remote, store.RightPRGateOverride) {
 		f := &pullGateForm{Project: remote, PR: n, Token: csrfOf(r), Head: a.store.PRHeadSHA(remote, n)}
 		if g.Review != nil {
-			f.Review = g.Review.ID
+			f.Review = g.Review.Rev
 		}
 		if f.Head != "" {
 			gate.Form = f

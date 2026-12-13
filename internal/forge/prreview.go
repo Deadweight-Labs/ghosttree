@@ -121,3 +121,16 @@ func (g *GitHubApp) SubmitPullReview(ctx context.Context, installationID int64, 
 		map[string]string{"commit_id": headSHA, "event": verdict, "body": clipBody(body)}, &out)
 	return out.ID, err
 }
+
+// DismissPullReview takes back a review of the bot that asked for changes (PUT
+// .../reviews/{id}/dismissals), when a later commit or an owner has cleared what
+// it asked for. GitHub allows it only for a review that is still standing.
+func (g *GitHubApp) DismissPullReview(ctx context.Context, installationID int64, repo string, number, reviewID int64, message string) error {
+	if number <= 0 || reviewID <= 0 {
+		return fmt.Errorf("pull request review: number and review must be positive")
+	}
+	var out struct {
+		ID int64 `json:"id"`
+	}
+	return g.prWrite(ctx, installationID, http.MethodPut, repo, fmt.Sprintf("/pulls/%d/reviews/%d/dismissals", number, reviewID), map[string]string{"message": clipBody(message)}, &out)
+}

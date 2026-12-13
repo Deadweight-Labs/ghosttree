@@ -61,6 +61,8 @@ type Data struct {
 	ReviewScope []store.ReviewItem
 	ScopeTitles map[int64]string
 	Review      *ReviewOutcome
+	// ScopeErr is set when the touched requests could not be read.
+	ScopeErr string
 	// Package is the work package of the pull request as the merge close
 	// reads it, Close what that block found, Verdicts its judgement per open
 	// criterion (REQ-834).
@@ -343,7 +345,7 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 		}
 		if a.prDiff != nil {
 			if d, err := a.prDiff(ctx, a.run.Project, pr.Number); err == nil && strings.TrimSpace(d) != "" {
-				return cut(d, maxDiffChars), true
+				return cutDiff(d, maxDiffChars), true
 			}
 		}
 		// Without a diff the changed files stand in; the commits are their own input.

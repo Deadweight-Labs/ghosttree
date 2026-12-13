@@ -129,7 +129,7 @@ func TestARunningReviewThatDiedIsEndedAndPublishedAsNeutral(t *testing.T) {
 	if g, _ := e.st.PRGateFor(project, 7); g.State != store.GateBlocked {
 		t.Fatalf("gate: %+v", g)
 	}
-	if _, err := e.st.OverridePRGate("person:1", project, 7, headOne, got.ID, "Der Lauf ist gestorben, Inhalt geprüft"); err != nil {
+	if _, err := e.st.OverridePRGate("person:1", project, 7, headOne, got.Rev, "Der Lauf ist gestorben, Inhalt geprüft"); err != nil {
 		t.Fatal(err)
 	}
 	e.pub.Sweep(context.Background())

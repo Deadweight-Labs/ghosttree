@@ -37,6 +37,7 @@ type ReviewForge interface {
 	PublishCheckRun(ctx context.Context, installationID int64, repo, headSHA string, run forge.CheckRun, existingID int64) (int64, error)
 	UpsertPullComment(ctx context.Context, installationID int64, repo string, number int64, body string, existingID int64) (int64, error)
 	SubmitPullReview(ctx context.Context, installationID int64, repo string, number int64, headSHA, verdict, body string) (int64, error)
+	DismissPullReview(ctx context.Context, installationID int64, repo string, number, reviewID int64, message string) error
 }
 
 // ReviewPublisher writes reviews to GitHub. A nil Forge keeps the reviews in
@@ -55,6 +56,8 @@ type ReviewPublisher struct {
 
 	mu     sync.Mutex
 	rested map[string]time.Time
+	// locks hold one lock per pull request (lockOf).
+	locks sync.Map
 }
 
 func (p *ReviewPublisher) now() time.Time {
@@ -125,7 +128,7 @@ func (p *ReviewPublisher) Begin(ctx context.Context, runID int64, project string
 func (p *ReviewPublisher) Finish(ctx context.Context, id int64, o *ReviewOutcome, reason string) (store.PRReview, error) {
 	state, items := store.ReviewFailed, []store.ReviewItem(nil)
 	if o != nil {
-		state, items, reason = o.State, o.Items, ""
+		state, items, reason = o.State, o.Items, o.Reason
 	}
 	rv, err := p.Store.FinishPRReview(id, state, items, reason)
 	if err != nil {
@@ -185,6 +188,13 @@ func (p *ReviewPublisher) Loop(ctx context.Context, every time.Duration) {
 
 // publish writes the state of a review to GitHub and records what came of it.
 func (p *ReviewPublisher) publish(ctx context.Context, rv store.PRReview) (store.PRReview, error) {
+	mu := p.lockOf(rv.Project, rv.PR)
+	mu.Lock()
+	defer mu.Unlock()
+	// Read again under the lock: a run and the sweep may have been here first.
+	if fresh, err := p.Store.PRReviewByID(rv.ID); err == nil {
+		rv = fresh
+	}
 	note := func(checkRun int64, state, why string) (store.PRReview, error) {
 		if err := p.Store.SetPRReviewPublished(rv.ID, checkRun, state, why); err != nil {
 			return rv, err
@@ -243,55 +253,6 @@ func (p *ReviewPublisher) publish(ctx context.Context, rv store.PRReview) (store
 	return rv, nil
 }
 
-// bot writes the comment and the review of the bot. A refusal (the App has no
-// right to write pull requests) is not an error: the check run stands alone.
-func (p *ReviewPublisher) bot(ctx context.Context, inst int64, rv store.PRReview, private, overridden bool) {
-	key := restKey("pulls", inst)
-	if p.resting(key) {
-		return
-	}
-	commentID, reviewed, err := p.Store.PRReviewComment(rv.Project, rv.PR)
-	if err != nil {
-		p.report(err)
-		return
-	}
-	handle := func(err error) bool {
-		var rl *forge.RateLimitError
-		switch {
-		case err == nil:
-			return false
-		case errors.Is(err, forge.ErrPermissionMissing):
-			p.rest(key, p.now().Add(reviewRetryNoRight))
-		case errors.As(err, &rl):
-			p.rest(key, rl.Reset)
-		default:
-			p.report(fmt.Errorf("review comment of %s#%d: %w", rv.Project, rv.PR, err))
-		}
-		return true
-	}
-	body := renderReviewBody(rv, private, overridden, p.link(rv.Project, rv.RunID, rv.PR))
-	id, err := p.Forge.UpsertPullComment(ctx, inst, rv.Project, rv.PR, body, commentID)
-	if handle(err) {
-		return
-	}
-	// The App never approves: an approval could satisfy a required review of the
-	// branch protection. It asks for changes while the review blocks, and
-	// otherwise only comments; no verdict (failed, skipped) adds no review.
-	if reviewed != rv.HeadSHA && (rv.State == store.ReviewBlock || rv.State == store.ReviewPass) {
-		verdict := forge.ReviewComment
-		if rv.State == store.ReviewBlock && !overridden {
-			verdict = forge.ReviewRequestChanges
-		}
-		if _, err := p.Forge.SubmitPullReview(ctx, inst, rv.Project, rv.PR, rv.HeadSHA, verdict, reviewHeadline(rv, private, overridden)); handle(err) {
-			return
-		}
-		reviewed = rv.HeadSHA
-	}
-	if err := p.Store.SetPRReviewComment(rv.Project, rv.PR, id, reviewed); err != nil {
-		p.report(err)
-	}
-}
-
 func plural(n int, one, many string) string {
 	if n == 1 {
 		return fmt.Sprintf("%d %s", n, one)
@@ -317,10 +278,12 @@ func reviewHeadline(rv store.PRReview, private, overridden bool) string {
 		return "The review did not run to its end"
 	case rv.State == store.ReviewSkipped:
 		return "No review ran for this commit"
-	case rv.State == store.ReviewEmpty:
+	case rv.State == store.ReviewEmpty && total == 0:
 		return "The pull request touches no request, nothing to review"
+	case rv.State == store.ReviewEmpty:
+		return fmt.Sprintf("No mandatory request and 0 of %s proven, nothing holds the merge", plural(total, "criterion", "criteria"))
 	case rv.State == store.ReviewPass:
-		return fmt.Sprintf("All %s checked, none blocks the merge", plural(total, "criterion", "criteria"))
+		return fmt.Sprintf("%d of %s proven, none holds the merge", rv.Proven, plural(total, "criterion", "criteria"))
 	}
 	return fmt.Sprintf("%d of %s hold the merge", blocking, plural(total, "criterion", "criteria"))
 }

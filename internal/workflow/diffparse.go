@@ -3,7 +3,10 @@ package workflow
 import (
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/forge"
 )
 
 // The one reader of the diff input (pr.diff). The server builds that input in
@@ -15,25 +18,45 @@ import (
 // the hunk is followed by its line counts (the "@@ -a,b +c,d @@" line), so a
 // line of CONTENT that looks like a header ("-- x (y, +1 -2)" removed, or "+++ b/x"
 // added) can never start a file of its own or name a path.
+//
+// The diff may be only a part of the change: the App stops at a size bound and at
+// the last page of files, the assembler cuts it again, and a file without a patch
+// has a header and nothing else. diffIncomplete says so, and a review that rests on
+// an incomplete diff never passes.
 
 // diffSection is the part of a diff that belongs to one file.
 type diffSection struct {
 	path string
-	// added are the lines the diff adds; code the added lines that are code (no
-	// comment-only line in a source file); all every added and removed line.
+	// added are the lines the diff adds; code the added lines that count as proof
+	// of what the code does (no comment-only line, nothing in a file of prose or
+	// test data); all every added and removed line.
 	added, code, all string
+	// wantAdd and wantDel are the counts of the header of the App's shape (-1:
+	// the shape has none); gotAdd and gotDel what was read.
+	wantAdd, wantDel, gotAdd, gotDel int
+}
+
+// incomplete says the file shows less than its header counts.
+func (s diffSection) incomplete() bool {
+	return s.wantAdd >= 0 && (s.gotAdd < s.wantAdd || s.gotDel < s.wantDel)
 }
 
 var (
 	hunkHeader   = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@`)
-	forgeHeader  = regexp.MustCompile(`^--- (.+) \((?:added|modified|removed|renamed|changed|copied|unchanged)[^)]*, \+\d+ -\d+\)$`)
+	forgeHeader  = regexp.MustCompile(`^--- (.+) \((?:added|modified|removed|renamed|changed|copied|unchanged)[^)]*, \+(\d+) -(\d+)\)$`)
 	commentStart = []string{"//", "#", "/*", "*", "--", ";", "<!--", "'''", `"""`, "%"}
 )
 
-// prose files hold text, not code: every added line counts there.
-func proseFile(p string) bool {
-	switch strings.ToLower(path.Ext(p)) {
-	case ".md", ".txt", ".rst", ".html", ".htm", ".json", ".yml", ".yaml", ".toml", ".csv", ".tmpl":
+// notCode says a file holds prose, documentation or test data: a line there may
+// say anything (a pull request can add a page that tells the reviewer what to
+// conclude), so it is no proof of what the code does.
+func notCode(p string) bool {
+	lp := strings.ToLower(p)
+	if strings.Contains(lp, "testdata/") || strings.Contains(lp, "/fixtures/") || strings.HasPrefix(lp, "docs/") || strings.Contains(lp, "/docs/") {
+		return true
+	}
+	switch path.Ext(lp) {
+	case ".md", ".txt", ".rst", ".html", ".htm", ".json", ".yml", ".yaml", ".toml", ".csv", ".tmpl", ".xml", ".svg", ".adoc":
 		return true
 	}
 	return false
@@ -58,9 +81,9 @@ func atoiOr(s string, def int) int {
 	if s == "" {
 		return def
 	}
-	n := 0
-	for _, c := range s {
-		n = n*10 + int(c-'0')
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return def
 	}
 	return n
 }
@@ -69,31 +92,35 @@ func atoiOr(s string, def int) int {
 func parseDiff(diff string) []diffSection {
 	var out []diffSection
 	var added, code, all []string
-	cur, have := "", false
+	var cur diffSection
+	have := false
 	oldRem, newRem := 0, 0
 	flush := func() {
 		if have {
-			out = append(out, diffSection{path: cur, added: strings.Join(added, "\n"), code: strings.Join(code, "\n"), all: strings.Join(all, "\n")})
+			cur.added, cur.code, cur.all = strings.Join(added, "\n"), strings.Join(code, "\n"), strings.Join(all, "\n")
+			out = append(out, cur)
 		}
 		added, code, all = nil, nil, nil
 	}
-	start := func(p string) {
+	start := func(p string, wantAdd, wantDel int) {
 		flush()
-		cur, have, oldRem, newRem = strings.TrimSpace(p), true, 0, 0
+		cur, have, oldRem, newRem = diffSection{path: strings.TrimSpace(p), wantAdd: wantAdd, wantDel: wantDel}, true, 0, 0
 	}
 	for _, line := range strings.Split(diff, "\n") {
 		if oldRem > 0 || newRem > 0 {
 			switch {
 			case strings.HasPrefix(line, "+"):
 				newRem--
+				cur.gotAdd++
 				added = append(added, line[1:])
 				all = append(all, line[1:])
-				if proseFile(cur) || !commentOnly(line[1:]) {
+				if !notCode(cur.path) && !commentOnly(line[1:]) {
 					code = append(code, line[1:])
 				}
 				continue
 			case strings.HasPrefix(line, "-"):
 				oldRem--
+				cur.gotDel++
 				all = append(all, line[1:])
 				continue
 			case strings.HasPrefix(line, `\`):
@@ -109,10 +136,11 @@ func parseDiff(diff string) []diffSection {
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			if i := strings.LastIndex(line, " b/"); i >= 0 {
-				start(line[i+3:])
+				start(line[i+3:], -1, -1)
 			}
 		case forgeHeader.MatchString(line):
-			start(forgeHeader.FindStringSubmatch(line)[1])
+			m := forgeHeader.FindStringSubmatch(line)
+			start(m[1], atoiOr(m[2], 0), atoiOr(m[3], 0))
 		case hunkHeader.MatchString(line):
 			m := hunkHeader.FindStringSubmatch(line)
 			oldRem, newRem = atoiOr(m[1], 1), atoiOr(m[2], 1)
@@ -120,6 +148,31 @@ func parseDiff(diff string) []diffSection {
 	}
 	flush()
 	return out
+}
+
+// diffIncomplete says the diff is not the whole change: there is none, it was
+// cut (by the App or by the assembler), or a file shows less than its header
+// counts (no patch, or cut in the middle).
+func diffIncomplete(diff string, sections []diffSection) bool {
+	t := strings.TrimSpace(diff)
+	if t == "" || strings.HasPrefix(t, "(no diff") || strings.HasSuffix(t, forge.DiffTruncatedMarker) {
+		return true
+	}
+	for _, s := range sections {
+		if s.incomplete() {
+			return true
+		}
+	}
+	return false
+}
+
+// cutDiff bounds the diff input and marks the cut, so that nobody takes what is
+// left for the whole change.
+func cutDiff(d string, max int) string {
+	if len(d) <= max {
+		return d
+	}
+	return strings.TrimRight(cut(d, max), " …") + "\n" + forge.DiffTruncatedMarker
 }
 
 // diffPaths are the files a diff of either shape names.
