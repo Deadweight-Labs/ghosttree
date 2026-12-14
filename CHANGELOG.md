@@ -686,6 +686,15 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   GitHub reports as private, request numbers and counts only (no titles, no
   criteria), links only with `--check-public-url`. Needs the App permission
   `Pull requests: write`; without it the server rests for an hour, no error.
+  A marker pair inside a code fence, inline code or an indented block of the
+  author is an example and is left alone. Requests that the owner of a private
+  session still holds and requests bound to a machine are not listed. An error
+  other than a missing permission or a rate limit (404, 422, pull request closed
+  or archived on GitHub) lets that pull request rest for 30 minutes; a section
+  of a package that became empty is removed; the first sweep after a start
+  writes at most five pull requests, later ones 25. A repository that GitHub
+  reports as made public (`repository` event, `publicized`) is treated as public
+  at once.
 - The knowledge tab of a pull request also lists what the sessions of the pull
   request filed (also sub-agents in their own worktrees under another branch
   name) and what was filed on its branch, as far as the viewer may read it

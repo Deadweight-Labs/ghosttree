@@ -57,3 +57,37 @@ func TestWithSectionRefusesBrokenMarkersAndTooLongText(t *testing.T) {
 		t.Errorf("too long: %v %v", changed, err)
 	}
 }
+
+// Ein Markenpaar im Code des Autors (Zaun, Inline, eingerückt) ist ein Beispiel und
+// kein Abschnitt: es bleibt unberührt, der echte Abschnitt kommt daneben.
+func TestWithSectionSkipsMarkersInCode(t *testing.T) {
+	pair := SectionBegin + "\nBEISPIEL\n" + SectionEnd
+	for name, body := range map[string]string{
+		"fence":    "So sieht es aus:\n\n```html\n" + pair + "\n```\n",
+		"tilde":    "~~~\n" + pair + "\n~~~\n",
+		"inline":   "Der Abschnitt `" + SectionBegin + "` beginnt mit einer Marke und endet mit `" + SectionEnd + "`.\n",
+		"indented": "Beispiel:\n\n    " + SectionBegin + "\n    BEISPIEL\n    " + SectionEnd + "\n",
+	} {
+		out, changed, err := WithSection(body, "### Lastenheft\n\nv1")
+		if err != nil || !changed || !strings.HasPrefix(out, body) {
+			t.Errorf("%s: the author's text must stay: %q %v %v", name, out, changed, err)
+			continue
+		}
+		if n := len(markerAt(out, SectionBegin)); n != 1 {
+			t.Errorf("%s: %d real sections", name, n)
+		}
+		// Ein zweiter Lauf ersetzt den echten Abschnitt und lässt das Beispiel stehen.
+		next, changed, err := WithSection(out, "### Lastenheft\n\nv2")
+		if err != nil || !changed || !strings.Contains(next, "BEISPIEL") && name != "inline" || strings.Contains(next, "v1") {
+			t.Errorf("%s: second run: %q %v %v", name, next, changed, err)
+		}
+		if strings.Count(next, "v2") != 1 {
+			t.Errorf("%s: section written %d times", name, strings.Count(next, "v2"))
+		}
+	}
+	// Ein offener Zaun bis zum Ende würde den Abschnitt selbst verschlucken.
+	open := "```\nnie geschlossen\n"
+	if out, changed, err := WithSection(open, "x"); !errors.Is(err, ErrSectionBroken) || changed || out != open {
+		t.Errorf("open fence: %q %v %v", out, changed, err)
+	}
+}

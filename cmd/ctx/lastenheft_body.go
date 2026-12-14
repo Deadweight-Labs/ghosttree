@@ -40,45 +40,58 @@ func (l *lastenheftPublisher) withSectionWriter(w sectionPublisher) *lastenheftP
 // Check-Runs: es sind zwei Rechte der Installation.
 func sectionKey(installationID int64) int64 { return -installationID }
 
-func (l *lastenheftPublisher) publishSection(ctx context.Context, t store.LastenheftTarget) error {
-	if l.body == nil || t.InstallationID <= 0 || l.resting(sectionKey(t.InstallationID)) {
-		return nil
+func (l *lastenheftPublisher) publishSection(ctx context.Context, t store.LastenheftTarget) (bool, error) {
+	if l.body == nil || t.InstallationID <= 0 || l.resting(sectionKey(t.InstallationID)) || l.backedOff(failKey("section", t)) {
+		return false, nil
 	}
 	private, err := l.st.RepoPrivate(t.Project)
 	if err != nil || !private {
-		return err
+		return false, err
 	}
 	lh, ok, err := l.st.PullLastenheft(t.Project, t.PR)
-	if err != nil || !ok || len(lh.Members) == 0 {
-		return err
+	if err != nil || !ok {
+		return false, err
 	}
 	digest := lh.Digest()
 	was, err := l.st.LastenheftSectionDigest(t.Project, t.PR)
 	if err != nil || was == digest {
-		return err
+		return false, err
 	}
-	_, err = l.body.SetPullSection(ctx, t.InstallationID, t.Project, t.PR, renderLastenheftSection(lh, l.baseURL))
+	// Ein leeres Paket hat nichts zu zeigen. Stand schon ein Abschnitt da (was ist
+	// gesetzt), wird er entfernt, damit dort keine alten Zahlen bleiben (wie beim
+	// Check-Run); sonst wird nichts geschrieben.
+	section := ""
+	switch {
+	case len(lh.Members) > 0:
+		section = renderLastenheftSection(lh, l.baseURL)
+	case was == "":
+		return false, nil
+	}
+	wrote, err := l.body.SetPullSection(ctx, t.InstallationID, t.Project, t.PR, section)
 	var rl *forge.RateLimitError
 	switch {
 	case errors.Is(err, forge.ErrPermissionMissing):
 		l.restUntil(sectionKey(t.InstallationID), l.now().Add(lastenheftRetryNoRight))
-		return nil
+		return false, nil
 	case errors.Is(err, forge.ErrSectionBroken), errors.Is(err, forge.ErrBodyTooLong):
 		// Der Autor hat die Marken angefasst oder der Text ist voll: nichts
 		// anrühren und den Stand merken, damit es nicht bei jedem Durchlauf neu
 		// versucht wird.
-		return l.st.MarkLastenheftSection(t.Project, t.PR, digest)
+		return false, l.st.MarkLastenheftSection(t.Project, t.PR, digest)
 	case errors.As(err, &rl):
 		until := rl.Reset
 		if min := l.now().Add(lastenheftRateFallback); until.Before(min) {
 			until = min
 		}
 		l.restUntil(sectionKey(t.InstallationID), until)
-		return err
+		return false, err
 	case err != nil:
-		return err
+		// 404, 422, ein PR, der auf GitHub nicht mehr offen oder archiviert ist: dieser
+		// PR bleibt eine Weile in Ruhe.
+		l.failed(failKey("section", t), err)
+		return false, err
 	}
-	return l.st.MarkLastenheftSection(t.Project, t.PR, digest)
+	return wrote, l.st.MarkLastenheftSection(t.Project, t.PR, digest)
 }
 
 // renderLastenheftSection macht den Abschnitt: Überschrift und Zeilen je Request, nur

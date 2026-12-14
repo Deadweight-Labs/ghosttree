@@ -64,6 +64,16 @@ type RepoRename func(installationID int64, from, to string) error
 // WebhookHandlerWithRenames ist WebhookHandlerWithPulls, dazu die Umbenennung an
 // rename. Ohne rename bleibt es bei add und remove, wie vor dieser Funktion.
 func (g *GitHubApp) WebhookHandlerWithRenames(sync RepoSync, pulls PullSync, rename RepoRename, onError func(error)) http.Handler {
+	return g.WebhookHandlerWithVisibility(sync, pulls, rename, nil, onError)
+}
+
+// RepoVisibility nimmt den Wechsel eines Repos zwischen öffentlich und privat
+// entgegen (repository, action publicized oder privatized): remote ist normalisiert.
+type RepoVisibility func(remote string, private bool) error
+
+// WebhookHandlerWithVisibility ist WebhookHandlerWithRenames, dazu der Wechsel der
+// Sichtbarkeit an visibility. Ohne visibility bleibt es beim bisherigen Verhalten.
+func (g *GitHubApp) WebhookHandlerWithVisibility(sync RepoSync, pulls PullSync, rename RepoRename, visibility RepoVisibility, onError func(error)) http.Handler {
 	guard := newReplayGuard()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -99,6 +109,17 @@ func (g *GitHubApp) WebhookHandlerWithRenames(sync RepoSync, pulls PullSync, ren
 			return
 		}
 		inst, add, remove := ParseRepoEvent(r.Header.Get("X-GitHub-Event"), body)
+		if visibility != nil {
+			if remote, private, ok := ParseRepoVisibility(r.Header.Get("X-GitHub-Event"), body); ok {
+				if err := visibility(remote, private); err != nil {
+					if onError != nil {
+						onError(err)
+					}
+					http.Error(w, "could not apply", http.StatusInternalServerError)
+					return
+				}
+			}
+		}
 		if rename != nil {
 			if rinst, from, to, ok := ParseRepoRename(r.Header.Get("X-GitHub-Event"), body); ok && rinst > 0 {
 				if err := rename(rinst, from, to); err != nil {
@@ -193,6 +214,33 @@ func ParseRepoEvent(event string, body []byte) (installationID int64, add, remov
 		}
 	}
 	return p.Installation.ID, add, remove
+}
+
+// ParseRepoVisibility liest aus einem repository-Ereignis mit action publicized
+// oder privatized das Repo als normalisierte Remote und ob es jetzt privat ist. ok ist
+// false für alles andere. Die Sichtbarkeit wird nicht aus dem Feld private gelesen,
+// sondern aus der Aktion: sie ist, was GitHub gerade geändert hat.
+func ParseRepoVisibility(event string, body []byte) (remote string, private, ok bool) {
+	if event != "repository" {
+		return "", false, false
+	}
+	var p struct {
+		Action     string      `json:"action"`
+		Repository webhookRepo `json:"repository"`
+	}
+	if json.Unmarshal(body, &p) != nil {
+		return "", false, false
+	}
+	switch p.Action {
+	case "publicized":
+		private = false
+	case "privatized":
+		private = true
+	default:
+		return "", false, false
+	}
+	remote = remoteOf(p.Repository.FullName)
+	return remote, private, remote != ""
 }
 
 // ParseRepoRename liest aus einem repository-Ereignis mit action renamed den

@@ -507,6 +507,11 @@ type PRKnowledge struct {
 	Machine string `json:"-"`
 }
 
+// maxBriefCollect begrenzt, wie viele Einträge der Brief eines PRs einsammelt, bevor
+// die Sichtprüfung je Eintrag (KnowledgeByID) läuft: ein Branch mit tausenden
+// Einträgen soll die Seite nicht bremsen.
+const maxBriefCollect = 2 * maxBriefEntries
+
 // PullRequestBriefOf liefert die Einträge mit dem Anker dieses PRs. Das Recht,
 // einzelne Einträge zu sehen, prüft der Aufrufer (Server) je Eintrag.
 func (s *Store) PullRequestBriefOf(project string, pr int64) (PullRequestBrief, error) {
@@ -540,7 +545,7 @@ func (s *Store) PullRequestBriefOf(project string, pr int64) (PullRequestBrief, 
 			if err := rows.Scan(&k.ID, &k.Type, &k.Title, &k.Branch, &k.Status, &k.Person, &k.Machine); err != nil {
 				return err
 			}
-			if !seen[k.ID] {
+			if !seen[k.ID] && len(b.Knowledge) < maxBriefCollect {
 				seen[k.ID] = true
 				b.Knowledge = append(b.Knowledge, k)
 			}
@@ -561,7 +566,7 @@ func (s *Store) PullRequestBriefOf(project string, pr int64) (PullRequestBrief, 
 	}
 	if b.Head != "" && reused == 0 {
 		if err := collect(`SELECT k.id,k.type,k.title,k.branch,k.status,k.person,k.machine FROM knowledge k
-			WHERE k.project=? AND k.branch=? ORDER BY k.id`, project, b.Head); err != nil {
+			WHERE k.project=? AND k.branch=? ORDER BY k.id LIMIT ?`, project, b.Head, maxBriefCollect); err != nil {
 			return b, err
 		}
 	}
@@ -570,9 +575,15 @@ func (s *Store) PullRequestBriefOf(project string, pr int64) (PullRequestBrief, 
 		return b, err
 	}
 	for _, l := range links {
+		// Eine Verbindung, die nur auf einem Zeitfenster beruht (matched), trägt kein
+		// Wissen in diese Liste: sie ist geraten, und das Wissen käme von einer
+		// Session, die vielleicht nie an diesem PR gearbeitet hat.
+		if l.Weak {
+			continue
+		}
 		if err := collect(`SELECT k.id,k.type,k.title,k.branch,k.status,k.person,k.machine FROM knowledge k
 			JOIN sessions s ON s.external_id=k.session_ref
-			WHERE s.id=? AND s.project=? AND k.project=? AND k.session_ref!='' ORDER BY k.id`, l.SessionID, project, project); err != nil {
+			WHERE s.id=? AND s.project=? AND k.project=? AND k.session_ref!='' ORDER BY k.id LIMIT ?`, l.SessionID, project, project, maxBriefCollect); err != nil {
 			return b, err
 		}
 	}

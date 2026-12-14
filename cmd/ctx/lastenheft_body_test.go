@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -137,5 +139,92 @@ func TestPullSectionWithBrokenMarkersIsLeftAloneAndNotRetried(t *testing.T) {
 	lh.sweep(context.Background())
 	if len(errs) != 0 || body.calls != 1 || body.count() != 0 {
 		t.Fatalf("broken markers: errors %v calls %d", errs, body.calls)
+	}
+}
+
+// Ein Fehler außer fehlendem Recht und Ratenlimit (404, 422, PR auf GitHub zu oder
+// archiviert) lässt den PR eine Weile in Ruhe: kein neuer Versuch bei jedem Durchlauf.
+func TestPullSectionFailureLeavesThePullRequestAloneForAWhile(t *testing.T) {
+	st := syncStore(t)
+	body := &fakeSections{err: errors.New("github answered 404")}
+	var errs []error
+	lh := newLastenheftPublisher(st, &fakeChecks{}, "", func(err error) { errs = append(errs, err) }).withSectionWriter(body)
+	now := time.Now()
+	lh.now = func() time.Time { return now }
+	hook, jobs := pullWebhookWith(st, nil, lh, nil)
+	lhPackage(t, st, "feat/a")
+	if err := hook(lhOpen(lhSHA1)); err != nil {
+		t.Fatal(err)
+	}
+	jobs.wait()
+	for i := 0; i < 3; i++ {
+		lh.sweep(context.Background())
+	}
+	if body.calls != 1 || len(errs) != 1 {
+		t.Fatalf("one attempt and one report for three sweeps: calls %d errors %d", body.calls, len(errs))
+	}
+	now = now.Add(lastenheftErrBackoff + time.Minute)
+	lh.sweep(context.Background())
+	if body.calls != 2 {
+		t.Fatalf("after the rest it asks again: %d", body.calls)
+	}
+}
+
+// Ein Paket, das leer wird, nachdem der Abschnitt stand, bringt den Abschnitt auf den
+// leeren Stand (er wird entfernt), und ein leeres Paket ohne Abschnitt schreibt nichts.
+func TestPullSectionIsRemovedWhenThePackageBecomesEmpty(t *testing.T) {
+	st := syncStore(t)
+	body := &fakeSections{}
+	lh := newLastenheftPublisher(st, &fakeChecks{}, "", nil).withSectionWriter(body)
+	hook, jobs := pullWebhookWith(st, nil, lh, nil)
+	lhPackage(t, st, "feat/a")
+	if err := hook(lhOpen(lhSHA1)); err != nil {
+		t.Fatal(err)
+	}
+	jobs.wait()
+	lh.sweep(context.Background())
+	if body.count() != 1 || body.sections[0] == "" {
+		t.Fatalf("the section stands: %q", body.sections)
+	}
+	pkg, err := st.PackageForPR(lhProject, 7)
+	if err != nil || len(pkg.Members) != 1 {
+		t.Fatalf("package: %+v %v", pkg, err)
+	}
+	if _, err := st.RemovePackageRequest(pkg.ID, pkg.Members[0].RequestID, "test", "robin"); err != nil {
+		t.Fatal(err)
+	}
+	lh.sweep(context.Background())
+	if body.count() != 2 || body.sections[1] != "" {
+		t.Fatalf("the empty package removes the section: %q", body.sections)
+	}
+	lh.sweep(context.Background())
+	if body.count() != 2 {
+		t.Fatalf("and does it once: %d", body.count())
+	}
+}
+
+// Der erste Durchlauf nach dem Start schreibt höchstens ein paar PRs, der nächste mehr.
+func TestFirstSweepWritesOnlyAFewPullRequests(t *testing.T) {
+	st := syncStore(t)
+	body := &fakeSections{}
+	lh := newLastenheftPublisher(st, &fakeChecks{}, "", nil).withSectionWriter(body)
+	hook, jobs := pullWebhookWith(st, nil, nil, nil)
+	for i := 0; i < 8; i++ {
+		branch := fmt.Sprintf("feat/n%d", i)
+		lhPackage(t, st, branch)
+		ev := lhOpen(lhSHA1)
+		ev.Number, ev.Head = int64(100+i), branch
+		if err := hook(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs.wait()
+	lh.sweep(context.Background())
+	if body.count() != lastenheftFirstSweepWrites {
+		t.Fatalf("first sweep: %d writes, want %d", body.count(), lastenheftFirstSweepWrites)
+	}
+	lh.sweep(context.Background())
+	if body.count() != 8 {
+		t.Fatalf("second sweep catches up: %d", body.count())
 	}
 }

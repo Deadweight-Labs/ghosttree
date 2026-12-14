@@ -40,9 +40,9 @@ var ErrBodyTooLong = errors.New("the pull request text would exceed what GitHub 
 // der Marken wird nie angefasst. Ein leeres section entfernt den Abschnitt samt
 // Marken.
 func WithSection(body, section string) (out string, changed bool, err error) {
-	begins, ends := strings.Count(body, SectionBegin), strings.Count(body, SectionEnd)
+	begins, ends := markerAt(body, SectionBegin), markerAt(body, SectionEnd)
 	switch {
-	case begins == 0 && ends == 0:
+	case len(begins) == 0 && len(ends) == 0:
 		if strings.TrimSpace(section) == "" {
 			return body, false, nil
 		}
@@ -56,8 +56,14 @@ func WithSection(body, section string) (out string, changed bool, err error) {
 			sep = "\n"
 		}
 		out = body + sep + SectionBegin + "\n" + strings.TrimSpace(section) + "\n" + SectionEnd + "\n"
-	case begins == 1 && ends == 1:
-		i, j := strings.Index(body, SectionBegin), strings.Index(body, SectionEnd)
+		// Endet der Text des Autors in einem offenen Codezaun, läge der neue Abschnitt
+		// selbst im Code und würde beim nächsten Mal nicht gefunden, sondern noch einmal
+		// angehängt: dann lieber nichts.
+		if len(markerAt(out, SectionBegin)) != 1 || len(markerAt(out, SectionEnd)) != 1 {
+			return body, false, ErrSectionBroken
+		}
+	case len(begins) == 1 && len(ends) == 1:
+		i, j := begins[0], ends[0]
 		if j < i {
 			return body, false, ErrSectionBroken
 		}
@@ -74,6 +80,99 @@ func WithSection(body, section string) (out string, changed bool, err error) {
 		return body, false, ErrBodyTooLong
 	}
 	return out, out != body, nil
+}
+
+// markerAt gibt die Stellen von marker im Text zurück, die nicht in Code stehen: ein
+// Markenpaar in einem Codezaun oder in Inline-Code ist ein Beispiel des Autors (etwa
+// ein Text über ghosttree) und kein Abschnitt, den ghosttree überschreiben darf.
+func markerAt(body, marker string) []int {
+	code := codeSpans(body)
+	var out []int
+	for from := 0; ; {
+		i := strings.Index(body[from:], marker)
+		if i < 0 {
+			return out
+		}
+		i += from
+		from = i + len(marker)
+		inCode := false
+		for _, r := range code {
+			if i < r[1] && i+len(marker) > r[0] {
+				inCode = true
+				break
+			}
+		}
+		if !inCode {
+			out = append(out, i)
+		}
+	}
+}
+
+// codeSpans nennt die Bereiche des Textes (Byte-Offsets, [von, bis)), die Code sind:
+// Zäune aus ``` oder ~~~ (bis zum passenden Zaun oder zum Ende, wie bei GitHub),
+// eingerückte Blöcke von vier Leerzeichen oder einem Tab und Inline-Code in
+// Backticks (je Zeile, Läufe gleicher Länge).
+func codeSpans(body string) [][2]int {
+	var spans [][2]int
+	fence := ""
+	start := 0
+	off := 0
+	for _, line := range strings.SplitAfter(body, "\n") {
+		lineStart := off
+		off += len(line)
+		trim := strings.TrimLeft(line, " ")
+		indent := len(line) - len(trim)
+		if fence != "" {
+			if indent < 4 && strings.HasPrefix(trim, fence) && strings.Trim(strings.TrimSpace(trim), fence[:1]) == "" {
+				spans = append(spans, [2]int{start, off})
+				fence = ""
+			}
+			continue
+		}
+		if indent < 4 && (strings.HasPrefix(trim, "```") || strings.HasPrefix(trim, "~~~")) {
+			c := trim[:1]
+			n := len(trim) - len(strings.TrimLeft(trim, c))
+			fence, start = strings.Repeat(c, n), lineStart
+			continue
+		}
+		if strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") {
+			spans = append(spans, [2]int{lineStart, off})
+			continue
+		}
+		// Inline-Code: ein Lauf von n Backticks öffnet, der nächste Lauf von n schließt.
+		for i := 0; i < len(line); {
+			if line[i] != '`' {
+				i++
+				continue
+			}
+			n := 0
+			for i+n < len(line) && line[i+n] == '`' {
+				n++
+			}
+			open := i
+			i += n
+			for j := i; j < len(line); {
+				if line[j] != '`' {
+					j++
+					continue
+				}
+				m := 0
+				for j+m < len(line) && line[j+m] == '`' {
+					m++
+				}
+				if m == n {
+					spans = append(spans, [2]int{lineStart + open, lineStart + j + m})
+					i = j + m
+					break
+				}
+				j += m
+			}
+		}
+	}
+	if fence != "" {
+		spans = append(spans, [2]int{start, len(body)})
+	}
+	return spans
 }
 
 // SetPullSection liest den Text des PRs, setzt den markierten Abschnitt und schreibt

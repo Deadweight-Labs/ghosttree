@@ -34,6 +34,19 @@ func TestPullBriefHoldsTheKnowledgeOfTheSessionsOfThePullRequest(t *testing.T) {
 		}
 		return id
 	}
+	// Eine Session, die nur über ein Zeitfenster (weak) am PR hängt, trägt kein Wissen ein.
+	wid, err := st.UpsertSession(Session{Harness: "claude-code", ExternalID: "weak-1", Scope: scope.Axes{Project: prProject, Branch: "elsewhere"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sha2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if _, err := st.db.Exec(`INSERT INTO git_pr_commits(project,pr,sha,recorded_at) VALUES(?,?,?,?)`, prProject, 7, sha2, now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`INSERT INTO session_commits(session_id,project,sha,source,recorded_at,weak) VALUES(?,?,?,?,?,1)`, wid, prProject, sha2, "matched", now()); err != nil {
+		t.Fatal(err)
+	}
+	mk(prProject, "elsewhere", "weak-1", "von der schwachen Session")
 	viaSession := mk(prProject, "worktree-agent-x", "sub-1", "vom Sub-Agenten")
 	onBranch := mk(prProject, "feat/a", "", "auf dem Branch")
 	mk(prProject, "worktree-agent-y", "other-session", "fremde Session")
