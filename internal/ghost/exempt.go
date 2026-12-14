@@ -103,3 +103,9 @@ func compilePattern(pattern string) *regexp.Regexp {
 	patternCache[pattern] = re
 	return re
 }
+
+// IsBroadPattern says whether a pattern names everything: only stars and
+// slashes. Such an exemption would make the whole repository "exempt".
+func IsBroadPattern(pattern string) bool {
+	return strings.Trim(strings.TrimSpace(pattern), "*/?.") == ""
+}

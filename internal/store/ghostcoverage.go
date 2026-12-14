@@ -260,16 +260,17 @@ func (s *Store) GhostExemptionsOf(project string, withRevoked bool) ([]GhostExem
 	return out, rows.Err()
 }
 
-// RequestStatesOf returns the state (open, done, dropped) of the requests named;
-// numbers without a request are left out.
-func (s *Store) RequestStatesOf(ids []int64) (map[int64]string, error) {
+// RequestStatesOf returns the state (open, done, dropped) of the requests named
+// that belong to the project; other numbers are left out, so the answer never
+// tells of a request of another project.
+func (s *Store) RequestStatesOf(project string, ids []int64) (map[int64]string, error) {
 	if s.reader != nil {
-		return s.reader.RequestStatesOf(ids)
+		return s.reader.RequestStatesOf(project, ids)
 	}
 	out := map[int64]string{}
 	for _, id := range ids {
 		var st string
-		if err := s.db.QueryRow(`SELECT state FROM requests WHERE id=?`, id).Scan(&st); err == nil {
+		if err := s.db.QueryRow(`SELECT state FROM requests WHERE id=? AND project=?`, id, project).Scan(&st); err == nil {
 			out[id] = st
 		}
 	}

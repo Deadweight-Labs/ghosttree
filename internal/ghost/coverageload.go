@@ -48,7 +48,7 @@ func LoadCoverage(st *store.Store, project string, now time.Time) (CoverageOf, e
 			ids = append(ids, e.RequestID)
 		}
 	}
-	states, err := st.RequestStatesOf(ids)
+	states, err := st.RequestStatesOf(project, ids)
 	if err != nil {
 		return out, err
 	}

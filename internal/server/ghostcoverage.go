@@ -34,6 +34,9 @@ func (a *api) putGhostInventory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Project = scope.NormalizeRemote(in.Project)
+	if !a.gateProject(w, r, in.Project) {
+		return
+	}
 	if denyAccess(w, a.access(r).Check(in.Project, store.ResGhost, store.ActCreate, store.Object{})) {
 		return
 	}
@@ -60,6 +63,12 @@ func (a *api) ghostCoverage(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
+	// A guest reads the numbers and nothing that names a file or a person.
+	guest := a.access(r).IsProjectGuest(project)
+	if guest && q.Get("state") != "" {
+		writeErr(w, http.StatusForbidden, "the lists of paths are for members")
+		return
+	}
 	prefix := strings.Trim(q.Get("prefix"), "/")
 	totals, kids := ghost.Summarize(cov.Paths, prefix)
 	out := ghost.CoverageAnswer{Project: project, Prefix: prefix, Inventory: len(cov.Inventory.Entries) > 0,
@@ -67,6 +76,9 @@ func (a *api) ghostCoverage(w http.ResponseWriter, r *http.Request) {
 	state := q.Get("state")
 	for _, p := range cov.Paths {
 		if prefix != "" && !strings.HasPrefix(p.Path, prefix+"/") {
+			continue
+		}
+		if guest {
 			continue
 		}
 		if p.Expired {
@@ -110,7 +122,20 @@ func (a *api) putGhostExemption(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if denyAccess(w, a.access(r).Check(in.Project, store.ResGhost, store.ActCreate, store.Object{})) {
+	if ghost.IsBroadPattern(in.Pattern) {
+		writeErr(w, http.StatusBadRequest, "a pattern that names every file is no exemption; name a path, a directory or a kind of file")
+		return
+	}
+	if !a.gateProject(w, r, in.Project) {
+		return
+	}
+	pa := a.access(r)
+	if denyAccess(w, pa.Check(in.Project, store.ResGhost, store.ActCreate, store.Object{})) {
+		return
+	}
+	if in.RequestID != 0 && !a.requestInProject(pa, in.Project, in.RequestID) {
+		// Same answer for "no such request", "another project" and "not yours to see".
+		writeErr(w, http.StatusBadRequest, "request_id names no request of this project")
 		return
 	}
 	// Seed first, so a project's own pattern is never taken for a default.
@@ -135,6 +160,10 @@ func (a *api) ghostExemptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.listGate(w, r, project, store.ResGhost) {
+		return
+	}
+	if a.access(r).IsProjectGuest(project) {
+		writeErr(w, http.StatusForbidden, "the exemptions and their reasons are for members")
 		return
 	}
 	if _, err := ghost.LoadCoverage(a.st, project, time.Now().UTC()); err != nil {
@@ -175,7 +204,10 @@ func (a *api) revokeGhostExemption(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "project and id are required")
 		return
 	}
-	if denyAccess(w, a.access(r).Check(in.Project, store.ResGhost, store.ActCreate, store.Object{})) {
+	if !a.gateProject(w, r, in.Project) {
+		return
+	}
+	if denyAccess(w, a.access(r).Check(in.Project, store.ResGhost, store.ActEdit, store.Object{})) {
 		return
 	}
 	ok, err := a.st.RevokeGhostExemption(in.Project, in.ID)
@@ -188,4 +220,10 @@ func (a *api) revokeGhostExemption(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]int64{"id": in.ID})
+}
+
+// requestInProject: the request exists in that project and the caller may read it.
+func (a *api) requestInProject(pa *store.ProjectAccess, project string, id int64) bool {
+	ref, err := a.st.RequestRef(store.RefRequest, id)
+	return err == nil && ref.Project == project && requestVisibleTo(pa, ref)
 }
