@@ -23,7 +23,10 @@ settings in the web interface: how often, which repositories, budget) and runs
 check-knowledge once per repository, with the budget of the run and of the
 month from those settings. Each run is reported back, with its cost, and shows
 on the Gardener tab. Run it from a timer (every hour is enough); nothing is
-due most of the time and then nothing happens.
+due most of the time and then nothing happens. A merge into the default
+branch makes its repository due a few minutes later, at most every half hour:
+that run describes what the merge changed and leaves the knowledge check and
+the ledger to the schedule.
 
   --repos-dir   one checkout per repository: <dir>/<owner>/<name>; a repository
                 without one is reported as failed and skipped
@@ -152,6 +155,12 @@ func runGardenDue(c gardenDueClient, reposDir, outDir string, spend gardenSpend,
 			}
 			args := []string{"--project", project, "--repo", dir,
 				"--max-usd", strconv.FormatFloat(budget, 'f', 2, 64)}
+			if job.Cause == store.GardenCauseMerge {
+				// A merge asked for this run (REQ-629): the descriptions of what it
+				// changed, not the knowledge check and the ledger, which keep
+				// their schedule. Flags after -- still win.
+				args = append(args, "--type", "none", "--requests", "0", "--idle-days", "0")
+			}
 			if outDir != "" {
 				args = append(args, "--out", filepath.Join(outDir, time.Now().UTC().Format("2006-01-02")+"-"+strings.ReplaceAll(strings.TrimPrefix(project, "github.com/"), "/", "-")+".md"))
 			}

@@ -178,6 +178,23 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Added
 
+- Coverage of the file descriptions (REQ-433, REQ-629): every file of a project
+  is described, out of date, exempt or missing, counted per project and
+  directory with `GET /api/ghosts/coverage`, `ctx ghost status`, the Code tab and
+  Insights. An exemption (`ctx ghost exempt`, `context_remember
+  action=exempt_file`) carries reason, author and time. It is permanent for a
+  path or pattern (lockfiles, `*.sum`, generated files, `testdata`, vendored
+  code and binaries are exempt from the start, per project and adjustable with
+  `ctx ghost unexempt`), or temporary for one file until it changes markedly, a
+  date or a request is done; then the file is open again and the next agent
+  sees the old reason. After Edit or Write on a file without a description the
+  hook offers both ways. The file list is reported at session start by a
+  checkout of the default branch (at most every six hours) or by
+  `ctx ghost status --report`; the gardener writes nothing of it. A merge into the default branch now makes the
+  gardener due a few minutes later, at most every half hour, so it describes
+  what the merge changed without waiting for the night; the schedule and the
+  runner (`ctx garden run-due`) stay as they are.
+
 - Project memory in the pull request review and the merge close (REQ-849): the
   check "ghosttree Review" now names, without a model, a test that covers a
   pitfall (`regression_cover`) when the change removes, renames or skips it, and

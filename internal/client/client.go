@@ -20,6 +20,7 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/config"
 	"github.com/Deadweight-Labs/ghosttree/internal/deliverylog"
 	"github.com/Deadweight-Labs/ghosttree/internal/feature"
+	"github.com/Deadweight-Labs/ghosttree/internal/ghost"
 	"github.com/Deadweight-Labs/ghosttree/internal/gitanchor"
 	"github.com/Deadweight-Labs/ghosttree/internal/humantask"
 	"github.com/Deadweight-Labs/ghosttree/internal/idea"
@@ -1104,6 +1105,58 @@ func (c *Client) GhostReviews(project, prefix string) ([]store.GhostReview, erro
 	var out []store.GhostReview
 	err := c.do("GET", "/api/ghosts/reviews", q, nil, &out)
 	return out, err
+}
+
+// PutGhostInventory reports the tracked files of a checkout with their blobs,
+// for the coverage of the descriptions.
+func (c *Client) PutGhostInventory(inv store.GhostInventory) error {
+	return c.do("POST", "/api/ghosts/inventory", nil, inv, nil)
+}
+
+// GhostCoverage is the coverage of a project below a prefix; state asks for the
+// paths of one state (described, stale, exempt, missing, permanent, temporary).
+func (c *Client) GhostCoverage(project, prefix, state string) (ghost.CoverageAnswer, error) {
+	q := url.Values{}
+	q.Set("project", project)
+	if prefix != "" {
+		q.Set("prefix", prefix)
+	}
+	if state != "" {
+		q.Set("state", state)
+	}
+	var out ghost.CoverageAnswer
+	err := c.do("GET", "/api/ghosts/coverage", q, nil, &out)
+	return out, err
+}
+
+// ExemptGhost records that a path or pattern needs no description.
+func (c *Client) ExemptGhost(in ghost.ExemptionRequest) (int64, error) {
+	var out struct {
+		ID int64 `json:"id"`
+	}
+	err := c.do("POST", "/api/ghosts/exemptions", nil, in, &out)
+	return out.ID, err
+}
+
+// GhostExemptions lists the exemptions of a project in force; withEnded adds
+// the revoked ones. With path, what covers that path, ended ones included.
+func (c *Client) GhostExemptions(project, path string, withRevoked bool) ([]store.GhostExemption, error) {
+	q := url.Values{}
+	q.Set("project", project)
+	if path != "" {
+		q.Set("path", path)
+	}
+	if withRevoked {
+		q.Set("revoked", "1")
+	}
+	var out []store.GhostExemption
+	err := c.do("GET", "/api/ghosts/exemptions", q, nil, &out)
+	return out, err
+}
+
+// RevokeGhostExemption takes an exemption back.
+func (c *Client) RevokeGhostExemption(project string, id int64) error {
+	return c.do("POST", "/api/ghosts/exemptions/revoke", nil, map[string]any{"project": project, "id": id}, nil)
 }
 
 // maxResponseBytes bounds what the client reads of one answer. The largest

@@ -1,0 +1,58 @@
+package ghost
+
+import (
+	"time"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
+)
+
+// CoverageOf is the coverage of a project as the server derives it: its
+// inventory, the descriptions of the project level and the exemptions in force.
+type CoverageOf struct {
+	Inventory store.GhostInventory
+	Paths     []PathCoverage
+	// Exemptions are those in force, newest first.
+	Exemptions []store.GhostExemption
+}
+
+// LoadCoverage reads what the state is derived from and derives it. The
+// starting list of permanent exemptions is copied into the project on first use.
+func LoadCoverage(st *store.Store, project string, now time.Time) (CoverageOf, error) {
+	var out CoverageOf
+	var defaults []store.GhostExemption
+	for _, d := range DefaultExemptions() {
+		defaults = append(defaults, store.GhostExemption{Pattern: d.Pattern, Reason: d.Reason})
+	}
+	if err := st.SeedGhostExemptions(project, defaults); err != nil {
+		return out, err
+	}
+	inv, err := st.GhostInventoryOf(project)
+	if err != nil {
+		return out, err
+	}
+	ghosts, err := st.GhostFilesUnder(project, "")
+	if err != nil {
+		return out, err
+	}
+	exempt, err := st.GhostExemptionsOf(project, false)
+	if err != nil {
+		return out, err
+	}
+	reviews, err := st.GhostReviewsUnder(project, "")
+	if err != nil {
+		return out, err
+	}
+	var ids []int64
+	for _, e := range exempt {
+		if e.RequestID > 0 {
+			ids = append(ids, e.RequestID)
+		}
+	}
+	states, err := st.RequestStatesOf(ids)
+	if err != nil {
+		return out, err
+	}
+	out.Inventory, out.Exemptions = inv, exempt
+	out.Paths = DeriveCoverage(CoverageInput{Inventory: inv.Entries, Ghosts: ghosts, Exemptions: exempt, Reviews: reviews, Requests: states}, now)
+	return out, nil
+}

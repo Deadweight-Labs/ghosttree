@@ -7,6 +7,19 @@
   & .ct-ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   & .ct-nw { white-space: nowrap; }
   & .ct-sp { flex: 1; }
+
+  /* Coverage of the descriptions below the folder (REQ-433). */
+  & .ct-cover { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+  & .ct-cv { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 1px solid var(--border-default); border-radius: 14px; color: var(--fg-default); font-size: 13px; white-space: nowrap; }
+  & .ct-cv:hover { background: var(--btn-hover); text-decoration: none; }
+  & .ct-cv.on { background: var(--accent-subtle); border-color: var(--accent-emphasis); }
+  & .ct-cv.warn b { color: var(--attention-fg); }
+  & .ct-cv.bad b { color: var(--danger-fg); }
+  & .ct-cv.ok b { color: var(--success-fg); }
+  & .ct-cvlist { margin: 0 0 16px; }
+  & .ct-cvrow { display: flex; align-items: center; gap: 12px; padding: 6px 16px; border-top: 1px solid var(--border-muted); }
+  & .ct-cvrow:first-child { border-top: 0; }
+  & .ct-cvwhy { color: var(--fg-muted); font-size: 13px; }
   & .ct .i, & .i { flex: none; }
 
   /* Branch button and file search, GitHub button on the right. */

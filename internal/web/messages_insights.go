@@ -32,6 +32,13 @@ var messagesInsights = map[string]string{
 	"insights.kind.idea":       "Ideas",
 	"insights.kind.pain":       "Pains",
 	"insights.kind.knowledge":  "Knowledge",
+	"insights.ghosts":          "Descriptions",
+	"insights.cover.described": "Described",
+	"insights.cover.stale":     "Out of date",
+	"insights.cover.exempt":    "Exempt",
+	"insights.cover.missing":   "Missing",
+	"insights.cover.ended":     "Ended",
+	"insights.cover.temporary": "Temporary",
 }
 
 var messagesInsightsDE = map[string]string{
@@ -64,6 +71,13 @@ var messagesInsightsDE = map[string]string{
 	"insights.kind.idea":       "Ideen",
 	"insights.kind.pain":       "Pains",
 	"insights.kind.knowledge":  "Wissen",
+	"insights.ghosts":          "Beschreibungen",
+	"insights.cover.described": "Beschrieben",
+	"insights.cover.stale":     "Veraltet",
+	"insights.cover.exempt":    "Ausgenommen",
+	"insights.cover.missing":   "Fehlt",
+	"insights.cover.ended":     "Abgelaufen",
+	"insights.cover.temporary": "Temporär",
 }
 
 func init() {
