@@ -48,7 +48,7 @@ tar -czf "$rel/dl/v0.1.0/ghosttree_0.1.0_linux_$a.tar.gz" -C /tmp/w ctx
 sign_release v0.1.0
 printf '{"tag_name": "v0.1.0"}\n' >"$rel/api/repos/Deadweight-Labs/ghosttree/releases/latest"
 
-sed "s|__GHOSTTREE_MINISIGN_PUBKEY__|$pub|" /e2e/install.sh >/tmp/install.sh
+sed "s|^  pubkey='[^']*'|  pubkey='$pub'|" /e2e/install.sh >/tmp/install.sh
 if sh /tmp/install.sh --docker --yes --admin alex --domain gt.example.test --language en \
   --dir "$DIR" --listen "127.0.0.1:$PORT" --image-repo "$IMAGE_REPO" >/tmp/install.out 2>&1 </dev/null; then
   ok "install.sh --docker --yes finishes without a terminal"

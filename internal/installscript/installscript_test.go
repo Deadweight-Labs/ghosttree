@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -197,16 +198,25 @@ type run struct {
 
 // install runs the script, with the placeholder replaced by k's public key, as
 // a user with the given checkers on PATH.
+// pubkeyLine is the line of install.sh that carries the release key.
+var pubkeyLine = regexp.MustCompile(`(?m)^  pubkey='[^']*'`)
+
+// withKey puts the test key in place of the release key of install.sh.
+func withKey(t *testing.T, src, pub string) string {
+	t.Helper()
+	if len(pubkeyLine.FindAllString(src, -1)) != 1 {
+		t.Fatal("install.sh no longer has exactly one pubkey='...' line the test replaces")
+	}
+	return pubkeyLine.ReplaceAllLiteralString(src, "  pubkey='"+pub+"'")
+}
+
 func install(t *testing.T, srv *httptest.Server, k key, tools string, args ...string) run {
 	t.Helper()
 	src, err := os.ReadFile(scriptPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(src), "__GHOSTTREE_MINISIGN_PUBKEY__") {
-		t.Fatal("install.sh no longer has the key placeholder the test replaces")
-	}
-	body := strings.Replace(string(src), "__GHOSTTREE_MINISIGN_PUBKEY__", k.pub.String(), 1)
+	body := withKey(t, string(src), k.pub.String())
 	return runScript(t, srv, body, tools, args...)
 }
 
@@ -354,7 +364,16 @@ func TestWithoutAVerifierNothingIsInstalled(t *testing.T) {
 
 func TestInstallerWithoutReleaseKeyRefusesToRun(t *testing.T) {
 	_, _, srv := setup(t)
-	cmd := exec.Command("sh", scriptPath, "--version", "v0.1.0")
+	// A copy of install.sh as it stood before the key was issued.
+	src, err := os.ReadFile(scriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(t.TempDir(), "install.sh")
+	if err := os.WriteFile(script, []byte(withKey(t, string(src), "__GHOSTTREE_MINISIGN_PUBKEY__")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", script, "--version", "v0.1.0")
 	cmd.Env = []string{"PATH=" + toolbox(t, true, false), "HOME=" + t.TempDir(), "GHOSTTREE_RELEASE_BASE=" + srv.URL + "/dl"}
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "carries no release key yet") {
@@ -416,7 +435,7 @@ func TestPlainHttpFromAnotherHostIsRefused(t *testing.T) {
 	_, k, srv := setup(t)
 	src, _ := os.ReadFile(scriptPath)
 	script := filepath.Join(t.TempDir(), "install.sh")
-	os.WriteFile(script, []byte(strings.Replace(string(src), "__GHOSTTREE_MINISIGN_PUBKEY__", k.pub.String(), 1)), 0o755)
+	os.WriteFile(script, []byte(withKey(t, string(src), k.pub.String())), 0o755)
 	cmd := exec.Command("sh", script, "--version", "v0.1.0")
 	cmd.Env = []string{"PATH=" + toolbox(t, true, false), "HOME=" + t.TempDir(), "GHOSTTREE_RELEASE_BASE=http://downloads.example.org/dl"}
 	out, err := cmd.CombinedOutput()
@@ -517,7 +536,7 @@ func runWith(t *testing.T, k key, tools string, env []string, args ...string) ru
 	}
 	home := t.TempDir()
 	script := filepath.Join(t.TempDir(), "install.sh")
-	body := strings.Replace(string(src), "__GHOSTTREE_MINISIGN_PUBKEY__", k.pub.String(), 1)
+	body := withKey(t, string(src), k.pub.String())
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}

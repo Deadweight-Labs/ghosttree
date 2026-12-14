@@ -114,7 +114,7 @@ signed with the Ghosttree release key (minisign); the signed comment is
 is also signed keyless with Sigstore (`checksums.txt.sigstore.json`) for people who
 want a second, independent check; ctx itself relies on the minisign key.
 
-Release key: not issued yet
+Release key: `RWRs+G462BenJz5gGrVU+bODlMV0Pbz5DuktoM339mnB4vzbBk/OAhpe`
 
 When the key is issued its public half (one line of base64, 56 characters) stands
 here, in `deploy/downloads/ghosttree/minisign.pub`, in the `pubkey='...'` line of
