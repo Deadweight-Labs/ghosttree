@@ -186,10 +186,16 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   "Derived summary". "Where it stands" is a signal over those rows: work left
   open, changed something, or changed nothing. It never says that a goal was
   reached and closes nothing. A session that only read shows "Changed nothing"
-  and no invented rows. `GET /api/sessions/{id}/balance` returns each number
-  with the rows behind it; `GET /api/session-outcomes` counts finished sessions
-  by harness and outcome. Both follow the visibility of the session: a private
-  session of someone else does not exist for the caller.
+  and no invented rows; without the right to read the transcript it says "Not
+  assessable", because commits are hidden then. `GET /api/sessions/{id}/balance`
+  returns each number with the rows behind it (`truncated` says the ledger list
+  was cut). `GET /api/session-outcomes` counts finished sessions by harness and
+  outcome with the same rights as the balance, so it never tells of a row the
+  caller cannot read. It looks at the last `days` days (default 30, at most 365)
+  and at most `limit` sessions (default 200, at most 500), newest first; name the
+  project with `project`. The answer is an object `{counts, truncated, days,
+  limit}`, not a bare list. A private session of someone else does not exist for
+  the caller.
 
 - Project memory in the pull request review and the merge close (REQ-849): the
   check "ghosttree Review" now names, without a model, a test that covers a

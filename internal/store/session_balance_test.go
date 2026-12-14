@@ -205,15 +205,23 @@ func TestSessionOutcomeCountsAgreeWithTheBalanceWhenRowsAreHidden(t *testing.T) 
 // balance is "unknown", never "empty".
 func TestOutcomeIsUnknownWithoutTheRightToReadTheTranscript(t *testing.T) {
 	f := newVisFixture(t)
-	nora := viewer(f.st, "person:6", "nora")
-	if nora.CanSeeTranscript(f.d) {
-		t.Skip("a stranger reads the transcript here")
+	// a is the private session of robin: for mia the transcript is out of reach, always.
+	mia := viewer(f.st, "person:3", "mia")
+	if mia.CanSeeTranscript(f.a) {
+		t.Fatal("the fixture must give mia no right to read the private transcript of robin")
 	}
-	if got := nora.Outcome(f.d, SessionBalance{}); got != OutcomeUnknown {
+	if got := mia.Outcome(f.a, SessionBalance{}); got != OutcomeUnknown {
 		t.Errorf("outcome = %q, want unknown", got)
 	}
+	// A balance with rows is told as it is, the right to read or not.
+	if got := mia.Outcome(f.a, SessionBalance{Knowledge: []SessionKnowledgeEntry{{}}}); got != OutcomeChanged {
+		t.Errorf("outcome with a row = %q, want changed", got)
+	}
 	robin := viewer(f.st, "person:1", "robin")
-	if got := robin.Outcome(f.c, SessionBalance{}); got != OutcomeEmpty {
+	if !robin.CanSeeTranscript(f.a) {
+		t.Fatal("the owner reads the transcript")
+	}
+	if got := robin.Outcome(f.a, SessionBalance{}); got != OutcomeEmpty {
 		t.Errorf("outcome with the right = %q, want empty", got)
 	}
 }
