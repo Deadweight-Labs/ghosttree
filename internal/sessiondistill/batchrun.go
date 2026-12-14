@@ -27,6 +27,9 @@ type SubmitOptions struct {
 	// transcript for knowledge. The two modes share everything except what they
 	// read, what they ask and where the answer lands.
 	Requests bool
+	// Candidates chooses the existing entries each prompt shows. Nil means the
+	// word filter with the default count: the full title list is gone.
+	Candidates *Candidates
 }
 
 // The custom id carries the mode. Collecting happens in a different process
@@ -58,6 +61,23 @@ type SubmitReport struct {
 	// ByProject counts the sessions submitted per project: the system
 	// workflow records one run for each.
 	ByProject map[string]int
+	// Candidates says what the existing entries cost in the prompts of this
+	// submission (knowledge mode).
+	Candidates CandidateReport
+}
+
+// CandidateReport is the measurement of the existing-entry lists of one
+// submission. FullListChars is what the old list, every title of the project,
+// would have added to the same prompts; it is only worked out for a dry run,
+// where the comparison is the point.
+type CandidateReport struct {
+	Lines, Chars  int
+	FullListChars int
+	// ByEmbedding and ByWords count the sessions by how their candidates were
+	// chosen; Fallbacks counts those whose embedding was configured and did not
+	// serve, with the first reason.
+	ByEmbedding, ByWords, Fallbacks int
+	FallbackReason                  string
 }
 
 // ProjectUsage is what a collection did in one project, for the run the
@@ -138,6 +158,11 @@ func SubmitBatch(ctx context.Context, st *store.Store, client llm.BatchClient, o
 	for _, session := range sessions {
 		submitted = append(submitted, session.ID)
 	}
+	candidates := opts.Candidates
+	if candidates == nil {
+		candidates = &Candidates{Source: st}
+	}
+	fullByProject := map[string]int{}
 	titlesByProject := map[string][]string{}
 	reqs := []llm.BatchRequest{}
 	items := []store.DistillBatchItem{}
@@ -157,23 +182,19 @@ func SubmitBatch(ctx context.Context, st *store.Store, client llm.BatchClient, o
 		if exists {
 			continue
 		}
-		titles, ok := titlesByProject[session.Scope.Project]
-		if !ok {
-			if opts.Requests {
-				titles, err = st.RequestTitlesForPrompt(session.Scope.Project)
-			} else {
-				titles, err = st.KnowledgeTitlesForPrompt(session.Scope.Project, submitted)
-			}
-			if err != nil {
-				return report, err
-			}
-			titlesByProject[session.Scope.Project] = titles
-		}
 		sysPrompt, user, customID := system, "", fmt.Sprintf("%s%d", knowledgePrefix, session.ID)
 		if opts.Requests {
 			said := UserChunks(chunks)
 			if len(said) == 0 {
 				continue
+			}
+			titles, ok := titlesByProject[session.Scope.Project]
+			if !ok {
+				titles, err = st.RequestTitlesForPrompt(session.Scope.Project)
+				if err != nil {
+					return report, err
+				}
+				titlesByProject[session.Scope.Project] = titles
 			}
 			sent, _ := SelectWithinBudget(said, opts.Budget)
 			sysPrompt = requestSystem
@@ -181,7 +202,26 @@ func SubmitBatch(ctx context.Context, st *store.Store, client llm.BatchClient, o
 			customID = fmt.Sprintf("%s%d", requestPrefix, session.ID)
 		} else {
 			sent, dropped := SelectWithinBudget(chunks, opts.Budget)
-			user = Prompt(sent, titles)
+			sel, err := candidates.Select(ctx, session.Scope.Project, store.DistillViewerOf(session), submitted, chunks)
+			if err != nil {
+				return report, err
+			}
+			report.Candidates.add(sel)
+			if opts.DryRun {
+				full, ok := fullByProject[session.Scope.Project]
+				if !ok {
+					lines, err := st.KnowledgeTitlesForPrompt(session.Scope.Project, submitted)
+					if err != nil {
+						return report, err
+					}
+					for _, l := range lines {
+						full += len(l) + len("\n- ")
+					}
+					fullByProject[session.Scope.Project] = full
+				}
+				report.Candidates.FullListChars += full
+			}
+			user = Prompt(sent, sel.Lines)
 			if dropped > 0 {
 				report.TrimmedSessions++
 				report.DroppedChunks += dropped
@@ -351,4 +391,21 @@ func ingestBatch(st *store.Store, batch store.DistillBatch, results map[string]l
 		usage.Skipped += skipped
 	}
 	return nil
+}
+
+func (r *CandidateReport) add(sel Selection) {
+	r.Lines += len(sel.Lines)
+	r.Chars += sel.Chars()
+	switch sel.Mode {
+	case ModeEmbedding:
+		r.ByEmbedding++
+	case ModeWords:
+		r.ByWords++
+	}
+	if sel.Fallback != "" {
+		r.Fallbacks++
+		if r.FallbackReason == "" {
+			r.FallbackReason = sel.Fallback
+		}
+	}
 }

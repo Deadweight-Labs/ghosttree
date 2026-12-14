@@ -32,6 +32,7 @@ func startWorkflows(ctx context.Context, st *store.Store, logger *slog.Logger, a
 		// A pull request's diff comes from the GitHub App where it is set up
 		// (REQ-696); without it the changed files stand in.
 		if app := forge.NewGitHubApp(forge.AppConfigFromOS()); app.Configured() {
+			resolver.Code = githubCode{app: app, st: st}
 			resolver.PRDiff = func(ctx context.Context, project string, pr int64) (string, error) {
 				inst, ok := st.ProjectInstallation(project)
 				if !ok {

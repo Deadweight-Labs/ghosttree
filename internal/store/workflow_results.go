@@ -61,6 +61,22 @@ type WorkflowPolicy struct {
 	// back. Only an owner sets it, like the rest of the policy; without it the
 	// block runs as a dry run and writes nothing but its numbers.
 	ReleaseKnowledge bool `json:"release_knowledge,omitempty"`
+	// CheckGardener names the kinds of proposal of the gardener the machine
+	// check (ghosttree/gardener-check, KN-5767) may take over without a person:
+	// some of GardenerCheckKinds. Only an owner sets it; empty takes over nothing
+	// and the block only reports what it would have done.
+	CheckGardener []string `json:"check_gardener,omitempty"`
+	// CheckJudgeAlias is the model alias of the second model of the check; only
+	// the owner's policy names it, never a workflow file. Empty: "gründlich".
+	CheckJudgeAlias string `json:"check_judge_alias,omitempty"`
+	// CheckRequired are the checks of the CI the owner names as required: a name
+	// or "app:<number>" of the GitHub App that wrote it. The check takes a test
+	// over only if each of them is green at the commit; none named, none taken.
+	CheckRequired []string `json:"check_required,omitempty"`
+	// CheckBranches names, per project, the branch the work happens on (the
+	// default branch of GitHub can be far behind it). An entry is outdated only if
+	// the path is gone on the default branch and on this one.
+	CheckBranches map[string]string `json:"check_branches,omitempty"`
 }
 
 // Auto says whether results of the kind apply without acceptance.
@@ -182,6 +198,14 @@ func (s *Store) SetWorkflowPolicy(actorPrincipal string, orgID int64, p Workflow
 		if !slices.Contains(WorkflowAutoKinds, k) {
 			return ErrWorkflowSettings
 		}
+	}
+	for _, k := range p.CheckGardener {
+		if !slices.Contains(GardenerCheckKinds, k) {
+			return ErrWorkflowSettings
+		}
+	}
+	if err := checkGardenerCheckPolicy(p); err != nil {
+		return err
 	}
 	raw, err := json.Marshal(p)
 	if err != nil {

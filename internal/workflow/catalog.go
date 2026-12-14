@@ -225,7 +225,7 @@ func DefaultCatalog() Catalog {
 			Results: []string{ResultReview, ResultComment}, Model: true, Instruction: true, Run: PRReview},
 		// The chronicle (REQ-836): one entry per merge into a followed branch and, when a
 		// package of three requests or more is merged or a person starts it, a chapter.
-		{Name: ChronicleName, Version: "v1", Summary: "after a merge: one chronicle entry with a headline, up to four sentences, the features, package and pull request it touches and what stays open; a chapter when a package of three requests or more is merged",
+		{Name: ChronicleName, Version: "v1", Summary: "after a merge: one chronicle entry in German with a headline, up to four sentences, the features, package and pull request it touches and what stays open, published without acceptance like a small developer newsletter (what came from a private session stays a proposal of its owner); a chapter when a package of three requests or more is merged",
 			Events: []string{store.EventPRMerged}, Inputs: []string{"pr.text", "pr.commits", "pr.files", "pr.diff", "pr.knowledge", "chronicle.context", "chronicle.recent", MergeEarlierInput},
 			Results: []string{ResultChronicle}, Model: true, Instruction: true, Run: Chronicle},
 		// The merge distiller (REQ-101): what applied to the merged branch only is
@@ -264,6 +264,9 @@ func DefaultCatalog() Catalog {
 		c[b.Name] = b
 	}
 	for _, b := range releaseBlocks() {
+		c[b.Name] = b
+	}
+	for _, b := range gardenerCheckBlocks() {
 		c[b.Name] = b
 	}
 	return c

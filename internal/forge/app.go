@@ -434,15 +434,17 @@ func (g *GitHubApp) OrgProfile(ctx context.Context, installationID int64, login 
 
 // PullRequest ist der Stand eines PR für die Zuordnung von Branch und PR.
 type PullRequest struct {
-	Number    int       `json:"number"`
-	Title     string    `json:"title"`
-	Body      string    `json:"body,omitempty"` // Fremdtext; der Store bereinigt ihn
-	State     string    `json:"state"`          // open, closed oder merged
-	Draft     bool      `json:"draft"`
-	HeadRef   string    `json:"head_ref"`
-	HeadSHA   string    `json:"head_sha"`
-	BaseRef   string    `json:"base_ref"`
-	Author    string    `json:"author,omitempty"`
+	Number  int    `json:"number"`
+	Title   string `json:"title"`
+	Body    string `json:"body,omitempty"` // Fremdtext; der Store bereinigt ihn
+	State   string `json:"state"`          // open, closed oder merged
+	Draft   bool   `json:"draft"`
+	HeadRef string `json:"head_ref"`
+	HeadSHA string `json:"head_sha"`
+	BaseRef string `json:"base_ref"`
+	Author  string `json:"author,omitempty"`
+	// AuthorBot: GitHub führt das Konto des Autors als Bot (user.type "Bot").
+	AuthorBot bool      `json:"author_bot,omitempty"`
 	URL       string    `json:"url"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -474,6 +476,7 @@ func (g *GitHubApp) PullRequests(ctx context.Context, installationID int64, repo
 		MergedAt *time.Time `json:"merged_at"`
 		User     struct {
 			Login string `json:"login"`
+			Type  string `json:"type"`
 		} `json:"user"`
 		Head struct {
 			Ref string `json:"ref"`
@@ -502,7 +505,7 @@ func (g *GitHubApp) PullRequests(ctx context.Context, installationID int64, repo
 			body = *r.Body
 		}
 		out = append(out, PullRequest{Number: r.Number, Title: r.Title, Body: body, State: st, Draft: r.Draft,
-			HeadRef: r.Head.Ref, HeadSHA: r.Head.SHA, BaseRef: r.Base.Ref, Author: r.User.Login, URL: r.HTMLURL, UpdatedAt: r.Updated})
+			HeadRef: r.Head.Ref, HeadSHA: r.Head.SHA, BaseRef: r.Base.Ref, Author: r.User.Login, AuthorBot: r.User.Type == "Bot", URL: r.HTMLURL, UpdatedAt: r.Updated})
 	}
 	return out, nil
 }

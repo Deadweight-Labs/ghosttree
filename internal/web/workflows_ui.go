@@ -89,7 +89,7 @@ var wfTemplateKeys = map[string]string{
 	"idee-abgleich": "wf.tpl.idee_abgleich", "kriterien-aus-diskussion": "wf.tpl.kriterien_aus_diskussion", "merge-abschluss": "wf.tpl.merge_abschluss",
 	"branch-wissen-nach-merge": "wf.tpl.branch_wissen_nach_merge", "vorschlags-stau": "wf.tpl.vorschlags_stau",
 	"festhaenger-waechter": "wf.tpl.festhaenger_waechter", "uebergabe-bei-session-ende": "wf.tpl.uebergabe_bei_session_ende",
-	"aufraeumer": "wf.tpl.aufraeumer", "wiedervorlage": "wf.tpl.wiedervorlage", "wissens-freigabe": "wf.tpl.wissens_freigabe",
+	"aufraeumer": "wf.tpl.aufraeumer", "wiedervorlage": "wf.tpl.wiedervorlage", "wissens-freigabe": "wf.tpl.wissens_freigabe", "gaertner-pruefen": "wf.tpl.gaertner_pruefen",
 	"wunsch-checkin": "wf.tpl.wunsch_checkin", "wunsch-taeglich": "wf.tpl.wunsch_taeglich",
 }
 
@@ -197,7 +197,10 @@ type wfResultRow struct {
 	KindKey, StateKey string
 	Tone, ReasonKey   string
 	Ref, RefHref      string
-	CanUndo           bool
+	// Machine is the reason a proposal of the gardener was taken over by the
+	// machine check: the check and the quote (KN-5767).
+	Machine string
+	CanUndo bool
 	// Waiting: the result waits for a person on the review page.
 	Waiting bool
 	// State is the stored state, for the summary of the run.

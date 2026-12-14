@@ -34,6 +34,8 @@ const (
 	scopePackage = "package"
 	scopeText    = "text"
 	scopeSession = "session"
+	// scopeMerged: a package of a pull request merged into dev that a release carries.
+	scopeMerged = "merged"
 )
 
 // reviewScope puts the criteria of the touched requests together, in the order
@@ -65,6 +67,34 @@ func (a *assembler) reviewScope() []store.ReviewItem {
 			order = append(order, touched{id, source, required})
 		}
 	}
+	// A release pull request carries what it brings to main: the packages and the requests named
+	// by the pull requests merged into dev that it contains, done or not (KN-5766).
+	var releaseText string
+	releaseMerged := false
+	if isReleaseBranch(pr.Head) {
+		merged, err := a.st.PullsMergedInto(a.run.Project, pr.Number)
+		if err != nil {
+			a.data.ScopeErr = "pull requests of the release: " + err.Error()
+		}
+		for _, n := range merged {
+			if p, err := a.st.PackageForPR(a.run.Project, n); err == nil {
+				for _, m := range p.Members {
+					add(m.RequestID, scopeMerged, m.Role == requestdomain.RolePflicht)
+				}
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				a.data.ScopeErr = "work package: " + err.Error()
+			}
+			title, body := a.st.PullTextOf(a.run.Project, n)
+			releaseText += "\n" + title + "\n" + body
+		}
+		if a.data.ScopeErr == "" && len(merged) > 0 && len(merged) < store.MaxPullsMergedInto {
+			ok, err := a.st.ReleaseCarriesOnlyMerged(a.run.Project, pr.Number, merged)
+			if err != nil {
+				a.data.ScopeErr = "commits of the release: " + err.Error()
+			}
+			releaseMerged = ok
+		}
+	}
 	pkg, err := a.st.PackageForPR(a.run.Project, pr.Number)
 	if err != nil && pr.Head != "" {
 		pkg, err = a.st.PackageForBranch(a.run.Project, pr.Head, nil)
@@ -77,7 +107,7 @@ func (a *assembler) reviewScope() []store.ReviewItem {
 		// No package is an answer; an error is none.
 		a.data.ScopeErr = "work package: " + err.Error()
 	}
-	text := pr.Title + "\n" + pr.Body
+	text := pr.Title + "\n" + pr.Body + releaseText
 	for _, c := range pr.Commits {
 		text += "\n" + c.Message
 	}
@@ -119,6 +149,13 @@ func (a *assembler) reviewScope() []store.ReviewItem {
 			}
 		}
 	}
+	// The shortcut of the review (settled criteria only) holds for a release into the default branch
+	// of the repository itself, whose scope comes from nothing but the merged pull requests.
+	onlyMerged := releaseMerged && len(order) > 0 && pr.Known && pr.DefaultBranch != "" && pr.Base == pr.DefaultBranch
+	for _, t := range order {
+		onlyMerged = onlyMerged && t.source == scopeMerged
+	}
+	a.data.ReleaseCarriesOnlyMerged = onlyMerged
 	var out []store.ReviewItem
 	requests := 0
 	for _, t := range order {

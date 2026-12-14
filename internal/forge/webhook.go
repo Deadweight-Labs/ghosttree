@@ -328,8 +328,10 @@ type PullEvent struct {
 	UpdatedAt string
 	// RepoPrivate ist das Feld private des Repos im Ereignis (nil, wenn es fehlt).
 	RepoPrivate *bool
-	// Author ist der Login des PR-Autors.
-	Author string
+	// Author ist der Login des PR-Autors, AuthorBot sagt, ob GitHub das Konto als
+	// Bot führt (user.type "Bot").
+	Author    string
+	AuthorBot bool
 	// State ist open, closed oder merged.
 	State string
 	// Body ist der Text des PRs. nil heißt: das Ereignis sagt ihn nicht; ein leerer
@@ -380,6 +382,7 @@ func ParsePullEvent(event string, body []byte) (PullEvent, bool) {
 			MergeCommitSHA string  `json:"merge_commit_sha"`
 			User           struct {
 				Login string `json:"login"`
+				Type  string `json:"type"`
 			} `json:"user"`
 			Head struct {
 				Ref  string `json:"ref"`
@@ -408,7 +411,7 @@ func ParsePullEvent(event string, body []byte) (PullEvent, bool) {
 	ev := PullEvent{
 		InstallationID: p.Installation.ID, Remote: remoteOf(p.Repository.FullName), Number: n, Action: p.Action,
 		Title: p.PullRequest.Title, Head: p.PullRequest.Head.Ref, Base: p.PullRequest.Base.Ref,
-		DefaultBranch: p.Repository.DefaultBranch, MergeSHA: p.PullRequest.MergeCommitSHA, HeadSHA: p.PullRequest.Head.SHA, UpdatedAt: p.PullRequest.UpdatedAt, RepoPrivate: p.Repository.Private, Author: p.PullRequest.User.Login, State: "open",
+		DefaultBranch: p.Repository.DefaultBranch, MergeSHA: p.PullRequest.MergeCommitSHA, HeadSHA: p.PullRequest.Head.SHA, UpdatedAt: p.PullRequest.UpdatedAt, RepoPrivate: p.Repository.Private, Author: p.PullRequest.User.Login, AuthorBot: p.PullRequest.User.Type == "Bot", State: "open",
 	}
 	if p.PullRequest.Body.Set {
 		body := p.PullRequest.Body.V

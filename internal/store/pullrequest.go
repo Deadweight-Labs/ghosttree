@@ -2,8 +2,10 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,6 +50,11 @@ func ensurePullRequests(db *sql.DB) error {
 	// bleiben leer, bis das nächste Ereignis oder das Nachholen ihn füllt).
 	if err := ensureColumn(db, "git_pull_requests", "author", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return fmt.Errorf("git_pull_requests.author: %w", err)
+	}
+	// author_bot: GitHub führt den Autor als Bot (user.type "Bot"). Der Prüfer
+	// verlangt von Bot-PRs keinen REQ-Bezug. Altzeilen: 0.
+	if err := ensureColumn(db, "git_pull_requests", "author_bot", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return fmt.Errorf("git_pull_requests.author_bot: %w", err)
 	}
 	// head_sha: der neueste Commit des Head-Branches laut Webhook; an ihn hängt der
 	// Check-Run (lastenheft.go). Altzeilen bleiben leer, bis ein Ereignis ihn bringt.
@@ -110,8 +117,10 @@ type PullRequestChange struct {
 	// RepoPrivate sagt, ob GitHub das Repo als privat meldet (nil: das Ereignis
 	// sagt es nicht). Davon hängt ab, ob der Check-Run geschrieben wird.
 	RepoPrivate *bool
-	// Author ist der Login des PR-Autors (Fremddaten, wird geprüft).
-	Author string
+	// Author ist der Login des PR-Autors (Fremddaten, wird geprüft), AuthorBot sagt,
+	// ob GitHub das Konto als Bot führt (user.type "Bot").
+	Author    string
+	AuthorBot bool
 	// State: open, closed oder merged.
 	State string
 	// Body ist der Text des PRs (Fremddaten, wird bereinigt und gekürzt). nil: das
@@ -295,19 +304,20 @@ func (s *Store) RecordPullRequest(c PullRequestChange) (PullRequestResult, error
 		mergedAt = ts
 	}
 	author := cleanLogin(c.Author)
-	if _, err := tx.Exec(`INSERT INTO git_pull_requests(project,number,title,state,head_ref,base_ref,default_branch,merge_sha,opened_at,updated_at,merged_at,author,head_sha,head_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	if _, err := tx.Exec(`INSERT INTO git_pull_requests(project,number,title,state,head_ref,base_ref,default_branch,merge_sha,opened_at,updated_at,merged_at,author,head_sha,head_at,author_bot)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(project,number) DO UPDATE SET
 			head_sha=CASE WHEN excluded.head_sha!='' AND excluded.head_at>=git_pull_requests.head_at THEN excluded.head_sha ELSE git_pull_requests.head_sha END,
 			head_at=CASE WHEN excluded.head_sha!='' AND excluded.head_at>=git_pull_requests.head_at THEN excluded.head_at ELSE git_pull_requests.head_at END,
 			author=CASE WHEN excluded.author!='' THEN excluded.author ELSE git_pull_requests.author END,
+			author_bot=CASE WHEN excluded.author!='' THEN excluded.author_bot ELSE git_pull_requests.author_bot END,
 			title=CASE WHEN excluded.title!='' THEN excluded.title ELSE git_pull_requests.title END,
 			state=excluded.state, head_ref=excluded.head_ref, base_ref=excluded.base_ref,
 			default_branch=CASE WHEN excluded.default_branch!='' THEN excluded.default_branch ELSE git_pull_requests.default_branch END,
 			merge_sha=CASE WHEN excluded.merge_sha!='' THEN excluded.merge_sha ELSE git_pull_requests.merge_sha END,
 			updated_at=excluded.updated_at,
 			merged_at=CASE WHEN git_pull_requests.merged_at!='' THEN git_pull_requests.merged_at ELSE excluded.merged_at END`,
-		remote, c.Number, title, state, head, base, defaultBranch, mergeSHA, ts, ts, mergedAt, author, headSHA, headAt); err != nil {
+		remote, c.Number, title, state, head, base, defaultBranch, mergeSHA, ts, ts, mergedAt, author, headSHA, headAt, boolInt(author != "" && c.AuthorBot)); err != nil {
 		return res, err
 	}
 	if c.Body != nil {
@@ -665,4 +675,111 @@ func normalizeEventTime(raw string) string {
 		return ""
 	}
 	return t.UTC().Format("2006-01-02T15:04:05Z")
+}
+
+// PullsMergedInto are the pull requests that were merged into another branch than the base
+// of the given pull request and whose commits the given pull request carries: for a release
+// pull request, what it brings from dev to main. A pull request counts when its merge commit
+// is a commit of the given pull request, or when one of its own commits is (merge commit style).
+// Only pull requests merged after the last release pull request that went into the same base
+// count, at most MaxPullsMergedInto of them. Oldest number first.
+func (s *Store) PullsMergedInto(project string, pr int64) ([]int64, error) {
+	if s.reader != nil {
+		return s.reader.PullsMergedInto(project, pr)
+	}
+	project = scopeNormalize(project)
+	rows, err := s.db.Query(`SELECT p.number FROM git_pull_requests p
+		WHERE p.project=?1 AND p.state='merged' AND p.number!=?2
+		AND p.base_ref!=COALESCE((SELECT base_ref FROM git_pull_requests WHERE project=?1 AND number=?2),'')
+		AND p.merged_at>COALESCE((SELECT MAX(l.merged_at) FROM git_pull_requests l WHERE l.project=?1 AND l.number!=?2 AND l.state='merged'
+		  AND l.head_ref LIKE 'release/%' AND l.base_ref=(SELECT base_ref FROM git_pull_requests WHERE project=?1 AND number=?2)),'')
+		AND ((p.merge_sha!='' AND p.merge_sha IN (SELECT sha FROM git_pr_commits WHERE project=?1 AND pr=?2 AND in_pr=1))
+		  OR EXISTS(SELECT 1 FROM git_pr_commits o JOIN git_pr_commits r ON r.project=o.project AND r.sha=o.sha AND r.pr=?2 AND r.in_pr=1
+		    WHERE o.project=p.project AND o.pr=p.number AND o.in_pr=1))
+		ORDER BY p.merged_at DESC, p.number DESC LIMIT ?3`, project, pr, MaxPullsMergedInto)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var n int64
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	slices.Sort(out)
+	return out, rows.Err()
+}
+
+// MaxPullsMergedInto bounds what PullsMergedInto reads.
+const MaxPullsMergedInto = 200
+
+// PullTextOf is the title and the text of a pull request, nothing else.
+func (s *Store) PullTextOf(project string, pr int64) (title, body string) {
+	if s.reader != nil {
+		return s.reader.PullTextOf(project, pr)
+	}
+	_ = s.db.QueryRow(`SELECT title, body FROM git_pull_requests WHERE project=? AND number=?`, scopeNormalize(project), pr).Scan(&title, &body)
+	return title, body
+}
+
+// ReleaseCarriesOnlyMerged says whether every commit of the pull request is accounted for by the
+// given merged pull requests: it is their merge commit, one of their own commits, or a merge
+// commit (two parents or more) that carries no code of its own. A commit without a stored parent
+// list counts as code of its own, and so does a full list of commits (the list may be cut).
+func (s *Store) ReleaseCarriesOnlyMerged(project string, pr int64, merged []int64) (bool, error) {
+	if s.reader != nil {
+		return s.reader.ReleaseCarriesOnlyMerged(project, pr, merged)
+	}
+	project = scopeNormalize(project)
+	if len(merged) == 0 {
+		return false, nil
+	}
+	allowed := map[string]bool{}
+	for _, n := range merged {
+		var ms string
+		_ = s.db.QueryRow(`SELECT merge_sha FROM git_pull_requests WHERE project=? AND number=?`, project, n).Scan(&ms)
+		if ms != "" {
+			allowed[strings.ToLower(ms)] = true
+		}
+		rows, err := s.db.Query(`SELECT sha FROM git_pr_commits WHERE project=? AND pr=? AND in_pr=1`, project, n)
+		if err != nil {
+			return false, err
+		}
+		for rows.Next() {
+			var sha string
+			if err := rows.Scan(&sha); err != nil {
+				rows.Close()
+				return false, err
+			}
+			allowed[strings.ToLower(sha)] = true
+		}
+		rows.Close()
+	}
+	rows, err := s.db.Query(`SELECT c.sha, COALESCE(m.parents,'[]') FROM git_pr_commits c
+		LEFT JOIN git_commit_meta m ON m.project=c.project AND m.sha=c.sha
+		WHERE c.project=? AND c.pr=? AND c.in_pr=1`, project, pr)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		var sha, parents string
+		if err := rows.Scan(&sha, &parents); err != nil {
+			return false, err
+		}
+		count++
+		if allowed[strings.ToLower(sha)] {
+			continue
+		}
+		var ps []string
+		if json.Unmarshal([]byte(parents), &ps) == nil && len(ps) >= 2 {
+			continue
+		}
+		return false, nil
+	}
+	return count > 0 && count < MaxPullCommits, rows.Err()
 }

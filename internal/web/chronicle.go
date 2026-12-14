@@ -58,6 +58,7 @@ type chronicleEntryView struct {
 	OpenText, Back    string
 	Token, FormAction string
 	ConfirmAction     string
+	WithdrawAction    string
 }
 
 // chronicleView is the page.
@@ -138,6 +139,7 @@ func (a *app) chroniclePage(w http.ResponseWriter, r *http.Request) {
 			EditedBy: e.EditedBy, Revision: e.Revision, Token: v.Token, Back: base + "?branch=" + url.QueryEscape(branch)}
 		ev.FormAction = "/ui/chronicle/" + strconv.FormatInt(e.ID, 10) + "/edit"
 		ev.ConfirmAction = "/ui/chronicle/" + strconv.FormatInt(e.ID, 10) + "/confirm"
+		ev.WithdrawAction = "/ui/chronicle/" + strconv.FormatInt(e.ID, 10) + "/withdraw"
 		ev.OpenText = strings.Join(e.OpenAfter, "\n")
 		ev.Age, ev.AgeTitle, ev.AgeStamp = ageParts(l, now, parseTime(e.CreatedAt))
 		for _, ref := range e.Refs {
@@ -306,6 +308,26 @@ func (a *app) chronicleConfirm(w http.ResponseWriter, r *http.Request) {
 		a.accessDenied(w, r, err)
 	default:
 		http.Redirect(w, r, a.chronicleBack(r, e)+"#e"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+	}
+}
+
+// chronicleWithdraw is POST /ui/chronicle/{id}/withdraw: an owner takes an entry back.
+func (a *app) chronicleWithdraw(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 || !fromSignIn(r) {
+		http.NotFound(w, r)
+		return
+	}
+	pa := a.access(r)
+	e, _ := pa.ChronicleEntry(id)
+	err = pa.WithdrawChronicle(id)
+	switch {
+	case errors.Is(err, store.ErrChronicleNotFound):
+		http.NotFound(w, r)
+	case err != nil:
+		a.accessDenied(w, r, err)
+	default:
+		http.Redirect(w, r, a.chronicleBack(r, e), http.StatusSeeOther)
 	}
 }
 
@@ -584,4 +606,5 @@ func (a *app) registerChroniclePages(mux *http.ServeMux) {
 	a.handle(mux, "POST /ui/inbox/chronicle-seen", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxChronicleSeen)))))
 	a.handle(mux, "POST /ui/chronicle/{id}/edit", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.chronicleEdit)))))
 	a.handle(mux, "POST /ui/chronicle/{id}/confirm", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.chronicleConfirm)))))
+	a.handle(mux, "POST /ui/chronicle/{id}/withdraw", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.chronicleWithdraw)))))
 }

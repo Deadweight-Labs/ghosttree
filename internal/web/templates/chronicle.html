@@ -22,7 +22,8 @@
 <label class="fl"><span>{{t "repo.chron.headline"}}</span><span class="gfield"><input name="headline" value="{{.Headline}}" maxlength="90" required autocomplete="off"></span></label>
 <label class="fl"><span>{{t "repo.chron.body"}}</span><span class="gfield"><textarea name="body" rows="4" maxlength="900">{{.Body}}</textarea></span></label>
 <label class="fl"><span>{{t "repo.chron.open_field"}}</span><span class="gfield"><textarea name="open_after" rows="3">{{.OpenText}}</textarea></span></label>
-<button class="gbtn sm pri">{{t "repo.chron.save"}}</button></form></details>{{end}}
+<button class="gbtn sm pri">{{t "repo.chron.save"}}</button></form></details>
+<form method="post" action="{{.WithdrawAction}}"><input type="hidden" name="csrf_token" value="{{.Token}}"><button class="gbtn sm quiet">{{mi "trash"}}<span>{{t "repo.chron.withdraw"}}</span></button></form>{{end}}
 {{if .Versions}}<details class="chr-ver"><summary class="gbtn sm quiet">{{mi "clock"}}<span>{{t "repo.chron.versions"}}</span></summary>
 <ol class="chr-vl">{{range .Versions}}<li{{if .Current}} class="cur"{{end}}><div class="chr-vh"><b>{{.Rev}}</b><span>{{.By}}</span>{{if .Age}}<time class="age" datetime="{{.AgeStamp}}" data-local="title" title="{{.AgeTitle}}">{{.Age}}</time>{{end}}</div><div class="chr-vt">{{.Headline}}</div>{{if .Body}}<div class="chr-vb">{{.Body}}</div>{{end}}</li>{{end}}</ol></details>{{end}}
 </div></article></li>{{end}}</ol>

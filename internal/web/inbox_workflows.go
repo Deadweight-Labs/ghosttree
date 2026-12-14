@@ -157,9 +157,10 @@ func (a *app) inboxHintRows(r *http.Request, project string) []inboxRow {
 var hintKeys = map[string]string{
 	"queue_parked": "inbox.hint.queue_parked", "cap80": "inbox.hint.cap80",
 	"cap80_workflow": "inbox.hint.cap80_workflow", "rate_low": "inbox.hint.rate_low",
-	"merge_budget":   "inbox.hint.merge_budget",
-	"release_done":   "inbox.hint.release_done",
-	"watch_question": "inbox.hint.watch_question", "watch_task": "inbox.hint.watch_task", "watch_stuck": "inbox.hint.watch_stuck",
+	"merge_budget":        "inbox.hint.merge_budget",
+	"release_done":        "inbox.hint.release_done",
+	"gardener_check_done": "inbox.hint.gardener_check_done",
+	"watch_question":      "inbox.hint.watch_question", "watch_task": "inbox.hint.watch_task", "watch_stuck": "inbox.hint.watch_stuck",
 	"tidy_package_dropped": "inbox.hint.tidy_package_dropped", "tidy_package_merged": "inbox.hint.tidy_package_merged", "tidy_task": "inbox.hint.tidy_task",
 	"resurface_date": "inbox.hint.resurface_date", "resurface_words": "inbox.hint.resurface_words",
 }

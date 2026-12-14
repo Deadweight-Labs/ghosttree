@@ -93,7 +93,9 @@ the pull request titles in `git log v0.1.0-rc.3..v0.1.0` name every change.
   and an owner can release or block a head commit with a reason. The review
   also names a test that covers a pitfall when the change removes it, and the
   pitfalls and decisions anchored to the changed files. A public repository gets
-  numbers only.
+  numbers only. A pull request that names no request asks for action, except on
+  `fix/`, `hotfix/` and dependency branches and from bots; a `release/` pull
+  request reads the requests of the pull requests it brings to main.
 - Wish intake (`ghosttree/intake`): reads what people asked for in the sessions
   of a pull request and sorts every wish, with their own words as the quote, as
   already captured, partly captured, done or new. A new wish becomes a proposed
@@ -111,7 +113,9 @@ the pull request titles in `git log v0.1.0-rc.3..v0.1.0` name every change.
   in a fixed order and they share one budget (1 USD by default).
 - Repository chronicle (`ghosttree/chronicle`): one short entry per merge into
   `dev` or `main`, with chapters that sum up the entries since the last one.
-  Entries always wait for an owner on the review page. The page "Chronicle",
+  It is a small newsletter: entries appear without an owner's acceptance, unless
+  the run read a private session or the text holds an address, a path or
+  something that looks like a secret. Owners edit or withdraw an entry. The page "Chronicle",
   `chronicle.atom`, `ctx chronicle` and the MCP tool `chronicle_get` show it,
   and a "Watch" menu (Participating, Branches, Releases, Off) sends new entries
   to the inbox as quiet subscription cards.
@@ -128,6 +132,13 @@ the pull request titles in `git log v0.1.0-rc.3..v0.1.0` name every change.
   the default branch makes it due a few minutes later so that it describes what
   the merge changed. The session distiller is a system workflow of its own,
   off until an owner switches it on.
+- Gardener check (`ghosttree/gardener-check`, template `gaertner-pruefen`): takes
+  over a proposal of the gardener only when a program can prove it: a
+  description that fits its file, a test that stands in the code with green CI,
+  an entry whose path is gone. A second model must agree and quote the code word
+  for word, the owner ticks each kind in the workflow policy (all off by
+  default), nothing from a private session, at most 10 per run and 25 per day.
+  It is accepted as machine checked, never as verified, and can be undone.
 - Coverage of file descriptions: every file of a project is described, out of
   date, exempt or missing, counted per project and directory (`ctx ghost
   status`, `GET /api/ghosts/coverage`, the Code tab, Insights). Exemptions carry
@@ -295,6 +306,10 @@ the pull request titles in `git log v0.1.0-rc.3..v0.1.0` name every change.
   using Anthropic.
 - Guests see their project only and no longer write in project rooms.
 - The web interface's static files are cached by the browser.
+- The session distiller shows the 30 entries most like the session (by embedding
+  similarity, the word filter as fallback) instead of every title of the
+  project, about 35,000 tokens less per session at 1,200 entries. Prompt version
+  v6.
 
 ### Fixed
 
