@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/forge"
 	"github.com/Deadweight-Labs/ghosttree/internal/llm"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
@@ -39,19 +39,42 @@ import (
 // (corrections, duplicates, contradictions, a met criterion, a missing test)
 // stay with people for good.
 
-// CodeSource is how the block reads the default branch: the commit it stands at
-// and the files at it. The server has no checkout of its own, so the GitHub App
+// FileState is what is at a path of a commit.
+type FileState int
+
+const (
+	// FileMissing: nothing is there.
+	FileMissing FileState = iota
+	// FileFound: a regular file, with content.
+	FileFound
+	// FileOther: something is there that has no blob: a directory, a symbolic link
+	// or a submodule. It exists.
+	FileOther
+)
+
+// Head is a branch at the moment it was read: its name, the commit it points at
+// and when that commit was made.
+type Head struct {
+	Branch, SHA string
+	At          time.Time
+}
+
+// CodeSource is how the block reads the code: the commit a branch stands at and
+// the files at it. The server has no checkout of its own, so the GitHub App
 // answers (cmd/ctx); a source that cannot answer something says so and the check
 // that needs it does not hold.
 type CodeSource interface {
-	// Head is the default branch and the commit it points at now.
-	Head(ctx context.Context, project string) (branch, sha string, err error)
-	// File is the file at the commit; found is false when there is none.
-	File(ctx context.Context, project, sha, path string) (content []byte, found bool, err error)
+	// Head is the branch ("" is the default branch of the repository) and its commit.
+	Head(ctx context.Context, project, branch string) (Head, error)
+	// File is what is at the path at the commit; the content only for FileFound.
+	File(ctx context.Context, project, sha, path string) (content []byte, state FileState, err error)
 	// Symbol says whether the symbol occurs in the code at the commit. complete is
 	// false when the source cannot search all of the code: then an absence proves
 	// nothing and no check rests on it.
 	Symbol(ctx context.Context, project, sha, symbol string) (found, complete bool, err error)
+	// CI is the state of all checks of the commit as the source sees them now:
+	// "success", "failure", "pending", or "" when there are none.
+	CI(ctx context.Context, project, sha string) (string, error)
 }
 
 // GardenerCheckName is the block of the machine check.
@@ -79,7 +102,27 @@ const (
 	heldModelFailed = "model_failed"
 	heldBudget      = "budget"
 	heldCap         = "cap"
+	heldApply       = "apply_refused"
+	heldNoRequired  = "no_required_checks"
+	heldCIPending   = "ci_pending"
+	heldTooFresh    = "too_fresh"
+	heldNotNote     = "not_a_note"
+	heldChanged     = "entry_changed"
+	heldNeverSeen   = "path_never_seen"
+	heldModelUnkown = "model_unknown"
+	heldReadCap     = "read_cap"
 )
+
+// DefaultCheckAlias is the alias of the second model when the owner's policy
+// names none.
+const DefaultCheckAlias = "gründlich"
+
+// checkMinCommitAge is how old the commit a test is judged at has to be: CI
+// results of a commit that has just been made are not yet the last word.
+var checkMinCommitAge = 30 * time.Minute
+
+// maxFileReads bounds the files one run reads from the source.
+const maxFileReads = 60
 
 // maxJudgeCalls bounds the calls of the second model in one run, whatever the
 // caps say: a model that refuses everything must not be asked for ever.
@@ -101,8 +144,10 @@ type judgeQuestion struct {
 	// entry, the thing that is gone), so that a quote of any other sentence of the
 	// entry, one a stranger wrote to be quoted, proves nothing.
 	MustName []string
-	// GardenerModel is the model the gardener's run used, "" when not known.
-	GardenerModel string
+	// JudgeAlias is the alias of the second model from the owner's policy;
+	// GardenerAlias the alias the gardener of the namespace runs on, "" when it
+	// runs on no alias (its model is then not known).
+	JudgeAlias, GardenerAlias string
 }
 
 type judgeAnswer struct {
@@ -116,7 +161,22 @@ type judgeAnswer struct {
 // judgeFunc asks the second model; tests put their own in its place.
 type judgeFunc func(ctx context.Context, in Input, q judgeQuestion) (judgeAnswer, error)
 
-var errSameModel = errors.New("the second model is the gardener's own")
+var (
+	errSameModel    = errors.New("the second model is the gardener's own")
+	errModelUnknown = errors.New("the gardener's model is not known, independence cannot be shown")
+)
+
+// independent says whether the second model is another one than the gardener's.
+// What is not known holds the proposal back: no comparison is no independence.
+func independent(gardener, judge Resolved) error {
+	if strings.TrimSpace(gardener.Model) == "" || strings.TrimSpace(judge.Model) == "" {
+		return errModelUnknown
+	}
+	if strings.EqualFold(gardener.Model, judge.Model) {
+		return errSameModel
+	}
+	return nil
+}
 
 // GardenerCheck is the block of the machine check.
 var GardenerCheck = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOutcome, error) {
@@ -182,7 +242,7 @@ func runGardenerCheckCI(ctx context.Context, in Input, judge judgeFunc, ci ciFun
 		return done("", "", fmt.Sprintf("not switched on, nothing changed; %d proposals of the gardener wait", n)), nil
 	}
 	if in.Code == nil {
-		return done("", "", "no way to read the default branch (the GitHub App is not set up); nothing taken over"), nil
+		return done("", "", "no way to read the code (the GitHub App is not set up); nothing taken over"), nil
 	}
 	props, err := st.OpenGardenerProposals(project, 200)
 	if err != nil {
@@ -196,16 +256,33 @@ func runGardenerCheckCI(ctx context.Context, in Input, judge judgeFunc, ci ciFun
 	if left := store.GardenerCheckCaps.PerDay - st.GardenerCheckCountSince(project, time.Now().UTC().Add(-24*time.Hour)); left < room {
 		room = left
 	}
-	branch, sha, err := in.Code.Head(ctx, project)
-	if err != nil || sha == "" {
+	// The default branch of GitHub can be far behind the branch the work happens
+	// on: both are read, and the owner names the second one.
+	def, err := in.Code.Head(ctx, project, "")
+	if err != nil || def.SHA == "" {
 		return done("", "", "the default branch could not be read; nothing taken over"), nil
 	}
-	_ = branch
-	c := &checker{ctx: ctx, in: in, st: st, project: project, sha: sha, policy: policy, judge: judge, ci: ci, files: map[string]fileRead{}}
+	work := def
+	if b := policy.CheckBranch(project); b != "" && b != def.Branch {
+		if work, err = in.Code.Head(ctx, project, b); err != nil || work.SHA == "" {
+			return done("", "", "the working branch could not be read; nothing taken over"), nil
+		}
+	}
+	gardenerAlias := ""
+	if p, ok := st.ProjectByRemote(project); ok {
+		if g, ok := st.GardenSettingsFor(p.OrgID); ok {
+			gardenerAlias = g.ModelAlias
+		}
+	}
+	judgeAlias := policy.CheckJudgeAlias
+	if judgeAlias == "" {
+		judgeAlias = DefaultCheckAlias
+	}
+	c := &checker{ctx: ctx, in: in, st: st, project: project, def: def, work: work, policy: policy, judge: judge, ci: ci, files: map[string]fileRead{}}
 	var prompts, outputs []string
 	calls := 0
 	for _, p := range props {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || c.aborted {
 			break
 		}
 		kind, ok := gardenerKindOf(p)
@@ -236,7 +313,7 @@ func runGardenerCheckCI(ctx context.Context, in Input, judge judgeFunc, ci ciFun
 			continue
 		}
 		calls++
-		cs.q.GardenerModel = c.gardenerModel(p)
+		cs.q.JudgeAlias, cs.q.GardenerAlias = judgeAlias, gardenerAlias
 		ans, err := judge(ctx, in, cs.q)
 		if ans.Prompt != "" {
 			prompts = append(prompts, ans.Prompt)
@@ -245,6 +322,9 @@ func runGardenerCheckCI(ctx context.Context, in Input, judge judgeFunc, ci ciFun
 		switch {
 		case errors.Is(err, errSameModel):
 			tally.hold(heldSameModel)
+			continue
+		case errors.Is(err, errModelUnknown):
+			tally.hold(heldModelUnkown)
 			continue
 		case err != nil:
 			tally.hold(heldModelFailed)
@@ -264,14 +344,19 @@ func runGardenerCheckCI(ctx context.Context, in Input, judge judgeFunc, ci ciFun
 			continue
 		}
 		cs.apply.Project, cs.apply.NoteID, cs.apply.Kind = project, p.Note.ID, kind
-		cs.apply.Check, cs.apply.Quote, cs.apply.Model, cs.apply.Commit, cs.apply.RunID = cs.check, quote, ans.Model, sha, in.Run.ID
+		cs.apply.Check, cs.apply.Quote, cs.apply.Model, cs.apply.Commit, cs.apply.RunID = cs.check, quote, ans.Model, cs.refs, in.Run.ID
 		if _, err := AcceptByCheck(st, cs.apply); err != nil {
-			// Decided meanwhile, edited, or the day is full: not ours.
-			tally.hold(heldCap)
+			// Decided meanwhile, edited, or the day is full: the store refused.
+			tally.hold(heldApply)
 			continue
 		}
 		tally.Taken++
 		tally.TakenIDs = append(tally.TakenIDs, p.Note.ID)
+	}
+	if c.aborted {
+		// A refusal of GitHub (rate limit, missing right) ends the run: the rest of the
+		// proposals wait for the next one instead of being asked for again.
+		tally.hold(heldReadFailed)
 	}
 	result := tally.String()
 	if in.Run.DryRun {
@@ -366,48 +451,67 @@ func gardenTitle(title string) (label string, ids []int64, subject string, ok bo
 
 type fileRead struct {
 	content []byte
-	found   bool
+	state   FileState
 	err     error
 }
 
 type checker struct {
-	ctx     context.Context
-	in      Input
-	st      *store.Store
-	project string
-	sha     string
-	policy  store.WorkflowPolicy
-	judge   judgeFunc
-	ci      ciFunc
-	files   map[string]fileRead
+	ctx      context.Context
+	in       Input
+	st       *store.Store
+	project  string
+	def      Head
+	work     Head
+	policy   store.WorkflowPolicy
+	judge    judgeFunc
+	ci       ciFunc
+	files    map[string]fileRead
+	reads    int
+	aborted  bool
+	curRefs  string
+	lastNote store.Knowledge
 }
 
-// checked is a proposal that passed its mechanical check: the check's name, what
-// the second model is asked and the effect to apply.
+// checked is a proposal that passed its mechanical check: the check's name, the
+// branches and commits it was made at, what the second model is asked and the
+// effect to apply.
 type checked struct {
 	check string
+	refs  string
 	q     judgeQuestion
 	apply store.GardenerCheckApply
 }
 
-func (c *checker) file(p string) fileRead {
-	if f, ok := c.files[p]; ok {
+var errReadCap = errors.New("the run has read as many files as it may")
+
+// file reads a path at a commit of the source, at most maxFileReads times a run,
+// and not again after GitHub refused (a rate limit or a missing right): then every
+// further read fails at once.
+func (c *checker) file(h Head, p string) fileRead {
+	key := h.SHA + "\x00" + p
+	if f, ok := c.files[key]; ok {
 		return f
 	}
-	content, found, err := c.in.Code.File(c.ctx, c.project, c.sha, p)
-	f := fileRead{content: content, found: found, err: err}
-	c.files[p] = f
+	if c.aborted {
+		return fileRead{err: errReadCap}
+	}
+	if c.reads >= maxFileReads {
+		return fileRead{err: errReadCap}
+	}
+	c.reads++
+	content, state, err := c.in.Code.File(c.ctx, c.project, h.SHA, p)
+	if err != nil {
+		var rl *forge.RateLimitError
+		if errors.As(err, &rl) || errors.Is(err, forge.ErrRateLimited) || errors.Is(err, forge.ErrPermissionMissing) {
+			c.aborted = true
+		}
+	}
+	f := fileRead{content: content, state: state, err: err}
+	c.files[key] = f
 	return f
 }
 
-// gardenerModel is the model the gardener's own run used for the proposal.
-func (c *checker) gardenerModel(p store.GardenerProposal) string {
-	run, _, err := c.st.WorkflowRunByID(p.Result.RunID)
-	if err != nil {
-		return ""
-	}
-	return run.Model
-}
+func branchRef(h Head) string { return h.Branch + "@" + h.SHA }
 
 // vouched: the note is the gardener's, unedited, of this project, and is what its
 // reference says (the store checks it once more when it applies the takeover).
@@ -418,6 +522,20 @@ func (c *checker) vouched(p store.GardenerProposal) bool {
 	}
 	history, err := c.st.KnowledgeHistory(k.ID)
 	return err == nil && len(history) == 0 && p.Result.Owner == 0
+}
+
+// target says why the entry a note is about is not the machine's to judge, "" if
+// it is: held back from the project, or changed after the note was written.
+func (c *checker) target(k store.Knowledge, note store.Knowledge) string {
+	if c.st.EntryHeldBack(k) {
+		return heldUnvouched
+	}
+	changed, err1 := time.Parse(time.RFC3339Nano, k.UpdatedAt)
+	written, err2 := time.Parse(time.RFC3339Nano, note.CreatedAt)
+	if err1 != nil || err2 != nil || changed.After(written) {
+		return heldChanged
+	}
+	return ""
 }
 
 func (c *checker) mechanical(kind string, p store.GardenerProposal) (checked, string) {
@@ -470,8 +588,8 @@ func codeText(p string, content []byte) (string, bool) {
 	return b.String(), b.Len() > 0
 }
 
-// description: the description fits the blob of the file on the default branch,
-// and the file has none.
+// description: the description fits the blob of the file on the branch the work
+// happens on, and the file has none.
 func (c *checker) description(p store.GardenerProposal) (checked, string) {
 	n := p.Note
 	file, found := strings.CutPrefix(n.SessionRef, refGhost)
@@ -510,12 +628,14 @@ func (c *checker) description(p store.GardenerProposal) (checked, string) {
 	if _, err := c.st.GhostFileByPath(c.project, file); err == nil {
 		return checked{}, heldHasText
 	}
-	f := c.file(file)
+	f := c.file(c.work, file)
 	switch {
 	case f.err != nil:
 		return checked{}, heldReadFailed
-	case !f.found:
+	case f.state == FileMissing:
 		return checked{}, heldStaleBlob
+	case f.state == FileOther:
+		return checked{}, heldNotCode
 	}
 	hash := sha256.Sum256(f.content)
 	if blobOf(f.content) != blob || hex.EncodeToString(hash[:]) != sum {
@@ -525,42 +645,125 @@ func (c *checker) description(p store.GardenerProposal) (checked, string) {
 	if !ok {
 		return checked{}, heldNotCode
 	}
-	return checked{check: "description_fits_blob",
+	return checked{check: "description_fits_blob", refs: branchRef(c.work),
 		q:     judgeQuestion{Kind: store.CheckKindDescription, Claim: desc, Code: cut(code, maxCheckCode)},
 		apply: store.GardenerCheckApply{Path: file, Description: desc, SHA: sum, Blob: blob, Lines: lines}}, ""
 }
 
-// ciGreen says whether the last CI run of the commit is green: some check ran
-// and none of them failed, was cancelled or waits for somebody.
-func (c *checker) ciGreen() (bool, string) {
-	results, err := c.ci(c.project, c.sha)
+// ciGreen says whether the CI of the commit is green the way the owner defined
+// it: the checks the owner named as required have each a successful result, none
+// of the results failed, the source sees every check of the commit finished and
+// successful, and the commit is not so fresh that its results are not final yet.
+// Without a named required check nothing is green.
+func (c *checker) ciGreen(h Head) (bool, string) {
+	if len(c.policy.CheckRequired) == 0 {
+		return false, heldNoRequired
+	}
+	if h.At.IsZero() || time.Since(h.At) < checkMinCommitAge {
+		return false, heldTooFresh
+	}
+	switch state, err := c.in.Code.CI(c.ctx, c.project, h.SHA); {
+	case err != nil:
+		return false, heldReadFailed
+	case state == "pending":
+		return false, heldCIPending
+	case state == "failure":
+		return false, heldCIRed
+	case state != "success":
+		return false, heldNoCI
+	}
+	results, err := c.ci(c.project, h.SHA)
 	if err != nil || len(results) == 0 {
 		return false, heldNoCI
 	}
-	green := 0
 	for _, r := range results {
 		switch r.Conclusion {
-		case "success":
-			green++
-		case "neutral", "skipped":
+		case "success", "neutral", "skipped":
 		default:
 			return false, heldCIRed
 		}
 	}
-	if green == 0 {
-		return false, heldNoCI
+	for _, req := range c.policy.CheckRequired {
+		ok := false
+		for _, r := range results {
+			if r.Conclusion == "success" && (r.Name == req || (strings.HasPrefix(req, "app:") && req == "app:"+strconv.FormatInt(r.AppID, 10))) {
+				ok = true
+			}
+		}
+		if !ok {
+			return false, heldNoCI
+		}
 	}
 	return true, ""
 }
 
-// checkTestDecl are the ways a test function is declared in the languages we read.
-var checkTestDecl = map[string]string{
-	".go": `(?m)^func\s+%s\s*\(`, ".py": `(?m)^\s*(?:async\s+)?def\s+%s\s*\(`,
-	".rs": `(?m)^\s*(?:pub\s+)?(?:async\s+)?fn\s+%s\s*\(`, ".rb": `(?m)^\s*def\s+%s\b`,
+// goTestFunc finds a test function of Go: func TestX(t *testing.T) declared at the
+// start of a line, with strings blanked out so that one inside a string is none,
+// and whose first statement is not a skip.
+func goTestFunc(code, name string) bool {
+	re := regexp.MustCompile(`(?m)^func\s+` + regexp.QuoteMeta(name) + `\s*\(\s*\w+\s+\*testing\.T\s*\)\s*\{(\s*\w+\.Skip\w*\s*\()?`)
+	m := re.FindStringSubmatch(goBlank(code))
+	return m != nil && m[1] == ""
 }
 
-// test: the test the note names exists in the code and the last CI run of the
-// commit is green. Only then is the pitfall recorded as covered by it.
+// goBlank blanks out of the source of a Go file everything that is not code:
+// comments and the inside of string, raw string and character literals (raw strings
+// and block comments may span lines). Newlines stay, so lines stay lines.
+func goBlank(src string) string {
+	b := []byte(src)
+	blank := func(from, to int) {
+		for k := from; k < to && k < len(b); k++ {
+			if b[k] != '\n' {
+				b[k] = ' '
+			}
+		}
+	}
+	for i := 0; i < len(b); {
+		switch {
+		case b[i] == '/' && i+1 < len(b) && b[i+1] == '/':
+			j := i
+			for j < len(b) && b[j] != '\n' {
+				j++
+			}
+			blank(i, j)
+			i = j
+		case b[i] == '/' && i+1 < len(b) && b[i+1] == '*':
+			j := i + 2
+			for j+1 < len(b) && !(b[j] == '*' && b[j+1] == '/') {
+				j++
+			}
+			j = min(j+2, len(b))
+			blank(i, j)
+			i = j
+		case b[i] == '`':
+			j := i + 1
+			for j < len(b) && b[j] != '`' {
+				j++
+			}
+			blank(i+1, j)
+			i = min(j+1, len(b))
+		case b[i] == '"' || b[i] == '\'':
+			q := b[i]
+			j := i + 1
+			for j < len(b) && b[j] != q && b[j] != '\n' {
+				if b[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			blank(i+1, j)
+			i = min(j+1, len(b))
+		default:
+			i++
+		}
+	}
+	return string(b)
+}
+
+// test: the test the note names is a real test function of Go in the code at the
+// branch the work happens on, and the CI of that commit is green. Only then is the
+// pitfall recorded as covered by it. Another language has no check that is
+// mechanical enough: it is never taken over.
 func (c *checker) test(p store.GardenerProposal) (checked, string) {
 	n := p.Note
 	rest, _ := strings.CutPrefix(n.SessionRef, refRegression)
@@ -578,36 +781,38 @@ func (c *checker) test(p store.GardenerProposal) (checked, string) {
 		}
 	}
 	file, name, _ := strings.Cut(test, ":")
-	if !gardenTestRe.MatchString(test) || len(test) > 300 || !store.ValidGhostPath(file) || !strings.Contains(strings.ToLower(file), "test") {
+	if !gardenTestRe.MatchString(test) || len(test) > 300 || !store.ValidGhostPath(file) {
 		return checked{}, heldUnvouched
 	}
 	pit, err := c.st.KnowledgeByID(id)
 	if err != nil || pit.Type != "pitfall" || pit.Scope.Project != c.project || (pit.Status != "active" && pit.Status != "stale") || pit.RegressionState != "" {
 		return checked{}, heldUnvouched
 	}
-	pattern, known := checkTestDecl[strings.ToLower(path.Ext(file))]
-	if !known || (path.Ext(file) == ".go" && (!strings.HasPrefix(name, "Test") || !strings.HasSuffix(file, "_test.go"))) {
+	if why := c.target(pit, n); why != "" {
+		return checked{}, why
+	}
+	if !strings.HasSuffix(file, "_test.go") || !strings.HasPrefix(name, "Test") {
 		return checked{}, heldNoCheck
 	}
-	f := c.file(file)
+	f := c.file(c.work, file)
 	switch {
 	case f.err != nil:
 		return checked{}, heldReadFailed
-	case !f.found:
+	case f.state != FileFound:
 		return checked{}, heldNoTest
 	}
 	code, ok := codeText(file, f.content)
 	if !ok {
 		return checked{}, heldNotCode
 	}
-	if !regexp.MustCompile(fmt.Sprintf(pattern, regexp.QuoteMeta(name))).MatchString(code) {
+	if !goTestFunc(string(f.content), name) {
 		return checked{}, heldNoTest
 	}
-	if green, why := c.ciGreen(); !green {
+	if green, why := c.ciGreen(c.work); !green {
 		return checked{}, why
 	}
-	return checked{check: "test_in_code_and_ci_green",
-		q:     judgeQuestion{Kind: store.CheckKindTest, Claim: "Pitfall: " + pit.Title + "\n\n" + pit.Body + "\n\nTest named: " + test, Code: cut(code, maxCheckCode)},
+	return checked{check: "test_in_code_and_ci_green", refs: branchRef(c.work),
+		q:     judgeQuestion{Kind: store.CheckKindTest, Claim: "Pitfall: " + pit.Title + "\n\n" + pit.Body + "\n\nTest named: " + test, Code: cut(code, maxCheckCode), MustName: []string{name}},
 		apply: store.GardenerCheckApply{PitfallID: id, Test: test}}, ""
 }
 
@@ -642,8 +847,19 @@ func namedRefs(text string) (paths, symbols []string) {
 	return paths, symbols
 }
 
-// stale: the entry names paths or symbols, and none of them is there at the state
-// of the default branch any more.
+// heads are the branches an absence has to hold on: the default branch and, when
+// the owner named one, the branch the work happens on.
+func (c *checker) heads() []Head {
+	if c.work.SHA == c.def.SHA {
+		return []Head{c.def}
+	}
+	return []Head{c.def, c.work}
+}
+
+// stale: the entry is a note that names paths or symbols, every one of them lay in
+// the repository once, and none of them is there any more on the default branch
+// and on the branch the work happens on. Nothing that exists in any form (a
+// directory, a link, a submodule) counts as gone.
 func (c *checker) stale(p store.GardenerProposal) (checked, string) {
 	n := p.Note
 	raw, _ := strings.CutPrefix(n.SessionRef, refCheck)
@@ -653,9 +869,19 @@ func (c *checker) stale(p store.GardenerProposal) (checked, string) {
 		return checked{}, heldUnvouched
 	}
 	k, err := c.st.KnowledgeByID(id)
-	// An entry a person verified is theirs to call outdated.
+	// An entry a person verified is theirs to call outdated, and a pitfall or a
+	// decision does not become outdated because a path went.
 	if err != nil || k.Scope.Project != c.project || k.Status != "active" || k.Confidence == "verified" {
 		return checked{}, heldUnvouched
+	}
+	if k.Type != "note" {
+		return checked{}, heldNotNote
+	}
+	if why := c.target(k, n); why != "" {
+		return checked{}, why
+	}
+	if created, err := time.Parse(time.RFC3339Nano, n.CreatedAt); err != nil || time.Since(created) < store.GardenerCheckStaleDelay {
+		return checked{}, heldTooFresh
 	}
 	paths, symbols := namedRefs(k.Title + "\n" + k.Body)
 	if len(paths)+len(symbols) == 0 {
@@ -663,30 +889,41 @@ func (c *checker) stale(p store.GardenerProposal) (checked, string) {
 	}
 	var gone []string
 	for _, pth := range paths {
-		f := c.file(pth)
-		switch {
-		case f.err != nil:
-			return checked{}, heldReadFailed
-		case f.found:
-			return checked{}, heldStillThere
+		if !c.st.GhostPathEverSeen(c.project, pth) {
+			return checked{}, heldNeverSeen
+		}
+		for _, h := range c.heads() {
+			f := c.file(h, pth)
+			switch {
+			case f.err != nil:
+				return checked{}, heldReadFailed
+			case f.state != FileMissing:
+				return checked{}, heldStillThere
+			}
 		}
 		gone = append(gone, pth)
 	}
 	for _, sym := range symbols {
-		found, complete, err := c.in.Code.Symbol(c.ctx, c.project, c.sha, sym)
-		switch {
-		case err != nil:
-			return checked{}, heldReadFailed
-		case !complete:
-			return checked{}, heldNoSearch
-		case found:
-			return checked{}, heldStillThere
+		for _, h := range c.heads() {
+			found, complete, err := c.in.Code.Symbol(c.ctx, c.project, h.SHA, sym)
+			switch {
+			case err != nil:
+				return checked{}, heldReadFailed
+			case !complete:
+				return checked{}, heldNoSearch
+			case found:
+				return checked{}, heldStillThere
+			}
 		}
 		gone = append(gone, sym)
 	}
+	var refs []string
+	for _, h := range c.heads() {
+		refs = append(refs, branchRef(h))
+	}
 	// What is gone has no code to quote: the quote is the entry's own sentence that
 	// names it, and its absence is what the program proved.
-	return checked{check: "named_reference_gone",
+	return checked{check: "named_reference_gone", refs: strings.Join(refs, " "),
 		q:     judgeQuestion{Kind: store.CheckKindStale, Claim: "Entry: " + k.Title + "\n\n" + k.Body + "\n\nNo longer in the code: " + strings.Join(gone, ", "), Code: k.Title + "\n" + k.Body, FromEntry: true, MustName: gone},
 		apply: store.GardenerCheckApply{EntryID: id}}, ""
 }
@@ -726,7 +963,7 @@ const judgeSystem = `You are the second, independent check of a claim a tool mad
 
 var judgeTasks = map[string]string{
 	store.CheckKindDescription: "Task: the claim is a description of the file whose code is below. Agree only if everything the description says about what the file does is shown by the code.",
-	store.CheckKindTest:        "Task: the claim is a pitfall (a failure that happened) and the name of a test. The code below is the file of the test. Agree only if the test exercises exactly the failure the pitfall describes.",
+	store.CheckKindTest:        "Task: the claim is a pitfall (a failure that happened) and the name of a test. The code below is the file of the test. Agree only if the test exercises exactly the failure the pitfall describes. Your quote must begin with the declaration line of the test function (func TestName...) and go on with its first lines.",
 	store.CheckKindStale:       "Task: the claim is a knowledge entry that names things a program has just proven to be gone from the code. Agree only if the entry's point depends on them, so that it is outdated. Quote from the entry the sentence that names what is gone.",
 }
 
@@ -740,9 +977,16 @@ func judgeUser(q judgeQuestion) string {
 // the template) through the proxy. A model that is the gardener's own is not an
 // independent second opinion.
 func modelJudge(ctx context.Context, in Input, q judgeQuestion) (judgeAnswer, error) {
-	alias := DefaultModelAlias
-	if in.Def != nil && in.Def.Model != "" {
-		alias = in.Def.Model
+	// The alias is the owner's, from the policy; a workflow file does not choose
+	// the model that checks the gardener.
+	alias := q.JudgeAlias
+	if alias == "" {
+		alias = DefaultCheckAlias
+	}
+	// The gardener's model is what its alias stands for now; a gardener that runs on
+	// no alias has a model nobody can name, and independence cannot be shown.
+	if q.GardenerAlias == "" {
+		return judgeAnswer{}, errModelUnknown
 	}
 	if in.AI == nil {
 		return judgeAnswer{}, errors.New("this run has no model access")
@@ -751,8 +995,13 @@ func modelJudge(ctx context.Context, in Input, q judgeQuestion) (judgeAnswer, er
 	if err != nil {
 		return judgeAnswer{}, err
 	}
-	if q.GardenerModel != "" && strings.EqualFold(q.GardenerModel, resolved.Model) {
-		return judgeAnswer{}, errSameModel
+	// An alias that does not resolve is not known either: the proposal is held back.
+	gardener, err := in.AI.Resolve(ctx, q.GardenerAlias)
+	if err != nil {
+		return judgeAnswer{}, errModelUnknown
+	}
+	if err := independent(gardener, resolved); err != nil {
+		return judgeAnswer{}, err
 	}
 	user := judgeUser(q)
 	ans := judgeAnswer{Model: resolved.Model, Prompt: "SYSTEM\n" + judgeSystem + "\n\nUSER\n" + user}

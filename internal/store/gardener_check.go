@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -58,6 +59,78 @@ const GardenerCheckBy = "maschinell geprüft (" + GardenerCheckEditor + ")"
 // of the gardener was adopted; the undo of a person's adoption recognizes it
 // the same way, so both take back exactly what they wrote.
 const gardenGhostNoteRef = "gardener:ghost-note:"
+
+// GardenerCheckStaleDelay is how long a proposal of "outdated" waits before the
+// machine takes it over: a day in which a person or the next run may still
+// say otherwise. A variable so that a test need not wait.
+var GardenerCheckStaleDelay = 24 * time.Hour
+
+var (
+	aliasRe    = regexp.MustCompile(`^[\p{L}0-9][\p{L}0-9_.\-]{0,39}$`)
+	requiredRe = regexp.MustCompile(`^(?:app:[0-9]{1,12}|[A-Za-z0-9][A-Za-z0-9 ._/:()#,+\-@]{0,79})$`)
+)
+
+// checkGardenerCheckPolicy holds what the owner typed for the machine check to its shape.
+func checkGardenerCheckPolicy(p WorkflowPolicy) error {
+	if p.CheckJudgeAlias != "" && !aliasRe.MatchString(p.CheckJudgeAlias) {
+		return ErrWorkflowSettings
+	}
+	if len(p.CheckRequired) > 20 || len(p.CheckBranches) > 200 {
+		return ErrWorkflowSettings
+	}
+	for _, r := range p.CheckRequired {
+		// An App is named by its number; a name is a name, not an App in disguise.
+		if num, isApp := strings.CutPrefix(r, "app:"); isApp {
+			if _, err := strconv.ParseUint(num, 10, 40); err != nil || num == "" || len(num) > 12 {
+				return ErrWorkflowSettings
+			}
+		} else if !requiredRe.MatchString(r) {
+			return ErrWorkflowSettings
+		}
+	}
+	for project, branch := range p.CheckBranches {
+		if norm, err := normalizeRemote(project); err != nil || norm != project || strings.Count(norm, "/") != 2 {
+			return ErrWorkflowSettings
+		}
+		if _, ok := cleanRef(branch); !ok || strings.HasPrefix(branch, "-") || strings.Contains(branch, "..") {
+			return ErrWorkflowSettings
+		}
+	}
+	return nil
+}
+
+// CheckBranch is the branch the work of a project happens on, "" when the owner
+// named none.
+func (p WorkflowPolicy) CheckBranch(project string) string {
+	return p.CheckBranches[scopeNormalize(project)]
+}
+
+// GhostPathEverSeen says whether a path was ever described in the project, now or
+// in an earlier version: the proof that it once lay in the repository.
+func (s *Store) GhostPathEverSeen(project, path string) bool {
+	if s.reader != nil {
+		return s.reader.GhostPathEverSeen(project, path)
+	}
+	var n int
+	_ = s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM ghost_files WHERE project=? AND path=?) + (SELECT COUNT(*) FROM ghost_file_versions WHERE project=? AND path=?)`,
+		scopeNormalize(project), path, scopeNormalize(project), path).Scan(&n)
+	return n > 0
+}
+
+// EntryHeldBack says whether an entry is held back from the project (a
+// quarantined distilled entry, or one a reviewer has not released): not the
+// machine's to judge.
+func (s *Store) EntryHeldBack(k Knowledge) bool {
+	if s.reader != nil {
+		return s.reader.EntryHeldBack(k)
+	}
+	// Quarantined distilled knowledge is held back whether or not it names a session.
+	if k.Origin == "distilled" && k.Confidence == "quarantined" {
+		return true
+	}
+	_, held := s.heldIndex()[HeldKnowledge][k.ID]
+	return held
+}
 
 // ErrGardenerCheck: the proposal is not (or no longer) what the check may take
 // over; nothing was changed.
@@ -256,8 +329,11 @@ func (s *Store) ApplyGardenerCheck(in GardenerCheckApply) (GardenerCheckRecord, 
 	if _, ok := s.GardenerCheckOfNote(note.ID); ok {
 		return GardenerCheckRecord{}, ErrGardenerCheck
 	}
+	if !s.targetBelongsToNote(in, note) {
+		return GardenerCheckRecord{}, ErrGardenerCheck
+	}
 	rec := GardenerCheckRecord{Project: project, NoteID: note.ID, Kind: in.Kind, Check: cutRunes(in.Check, 80), Quote: cutRunes(strings.TrimSpace(in.Quote), 400),
-		Model: cutRunes(in.Model, 80), Commit: cutRunes(in.Commit, 64), RunID: in.RunID}
+		Model: cutRunes(in.Model, 80), Commit: cutRunes(in.Commit, 200), RunID: in.RunID}
 	revert, err := s.applyCheckEffect(&rec, in, note)
 	if err != nil {
 		return GardenerCheckRecord{}, err
@@ -294,6 +370,41 @@ func (s *Store) ApplyGardenerCheck(in GardenerCheckApply) (GardenerCheckRecord, 
 		return fail(err)
 	}
 	return rec, nil
+}
+
+// targetBelongsToNote holds the entry or pitfall the caller names to the one the
+// note's own reference names, and the entry to what the note judged: it is not
+// held back, and nobody changed it after the note was written. For an outdated
+// entry only a note, and only after a day of waiting.
+func (s *Store) targetBelongsToNote(in GardenerCheckApply, note Knowledge) bool {
+	var id int64
+	switch in.Kind {
+	case CheckKindStale:
+		id = in.EntryID
+		if raw, ok := strings.CutPrefix(note.SessionRef, "gardener:check-knowledge:"); !ok || raw != strconv.FormatInt(id, 10) {
+			return false
+		}
+		if created, err := time.Parse(time.RFC3339Nano, note.CreatedAt); err != nil || time.Since(created) < GardenerCheckStaleDelay {
+			return false
+		}
+	case CheckKindTest:
+		id = in.PitfallID
+		if raw, ok := strings.CutPrefix(note.SessionRef, "gardener:regression:"); !ok || !strings.HasPrefix(raw, strconv.FormatInt(id, 10)+":") {
+			return false
+		}
+	default:
+		return true
+	}
+	k, err := s.KnowledgeByID(id)
+	if err != nil || s.EntryHeldBack(k) {
+		return false
+	}
+	if in.Kind == CheckKindStale && k.Type != "note" {
+		return false
+	}
+	changed, err1 := time.Parse(time.RFC3339Nano, k.UpdatedAt)
+	written, err2 := time.Parse(time.RFC3339Nano, note.CreatedAt)
+	return err1 == nil && err2 == nil && !changed.After(written)
 }
 
 // applyCheckEffect writes the effect of the kind and fills the target, before
@@ -468,7 +579,7 @@ const GardenerCheckBlock = "ghosttree/gardener-check"
 // workflowUsesBlockTx says whether the workflow of a trigger runs the block: it
 // names the block itself, or its stored definition does.
 func workflowUsesBlockTx(q rowQuerier, project, workflow, block string) bool {
-	if strings.HasPrefix(workflow, block) {
+	if name, _, _ := strings.Cut(workflow, "@"); name == block {
 		return true
 	}
 	var uses string

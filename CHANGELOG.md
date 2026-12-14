@@ -76,7 +76,15 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   word and the quote is found in the code without comments (for an outdated entry
   it must name what is gone), the owner ticked the kind in the workflow policy
   (all off by default), the proposal comes from no private session, and the caps
-  hold (10 per run, 25 per day and project). Corrections, duplicates,
+  hold (10 per run, 25 per day and project). The owner also names, in the same
+  policy, the alias of the second model (it has to be another model than the
+  gardener's; a gardener on no alias holds everything back), the required CI
+  checks (none named, no test is taken over; a name or `app:<number>`), and per
+  repository the branch the work happens on: an entry is outdated only if the
+  path is gone on the default branch and on that one, and only for a note whose
+  paths were once described, after a day's wait. A directory, link or submodule
+  at the path counts as there. Test covers are for Go only, real test functions
+  that do not start with a skip. Corrections, duplicates,
   contradictions, a met criterion and a missing test are never taken over. A
   taken-over proposal is accepted as machine checked with the check and the quote
   on the run page, never as `verified`, and can be undone there; the owners get

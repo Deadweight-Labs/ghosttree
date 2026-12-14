@@ -623,6 +623,9 @@ type wfPolicyView struct {
 	// CheckGardener: which kinds of proposal of the gardener the machine check
 	// may take over (KN-5767).
 	CheckGardener []wfCheckChoice
+	// CheckAlias, CheckRequired (one per line) and CheckBranches (lines of
+	// "repository=branch") are the rest of the owner's choices for the check.
+	CheckAlias, CheckRequired, CheckBranches string
 	// Affects name the workflows that use what the choice is about.
 	AffectsInstruction, AffectsPrompt, AffectsResearch string
 	Kinds                                              []wfPolicyKind
@@ -704,6 +707,16 @@ func (a *app) wfPolicyViewOf(r *http.Request, org store.Org, p store.WorkflowPol
 	v := &wfPolicyView{DenyInstruction: p.DenyInstruction, DenyPrompt: p.DenyPrompt, DenyResearch: p.DenyResearch,
 		AffectsInstruction: wfAffects(l, use.instruction), AffectsPrompt: wfAffects(l, use.prompt), AffectsResearch: wfAffects(l, use.research),
 		AnyAuto: len(p.AutoKinds) > 0 || p.ReleaseKnowledge || len(p.CheckGardener) > 0, ReleaseKnowledge: p.ReleaseKnowledge}
+	v.CheckAlias, v.CheckRequired = p.CheckJudgeAlias, strings.Join(p.CheckRequired, "\n")
+	for _, project := range slices.Sorted(func(yield func(string) bool) {
+		for k := range p.CheckBranches {
+			if !yield(k) {
+				return
+			}
+		}
+	}) {
+		v.CheckBranches += project + "=" + p.CheckBranches[project] + "\n"
+	}
 	for _, k := range store.GardenerCheckKinds {
 		v.CheckGardener = append(v.CheckGardener, wfCheckChoice{Kind: k, Key: wfCheckKeys[k], On: p.CheckKind(k)})
 	}
@@ -727,6 +740,20 @@ func (a *app) orgWorkflowPolicySave(w http.ResponseWriter, r *http.Request) {
 	for _, k := range r.Form["deny_kind"] {
 		if slices.Contains(workflow.ResultKinds, k) && !slices.Contains(p.DenyKinds, k) {
 			p.DenyKinds = append(p.DenyKinds, k)
+		}
+	}
+	p.CheckJudgeAlias = strings.TrimSpace(r.FormValue("check_alias"))
+	for _, line := range strings.Split(r.FormValue("check_required"), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			p.CheckRequired = append(p.CheckRequired, line)
+		}
+	}
+	for _, line := range strings.Split(r.FormValue("check_branches"), "\n") {
+		if project, branch, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			if p.CheckBranches == nil {
+				p.CheckBranches = map[string]string{}
+			}
+			p.CheckBranches[strings.ToLower(strings.TrimSpace(project))] = strings.TrimSpace(branch)
 		}
 	}
 	for _, k := range r.Form["check_gardener"] {

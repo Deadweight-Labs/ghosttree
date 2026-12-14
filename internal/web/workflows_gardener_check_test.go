@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -29,6 +30,8 @@ func TestTheOwnerSwitchesTheGardenerCheckOnAndAReviewerUndoesATakeover(t *testin
 	_, settings := fetchPage(t, e.Owner, e.Base+"/ui/orgs?org=alpha&notice=workflow_policy")
 	mustContain(t, "settings", settings, `name="check_gardener" value="description"`, `name="check_gardener" value="stale" checked`)
 
+	store.GardenerCheckStaleDelay = 0
+	t.Cleanup(func() { store.GardenerCheckStaleDelay = 24 * time.Hour })
 	// The gardener files a note and a run of its own settles it as a result.
 	if _, err := e.St.AddPerson("gardener"); err != nil {
 		t.Fatal(err)

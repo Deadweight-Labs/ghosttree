@@ -95,6 +95,9 @@
 <label class="wfchk"><input type="checkbox" name="release_knowledge" value="1"{{if .ReleaseKnowledge}} checked{{end}}><span>{{t "wf.policy.release_knowledge"}}</span></label>
 <p class="muted">{{t "wf.policy.check_gardener"}}</p>
 {{range .CheckGardener}}<label class="wfchk"><input type="checkbox" name="check_gardener" value="{{.Kind}}"{{if .On}} checked{{end}}><span>{{t .Key}}</span></label>{{end}}
+<label class="wfchk"><span>{{t "wf.policy.check_alias"}}</span><input type="text" name="check_alias" value="{{.CheckAlias}}" maxlength="40"></label>
+<label class="wfchk"><span>{{t "wf.policy.check_required"}}</span><textarea name="check_required" rows="2">{{.CheckRequired}}</textarea></label>
+<label class="wfchk"><span>{{t "wf.policy.check_branches"}}</span><textarea name="check_branches" rows="2">{{.CheckBranches}}</textarea></label>
 <p class="wfwarn{{if .AnyAuto}} on{{end}}" role="note">{{mi "tri"}}<span>{{t "wf.policy.auto_warn"}}</span></p>
 <p class="muted">{{t "wf.policy.auto_members"}}</p></fieldset>
 </div>

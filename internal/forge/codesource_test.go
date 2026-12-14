@@ -52,7 +52,8 @@ func newFakeCode(t *testing.T) *fakeCode {
 	})
 	mux.HandleFunc("GET /repos/{o}/{r}/branches/{b}", func(w http.ResponseWriter, r *http.Request) {
 		record(r)
-		_ = json.NewEncoder(w).Encode(map[string]any{"commit": map[string]string{"sha": strings.ToUpper(codeHead)}})
+		record(r)
+		_ = json.NewEncoder(w).Encode(map[string]any{"commit": map[string]any{"sha": strings.ToUpper(codeHead), "commit": map[string]any{"committer": map[string]string{"date": "2026-12-01T10:00:00Z"}}}})
 	})
 	mux.HandleFunc("GET /repos/{o}/{r}/contents/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		record(r)
@@ -63,6 +64,10 @@ func newFakeCode(t *testing.T) *fakeCode {
 				"content": base64.StdEncoding.EncodeToString([]byte(text))})
 		case "a":
 			_, _ = w.Write([]byte(`[{"type":"file","name":"b.go"}]`))
+		case "link":
+			_, _ = w.Write([]byte(`{"type":"symlink","target":"a/b.go"}`))
+		case "vendor/mod":
+			_, _ = w.Write([]byte(`{"type":"submodule","submodule_git_url":"https://example.invalid/x.git"}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -77,24 +82,32 @@ func (f *fakeCode) app() *GitHubApp {
 }
 
 // The default branch and its commit come from the repository, with the contents
-// right and nothing else.
-func TestDefaultBranchHeadNamesTheBranchAndItsCommit(t *testing.T) {
+// right and nothing else; a named branch is asked by name and when it was made is
+// returned.
+func TestBranchHeadNamesTheBranchItsCommitAndItsTime(t *testing.T) {
 	f := newFakeCode(t)
-	branch, sha, err := f.app().DefaultBranchHead(context.Background(), 5, "github.com/Alpha/App")
-	if err != nil || branch != "dev" || sha != codeHead {
-		t.Fatalf("%q %q %v", branch, sha, err)
+	branch, sha, at, err := f.app().BranchHead(context.Background(), 5, "github.com/Alpha/App", "")
+	if err != nil || branch != "dev" || sha != codeHead || at.Year() != 2026 {
+		t.Fatalf("%q %q %v %v", branch, sha, at, err)
 	}
 	if len(f.tokens) != 1 || f.tokens[0] != "contents=read" {
 		t.Fatalf("tokens = %v", f.tokens)
 	}
-	if _, _, err := f.app().DefaultBranchHead(context.Background(), 5, "not-a-repo"); err == nil {
+	if branch, _, _, err = f.app().BranchHead(context.Background(), 5, "github.com/alpha/app", "feat/x"); err != nil || branch != "feat/x" {
+		t.Fatalf("%q %v", branch, err)
+	}
+	if f.paths[len(f.paths)-1] != "/repos/alpha/app/branches/feat%2Fx" {
+		t.Fatalf("paths = %v", f.paths)
+	}
+	if _, _, _, err := f.app().BranchHead(context.Background(), 5, "not-a-repo", ""); err == nil {
 		t.Fatal("a repository that is none was asked")
 	}
 }
 
-// A file comes back with its text and its blob; a path that is none, a directory
-// and a path that tries to leave the tree are "not there".
-func TestFileAtReadsAFileAndSaysMissingForAnythingElse(t *testing.T) {
+// A file comes back with its text and its blob. Nothing at the path is "missing";
+// a directory, a symbolic link and a submodule EXIST and have no blob; a path no
+// repository can have is refused, which is not "missing" either.
+func TestFileAtReadsAFileAndTellsMissingFromExistingWithoutABlob(t *testing.T) {
 	f := newFakeCode(t)
 	app := f.app()
 	content, blob, err := app.FileAt(context.Background(), 5, "github.com/alpha/app", codeHead, "a/b.go")
@@ -104,8 +117,16 @@ func TestFileAtReadsAFileAndSaysMissingForAnythingElse(t *testing.T) {
 	if len(f.paths) != 1 || f.paths[0] != "/repos/alpha/app/contents/a/b.go?ref="+codeHead {
 		t.Fatalf("paths = %v", f.paths)
 	}
-	for _, p := range []string{"a/missing.go", "a", "../etc/passwd", "a//b.go", "a/../b.go", ""} {
-		if _, _, err := app.FileAt(context.Background(), 5, "github.com/alpha/app", codeHead, p); !errors.Is(err, ErrFileMissing) {
+	if _, _, err := app.FileAt(context.Background(), 5, "github.com/alpha/app", codeHead, "a/missing.go"); !errors.Is(err, ErrFileMissing) {
+		t.Fatalf("missing: %v", err)
+	}
+	for _, p := range []string{"a", "link", "vendor/mod"} {
+		if _, _, err := app.FileAt(context.Background(), 5, "github.com/alpha/app", codeHead, p); !errors.Is(err, ErrNotAFile) {
+			t.Errorf("%q exists and is no file: %v", p, err)
+		}
+	}
+	for _, p := range []string{"../etc/passwd", "a//b.go", "a/../b.go", ""} {
+		if _, _, err := app.FileAt(context.Background(), 5, "github.com/alpha/app", codeHead, p); !errors.Is(err, ErrBadPath) {
 			t.Errorf("%q: %v", p, err)
 		}
 	}
