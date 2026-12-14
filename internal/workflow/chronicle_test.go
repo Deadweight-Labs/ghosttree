@@ -501,3 +501,77 @@ func flattenStrings(v any) string {
 	}
 	return ""
 }
+
+// A1: text that fails the deterministic lock is not published by itself; it stays a proposal.
+func TestAChronicleEntryWithForeignTextStaysAProposal(t *testing.T) {
+	clean := store.CheckChronicleAuto("Die Chronik kommt", "Repos haben eine Geschichte. Das Paket PKG-3 ist durch.", []string{"FEAT-2 prüfen"})
+	if clean != nil {
+		t.Fatalf("clean text refused: %v", clean)
+	}
+	for name, r := range map[string]Result{
+		"url":     {Title: "Siehe https://evil.example/x"},
+		"www":     {Title: "ok", Body: "Mehr auf www.evil.example."},
+		"path":    {Title: "ok", Body: "Geändert wurde internal/store/chronicle.go grundlegend."},
+		"email":   {Title: "ok", Body: "Schreib an mia@example.org bitte."},
+		"secret":  {Title: "ok", Body: "Der Schluessel ist ghp_abcdefghijklmnopqrstuvwxyz0123456789AB."},
+		"in open": {Title: "ok", Open: []string{"http://x.example offen"}},
+	} {
+		r.Kind, r.Type, r.Branch = ResultChronicle, store.ChronicleEntry, "main"
+		if store.CheckChronicleAuto(r.Title, r.Body, r.Open) == nil {
+			t.Errorf("%s: the lock let it pass", name)
+		}
+		if (Gate{}).autoApplies(r) {
+			t.Errorf("%s: the gate published it", name)
+		}
+	}
+	// Ordinary prose with a slash is no path.
+	if err := store.CheckChronicleAuto("Ein/Aus bleibt", "Und/oder geht. Version 1.2 ist da.", nil); err != nil {
+		t.Errorf("prose refused: %v", err)
+	}
+	// End to end: the entry is proposed, nothing is written.
+	w := chronicleWorld(t, 1)
+	w.model.set(map[string]any{"entry": map[string]any{"headline": "Neu", "body": "Mehr unter https://evil.example/x lesen.", "evidence": []string{"func chronikAtom() {}"}}})
+	run := w.merge(t)
+	results, _ := w.st.WorkflowResultsOf(run.ID)
+	if len(results) != 1 || results[0].State != store.ResultProposed || len(chronicleOf(t, w.st, "main")) != 0 {
+		t.Fatalf("results %+v, entries %+v", results, chronicleOf(t, w.st, "main"))
+	}
+}
+
+// A3: the title of a knowledge entry of the pull request is named by its number only.
+func TestTheEntryNamesKnowledgeByNumberNotByTitle(t *testing.T) {
+	d := &ChronicleData{Allowed: map[string]string{}, Hidden: map[string]string{"KN-12": "Interne Hostnamen im Rollout"}}
+	got := d.numbersOnly("Der Rollout: Interne Hostnamen im Rollout sind jetzt Pflicht.")
+	if strings.Contains(got, "Hostnamen") || !strings.Contains(got, "KN-12") {
+		t.Fatalf("%q", got)
+	}
+}
+
+// A5: what an owner withdrew is not published again by a rerun for the same pull request.
+func TestAWithdrawnEntryIsNotPublishedAgainByARerun(t *testing.T) {
+	w := chronicleWorld(t, 1)
+	w.model.set(map[string]any{"entry": map[string]any{"headline": "Die Chronik kommt", "body": "Repos haben eine Geschichte.", "evidence": []string{"func chronikAtom() {}"}}})
+	run := w.merge(t)
+	results, _ := w.st.WorkflowResultsOf(run.ID)
+	if err := UndoAuto(w.st, results[0].ID, 1, "robin"); err != nil {
+		t.Fatal(err)
+	}
+	if !w.st.ChronicleWithdrawn(project, "main", 1, store.ChronicleEntry) {
+		t.Fatal("no tombstone")
+	}
+	before := w.model.calls
+	if _, err := w.st.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: project, Workflow: "repo-chronik", PR: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.e.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(chronicleOf(t, w.st, "main")); n != 0 || w.model.calls != before {
+		t.Fatalf("entries after the rerun: %d, model calls %d", n, w.model.calls-before)
+	}
+	// The gate refuses it as well, whatever block or prompt brings it.
+	r := Result{Kind: ResultChronicle, Type: store.ChronicleEntry, Title: "x", Branch: "main", PR: 1}
+	if validChronicle(w.st, project, r) == "" {
+		t.Fatal("the gate accepted a withdrawn entry")
+	}
+}

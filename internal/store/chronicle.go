@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/redact"
 )
 
 // The chronicle of a repository (REQ-836): a short, running story of what
@@ -74,6 +76,13 @@ CREATE TABLE IF NOT EXISTS chronicle_versions(
   by TEXT NOT NULL DEFAULT '',
   at TEXT NOT NULL,
   PRIMARY KEY(entry_id, revision)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS chronicle_tombstones(
+  project TEXT NOT NULL,
+  branch TEXT NOT NULL,
+  pr INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('entry','chapter')),
+  at TEXT NOT NULL,
+  PRIMARY KEY(project, branch, pr, kind)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS repo_watch(
   account_id INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
   project TEXT NOT NULL,
@@ -470,12 +479,63 @@ func (s *Store) ConfirmChronicle(id int64, by string) error {
 
 // RetireChronicle removes an entry (the undo of a run's result, or an owner's withdrawal);
 // a version history goes with it.
+//
+// It leaves a tombstone for the pull request and kind (KN-5766): a rerun for the same pull request
+// does not publish the withdrawn entry again.
 func (s *Store) RetireChronicle(id int64) error {
 	if s.writer != nil {
 		return queueWrite(s, []any{id}, func(d *Store, p []any) error { return d.RetireChronicle(p[0].(int64)) })
 	}
-	_, err := s.db.Exec(`DELETE FROM chronicle_entries WHERE id=?`, id)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO chronicle_tombstones(project,branch,pr,kind,at)
+		SELECT project,branch,pr,kind,? FROM chronicle_entries WHERE id=? AND pr>0`, now(), id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM chronicle_entries WHERE id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ChronicleWithdrawn says whether an owner took back the entry (kind "entry" or "chapter") of a
+// pull request on a branch.
+func (s *Store) ChronicleWithdrawn(project, branch string, pr int64, kind string) bool {
+	if s.reader != nil {
+		return s.reader.ChronicleWithdrawn(project, branch, pr, kind)
+	}
+	var one int
+	return s.db.QueryRow(`SELECT 1 FROM chronicle_tombstones WHERE project=? AND branch=? AND pr=? AND kind=?`, scopeNormalize(project), branch, pr, kind).Scan(&one) == nil
+}
+
+var (
+	chronicleURLRE   = regexp.MustCompile(`(?i)://|\bwww\.`)
+	chronicleEmailRE = regexp.MustCompile(`[\p{L}\p{N}._%+\-]+@[\p{L}\p{N}\-]+\.[\p{L}\p{N}.\-]+`)
+	chroniclePathRE  = regexp.MustCompile(`[\p{L}\p{N}_.~\-]*(?:/[\p{L}\p{N}_.~\-]+)*/[\p{L}\p{N}_\-]+\.[A-Za-z][A-Za-z0-9]{0,5}\b`)
+)
+
+// CheckChronicleAuto is the deterministic lock for text that is published without a person
+// reading it (KN-5766): the text of a chronicle entry written from foreign input must hold no URL,
+// no path of a file, no e-mail address and nothing that looks like a secret. An entry that fails
+// is not published by itself; it stays a proposal an owner can read and accept.
+func CheckChronicleAuto(headline, body string, open []string) error {
+	texts := append([]string{headline, body}, open...)
+	for _, t := range texts {
+		switch {
+		case chronicleURLRE.MatchString(t):
+			return fmt.Errorf("%w: no web address in an automatic entry", ErrChronicle)
+		case chronicleEmailRE.MatchString(t):
+			return fmt.Errorf("%w: no e-mail address in an automatic entry", ErrChronicle)
+		case chroniclePathRE.MatchString(t):
+			return fmt.Errorf("%w: no file path in an automatic entry", ErrChronicle)
+		case redact.Redact(t) != t:
+			return fmt.Errorf("%w: no secret in an automatic entry", ErrChronicle)
+		}
+	}
+	return nil
 }
 
 // Watch levels of a repository.

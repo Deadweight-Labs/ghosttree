@@ -189,3 +189,109 @@ func TestAReleasePullRequestCarriesThePackagesOfTheMergedPullRequests(t *testing
 		t.Fatalf("empty release review: %+v", all)
 	}
 }
+
+// A2: a release pull request whose scope holds only criteria the ledger has settled passes without
+// a model call and without a look at its diff, however large or incomplete the diff is. An open
+// criterion in the scope is judged as before.
+func TestAReleaseOfSettledCriteriaPassesWithoutModelOrDiff(t *testing.T) {
+	e := newReviewEnv(t, true, false, true)
+	private := true
+	at := time.Now().UTC().Format(time.RFC3339)
+	body := "Release."
+	shaOf := func(n int) string { return fmt.Sprintf("%040x", 0xbeef00+n) }
+	if _, err := e.st.CreatePackage(requestdomain.PackageInput{Project: project, Branch: "feat/a", Members: []requestdomain.PackageMember{{RequestID: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"opened", "closed"} {
+		state, merge := "open", ""
+		if action == "closed" {
+			state, merge = "merged", shaOf(21)
+		}
+		if _, err := e.st.RecordPullRequest(store.PullRequestChange{InstallationID: 77, Remote: project, HeadRemote: project, Number: 21, Action: action,
+			Title: "x", Head: "feat/a", Base: "dev", DefaultBranch: "main", MergeSHA: merge, HeadSHA: shaOf(121), HeadAt: at, State: state, RepoPrivate: &private, Body: &body}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle := func(from, to int64) {
+		t.Helper()
+		for id := from; id <= to; id++ {
+			if err := e.st.SetCriterionState(id, "met", requestdomain.Evidence{Kind: "session", Ref: "run:1", Person: "robin"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	settle(1, 2)
+	if _, err := e.st.RecordPullRequest(store.PullRequestChange{InstallationID: 77, Remote: project, HeadRemote: project, Number: 40, Action: "opened",
+		Title: "Release", Head: "release/2.0", Base: "main", DefaultBranch: "main", HeadSHA: shaOf(140), HeadAt: at, State: "open", RepoPrivate: &private, Body: &body}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.RecordPullCommits(store.PullCommitsChange{InstallationID: 77, Remote: project, Number: 40, Commits: []store.PullCommit{{SHA: shaOf(21), Title: "Merge", Message: "Merge"}}}); err != nil {
+		t.Fatal(err)
+	}
+	// A big diff that is cut, and a model that would fail if it were asked.
+	e.diff = "--- a/x.go (modified, +9 -0)\n@@ -1,0 +1,9 @@\n" + strings.Repeat("+line of a very large release diff\n", 60000)
+	e.askErr = context.DeadlineExceeded
+	review := func() {
+		t.Helper()
+		if _, err := e.st.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: project, Workflow: "pr-review", PR: 40}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.eng.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One criterion is still open: the model is asked as before (and fails here), no pass.
+	review()
+	if open, _ := e.st.PRReviewsOf(project, 40); len(open) != 1 || open[0].State == store.ReviewPass {
+		t.Fatalf("an open criterion passed without a model: %+v", open)
+	}
+	settle(3, 3)
+	review()
+	all, _ := e.st.PRReviewsOf(project, 40)
+	if len(all) != 1 || all[0].State != store.ReviewPass || len(all[0].Items) == 0 {
+		t.Fatalf("settled release review: %+v", all)
+	}
+	for _, it := range all[0].Items {
+		if it.Verdict != store.VerdictDone {
+			t.Fatalf("item: %+v", it)
+		}
+	}
+}
+
+// A4: only the pull requests merged since the last release count, and only a bounded number.
+func TestAReleaseReadsOnlyThePullsSinceTheLastRelease(t *testing.T) {
+	e := newReviewEnv(t, true, false, true)
+	private := true
+	at := time.Now().UTC().Format(time.RFC3339)
+	body := "x"
+	shaOf := func(n int) string { return fmt.Sprintf("%040x", 0xfeed00+n) }
+	merge := func(n int64, head, base string) {
+		t.Helper()
+		for _, action := range []string{"opened", "closed"} {
+			state, ms := "open", ""
+			if action == "closed" {
+				state, ms = "merged", shaOf(int(n))
+			}
+			if _, err := e.st.RecordPullRequest(store.PullRequestChange{InstallationID: 77, Remote: project, HeadRemote: project, Number: n, Action: action,
+				Title: "x", Head: head, Base: base, DefaultBranch: "main", MergeSHA: ms, HeadSHA: shaOf(int(n) + 500), HeadAt: at, State: state, RepoPrivate: &private, Body: &body}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(1100 * time.Millisecond)
+	}
+	merge(51, "feat/old", "dev")
+	merge(52, "release/1.0", "main")
+	merge(53, "feat/new", "dev")
+	if _, err := e.st.RecordPullRequest(store.PullRequestChange{InstallationID: 77, Remote: project, HeadRemote: project, Number: 54, Action: "opened",
+		Title: "Release", Head: "release/1.1", Base: "main", DefaultBranch: "main", HeadSHA: shaOf(554), HeadAt: at, State: "open", RepoPrivate: &private, Body: &body}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.RecordPullCommits(store.PullCommitsChange{InstallationID: 77, Remote: project, Number: 54, Commits: []store.PullCommit{
+		{SHA: shaOf(51), Title: "old", Message: "old"}, {SHA: shaOf(53), Title: "new", Message: "new"}}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.st.PullsMergedInto(project, 54)
+	if err != nil || len(got) != 1 || got[0] != 53 {
+		t.Fatalf("pulls since the last release: %v %v", got, err)
+	}
+}

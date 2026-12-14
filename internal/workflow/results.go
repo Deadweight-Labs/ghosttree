@@ -390,7 +390,9 @@ func (g Gate) autoApplies(r Result) bool {
 	// from a private session is not published by itself: it stays a proposal of its owner.
 	if r.Kind == ResultChronicle {
 		owner, ok := g.ownerOf(r)
-		return ok && owner == 0
+		// Text that fails the deterministic lock (a web address, a file path, an e-mail address,
+		// a secret) is not published by itself: it stays a proposal an owner reads.
+		return ok && owner == 0 && store.CheckChronicleAuto(r.Title, r.Body, r.Open) == nil
 	}
 	// Declaring a problem (even partly) dealt with is a person's decision
 	// (KN-5670): a proposal, never applied by itself.

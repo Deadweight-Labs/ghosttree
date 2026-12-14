@@ -60,6 +60,9 @@ type ChronicleData struct {
 	Recent []store.ChronicleEntryRow
 	// Have: the branch already has an entry for this pull request.
 	Have bool
+	// Hidden are further objects the text may not name by title, by reference (KN-n): what
+	// readers of the chronicle, guests included, may not be able to read.
+	Hidden map[string]string
 }
 
 // ChronicleAnswer is the JSON object the prompt asks for.
@@ -135,6 +138,11 @@ func (d *ChronicleData) numbersOnly(text string) string {
 			continue
 		}
 		list = append(list, pair{ref, label})
+	}
+	for ref, label := range d.Hidden {
+		if len([]rune(label)) >= 3 {
+			list = append(list, pair{ref, label})
+		}
 	}
 	// Longer titles first, so that a title that contains another is replaced whole.
 	sort.Slice(list, func(i, j int) bool { return len(list[i].label) > len(list[j].label) })
@@ -283,6 +291,10 @@ func validChronicle(st *store.Store, project string, r Result) string {
 	if strings.TrimSpace(r.Branch) == "" || store.CheckChronicleText(r.Title, r.Body, r.Open) != nil {
 		return store.ResultInvalid
 	}
+	// An owner took this entry back: it is not written again (a tombstone, KN-5766).
+	if r.PR > 0 && st.ChronicleWithdrawn(project, r.Branch, r.PR, r.Type) {
+		return store.ResultBadTarget
+	}
 	for _, ref := range r.Refs {
 		n, err := strconv.ParseInt(strings.TrimLeft(ref, "FEATPKGR-#"), 10, 64)
 		if !store.ChronicleRefOK(ref) || err != nil {
@@ -391,7 +403,19 @@ func (a *assembler) chronicle() *ChronicleData {
 			cd.Allowed[fmt.Sprintf("FEAT-%d", c.Feature)] = c.Name
 		}
 	}
+	// The titles of the entries written on the pull request: named by number only.
+	cd.Hidden = map[string]string{}
+	for _, k := range pr.Knowledge {
+		cd.Hidden[fmt.Sprintf("KN-%d", k.ID)] = k.Title
+	}
 	cd.Chapter = a.ev.Data["chapter"] == "1" || cd.Requests >= ChapterMinRequests
+	// An owner took the entry of this pull request back: a rerun does not publish it again.
+	if a.st.ChronicleWithdrawn(project, cd.Branch, pr.Number, store.ChronicleEntry) {
+		cd.Have = true
+	}
+	if a.st.ChronicleWithdrawn(project, cd.Branch, pr.Number, store.ChronicleChapter) {
+		cd.Chapter = false
+	}
 	if e, err := a.st.ChronicleList(project, store.ChronicleFilter{Branch: cd.Branch, Limit: 500}); err == nil {
 		for _, x := range e {
 			switch {

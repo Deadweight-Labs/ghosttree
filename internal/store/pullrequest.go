@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -679,7 +680,8 @@ func normalizeEventTime(raw string) string {
 // of the given pull request and whose commits the given pull request carries: for a release
 // pull request, what it brings from dev to main. A pull request counts when its merge commit
 // is a commit of the given pull request, or when one of its own commits is (merge commit style).
-// Oldest number first.
+// Only pull requests merged after the last release pull request that went into the same base
+// count, at most MaxPullsMergedInto of them. Oldest number first.
 func (s *Store) PullsMergedInto(project string, pr int64) ([]int64, error) {
 	if s.reader != nil {
 		return s.reader.PullsMergedInto(project, pr)
@@ -688,10 +690,12 @@ func (s *Store) PullsMergedInto(project string, pr int64) ([]int64, error) {
 	rows, err := s.db.Query(`SELECT p.number FROM git_pull_requests p
 		WHERE p.project=?1 AND p.state='merged' AND p.number!=?2
 		AND p.base_ref!=COALESCE((SELECT base_ref FROM git_pull_requests WHERE project=?1 AND number=?2),'')
+		AND p.merged_at>COALESCE((SELECT MAX(l.merged_at) FROM git_pull_requests l WHERE l.project=?1 AND l.number!=?2 AND l.state='merged'
+		  AND l.head_ref LIKE 'release/%' AND l.base_ref=(SELECT base_ref FROM git_pull_requests WHERE project=?1 AND number=?2)),'')
 		AND ((p.merge_sha!='' AND p.merge_sha IN (SELECT sha FROM git_pr_commits WHERE project=?1 AND pr=?2 AND in_pr=1))
 		  OR EXISTS(SELECT 1 FROM git_pr_commits o JOIN git_pr_commits r ON r.project=o.project AND r.sha=o.sha AND r.pr=?2 AND r.in_pr=1
 		    WHERE o.project=p.project AND o.pr=p.number AND o.in_pr=1))
-		ORDER BY p.number`, project, pr)
+		ORDER BY p.merged_at DESC, p.number DESC LIMIT ?3`, project, pr, MaxPullsMergedInto)
 	if err != nil {
 		return nil, err
 	}
@@ -704,5 +708,18 @@ func (s *Store) PullsMergedInto(project string, pr int64) ([]int64, error) {
 		}
 		out = append(out, n)
 	}
+	slices.Sort(out)
 	return out, rows.Err()
+}
+
+// MaxPullsMergedInto bounds what PullsMergedInto reads.
+const MaxPullsMergedInto = 200
+
+// PullTextOf is the title and the text of a pull request, nothing else.
+func (s *Store) PullTextOf(project string, pr int64) (title, body string) {
+	if s.reader != nil {
+		return s.reader.PullTextOf(project, pr)
+	}
+	_ = s.db.QueryRow(`SELECT title, body FROM git_pull_requests WHERE project=? AND number=?`, scopeNormalize(project), pr).Scan(&title, &body)
+	return title, body
 }

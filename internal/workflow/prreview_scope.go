@@ -93,9 +93,8 @@ func (a *assembler) reviewScope() []store.ReviewItem {
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				a.data.ScopeErr = "work package: " + err.Error()
 			}
-			if got, err := a.st.WorkflowPRInput(a.run.Project, n); err == nil {
-				text += "\n" + got.Title + "\n" + got.Body
-			}
+			title, body := a.st.PullTextOf(a.run.Project, n)
+			text += "\n" + title + "\n" + body
 		}
 	}
 	for _, c := range pr.Commits {

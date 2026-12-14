@@ -1359,7 +1359,12 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   soon as they are written. What stays: references are filtered when read, the
   text refuses control characters, and the MCP output is framed as model text.
   A run that read a private session publishes nothing by itself; its entry stays
-  a proposal of the session's owner. Owners edit an entry, or take it back
+  a proposal of the session's owner. So does an entry whose text holds a web
+  address, a file path, an e-mail address or something that looks like a secret
+  (`store.CheckChronicleAuto`): an owner reads it first. Titles of knowledge
+  entries are named as KN-n, like features and packages. A withdrawn entry
+  leaves a tombstone, so a rerun for the same pull request does not publish it
+  again. Owners edit an entry, or take it back
   ("Withdraw" on the chronicle page, or undo on the run). The prompt writes
   German by default; an instruction of the team can name another language.
 - The review of a pull request (`ghosttree/pr-review`) asks for a request: a pull
@@ -1370,7 +1375,11 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   neutral. A `release/` pull request is no exception: its review reads the
   packages and requests of the pull requests merged into dev that it brings to
   main (done criteria show as "already done"), and asks for action only if none
-  of them has a package or request. ghosttree's own merge line does not hold such a pull request. The
+  of them has a package or request; a release whose scope holds only done
+  criteria passes without a model call and without a look at its diff. The
+  pull requests it reads are those merged since the last release pull request
+  (at most 200). The check can be avoided with a `fix/` branch or a REQ
+  reference in the text: it is a reminder, not a security gate. ghosttree's own merge line does not hold such a pull request. The
   stored author now carries whether GitHub lists it as a bot
   (`git_pull_requests.author_bot`, additive).
 - A merge is one ordered run. The steps that hang on a merge run in a fixed

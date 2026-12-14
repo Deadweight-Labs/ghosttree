@@ -193,6 +193,15 @@ func judgeReview(scope []store.ReviewItem, answer []reviewAnswerItem, diff strin
 	return out
 }
 
+func allSettled(scope []store.ReviewItem) bool {
+	for _, i := range scope {
+		if !settled(i) {
+			return false
+		}
+	}
+	return true
+}
+
 // settled says the ledger has the criterion met or waived.
 func settled(i store.ReviewItem) bool { return i.State == "met" || i.State == "waived" }
 
@@ -233,10 +242,15 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 	scope := in.Data.ReviewScope
 	var items []store.ReviewItem
 	prompt, answer := "", ""
+	// A release pull request whose scope holds nothing but criteria the ledger has settled
+	// already has nothing to prove: no model call, and its (large) diff is not looked at.
+	releaseSettled := isReleaseBranch(pr.Head) && len(scope) > 0 && allSettled(scope)
 	switch {
 	case len(scope) == 0:
 		// Nothing to judge: no call, no cost.
 		items = []store.ReviewItem{}
+	case releaseSettled:
+		items = judgeReview(scope, nil, "", pr)
 	default:
 		var ans struct {
 			Criteria []reviewAnswerItem `json:"criteria"`
@@ -267,6 +281,8 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 		} else {
 			o.Reason, verdict = store.ReviewReasonNoRequest, "names no request; action required"
 		}
+	case releaseSettled:
+		verdict = "releases the merge: every criterion of the release is already done"
 	case blocking > 0:
 		o.State, verdict = store.ReviewBlock, fmt.Sprintf("blocks the merge (%d)", blocking)
 	case diffIncomplete(diff, parseDiff(diff)):

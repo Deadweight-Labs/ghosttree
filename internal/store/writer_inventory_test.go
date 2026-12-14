@@ -642,6 +642,8 @@ var writerMethodClasses = map[string]string{
 	"ChronicleVersions":             "read",
 	"ChroniclePRExists":             "read",
 	"PullsMergedInto":               "read",
+	"ChronicleWithdrawn":            "read",
+	"PullTextOf":                    "read",
 	"ChronicleByID":                 "read",
 	"ChronicleDeliveries":           "read",
 	"SetRepoWatch":                  "write",
