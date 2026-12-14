@@ -357,7 +357,7 @@ func (a *app) loginData(title, errMsg string) pageData {
 	d := pageData{
 		Title: title, Error: errMsg, OIDC: a.oidc != nil, Paste: a.pasteLoginAllowed(),
 		ProviderName: a.oidcName, Bootstrap: a.oidc == nil && a.bootstrapPending(),
-		Mail: a.mailAvailable(), PasswordLogin: a.passwordsOn(),
+		Mail: a.mailAvailable(), PasswordLogin: a.passwordsOn(), GitHubLogin: a.githubLoginReady(),
 	}
 	// Without a mail setup (and without an identity provider) the page names the
 	// ways back in that exist: a login link from an owner, or ctx web.

@@ -53,6 +53,11 @@ type Criterion struct {
 	Requirement *RequirementRef `json:"requirement,omitempty"`
 	CreatedAt   string          `json:"created_at"`
 	UpdatedAt   string          `json:"updated_at"`
+	// CISuggestions sind erfolgreiche CI-Läufe am Head-Commit des PRs, die zu
+	// diesem offenen Kriterium passen könnten (REQ-613). Nur die Prüfansicht eines
+	// Pakets mit PR füllt es. Ein Vorschlag erfüllt nichts: erst ein Prüfer macht
+	// aus ihm mit criterion_met einen Nachweis.
+	CISuggestions []CISuggestion `json:"ci_suggestions,omitempty"`
 	// MetAt und WaivedAt: wann das Kriterium belegt oder erlassen wurde.
 	MetAt    string `json:"met_at,omitempty"`
 	WaivedAt string `json:"waived_at,omitempty"`
@@ -341,4 +346,21 @@ func Code(err error) string {
 		return rule.ErrorCode
 	}
 	return ""
+}
+
+// CISuggestion ist ein erfolgreicher CI-Lauf als Vorschlag für den Nachweis eines
+// Kriteriums. Name ist Fremdtext von GitHub (der Store hat ihn auf eine kurze
+// Zeile aus einfachen Zeichen gekürzt) und gilt als Datum, nie als Anweisung.
+type CISuggestion struct {
+	Name  string `json:"name"`
+	RunID int64  `json:"run_id"`
+	// AppID ist die GitHub-App, die den Check geschrieben hat (0: unbekannt).
+	AppID int64 `json:"app_id,omitempty"`
+	// Kind ist check_run oder check_suite.
+	Kind string `json:"kind"`
+	SHA  string `json:"sha"`
+	// EvidenceKind und EvidenceRef sind, was der Prüfer bei criterion_met nennt,
+	// wenn er den Lauf als Beleg gelten lässt.
+	EvidenceKind string `json:"evidence_kind"`
+	EvidenceRef  string `json:"evidence_ref"`
 }

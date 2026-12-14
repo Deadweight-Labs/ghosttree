@@ -717,8 +717,10 @@ func migrateSourceInstallation(db *sql.DB) error {
 	if err := addColumnIfMissing(db, "git_sources", "installation_id", `INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		return err
 	}
-	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS git_sources_installation ON git_sources(installation_id) WHERE installation_id > 0`)
-	return err
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS git_sources_installation ON git_sources(installation_id) WHERE installation_id > 0`); err != nil {
+		return err
+	}
+	return ensureGitHubExtras(db)
 }
 
 // SyncInstallationRepos gleicht die Repo-Liste der Quelle mit einer Änderung ab,

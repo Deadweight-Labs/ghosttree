@@ -39,7 +39,11 @@ func newFakeUserAPI(t *testing.T, clientID string) *fakeUserAPI {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.paths = append(f.paths, r.Method+" "+r.URL.Path)
-		f.auth = r.Header.Get("Authorization")
+		if r.Method == http.MethodGet {
+			// The revocation of the token (DELETE) signs in as the app; only the
+			// read of /user carries the token of the person.
+			f.auth = r.Header.Get("Authorization")
+		}
 		user, status := f.user, f.status
 		f.mu.Unlock()
 		if r.Method != http.MethodGet || r.URL.Path != "/user" {
@@ -81,8 +85,9 @@ func TestIdentifyReturnsLoginAndNumberFromGitHubForBothProvers(t *testing.T) {
 			if f.auth != "Bearer usertok" {
 				t.Fatalf("/user is read with the user token, got %q", f.auth)
 			}
-			if len(f.paths) != 1 || f.paths[0] != "GET /user" {
-				t.Fatalf("only /user is read: %v", f.paths)
+			// Only /user is read; then the token is revoked (REQ-613 AC-8).
+			if len(f.paths) != 2 || f.paths[0] != "GET /user" || !strings.HasPrefix(f.paths[1], "DELETE /applications/") {
+				t.Fatalf("only /user is read, then the token is revoked: %v", f.paths)
 			}
 
 			if _, err := id.Identify(context.Background(), "forged", "http://x/cb"); err == nil || strings.Contains(err.Error(), "usertok") || strings.Contains(err.Error(), "shh") {
