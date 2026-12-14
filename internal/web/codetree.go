@@ -369,6 +369,8 @@ type repoCodeView struct {
 	// the empty tree of a repository.
 	NoRemote     bool
 	NewIssueHref string
+	// Cover is the coverage of the descriptions below this folder (REQ-433).
+	Cover *codeCover
 }
 
 type codeBranchView struct {
@@ -552,6 +554,9 @@ func (a *app) repoCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.codeFolderPage(r, pa, view, v, ix, links, cp)
+	if cp.Branch == def {
+		a.codeCoverage(r, pa, view, v, cp.Path)
+	}
 	if scope.IsNamedProject(view.Project) && v.Empty && cp.Path == "" {
 		v.NoRemote, v.Readme, v.NewIssueHref = true, nil, view.Href+"/issues/new"
 	}

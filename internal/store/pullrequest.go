@@ -399,6 +399,11 @@ func (s *Store) RecordPullRequest(c PullRequestChange) (PullRequestResult, error
 			return res, err
 		}
 	}
+	if c.Action != "sync" && merged["default_branch"] == "1" {
+		if err := recordGardenMergeTx(tx, remote, c.Number, storedSHA, ts); err != nil {
+			return res, err
+		}
+	}
 	res.GhostsPromoted, res.GhostsKeptNewer, err = promoteGhostBranchTx(tx, remote, head, base, storedDefault, c.Number, storedSHA, ts)
 	if err != nil {
 		return res, err

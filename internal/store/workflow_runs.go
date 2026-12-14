@@ -1029,6 +1029,12 @@ func (s *Store) AbandonStaleWorkflowRuns(before time.Time) (int, error) {
 	}
 	defer tx.Rollback()
 	ts := now()
+	// A merge's wish was taken by a run that never finished: it is open again.
+	if _, err := tx.Exec(`UPDATE garden_merge_wishes SET taken_at='' WHERE taken_at<>'' AND EXISTS(SELECT 1 FROM garden_runs g WHERE g.project=garden_merge_wishes.project
+		AND g.started_at=garden_merge_wishes.taken_at AND g.state='running' AND g.workflow_run_id IN
+		(SELECT id FROM workflow_runs WHERE state='running' AND trigger_id<0 AND started_at<=?))`, extCut); err != nil {
+		return 0, err
+	}
 	if _, err := tx.Exec(`UPDATE garden_runs SET state='failed', finished_at=?, note='interrupted' WHERE state='running' AND workflow_run_id IN
 		(SELECT id FROM workflow_runs WHERE state='running' AND trigger_id<0 AND started_at<=?)`, ts, extCut); err != nil {
 		return 0, err
