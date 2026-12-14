@@ -273,7 +273,7 @@ func TestDBBackupEveryTakesCopiesUntilStoppedAndPrunes(t *testing.T) {
 	db := seedBackupDB(t)
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
-	var out bytes.Buffer
+	var out syncBuffer
 	done := make(chan int, 1)
 	go func() { done <- backupEvery(ctx, db, dir, 2, 1100*time.Millisecond, &out) }()
 	// Three rounds: now, +1.1 s, +2.2 s; only the newest two stay.

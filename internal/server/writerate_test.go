@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 func TestWriteLimiterLimitsOneAccountAndNotTheOthers(t *testing.T) {
@@ -56,7 +58,18 @@ func TestWriteLimiterCapsParallelRequestsAndWeighsBigBodies(t *testing.T) {
 }
 
 func TestAPIAnswers429WithRetryAfterWhenAccountWritesTooFast(t *testing.T) {
-	srv, token := newTestServer(t)
+	// Die Uhr des Limiters steht still: Der Eimer füllt sich nicht nach, wie
+	// langsam der Lauf auch ist (unter -race schaffte er in der Zeit der
+	// Schreibvorgänge genug Nachschub, dass das Limit nie griff).
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	token, _ := st.AddPerson("test")
+	frozen := time.Now()
+	srv := httptest.NewServer(New(st, func(a *api) { a.writeLimit.now = func() time.Time { return frozen } }))
+	t.Cleanup(srv.Close)
 	var last *http.Response
 	for i := 0; i < int(writeBurst)+50; i++ {
 		r, _ := http.NewRequest("POST", srv.URL+"/api/context/relevant", strings.NewReader(`{"q":"x"}`))
