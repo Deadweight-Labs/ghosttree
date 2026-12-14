@@ -29,7 +29,7 @@ func TestDBKnowledgeStatsPrintsTheMeasurementAndWritesNothing(t *testing.T) {
 	if code := cmdDBKnowledgeStats([]string{"--db", path}, &out); code != 0 {
 		t.Fatalf("exit %d: %s", code, out.String())
 	}
-	for _, want := range []string{"github.com/o/r", "1 redundant", "title list of the prompt: 2 lines", "release rule, dry run"} {
+	for _, want := range []string{"github.com/o/r", "1 redundant", "old title list of the prompt (every entry): 2 lines", "candidates in the prompt now: at most 2 lines", "release rule, dry run"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}

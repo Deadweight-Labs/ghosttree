@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/embed"
 	"github.com/Deadweight-Labs/ghosttree/internal/llm"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/sessiondistill"
@@ -27,7 +28,14 @@ func cmdDistillSessions(args []string, stdout io.Writer) int {
 	reprocess := fs.String("reprocess-version", "", "put sessions distilled under this prompt version back in the queue")
 	budgetTotal := fs.Float64("budget-total", 0, "with --submit: most the batches of one pass may cost in total over all projects, in USD (0: no cap); a project whose batch would pass it is left for the next pass")
 	asWorkflow := fs.Bool("workflow", false, "run as the system workflow ghosttree/distill-sessions: only the projects of namespaces whose owner switched it on, one recorded run per project")
-	if fs.Parse(args) != nil || *idle <= 0 || *limit <= 0 || *budgetTotal < 0 {
+	nCandidates := fs.Int("candidates", sessiondistill.DefaultCandidates, "how many existing entries each prompt shows: the ones most like the session, by embedding or, without an embedding server, by words")
+	emb := addEmbedFlags(fs, false)
+	if fs.Parse(args) != nil || *idle <= 0 || *limit <= 0 || *budgetTotal < 0 || *nCandidates <= 0 {
+		return 2
+	}
+	embedCfg, err := emb.resolve()
+	if err != nil {
+		fmt.Fprintf(stdout, "%v\n", err)
 		return 2
 	}
 	if *requests && *collect {
@@ -49,6 +57,7 @@ func cmdDistillSessions(args []string, stdout io.Writer) int {
 		return 1
 	}
 	defer st.Close()
+	candidates := newCandidates(st, embedCfg, *nCandidates, stdout)
 	filter := scope.CanonicalAxes(scope.Axes{Project: *project})
 	cutoff := time.Now().Add(-*idle).UTC().Format(time.RFC3339Nano)
 	// As the system workflow it works only where an owner switched it on, and
@@ -104,7 +113,7 @@ func cmdDistillSessions(args []string, stdout io.Writer) int {
 		}
 		code := 0
 		for _, f := range filters {
-			if c := distillSynchronously(st, model, f, cutoff, *limit, rec, stdout); c != 0 {
+			if c := distillSynchronously(st, model, candidates, f, cutoff, *limit, rec, stdout); c != 0 {
 				code = c
 			}
 		}
@@ -128,7 +137,7 @@ func cmdDistillSessions(args []string, stdout io.Writer) int {
 			if *budgetTotal > 0 {
 				// The batch is priced at its cap before it is sent; one that would
 				// pass the total of this pass waits for the next.
-				next, err := projectedBatchCost(st, batch, f, cutoff, cfg.Model, *limit, *requests)
+				next, err := projectedBatchCost(st, batch, candidates, f, cutoff, cfg.Model, *limit, *requests)
 				if err != nil {
 					fmt.Fprintf(stdout, "submit: %v\n", err)
 					code = 1
@@ -140,7 +149,7 @@ func cmdDistillSessions(args []string, stdout io.Writer) int {
 				}
 				spent += next
 			}
-			if c := submitBatch(st, batch, f, cutoff, cfg.Model, *limit, *dryRun, *requests, rec, stdout); c != 0 {
+			if c := submitBatch(st, batch, candidates, f, cutoff, cfg.Model, *limit, *dryRun, *requests, rec, stdout); c != 0 {
 				code = c
 			}
 		}
@@ -184,10 +193,10 @@ func budgetAllows(total, spent, next float64) bool {
 
 // projectedBatchCost is the most the batch of one project would cost, worked out
 // without sending it.
-func projectedBatchCost(st *store.Store, client llm.BatchClient, filter scope.Axes, cutoff, model string, limit int, requests bool) (float64, error) {
+func projectedBatchCost(st *store.Store, client llm.BatchClient, candidates *sessiondistill.Candidates, filter scope.Axes, cutoff, model string, limit int, requests bool) (float64, error) {
 	report, err := sessiondistill.SubmitBatch(context.Background(), st, client, sessiondistill.SubmitOptions{
 		Filter: filter, IdleBefore: cutoff, Limit: limit, Model: model,
-		Budget: sessiondistill.DefaultBudget, DryRun: true, Requests: requests,
+		Budget: sessiondistill.DefaultBudget, DryRun: true, Requests: requests, Candidates: candidates,
 	})
 	if err != nil {
 		return 0, err
@@ -195,10 +204,10 @@ func projectedBatchCost(st *store.Store, client llm.BatchClient, filter scope.Ax
 	return sessiondistill.BatchCostUSD(report.EstimatedTokens, report.Sessions*sessiondistill.MaxOutputTokens), nil
 }
 
-func submitBatch(st *store.Store, client llm.BatchClient, filter scope.Axes, cutoff, model string, limit int, dryRun, requests bool, rec *distillRecorder, stdout io.Writer) int {
+func submitBatch(st *store.Store, client llm.BatchClient, candidates *sessiondistill.Candidates, filter scope.Axes, cutoff, model string, limit int, dryRun, requests bool, rec *distillRecorder, stdout io.Writer) int {
 	report, err := sessiondistill.SubmitBatch(context.Background(), st, client, sessiondistill.SubmitOptions{
 		Filter: filter, IdleBefore: cutoff, Limit: limit, Model: model,
-		Budget: sessiondistill.DefaultBudget, DryRun: dryRun, Requests: requests,
+		Budget: sessiondistill.DefaultBudget, DryRun: dryRun, Requests: requests, Candidates: candidates,
 	})
 	if err != nil {
 		fmt.Fprintf(stdout, "submit: %v\n", err)
@@ -221,6 +230,7 @@ func submitBatch(st *store.Store, client llm.BatchClient, filter scope.Axes, cut
 	// answer exists; the input figure is the local character estimate. Both are
 	// replaced by usage.prompt_tokens at collect time.
 	cost := sessiondistill.BatchCostUSD(report.EstimatedTokens, report.Sessions*sessiondistill.MaxOutputTokens)
+	printCandidates(stdout, report)
 	if dryRun {
 		fmt.Fprintf(stdout, "would submit %d sessions, ~%d input tokens, at most $%.2f\n",
 			report.Sessions, report.EstimatedTokens, cost)
@@ -272,7 +282,7 @@ func collectBatches(st *store.Store, client llm.BatchClient, rec *distillRecorde
 	return 0
 }
 
-func distillSynchronously(st *store.Store, model llm.Client, filter scope.Axes, cutoff string, limit int, rec *distillRecorder, stdout io.Writer) int {
+func distillSynchronously(st *store.Store, model llm.Client, candidates *sessiondistill.Candidates, filter scope.Axes, cutoff string, limit int, rec *distillRecorder, stdout io.Writer) int {
 	sessions, err := st.SessionsPendingDistillation(filter, cutoff, sessiondistill.PromptVersion, limit)
 	if err != nil {
 		fmt.Fprintf(stdout, "list sessions: %v\n", err)
@@ -299,15 +309,15 @@ func distillSynchronously(st *store.Store, model llm.Client, filter scope.Axes, 
 		if err != nil || exists {
 			continue
 		}
-		existing, err := st.KnowledgeForProject(session.Scope.Project)
+		sel, err := candidates.Select(context.Background(), session.Scope.Project, store.DistillViewerOf(session), []int64{session.ID}, chunks)
 		if err != nil {
 			fmt.Fprintf(stdout, "session %d knowledge: %v\n", session.ID, err)
 			return 1
 		}
-		titles := make([]string, 0, len(existing))
-		for _, k := range existing {
-			titles = append(titles, k.Title)
+		if sel.Fallback != "" {
+			fmt.Fprintf(stdout, "session %d: no embedding (%s), candidates chosen by words\n", session.ID, sel.Fallback)
 		}
+		titles := sel.Lines
 		items, dropped, err := sessiondistill.DistillWithBudget(context.Background(), model, chunks, titles, sessiondistill.DefaultBudget)
 		if err != nil {
 			fmt.Fprintf(stdout, "session %d distill: %v\n", session.ID, err)
@@ -380,5 +390,49 @@ func (d *distillRecorder) flush(stdout io.Writer) {
 		if _, err := d.st.RecordDistillRun(*r); err != nil {
 			fmt.Fprintf(stdout, "record run of %s: %v\n", r.Project, err)
 		}
+	}
+}
+
+// newCandidates builds the choice of existing entries for the prompts. Without
+// an embedding server configured (--embed-url, GHOSTTREE_EMBED_URL) the word
+// filter chooses; the full list of titles is gone either way.
+func newCandidates(st *store.Store, cfg embedSettings, k int, stdout io.Writer) *sessiondistill.Candidates {
+	c := &sessiondistill.Candidates{Source: st, K: k}
+	if !cfg.enabled() {
+		return c
+	}
+	build := cfg.client
+	if cfg.separateQuery() {
+		build = cfg.queryClient
+	}
+	client, err := build()
+	if err != nil {
+		fmt.Fprintf(stdout, "embedding: %v: candidates are chosen by words\n", err)
+		return c
+	}
+	if !embed.Loopback(client.URL()) {
+		fmt.Fprintf(stdout, "note: the embedding server is not on this machine; windows of the transcripts of the sessions are sent to it\n")
+	}
+	c.Embedder = client
+	return c
+}
+
+// printCandidates says what the existing-entry lists of a submission cost and
+// what the full title list would have cost, which is the measurement REQ-88
+// asks for (the dry run shows both).
+func printCandidates(w io.Writer, r sessiondistill.SubmitReport) {
+	c := r.Candidates
+	if c.Lines == 0 && c.FullListChars == 0 && c.ByEmbedding+c.ByWords == 0 {
+		return
+	}
+	fmt.Fprintf(w, "existing entries in the prompts: %d lines, ~%d tokens (%d sessions by embedding, %d by words)\n",
+		c.Lines, sessiondistill.EstimateTokens(c.Chars), c.ByEmbedding, c.ByWords)
+	if c.FullListChars > 0 {
+		fmt.Fprintf(w, "  the full title list would have been ~%d tokens, now ~%d: %.0f%% less\n",
+			sessiondistill.EstimateTokens(c.FullListChars), sessiondistill.EstimateTokens(c.Chars),
+			100*(1-float64(c.Chars)/float64(c.FullListChars)))
+	}
+	if c.Fallbacks > 0 {
+		fmt.Fprintf(w, "  %d sessions without embedding (%s)\n", c.Fallbacks, c.FallbackReason)
 	}
 }

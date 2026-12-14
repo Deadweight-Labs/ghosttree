@@ -1354,6 +1354,52 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Changed
 
+- The chronicle is a small developer newsletter and appears without an owner's
+  acceptance: the gate applies its entries at once and subscribers get them as
+  soon as they are written. What stays: references are filtered when read, the
+  text refuses control characters, and the MCP output is framed as model text.
+  A run that read a private session publishes nothing by itself; its entry stays
+  a proposal of the session's owner. So does an entry whose text holds a web
+  address, a file path, an e-mail address or something that looks like a secret
+  (`store.CheckChronicleAuto`): an owner reads it first. Titles of knowledge
+  entries are named as KN-n, like features and packages. A withdrawn entry
+  leaves a tombstone, so a rerun for the same pull request does not publish it
+  again. Owners edit an entry, or take it back
+  ("Withdraw" on the chronicle page, or undo on the run). The prompt writes
+  German by default; an instruction of the team can name another language.
+- The review of a pull request (`ghosttree/pr-review`) asks for a request: a pull
+  request that names none and whose package holds none is no longer neutral on
+  GitHub but "action required" ("Dieser PR nennt kein Issue"). Branches starting
+  with `fix/`, `hotfix/`, `dependabot/` or `renovate/` and pull
+  requests of bots (GitHub account type Bot, or a login ending in `[bot]`) stay
+  neutral. A `release/` pull request is no exception: its review reads the
+  packages and requests of the pull requests merged into dev that it brings to
+  main (done criteria show as "already done"), and asks for action only if none
+  of them has a package or request; a release whose scope holds only done
+  criteria passes without a model call and without a look at its diff, but only
+  if it comes from the repository itself (no fork), goes into the default
+  branch, takes its scope from the packages of the merged pull requests alone
+  (no request named in its text, commits or sessions) and has no commit of its
+  own; otherwise the normal review runs. The
+  pull requests it reads are those merged since the last release pull request
+  (at most 200). The check can be avoided with a `fix/` branch or a REQ
+  reference in the text: it is a reminder, not a security gate. ghosttree's own merge line does not hold such a pull request. The
+  stored author now carries whether GitHub lists it as a bot
+  (`git_pull_requests.author_bot`, additive).
+- The session distiller no longer puts every title of the project into each
+  prompt (about 35,000 tokens per session at 1,220 entries, growing with the
+  stock). It shows the 30 existing entries most like the session
+  (`--candidates`), each with its title and the start of its text, chosen by
+  the embedding similarity of the session to the stored vectors; entries
+  without a vector yet and the whole selection, when no embedding server
+  answers or none is configured (`--embed-url`), come from the word filter.
+  Only entries the session's account may read are shown (no unaccepted finding
+  of another account's private session, no gardener note), their text is made
+  one inert line, and `same_as` still names the number shown. Prompt version
+  v6; nothing is reprocessed unless you ask with `--reprocess-version v5`.
+  `ctx distill-sessions --submit --dry-run` prints the lines and tokens of the
+  lists against the full title list, and `ctx db knowledge-stats` shows the new
+  length next to the old one.
 - A merge is one ordered run. The steps that hang on a merge run in a fixed
   order: merge close, branch knowledge, knowledge after a merge, intake,
   chronicle. A later step reads what the earlier ones proposed (the input

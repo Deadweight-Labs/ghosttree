@@ -48,6 +48,7 @@ var linkRules = map[string]linkRule{
 	"POST /ui/watch/object":                 linkAllowed,
 	"POST /ui/chronicle/{id}/edit":          linkAllowed,
 	"POST /ui/chronicle/{id}/confirm":       linkAllowed,
+	"POST /ui/chronicle/{id}/withdraw":      linkAllowed,
 	"POST /ui/comments/{id}/edit":           linkAllowed,
 	"POST /ui/comments/{id}/delete":         linkAllowed,
 	"POST /ui/reactions":                    linkAllowed,

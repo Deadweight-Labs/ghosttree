@@ -765,6 +765,7 @@ var webRoutes = map[string]webClass{
 	"POST /ui/watch/object":                     webProject,
 	"POST /ui/chronicle/{id}/edit":              webProject,
 	"POST /ui/chronicle/{id}/confirm":           webProject,
+	"POST /ui/chronicle/{id}/withdraw":          webProject,
 	"GET /ui/{a}":                               webAccount,
 	"GET /ui/{a}/{b}":                           webProject,
 	"GET /ui/{a}/{b}/{c}":                       webProject,

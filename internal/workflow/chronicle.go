@@ -25,8 +25,9 @@ import (
 // model's answer, and the gate checks again that each exists in the project.
 // The pull request and its package are added by the block itself, since the entry
 // is about them. The text is model text from foreign text (a pull request from
-// GitHub): it is never applied by itself (Gate.autoApplies refuses the kind), an owner
-// accepts it on the review page, and only then does it reach those who follow the repository.
+// GitHub), and the chronicle is a small newsletter: the gate applies it at once and those who
+// follow the repository get it (KN-5766). Only what came from a private session waits for its
+// owner. An owner edits an entry or takes it back.
 // The text names features and packages by number, never by title (numbersOnly).
 
 // ChronicleName is the block of the chronicle.
@@ -59,6 +60,9 @@ type ChronicleData struct {
 	Recent []store.ChronicleEntryRow
 	// Have: the branch already has an entry for this pull request.
 	Have bool
+	// Hidden are further objects the text may not name by title, by reference (KN-n): what
+	// readers of the chronicle, guests included, may not be able to read.
+	Hidden map[string]string
 }
 
 // ChronicleAnswer is the JSON object the prompt asks for.
@@ -134,6 +138,11 @@ func (d *ChronicleData) numbersOnly(text string) string {
 			continue
 		}
 		list = append(list, pair{ref, label})
+	}
+	for ref, label := range d.Hidden {
+		if len([]rune(label)) >= 3 {
+			list = append(list, pair{ref, label})
+		}
 	}
 	// Longer titles first, so that a title that contains another is replaced whole.
 	sort.Slice(list, func(i, j int) bool { return len(list[i].label) > len(list[j].label) })
@@ -282,6 +291,10 @@ func validChronicle(st *store.Store, project string, r Result) string {
 	if strings.TrimSpace(r.Branch) == "" || store.CheckChronicleText(r.Title, r.Body, r.Open) != nil {
 		return store.ResultInvalid
 	}
+	// An owner took this entry back: it is not written again (a tombstone, KN-5766).
+	if r.PR > 0 && st.ChronicleWithdrawn(project, r.Branch, r.PR, r.Type) {
+		return store.ResultBadTarget
+	}
 	for _, ref := range r.Refs {
 		n, err := strconv.ParseInt(strings.TrimLeft(ref, "FEATPKGR-#"), 10, 64)
 		if !store.ChronicleRefOK(ref) || err != nil {
@@ -323,14 +336,14 @@ func chronicleNote(r Result) (title, body string) {
 	return title, body
 }
 
-// applyChronicle writes the entry. An automatic approval (noteID 0) marks it
-// "automatic, unchecked"; one a person accepted is not marked.
-func (w writer) applyChronicle(r Result, noteID int64) (string, error) {
+// applyChronicle writes the entry. It is not marked "automatic, unchecked", since the chronicle
+// is published without an acceptance (KN-5766); the mark stays for old rows.
+func (w writer) applyChronicle(r Result, _ int64) (string, error) {
 	if w.run.DryRun {
 		return "", errDryRunWrite
 	}
 	id, err := w.st.InsertChronicle(store.ChronicleEntryRow{Project: w.run.Project, Branch: r.Branch, Kind: r.Type, Headline: r.Title, Body: r.Body, Refs: r.Refs,
-		OpenAfter: r.Open, PR: r.PR, RunID: w.run.ID, Auto: noteID == 0})
+		OpenAfter: r.Open, PR: r.PR, RunID: w.run.ID})
 	if err != nil {
 		return "", err
 	}
@@ -390,7 +403,19 @@ func (a *assembler) chronicle() *ChronicleData {
 			cd.Allowed[fmt.Sprintf("FEAT-%d", c.Feature)] = c.Name
 		}
 	}
+	// The titles of the entries written on the pull request: named by number only.
+	cd.Hidden = map[string]string{}
+	for _, k := range pr.Knowledge {
+		cd.Hidden[fmt.Sprintf("KN-%d", k.ID)] = k.Title
+	}
 	cd.Chapter = a.ev.Data["chapter"] == "1" || cd.Requests >= ChapterMinRequests
+	// An owner took the entry of this pull request back: a rerun does not publish it again.
+	if a.st.ChronicleWithdrawn(project, cd.Branch, pr.Number, store.ChronicleEntry) {
+		cd.Have = true
+	}
+	if a.st.ChronicleWithdrawn(project, cd.Branch, pr.Number, store.ChronicleChapter) {
+		cd.Chapter = false
+	}
 	if e, err := a.st.ChronicleList(project, store.ChronicleFilter{Branch: cd.Branch, Limit: 500}); err == nil {
 		for _, x := range e {
 			switch {

@@ -45,21 +45,40 @@ func TestTheBatchAcceptsAChronicleEntryOnlyForWhoMayEditTheChronicle(t *testing.
 	if len(runs) != 1 {
 		t.Fatalf("runs: %+v", runs)
 	}
+	// KN-5766: a run that read no private session publishes the entry at once.
 	results, _ := e.St.WorkflowResultsOf(runs[0].ID)
-	if len(results) != 1 || results[0].State != store.ResultProposed {
+	if len(results) != 1 || results[0].State != store.ResultAuto {
+		t.Fatalf("the chronicle result: %+v", results)
+	}
+	// A run that read a private session only proposes it to the owner of that session.
+	def, _ := workflow.Check(text, workflow.Env{Catalog: cat})
+	gate := workflow.Gate{Store: e.St, Run: runs[0], Def: &def, Inputs: "Anmeldung per Link", Owners: map[string]int64{"s1": 1}}
+	if rep, err := gate.Apply([]workflow.Result{{Kind: workflow.ResultChronicle, Type: store.ChronicleEntry, Title: "Privat gelesen", Body: "Nur für den Besitzer.",
+		Branch: "main", PR: 7, Evidence: []string{"Anmeldung per Link"}}}); err != nil || rep.Proposed != 1 {
+		t.Fatalf("private gate: %+v %v", rep, err)
+	}
+	results, _ = e.St.WorkflowResultsOf(runs[0].ID)
+	var proposed []store.WorkflowResult
+	for _, r := range results {
+		if r.State == store.ResultProposed {
+			proposed = append(proposed, r)
+		}
+	}
+	if len(proposed) != 1 {
 		t.Fatalf("the chronicle proposal: %+v", results)
 	}
+	results = proposed
 	id := strconv.FormatInt(results[0].ID, 10)
 	if loc := postBatch(t, e, e.Reviewer, "approve", id); !strings.Contains(loc, "pn=0") {
 		t.Fatalf("a reviewer without the right to edit the chronicle accepted it: %s", loc)
 	}
-	if got := resultStates(t, e, runs[0].ID); got[0] != store.ResultProposed {
+	if got := resultStates(t, e, runs[0].ID); got[len(got)-1] != store.ResultProposed {
 		t.Fatalf("states: %v", got)
 	}
 	if loc := postBatch(t, e, e.Owner, "approve", id); !strings.Contains(loc, "pn=1") {
 		t.Fatalf("the owner could not accept it: %s", loc)
 	}
-	if got := resultStates(t, e, runs[0].ID); got[0] != store.ResultAccepted {
+	if got := resultStates(t, e, runs[0].ID); got[len(got)-1] != store.ResultAccepted {
 		t.Fatalf("states: %v", got)
 	}
 }
