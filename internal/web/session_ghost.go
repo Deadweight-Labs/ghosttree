@@ -34,12 +34,17 @@ type sessionGhost struct {
 	Started, StartedAt string
 	Areas, Issues      []template.HTML
 	Made               []madeLine
+	// Outcome is the derived signal of the balance as a label, "" when it is not shown.
+	Outcome string
 	// Quiet: the run left nothing in ghosttree and used no tool; its conversation is in the raw history.
 	Quiet bool
 }
 
 // answerRunes is how much of the closing message of an agent the ghosttree view shows; the rest is in the raw history.
 const answerRunes = 4000
+
+// narrativeRunes bounds the connecting sentence of a balance.
+const narrativeRunes = 300
 
 // toolsBody is the line under "made N tool calls": the calls by kind.
 func toolsBody(l lang, a store.SessionActivity) template.HTML {
@@ -207,6 +212,59 @@ func (a *app) ghostView(l lang, pa *store.ProjectAccess, sess, view store.Sessio
 				at = sess.LastSeenAt
 			}
 			items = append(items, entry(at, "chat", "", template.HTML(html.EscapeString(l.msg("sessions.ev.answer"))), `<div class="answer">`+mdBlocks(bodyBlocks(answer, answerRunes))+`</div>`))
+		}
+	}
+	bal, berr := pa.SessionBalance(sess)
+	if berr == nil {
+		switch pa.Outcome(sess, bal) {
+		case store.OutcomeUnknown:
+			g.Outcome = l.msg("sessions.outcome.unknown")
+		case store.OutcomeOpen:
+			g.Outcome = l.msg("sessions.outcome.open")
+		case store.OutcomeChanged:
+			g.Outcome = l.msg("sessions.outcome.changed")
+		default:
+			g.Outcome = l.msg("sessions.outcome.empty")
+		}
+		// Commits the transcript matched to the session, one entry; the SHAs are the rows behind the number.
+		if n := len(bal.Commits); n > 0 {
+			var chips []string
+			at := bal.Commits[n-1].CommittedAt
+			for _, c := range bal.Commits {
+				known := false
+				for sha := range commits {
+					if strings.HasPrefix(sha, c.SHA) || strings.HasPrefix(c.SHA, sha) {
+						known = true
+					}
+				}
+				if !known {
+					commits[c.SHA] = true
+				}
+				href := ""
+				if repoPathOK(sess.Scope.Project) {
+					href = repoHref(sess.Scope.Project) + "/commits/" + c.SHA
+				}
+				chips = append(chips, string(shaPill(l, shortSHA(c.SHA), href)))
+			}
+			if at == "" {
+				at = sess.LastSeenAt
+			}
+			items = append(items, entry(at, "commit", "", template.HTML(html.EscapeString(l.msg("sessions.ev.commits", n))), template.HTML(strings.Join(chips, " "))))
+		}
+		// The one told sentence per work assignment, marked when a workflow wrote it.
+		for _, n := range bal.Narrative {
+			req := longPill(l, "request", n.RequestID, requestURL(n.RequestID))
+			key := "sessions.ev.handover"
+			if n.Derived {
+				key = "sessions.ev.handover_derived"
+			}
+			at := sess.LastSeenAt
+			for _, w := range bal.Work {
+				if w.WorkID == n.WorkID && w.EndedAt != "" {
+					at = w.EndedAt
+				}
+			}
+			items = append(items, entry(at, "chat", "", sentence(key, req), template.HTML(html.EscapeString(plainSnippet(l, n.Text, narrativeRunes)))))
 		}
 	}
 	g.Quiet = len(items) == 0

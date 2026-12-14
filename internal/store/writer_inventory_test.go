@@ -541,6 +541,8 @@ var writerMethodClasses = map[string]string{
 	"OriginFor":                     "read",
 	"SessionAreas":                  "read",
 	"SessionResults":                "read",
+	"SessionBalanceRaw":             "read",
+	"SessionOutcomeCounts":          "read",
 	"IdeaEditsOf":                   "read",
 	"SessionFiles":                  "read",
 	"SessionActivity":               "read",

@@ -199,6 +199,7 @@ func (a *api) registerRoutes(mux *http.ServeMux) {
 	a.registerPullRoutes(mux)
 	a.registerCommitRoutes(mux)
 	a.registerSessionGitRoutes(mux)
+	a.registerSessionBalanceRoutes(mux)
 	a.registerRefRoutes(mux)
 	a.registerCommentRoutes(mux)
 	a.registerReactionRoutes(mux)
