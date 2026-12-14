@@ -1,0 +1,80 @@
+package workflow
+
+import "slices"
+
+// The release policy (REQ-95, KN-5670): for each kind of result, what counts
+// as a person's decision and what an owner may let stand by itself, on which
+// evidence, and how it is taken back. It is a table so that it can be read in
+// one place; release_policy_test.go holds it to what Gate.autoApplies really
+// does, so the table cannot drift from the behaviour.
+//
+// The rule that sits above every row: nothing is decided, closed or declared
+// done by itself, nothing is changed because it is old, and nothing taken from
+// a session its owner did not open to the members is applied without that
+// owner (KN-5650).
+
+// Release says how a result of one kind comes into effect.
+type Release string
+
+const (
+	// ReleaseAlways: the result needs no decision (a hint asks for nothing).
+	ReleaseAlways Release = "always"
+	// ReleaseOptIn: an owner may switch the kind on; then it applies when its
+	// quotes stand in text the project's members wrote (KN-4923). Without that,
+	// or without the switch, it is a proposal.
+	ReleaseOptIn Release = "owner"
+	// ReleaseRule: it is released by a rule that is checked on stored evidence,
+	// by a scheduled pass of the server and not by the run that made it (see
+	// store.DistilledKnowledgeRule).
+	ReleaseRule Release = "rule"
+	// ReleaseNever: always a proposal. A person accepts it, or nothing happens.
+	ReleaseNever Release = "never"
+)
+
+// KindRelease is one row of the policy.
+type KindRelease struct {
+	Kind    string
+	Release Release
+	// Evidence is what has to stand before it applies by itself; empty where
+	// nothing applies by itself.
+	Evidence string
+	// Back is how it is taken back; empty for a proposal nothing has changed for.
+	Back string
+}
+
+// ReleasePolicy has one row per kind of result, plus the distilled knowledge of
+// the session distiller, which is not a result of a workflow run.
+var ReleasePolicy = []KindRelease{
+	{ResultHint, ReleaseAlways, "none: a note that asks for nothing", "read or expires after 14 days"},
+	{ResultKnowledge, ReleaseOptIn, "a quote found in the inputs; the entry starts quarantined and nothing delivers it", "undo retires the entry"},
+	{ResultIssue, ReleaseOptIn, "a quote in text of a member", "undo from the run page"},
+	{ResultIdea, ReleaseOptIn, "a quote in text of a member", "undo from the run page"},
+	{ResultPain, ReleaseOptIn, "a quote in text of a member", "undo from the run page"},
+	{ResultCriterion, ReleaseOptIn, "a quote in text of a member", "undo from the run page"},
+	{ResultRelation, ReleaseOptIn, "a quote in text of a member", "undo removes the relation"},
+	{ResultFollowUp, ReleaseOptIn, "a quote in text of a member", "undo from the run page"},
+	{ResultCriterionMet, ReleaseNever, "", ""},
+	{ResultPainClose, ReleaseNever, "", ""},
+	{ResultRequirement, ReleaseNever, "", ""},
+	{ResultComment, ReleaseNever, "", ""},
+	{ResultDescription, ReleaseNever, "", ""},
+	{ResultKnowledgeRetire, ReleaseNever, "", ""},
+	{ResultKnowledgePromote, ReleaseNever, "", ""},
+	{ResultChronicle, ReleaseNever, "", ""},
+	{ResultReview, ReleaseNever, "", ""},
+	{"distilled_knowledge", ReleaseRule, "two independent public sessions, each with a quote of at least 40 characters that is still in its chunk, comes from a person's or an agent's words and shares words with the claim; no open duplicate or contradiction note; no private session among the evidence", "taken back to staged when the rule stops holding or when it was delivered more often than nine in ten of the entries that proved useful and never used; verified entries are never touched"},
+}
+
+// ReleaseOf is the row of a kind.
+func ReleaseOf(kind string) (KindRelease, bool) {
+	i := slices.IndexFunc(ReleasePolicy, func(r KindRelease) bool { return r.Kind == kind })
+	if i < 0 {
+		return KindRelease{}, false
+	}
+	return ReleasePolicy[i], true
+}
+
+// KnowledgeReleaseName is the block "knowledge release": a scheduled pass
+// without a model that lets distilled knowledge out of quarantine by the rule
+// of store.DistilledKnowledgeRule and takes back what no longer stands.
+const KnowledgeReleaseName = "ghosttree/knowledge-release"

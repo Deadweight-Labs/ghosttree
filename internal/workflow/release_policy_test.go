@@ -1,0 +1,113 @@
+package workflow
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
+)
+
+// The policy table is only worth reading if it is true. Every kind has exactly
+// one row, and each row says what the gate really does.
+func TestThePolicyHasOneRowPerKindAndItIsTrue(t *testing.T) {
+	seen := map[string]bool{}
+	for _, row := range ReleasePolicy {
+		if seen[row.Kind] {
+			t.Errorf("two rows for %s", row.Kind)
+		}
+		seen[row.Kind] = true
+		if row.Release != ReleaseNever && row.Evidence == "" {
+			t.Errorf("%s applies by itself and names no evidence", row.Kind)
+		}
+		if row.Release == ReleaseNever && (row.Evidence != "" || row.Back != "") {
+			t.Errorf("%s never applies by itself and still names evidence or a way back", row.Kind)
+		}
+		if row.Release != ReleaseNever && row.Back == "" {
+			t.Errorf("%s applies by itself and has no way back", row.Kind)
+		}
+	}
+	for _, kind := range ResultKinds {
+		if _, ok := ReleaseOf(kind); !ok {
+			t.Errorf("kind %s has no row in the release policy", kind)
+		}
+	}
+
+	trusted := "Anmeldung per Link mit Ablaufzeit, geschrieben von einem Mitglied"
+	g := Gate{Trusted: trusted}
+	for _, row := range ReleasePolicy {
+		if row.Release == ReleaseRule {
+			continue
+		}
+		offered := slices.Contains(store.WorkflowAutoKinds, row.Kind)
+		if offered != (row.Release == ReleaseOptIn) {
+			t.Errorf("%s: policy says %s, the owner's switch is offered = %v", row.Kind, row.Release, offered)
+		}
+		g.Policy = store.WorkflowPolicy{AutoKinds: []string{row.Kind}}
+		r := Result{Kind: row.Kind, Evidence: []string{"Anmeldung per Link mit Ablaufzeit"}}
+		switch row.Release {
+		case ReleaseOptIn:
+			if row.Kind != ResultKnowledge && !g.autoApplies(r) {
+				t.Errorf("%s: policy says the owner's switch applies it, the gate does not", row.Kind)
+			}
+			g.Trusted = "text of somebody who is no member"
+			if row.Kind != ResultKnowledge && g.autoApplies(r) {
+				t.Errorf("%s: applied by itself on a quote that is not in text of a member", row.Kind)
+			}
+			g.Trusted = trusted
+			g.Policy = store.WorkflowPolicy{}
+			if g.autoApplies(r) {
+				t.Errorf("%s: applied by itself without the owner's switch", row.Kind)
+			}
+		case ReleaseNever:
+			// The owner's switch cannot name the kind (SetWorkflowPolicy refuses it),
+			// so the policy that can exist is every offered kind.
+			g.Policy = store.WorkflowPolicy{AutoKinds: store.WorkflowAutoKinds}
+			if g.autoApplies(r) {
+				t.Errorf("%s: the policy says never, the gate applies it", row.Kind)
+			}
+		case ReleaseAlways:
+			if !g.autoApplies(r) {
+				t.Errorf("%s: the policy says always, the gate does not apply it", row.Kind)
+			}
+		}
+	}
+}
+
+// Nothing from a private session applies by itself, whatever the row says.
+func TestNothingFromAPrivateSessionAppliesByItself(t *testing.T) {
+	g := Gate{Trusted: "Anmeldung per Link mit Ablaufzeit", Owners: map[string]int64{"s1": 7}, Policy: store.WorkflowPolicy{AutoKinds: store.WorkflowAutoKinds}}
+	for _, kind := range store.WorkflowAutoKinds {
+		if kind == ResultFollowUp {
+			// Text the server built itself, from the ledger: it names no session.
+			continue
+		}
+		if g.autoApplies(Result{Kind: kind, Evidence: []string{"Anmeldung per Link mit Ablaufzeit"}}) {
+			t.Errorf("%s from a private session applied by itself", kind)
+		}
+	}
+}
+
+// The block runs the rule of the store and writes numbers and one note, no text
+// of a model; a dry run changes nothing.
+func TestTheReleaseBlockReleasesAndReportsByNumbers(t *testing.T) {
+	st := engineStore(t)
+	if _, ok := TemplateByName("wissens-freigabe"); !ok {
+		t.Fatal("no template for the knowledge release")
+	}
+	spec, ok := DefaultCatalog().Lookup(KnowledgeReleaseName + "@v1")
+	if !ok || spec.Model {
+		t.Fatalf("spec = %+v, want a block without a model", spec)
+	}
+	out, err := KnowledgeRelease.Run(context.Background(), Input{Store: st, Run: store.WorkflowRun{Project: project, Workflow: "wissens-freigabe", DryRun: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.Result, "dry run: 0 looked at, 0 released") {
+		t.Fatalf("result = %q", out.Result)
+	}
+	if line := releaseLine(store.ReleaseTally{Held: map[string]int{"few_session": 3}}); !strings.Contains(line, "3 held back") || !strings.Contains(line, "(held: few_session 3)") {
+		t.Fatalf("line = %q", line)
+	}
+}
