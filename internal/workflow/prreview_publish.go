@@ -356,7 +356,7 @@ func renderReviewBody(rv store.PRReview, private, overridden bool, link string) 
 		fmt.Fprintf(&b, "Criteria: %d proven, %d open, %d contradicted%s; %d hold the merge.\n", rv.Proven, rv.Open, rv.Contradicted, settledNote, rv.Blocked)
 	case store.ReviewEmpty:
 		if rv.Reason == store.ReviewReasonNoRequest {
-			b.WriteString("Dieser PR nennt kein Issue und sein Paket in ghosttree enthält keins. Nenne im PR-Text ein Issue (REQ-n) oder lege ein Issue an und binde es an das Paket des PR.\n\nAusgenommen sind Branches mit dem Präfix fix/, hotfix/, dependabot/, release/ und renovate/ sowie PRs von Bots. Ein Owner kann den Stand in ghosttree freigeben.\n")
+			b.WriteString("Dieser PR nennt kein Issue und sein Paket in ghosttree enthält keins. Nenne im PR-Text ein Issue (REQ-n) oder lege ein Issue an und binde es an das Paket des PR. Ein Release-PR trägt die Pakete der PRs, die er nach main bringt.\n\nAusgenommen sind Branches mit dem Präfix fix/, hotfix/, dependabot/ und renovate/ sowie PRs von Bots. Ein Owner kann den Stand in ghosttree freigeben.\n")
 		}
 	case store.ReviewFailed, store.ReviewSkipped:
 		// The reason may name a model or a rate; a private repository only reads it.

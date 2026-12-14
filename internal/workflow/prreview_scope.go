@@ -78,6 +78,26 @@ func (a *assembler) reviewScope() []store.ReviewItem {
 		a.data.ScopeErr = "work package: " + err.Error()
 	}
 	text := pr.Title + "\n" + pr.Body
+	// A release pull request carries what it brings to main: the packages and the requests named
+	// by the pull requests merged into dev that it contains, done or not (KN-5766).
+	if isReleaseBranch(pr.Head) {
+		merged, err := a.st.PullsMergedInto(a.run.Project, pr.Number)
+		if err != nil {
+			a.data.ScopeErr = "pull requests of the release: " + err.Error()
+		}
+		for _, n := range merged {
+			if p, err := a.st.PackageForPR(a.run.Project, n); err == nil {
+				for _, m := range p.Members {
+					add(m.RequestID, scopePackage, m.Role == requestdomain.RolePflicht)
+				}
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				a.data.ScopeErr = "work package: " + err.Error()
+			}
+			if got, err := a.st.WorkflowPRInput(a.run.Project, n); err == nil {
+				text += "\n" + got.Title + "\n" + got.Body
+			}
+		}
+	}
 	for _, c := range pr.Commits {
 		text += "\n" + c.Message
 	}

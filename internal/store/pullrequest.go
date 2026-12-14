@@ -674,3 +674,35 @@ func normalizeEventTime(raw string) string {
 	}
 	return t.UTC().Format("2006-01-02T15:04:05Z")
 }
+
+// PullsMergedInto are the pull requests that were merged into another branch than the base
+// of the given pull request and whose commits the given pull request carries: for a release
+// pull request, what it brings from dev to main. A pull request counts when its merge commit
+// is a commit of the given pull request, or when one of its own commits is (merge commit style).
+// Oldest number first.
+func (s *Store) PullsMergedInto(project string, pr int64) ([]int64, error) {
+	if s.reader != nil {
+		return s.reader.PullsMergedInto(project, pr)
+	}
+	project = scopeNormalize(project)
+	rows, err := s.db.Query(`SELECT p.number FROM git_pull_requests p
+		WHERE p.project=?1 AND p.state='merged' AND p.number!=?2
+		AND p.base_ref!=COALESCE((SELECT base_ref FROM git_pull_requests WHERE project=?1 AND number=?2),'')
+		AND ((p.merge_sha!='' AND p.merge_sha IN (SELECT sha FROM git_pr_commits WHERE project=?1 AND pr=?2 AND in_pr=1))
+		  OR EXISTS(SELECT 1 FROM git_pr_commits o JOIN git_pr_commits r ON r.project=o.project AND r.sha=o.sha AND r.pr=?2 AND r.in_pr=1
+		    WHERE o.project=p.project AND o.pr=p.number AND o.in_pr=1))
+		ORDER BY p.number`, project, pr)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var n int64
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}

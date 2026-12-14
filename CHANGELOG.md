@@ -1365,9 +1365,12 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 - The review of a pull request (`ghosttree/pr-review`) asks for a request: a pull
   request that names none and whose package holds none is no longer neutral on
   GitHub but "action required" ("Dieser PR nennt kein Issue"). Branches starting
-  with `fix/`, `hotfix/`, `dependabot/`, `release/` or `renovate/` and pull
+  with `fix/`, `hotfix/`, `dependabot/` or `renovate/` and pull
   requests of bots (GitHub account type Bot, or a login ending in `[bot]`) stay
-  neutral. ghosttree's own merge line does not hold such a pull request. The
+  neutral. A `release/` pull request is no exception: its review reads the
+  packages and requests of the pull requests merged into dev that it brings to
+  main (done criteria show as "already done"), and asks for action only if none
+  of them has a package or request. ghosttree's own merge line does not hold such a pull request. The
   stored author now carries whether GitHub lists it as a bot
   (`git_pull_requests.author_bot`, additive).
 - A merge is one ordered run. The steps that hang on a merge run in a fixed
