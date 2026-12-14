@@ -112,6 +112,12 @@ func (a *app) insightsPage(w http.ResponseWriter, r *http.Request) {
 		v.Pulses = append(v.Pulses, insightsPulse{Title: l.msg("insights.pulse", p.Days), Stats: stats})
 	}
 
+	if pa.GateList(project, store.ResGhost, true) == nil {
+		if p, ok := a.insightsCoverage(l, view); ok {
+			v.Pulses = append(v.Pulses, p)
+		}
+	}
+
 	cats := make([]string, len(in.Buckets))
 	for i, b := range in.Buckets {
 		cats[i] = l.date(parseDay(b.Start), false)

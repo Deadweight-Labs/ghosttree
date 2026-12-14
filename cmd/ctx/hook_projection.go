@@ -82,6 +82,7 @@ func writeProjection(cfg config.Config, gitCtx collector.GitContext, wait bool) 
 	if home, err := os.UserHomeDir(); err == nil {
 		_ = WriteTree(client.New(cfg), gitCtx.Project, gitCtx.Root, home)
 	}
+	reportInventoryIfDue(client.New(cfg), gitCtx)
 	_ = WriteMirror(client.New(cfg),
 		scope.Axes{Project: gitCtx.Project, Branch: gitCtx.Branch, Lineage: gitCtx.Lineage, Machine: cfg.Machine},
 		gitCtx.Root)

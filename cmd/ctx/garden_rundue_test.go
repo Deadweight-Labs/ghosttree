@@ -122,3 +122,53 @@ func TestRunDueStopsOnAnUnreadableStateFile(t *testing.T) {
 		t.Fatalf("exit %d ran %v started %v", code, ran, f.started)
 	}
 }
+
+// REQ-629: a job a merge asked for describes what the merge changed and leaves
+// the knowledge check and the ledger to the schedule.
+func TestRunDueNarrowsAMergeJobToTheDescriptions(t *testing.T) {
+	dir := t.TempDir()
+	for _, p := range []string{"acme/a", "acme/b"} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := &fakeDue{finished: map[int64]string{}, costs: map[int64]float64{}, jobs: []store.GardenJob{
+		{OrgID: 1, Slug: "acme", Projects: []string{"github.com/acme/a"}, BudgetRun: 3, BudgetMon: 90, Cause: store.GardenCauseMerge},
+		{OrgID: 1, Slug: "acme", Projects: []string{"github.com/acme/b"}, BudgetRun: 3, BudgetMon: 90},
+	}}
+	var calls [][]string
+	run := func(args []string, _ *store.GardenAI) int { calls = append(calls, args); return 0 }
+	runGardenDue(f, dir, "", func() (int64, error) { return 0, nil }, run, io.Discard)
+	if len(calls) != 2 {
+		t.Fatalf("calls = %v", calls)
+	}
+	for _, flag := range []string{"--type", "none", "--requests", "0", "--idle-days"} {
+		if !slices.Contains(calls[0], flag) {
+			t.Errorf("a merge job lacks %s: %v", flag, calls[0])
+		}
+		if slices.Contains(calls[1], flag) {
+			t.Errorf("the scheduled job must stay whole, has %s: %v", flag, calls[1])
+		}
+	}
+}
+
+// A merge run reports the file list of its checkout; a scheduled run does not.
+func TestRunDueReportsTheFileListAfterAMergeRun(t *testing.T) {
+	dir := t.TempDir()
+	for _, p := range []string{"acme/a", "acme/b"} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := &fakeDue{finished: map[int64]string{}, costs: map[int64]float64{}, jobs: []store.GardenJob{
+		{OrgID: 1, Slug: "acme", Projects: []string{"github.com/acme/a"}, BudgetRun: 3, BudgetMon: 90, Cause: store.GardenCauseMerge},
+		{OrgID: 1, Slug: "acme", Projects: []string{"github.com/acme/b"}, BudgetRun: 3, BudgetMon: 90},
+	}}
+	var reported []string
+	reportAfterMergeRun = func(project, _ string, _ io.Writer) { reported = append(reported, project) }
+	t.Cleanup(func() { reportAfterMergeRun = nil })
+	runGardenDue(f, dir, "", func() (int64, error) { return 0, nil }, func([]string, *store.GardenAI) int { return 0 }, io.Discard)
+	if len(reported) != 1 || reported[0] != "github.com/acme/a" {
+		t.Fatalf("reported = %v", reported)
+	}
+}
