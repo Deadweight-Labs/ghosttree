@@ -115,6 +115,7 @@ func (s *Store) ApplySessionDistillation(sessionID int64, digest, promptVersion 
 	// Alle Funde dieses Laufs stammen aus einer Session und teilen ihren Stand,
 	// jeder Eintrag bekommt aber eine eigene Anker-Zeile.
 	sessionAnchor := sessionAnchorTx(tx, sessionID)
+	viewer := distillViewerTx(tx, sessionID)
 	for _, item := range items {
 		itemScope := scope.DefaultAxes(item.Type, ax)
 		chunkText, err := s.chunkTextTx(tx, sessionID, item.ChunkSeq)
@@ -127,7 +128,7 @@ func (s *Store) ApplySessionDistillation(sessionID int64, digest, promptVersion 
 		// A finding that already exists is corroboration, not noise. Dropping it
 		// silently was what kept every entry at recurrence one, and recurrence is
 		// what the trust model and the bootstrap ranking are both built on.
-		if existing, err := existingEntryFor(tx, itemScope.Project, item); err != nil {
+		if existing, err := existingEntryFor(tx, itemScope.Project, viewer, item); err != nil {
 			return 0, err
 		} else if existing != 0 {
 			if _, err := tx.Exec(`INSERT OR IGNORE INTO knowledge_evidence(knowledge_id,session_id,chunk_seq,quote)
@@ -177,6 +178,19 @@ func (s *Store) ApplySessionDistillation(sessionID int64, digest, promptVersion 
 	return inserted, nil
 }
 
+// distillViewerTx reads who a session is for the visibility of what its
+// distillation is shown and may point at. A session that cannot be found sees
+// only what is open to everybody.
+func distillViewerTx(tx *sql.Tx, sessionID int64) DistillViewer {
+	var account int64
+	var shared int
+	var vis string
+	if err := tx.QueryRow(`SELECT account_id, shared, COALESCE(visibility,'') FROM sessions WHERE id=?`, sessionID).Scan(&account, &shared, &vis); err != nil {
+		return DistillViewer{Account: -1}
+	}
+	return DistillViewer{Account: account, Private: shared == 0 && (vis == "" || vis == VisPrivate)}
+}
+
 // existingEntryFor finds the entry a finding belongs to, or 0 if it is new.
 //
 // Two ways in, because they catch different halves. An exact title is
@@ -185,14 +199,17 @@ func (s *Store) ApplySessionDistillation(sessionID int64, digest, promptVersion 
 // different name — "Redirect validation occurs after the request" and
 // "Redirected fetches permit SSRF" were two entries for one bug.
 //
-// same_as is checked against the project rather than trusted outright: a model
-// that names an id from another project, or one that no longer exists, gets a
-// new entry instead of writing evidence somewhere nobody expects it.
-func existingEntryFor(tx *sql.Tx, project string, item SessionDistilledItem) (int64, error) {
+// same_as is checked against the project rather than trusted outright, and
+// against what the session of the finding could be shown (distillVisibleSQL): a
+// model that names an id from another project, one that no longer exists, or an
+// entry this session was not allowed to see gets a new entry instead of writing
+// evidence somewhere nobody expects it. The exact title is held to the same rule.
+func existingEntryFor(tx *sql.Tx, project string, viewer DistillViewer, item SessionDistilledItem) (int64, error) {
+	visible := viewer.args(instanceOwnerID(tx))
 	if item.SameAs != 0 {
 		var id int64
-		err := tx.QueryRow(`SELECT id FROM knowledge WHERE id=? AND project=? AND status='active'`,
-			item.SameAs, project).Scan(&id)
+		err := tx.QueryRow(`SELECT k.id FROM knowledge k WHERE k.id=? AND k.project=? AND k.status='active' AND `+distillVisibleSQL,
+			append([]any{item.SameAs, project}, visible...)...).Scan(&id)
 		if err == nil {
 			return id, nil
 		}
@@ -201,8 +218,8 @@ func existingEntryFor(tx *sql.Tx, project string, item SessionDistilledItem) (in
 		}
 	}
 	var id int64
-	err := tx.QueryRow(`SELECT id FROM knowledge WHERE project=? AND lower(title)=lower(?) AND status='active'
-		ORDER BY id LIMIT 1`, project, item.Title).Scan(&id)
+	err := tx.QueryRow(`SELECT k.id FROM knowledge k WHERE k.project=? AND lower(k.title)=lower(?) AND k.status='active' AND `+distillVisibleSQL+`
+		ORDER BY k.id LIMIT 1`, append([]any{project, item.Title}, visible...)...).Scan(&id)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}
