@@ -57,6 +57,8 @@ type lastenheftPublisher struct {
 	baseURL string
 	onError func(error)
 	now     func() time.Time
+	// body schreibt den Abschnitt im PR-Text (lastenheft_body.go); nil: nicht.
+	body sectionPublisher
 
 	mu sync.Mutex
 	// pausedUntil: bis wann eine Installation in Ruhe bleibt (fehlendes Recht,
@@ -64,10 +66,53 @@ type lastenheftPublisher struct {
 	pausedUntil map[int64]time.Time
 	// gone merkt je PR den Head-Commit, den GitHub nicht kennt.
 	gone map[string]string
+	// failedUntil: bis wann ein PR nach einem Fehler (404, 422, auf GitHub
+	// geschlossen oder archiviert, Netz) in Ruhe bleibt, je Art (Check-Run,
+	// Abschnitt). Ohne das fragte jeder Durchlauf bis zu 200 PRs erneut.
+	failedUntil map[string]time.Time
+	// swept: ein Durchlauf lief schon. Der erste nach dem Start schreibt weniger.
+	swept bool
+}
+
+const (
+	// lastenheftErrBackoff: so lange bleibt ein PR nach einem Fehler in Ruhe.
+	lastenheftErrBackoff = 30 * time.Minute
+	// lastenheftSweepWrites: so viele Schreibvorgänge je Durchlauf; der Rest kommt beim
+	// nächsten. lastenheftFirstSweepWrites gilt für den ersten nach dem Start: ein
+	// Ausrollen mit vielen offenen PRs soll GitHub nicht auf einmal treffen.
+	lastenheftSweepWrites      = 25
+	lastenheftFirstSweepWrites = 5
+)
+
+func failKey(kind string, t store.LastenheftTarget) string {
+	return fmt.Sprintf("%s:%s#%d", kind, t.Project, t.PR)
+}
+
+func (l *lastenheftPublisher) backedOff(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	until, ok := l.failedUntil[key]
+	if ok && !l.now().Before(until) {
+		delete(l.failedUntil, key)
+		return false
+	}
+	return ok
+}
+
+// failed merkt den Fehler eines PRs. Eine überschrittene Frist oder ein Abbruch ist
+// kein Urteil von GitHub über den PR, sondern ein Zufall der Leitung: dafür gibt es
+// keine Ruhe.
+func (l *lastenheftPublisher) failed(key string, err error) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return
+	}
+	l.mu.Lock()
+	l.failedUntil[key] = l.now().Add(lastenheftErrBackoff)
+	l.mu.Unlock()
 }
 
 func newLastenheftPublisher(st *store.Store, pub checkPublisher, baseURL string, onError func(error)) *lastenheftPublisher {
-	return &lastenheftPublisher{st: st, pub: pub, baseURL: strings.TrimRight(baseURL, "/"), onError: onError, now: time.Now, pausedUntil: map[int64]time.Time{}, gone: map[string]string{}}
+	return &lastenheftPublisher{st: st, pub: pub, baseURL: strings.TrimRight(baseURL, "/"), onError: onError, now: time.Now, pausedUntil: map[int64]time.Time{}, gone: map[string]string{}, failedUntil: map[string]time.Time{}}
 }
 
 func (l *lastenheftPublisher) report(err error) {
@@ -116,7 +161,7 @@ func (l *lastenheftPublisher) markGone(t store.LastenheftTarget) {
 // publish schreibt den Check-Run eines PRs, wenn sich Commit oder Stand seit dem
 // letzten Mal geändert haben. Es gibt zurück, ob etwas hinausging.
 func (l *lastenheftPublisher) publish(ctx context.Context, t store.LastenheftTarget) (bool, error) {
-	if t.HeadSHA == "" || t.InstallationID <= 0 || l.resting(t.InstallationID) || l.isGone(t) {
+	if t.HeadSHA == "" || t.InstallationID <= 0 || l.resting(t.InstallationID) || l.isGone(t) || l.backedOff(failKey("check", t)) {
 		return false, nil
 	}
 	private, err := l.st.RepoPrivate(t.Project)
@@ -163,6 +208,7 @@ func (l *lastenheftPublisher) publish(ctx context.Context, t store.LastenheftTar
 		l.restUntil(t.InstallationID, until)
 		return false, err
 	case err != nil:
+		l.failed(failKey("check", t), err)
 		return false, err
 	}
 	return true, l.st.MarkLastenheftPublished(t.Project, t.PR, t.HeadSHA, digest, id)
@@ -177,12 +223,27 @@ func (l *lastenheftPublisher) sweep(ctx context.Context) {
 		l.report(fmt.Errorf("check run targets: %w", err))
 		return
 	}
+	budget := lastenheftSweepWrites
+	l.mu.Lock()
+	if !l.swept {
+		budget = lastenheftFirstSweepWrites
+		l.swept = true
+	}
+	l.mu.Unlock()
 	for _, t := range targets {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || budget <= 0 {
 			return
 		}
 		cctx, cancel := context.WithTimeout(ctx, lastenheftJobTimeout)
-		_, err := l.publish(cctx, t)
+		wrote, err := l.publish(cctx, t)
+		if err == nil {
+			var wroteBody bool
+			wroteBody, err = l.publishSection(cctx, t)
+			wrote = wrote || wroteBody
+		}
+		if wrote {
+			budget-- // je PR einmal, auch wenn Check-Run und Abschnitt hinausgingen
+		}
 		cancel()
 		if err != nil {
 			l.report(fmt.Errorf("check run of %s#%d: %w", t.Project, t.PR, err))
@@ -273,6 +334,10 @@ func (l *lastenheftPublisher) publishAsync(jobs *detailJobs, t store.LastenheftT
 			t = fresh
 			if _, err := l.publish(ctx, t); err != nil {
 				l.report(fmt.Errorf("check run of %s#%d: %w", t.Project, t.PR, err))
+				return
+			}
+			if _, err := l.publishSection(ctx, t); err != nil {
+				l.report(fmt.Errorf("pull request section of %s#%d: %w", t.Project, t.PR, err))
 				return
 			}
 		}

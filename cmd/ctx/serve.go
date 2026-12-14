@@ -677,12 +677,19 @@ func buildServerHandler(st *store.Store, cfg serveConfig, stderr io.Writer) http
 		ghApp.SetMemberSync(func(ev forge.MemberEvent) error {
 			return st.ApplyGitHubMemberEvent(ev.InstallationID, ev.Org, ev.Action, store.GitHubMember{ID: ev.ID, Login: ev.Login})
 		})
-		root.Handle("/api/github/webhook", ghApp.WebhookHandlerWithRenames(func(installationID int64, add, remove []string) error {
+		root.Handle("/api/github/webhook", ghApp.WebhookHandlerWithVisibility(func(installationID int64, add, remove []string) error {
 			_, err := st.SyncInstallationRepos(installationID, add, remove)
 			return err
 		}, lastenheftWebhook(st, ghApp, cfg.CheckPublicURL, logger), func(installationID int64, from, to string) error {
 			_, err := st.RenameInstallationRepo(installationID, from, to)
 			return err
+		}, func(remote string, private bool) error {
+			// Ein Repo, das öffentlich wird, verliert sofort, was ghosttree nur für
+			// private Repos auf GitHub schreibt (KN-4509).
+			if private {
+				return st.SetRepoVisibility([]string{remote}, nil)
+			}
+			return st.SetRepoVisibility(nil, []string{remote})
 		}, func(err error) { logger.Error("github_webhook", "error", err.Error()) }))
 	}
 	root.Handle("/", web.New(st, webOptions...))
@@ -770,7 +777,7 @@ func proxyConfigWarning(cfg serveConfig) string {
 // „Lastenheft“ (lastenheft.go). Dazu läuft eine Schleife, die geänderten Stand
 // nachträgt, solange der Prozess lebt.
 func lastenheftWebhook(st *store.Store, ghApp *forge.GitHubApp, publicURL string, logger *slog.Logger) forge.PullSync {
-	lh := newLastenheftPublisher(st, ghApp, publicURL, func(err error) { logger.Error("github_check_run", "error", err.Error()) })
+	lh := newLastenheftPublisher(st, ghApp, publicURL, func(err error) { logger.Error("github_check_run", "error", err.Error()) }).withSectionWriter(ghApp)
 	go lh.loop(context.Background(), lastenheftSweepEvery)
 	hook, _ := pullWebhookWith(st, ghApp, lh, func(err error) { logger.Error("github_pull_commits", "error", err.Error()) })
 	return hook
