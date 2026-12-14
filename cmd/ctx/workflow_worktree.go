@@ -36,7 +36,7 @@ version over your file). new makes a file that passes the check, or one from a
 template (wissen-nach-merge, wuensche-im-pr, idee-abgleich, kriterien-aus-diskussion, merge-abschluss,
 branch-wissen-nach-merge, repo-chronik, pr-review, pr-review-opened, vorschlags-stau,
 wunsch-checkin, wunsch-taeglich, festhaenger-waechter, uebergabe-bei-session-ende,
-aufraeumer, wiedervorlage).
+aufraeumer, wiedervorlage, wissens-freigabe).
 Nothing of this is committed.`
 
 // templateNames is the list for the messages; a test keeps the usage text above

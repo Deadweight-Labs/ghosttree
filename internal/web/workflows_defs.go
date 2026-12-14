@@ -591,6 +591,8 @@ func (a *app) workflowUndo(w http.ResponseWriter, r *http.Request) {
 // choice with the workflows it concerns.
 type wfPolicyView struct {
 	DenyInstruction, DenyPrompt, DenyResearch bool
+	// ReleaseKnowledge: the knowledge release may change what it judges.
+	ReleaseKnowledge bool
 	// Affects name the workflows that use what the choice is about.
 	AffectsInstruction, AffectsPrompt, AffectsResearch string
 	Kinds                                              []wfPolicyKind
@@ -671,7 +673,7 @@ func (a *app) wfPolicyViewOf(r *http.Request, org store.Org, p store.WorkflowPol
 	use := a.wfPolicyUseOf(r, org)
 	v := &wfPolicyView{DenyInstruction: p.DenyInstruction, DenyPrompt: p.DenyPrompt, DenyResearch: p.DenyResearch,
 		AffectsInstruction: wfAffects(l, use.instruction), AffectsPrompt: wfAffects(l, use.prompt), AffectsResearch: wfAffects(l, use.research),
-		AnyAuto: len(p.AutoKinds) > 0}
+		AnyAuto: len(p.AutoKinds) > 0 || p.ReleaseKnowledge, ReleaseKnowledge: p.ReleaseKnowledge}
 	for _, k := range workflow.ResultKinds {
 		v.Kinds = append(v.Kinds, wfPolicyKind{Kind: k, Key: wfKindKeys[k], Deny: slices.Contains(p.DenyKinds, k), Auto: p.Auto(k),
 			CanAuto: slices.Contains(store.WorkflowAutoKinds, k), Affects: wfAffects(l, use.kinds[k])})
@@ -688,7 +690,7 @@ func (a *app) orgWorkflowPolicySave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := store.WorkflowPolicy{DenyInstruction: r.FormValue("deny_instruction") == "1", DenyPrompt: r.FormValue("deny_prompt") == "1",
-		DenyResearch: r.FormValue("deny_research") == "1"}
+		DenyResearch: r.FormValue("deny_research") == "1", ReleaseKnowledge: r.FormValue("release_knowledge") == "1"}
 	for _, k := range r.Form["deny_kind"] {
 		if slices.Contains(workflow.ResultKinds, k) && !slices.Contains(p.DenyKinds, k) {
 			p.DenyKinds = append(p.DenyKinds, k)

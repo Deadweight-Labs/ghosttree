@@ -56,6 +56,11 @@ type WorkflowPolicy struct {
 	DenyResearch    bool     `json:"deny_research,omitempty"`
 	DenyKinds       []string `json:"deny_kinds,omitempty"`
 	AutoKinds       []string `json:"auto_kinds,omitempty"`
+	// ReleaseKnowledge lets the knowledge release (REQ-95) change what it
+	// judges: distilled knowledge leaves quarantine as trusted, and is taken
+	// back. Only an owner sets it, like the rest of the policy; without it the
+	// block runs as a dry run and writes nothing but its numbers.
+	ReleaseKnowledge bool `json:"release_knowledge,omitempty"`
 }
 
 // Auto says whether results of the kind apply without acceptance.

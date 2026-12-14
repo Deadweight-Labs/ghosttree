@@ -44,6 +44,33 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   cap, and a suggestion to pause a workflow or sharpen its instruction when
   under 30 percent of its judged proposals were accepted; nothing is switched
   off automatically. The workflow names `system` and `ghosttree` are reserved.
+- Distilled knowledge no longer waits for a person to judge each entry. The
+  new template `wissens-freigabe` (block `ghosttree/knowledge-release`, no
+  model, on a schedule) lets an entry out of quarantine as `trusted` when
+  independent evidence stands: two public sessions of two different accounts
+  (a second session of one account, or a continued session, is one voice), each
+  with a quote of at least 40 characters that is still in its chunk, comes from
+  what a person or an agent said before any tool call (not from a tool or a web
+  page) and shares at least four words with the claim, and no duplicate or
+  contradiction note of the gardener is open about it. It changes something
+  only where an owner ticked "Release knowledge with two accounts as evidence"
+  in the workflow policy; otherwise it reports what it would have done. Never
+  `verified`, never anything that rests on a private session, at most 25
+  entries per project and run and 50 per day. The same pass takes an entry back to
+  `staged` when that stops holding, or when it was delivered more often than
+  nine in ten of the entries that proved useful (never below 10 deliveries,
+  never younger than 14 days) without being searched for or used; entries a
+  person verified are left alone. Which kind of workflow result applies by
+  itself, on which evidence and how it is taken back is one table
+  (`workflow.ReleasePolicy`), and a test holds it to what the gate does.
+- The gardener gets candidate pairs for duplicates: a word filter picks at most
+  five similar pairs per session, the model compares them, and a confirmed one
+  is a staged note with a verbatim quote from each entry, as before. Nothing
+  is merged. `ctx db knowledge-stats --db <path>` measures the share of
+  repeated findings, the sessions behind the entries, what the release rule
+  would do, the spread of delivery counts and the length of the title list in
+  the distillation prompt; it opens the file read only and may run on the live
+  database.
 - A GitHub owner verified by GitHub has precedence over an unverified
   namespace of the same name: linking a login (a person's namespace takes the
   login as its address) or connecting an organization's GitHub source moves

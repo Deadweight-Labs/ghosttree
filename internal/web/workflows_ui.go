@@ -89,7 +89,7 @@ var wfTemplateKeys = map[string]string{
 	"idee-abgleich": "wf.tpl.idee_abgleich", "kriterien-aus-diskussion": "wf.tpl.kriterien_aus_diskussion", "merge-abschluss": "wf.tpl.merge_abschluss",
 	"branch-wissen-nach-merge": "wf.tpl.branch_wissen_nach_merge", "vorschlags-stau": "wf.tpl.vorschlags_stau",
 	"festhaenger-waechter": "wf.tpl.festhaenger_waechter", "uebergabe-bei-session-ende": "wf.tpl.uebergabe_bei_session_ende",
-	"aufraeumer": "wf.tpl.aufraeumer", "wiedervorlage": "wf.tpl.wiedervorlage",
+	"aufraeumer": "wf.tpl.aufraeumer", "wiedervorlage": "wf.tpl.wiedervorlage", "wissens-freigabe": "wf.tpl.wissens_freigabe",
 	"wunsch-checkin": "wf.tpl.wunsch_checkin", "wunsch-taeglich": "wf.tpl.wunsch_taeglich",
 }
 
