@@ -316,6 +316,7 @@ func newAPI(st *store.Store, options ...Option) *api {
 			log.Printf("snapshot_internal_error operation_id=%q error=%q", operationID, err)
 		},
 	}
+	a.writeLimit = newWriteLimiter()
 	for _, option := range options {
 		if option != nil {
 			option(a)
@@ -324,7 +325,6 @@ func newAPI(st *store.Store, options ...Option) *api {
 	if a.operationIDGenerator == nil {
 		a.operationIDGenerator = randomOperationID
 	}
-	a.writeLimit = newWriteLimiter()
 	if a.snapshotErrorLogger == nil {
 		a.snapshotErrorLogger = func(operationID string, err, generatorErr error) {
 			log.Printf("snapshot_internal_error operation_id=%q error=%q operation_id_error=%q", operationID, err, generatorErr)

@@ -194,6 +194,22 @@ func TestPullEventCarriesTheAuthor(t *testing.T) {
 	}
 }
 
+func TestPullEventCarriesWhetherTheAuthorIsABot(t *testing.T) {
+	mk := func(user string) []byte {
+		return []byte(`{"action":"opened","number":7,"installation":{"id":5},"repository":{"full_name":"Deadweight-Labs/GT","default_branch":"main"},
+		"pull_request":{"number":7,"title":"x","state":"open","user":` + user + `,"head":{"ref":"dependabot/x","repo":{"full_name":"Deadweight-Labs/GT"}},"base":{"ref":"main"}}}`)
+	}
+	if ev, ok := ParsePullEvent("pull_request", mk(`{"login":"dependabot[bot]","type":"Bot"}`)); !ok || !ev.AuthorBot {
+		t.Fatalf("bot: %+v ok=%v", ev, ok)
+	}
+	if ev, ok := ParsePullEvent("pull_request", mk(`{"login":"mia-gh","type":"User"}`)); !ok || ev.AuthorBot {
+		t.Fatalf("user: %+v ok=%v", ev, ok)
+	}
+	if ev, ok := ParsePullEvent("pull_request", mk(`{"login":"mia-gh"}`)); !ok || ev.AuthorBot {
+		t.Fatalf("no type: %+v ok=%v", ev, ok)
+	}
+}
+
 func TestPullEventCarriesTheHeadCommit(t *testing.T) {
 	body := []byte(`{"action":"synchronize","number":7,"installation":{"id":5},"repository":{"full_name":"Deadweight-Labs/GT","default_branch":"main"},
 		"pull_request":{"number":7,"title":"x","state":"open","user":{"login":"mia-gh"},"head":{"ref":"feat/x","sha":"` + detailSHA + `","repo":{"full_name":"Deadweight-Labs/GT"}},"base":{"ref":"main"}}}`)

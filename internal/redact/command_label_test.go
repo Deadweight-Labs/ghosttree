@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -124,20 +125,40 @@ func TestFindSecretsColumnOfAPatternMatch(t *testing.T) {
 }
 
 // The code-span state is read once per line, not once per label: a long line
-// of command names must not cost time quadratic in its length.
+// of command names must not cost time quadratic in its length. Measured as a
+// ratio, not in seconds: the same input is ten times longer, linear work takes
+// about ten times as long and quadratic work about a hundred times. Absolute
+// limits broke under -race, which slows the scan by a factor of twenty.
 func TestCodeSpanRuleIsLinearOnALongLine(t *testing.T) {
-	line := strings.Repeat("`pw export`/", 100000)
-	began := time.Now()
-	if got := FindSecrets(line); len(got) != 0 {
-		t.Fatalf("matches = %d", len(got))
+	const small, big, factor = 5000, 50000, 10
+	// The small run is cheap, so its best of three keeps a scheduler hiccup out
+	// of the divisor; the big run is measured once.
+	took := func(unit string, n int, runs int) time.Duration {
+		line := strings.Repeat(unit, n)
+		best := time.Duration(math.MaxInt64)
+		for i := 0; i < runs; i++ {
+			began := time.Now()
+			FindSecrets(line)
+			if d := time.Since(began); d < best {
+				best = d
+			}
+		}
+		return best
 	}
-	if took := time.Since(began); took > 5*time.Second {
-		t.Fatalf("a line of %d bytes took %v", len(line), took)
-	}
-	// And with a label that is no command: the line is a finding, not a hang.
-	began = time.Now()
-	FindSecrets(strings.Repeat("pw Ab`", 100000))
-	if took := time.Since(began); took > 5*time.Second {
-		t.Fatalf("took %v", took)
+	// Each unit is a command label inside code spans (no finding), then a label
+	// that is no command (the line is scanned, not hung on).
+	for _, unit := range []string{"`pw export`/", "pw Ab`"} {
+		if got := FindSecrets(strings.Repeat(unit, 100)); unit == "`pw export`/" && len(got) != 0 {
+			t.Fatalf("matches = %d", len(got))
+		}
+		a, b := took(unit, small, 3), took(unit, big, 1)
+		if a < time.Microsecond {
+			a = time.Microsecond
+		}
+		// Linear is about 10; three times that leaves room for noise, quadratic is about 100.
+		if ratio := float64(b) / float64(a); ratio > 3*factor {
+			t.Fatalf("%q: %d units took %v, %d took %v: ratio %.0f, want about %d (quadratic would be %d)",
+				unit, small, a, big, b, ratio, factor, factor*factor)
+		}
 	}
 }

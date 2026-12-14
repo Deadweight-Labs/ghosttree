@@ -181,6 +181,20 @@ func (a *ProjectAccess) ConfirmChronicle(id int64) error {
 	return a.st.ConfirmChronicle(id, a.editorName())
 }
 
+// WithdrawChronicle takes an entry back as the viewer, an owner: the entry and its
+// versions are gone (KN-5766: entries are published without acceptance, so an owner needs
+// a way back).
+func (a *ProjectAccess) WithdrawChronicle(id int64) error {
+	e, err := a.ChronicleEntry(id)
+	if err != nil {
+		return err
+	}
+	if !a.CanEditChronicle(e.Project) {
+		return ErrAccessForbidden
+	}
+	return a.st.RetireChronicle(id)
+}
+
 func (a *ProjectAccess) editorName() string {
 	if l := strings.TrimSpace(a.principal.Label); l != "" {
 		return l

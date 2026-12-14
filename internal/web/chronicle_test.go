@@ -166,6 +166,31 @@ func TestAnAutomaticEntryIsMarkedUntilAnOwnerConfirmsIt(t *testing.T) {
 	}
 }
 
+// KN-5766: entries are published without acceptance, so an owner can take one back; a member cannot.
+func TestAnOwnerWithdrawsAnEntry(t *testing.T) {
+	e := ovEnv(t)
+	id, err := e.St.InsertChronicle(store.ChronicleEntryRow{Project: shellProject, Branch: "main", Kind: store.ChronicleEntry, Headline: "Raus damit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, member := fetchPage(t, e.Member, e.Base+chronBase()+"?branch=main")
+	mustNotContain(t, "member", member, "/withdraw")
+	_, owner := fetchPage(t, e.Owner, e.Base+chronBase()+"?branch=main")
+	mustContain(t, "owner", owner, `action="/ui/chronicle/`+itoa(id)+`/withdraw"`, "Withdraw")
+	if resp := postForm(t, e, e.Member, "/ui/chronicle/"+itoa(id)+"/withdraw", url.Values{}); resp.StatusCode == http.StatusSeeOther {
+		t.Fatalf("a member withdrew an entry: %d", resp.StatusCode)
+	}
+	if _, err := e.St.ChronicleByID(id); err != nil {
+		t.Fatalf("entry after a member's attempt: %v", err)
+	}
+	if resp := postForm(t, e, e.Owner, "/ui/chronicle/"+itoa(id)+"/withdraw", url.Values{}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("withdraw = %d", resp.StatusCode)
+	}
+	if _, err := e.St.ChronicleByID(id); err == nil {
+		t.Fatal("the entry is still there after the owner withdrew it")
+	}
+}
+
 // AC-836.1: the menu Watch stands in the band of the repository with the level of the viewer; the form stores
 // the level and the branches per person.
 func TestTheWatchMenuStoresLevelAndBranchesPerPerson(t *testing.T) {
