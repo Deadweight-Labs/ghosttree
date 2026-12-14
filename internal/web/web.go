@@ -26,35 +26,36 @@ import (
 var files embed.FS
 
 type app struct {
-	store         *store.Store
-	sessions      *sessions
-	oidc          *oidcClient
-	bootstrapFile string
-	registered    []string
-	cursorOnce    sync.Once
-	flashOnce     sync.Once
-	flashStore    *flashes // rejected form input, shown again once (formfail.go)
-	cursorSeal    *flowSealer
-	proxies       proxytrust.Set
-	publicOrigin  string // scheme://host of GHOSTTREE_PUBLIC_URL, or empty
-	publicHTTPS   bool
-	joinLimits    *joinLimiter
-	paletteRate   paletteLimiter
-	inviteNames   *inviteNameGuard
-	inviteLinks   *inviteLinks
-	distSums      distCache
-	distDir       string           // ctx archives + checksums.txt served at /dist/; empty = off
-	oidcName      string           // display name of the identity provider; empty = unnamed
-	language      lang             // server language (GHOSTTREE_LANGUAGE); empty = not set
-	explain       *explain.Service // "Kurz erklärt"; nil = off
-	aiBox         *secretbox.Box   // seals the keys of AI connections; nil without a server key
-	aiTester      AITester         // tests a connection with one minimal call; nil: the button is not offered
-	aiTests       aiTestLog        // the last outcome of a test per connection
-	gardenLimits  llmusage.Limits  // caps of the gardener, shown to administrators
-	prover        forge.Prover     // proof behind "connect GitHub"; nil = off
-	sourceFlows   *sourceFlows
-	githubLogin   bool // sign-in with GitHub is switched on (github_login.go)
-	githubFlows   *githubLoginFlows
+	store          *store.Store
+	sessions       *sessions
+	oidc           *oidcClient
+	bootstrapFile  string
+	registered     []string
+	cursorOnce     sync.Once
+	flashOnce      sync.Once
+	flashStore     *flashes // rejected form input, shown again once (formfail.go)
+	cursorSeal     *flowSealer
+	proxies        proxytrust.Set
+	publicOrigin   string // scheme://host of GHOSTTREE_PUBLIC_URL, or empty
+	publicHTTPS    bool
+	joinLimits     *joinLimiter
+	paletteRate    paletteLimiter
+	inviteNames    *inviteNameGuard
+	inviteLinks    *inviteLinks
+	distSums       distCache
+	distDir        string           // ctx archives + checksums.txt served at /dist/; empty = off
+	oidcName       string           // display name of the identity provider; empty = unnamed
+	language       lang             // server language (GHOSTTREE_LANGUAGE); empty = not set
+	explain        *explain.Service // "Kurz erklärt"; nil = off
+	aiBox          *secretbox.Box   // seals the keys of AI connections; nil without a server key
+	aiTester       AITester         // tests a connection with one minimal call; nil: the button is not offered
+	aiTests        aiTestLog        // the last outcome of a test per connection
+	gardenLimits   llmusage.Limits  // caps of the gardener, shown to administrators
+	prover         forge.Prover     // proof behind "connect GitHub"; nil = off
+	sourceFlows    *sourceFlows
+	githubLogin    bool // sign-in with GitHub is switched on (github_login.go)
+	githubWithOIDC bool // ... also where OIDC is configured
+	githubFlows    *githubLoginFlows
 	// Profile pictures of people with a linked GitHub account (avatars.go).
 	avatars      *avatarCache
 	avatarDir    string

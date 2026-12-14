@@ -382,3 +382,93 @@ func TestAnExpiredLinkStateIsRefused(t *testing.T) {
 		t.Fatalf("expired: linked=%v identify=%d", linked, e.prover.identifyCalls())
 	}
 }
+
+// Where an identity provider is configured, GitHub is no way around it: the
+// switch alone does nothing, a second explicit option adds it.
+func TestGitHubSignInStaysOffBesideAnIdentityProviderUnlessAllowedTwice(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		extra []Option
+		want  bool
+	}{
+		{"switch only", nil, false},
+		{"both switches", []Option{WithGitHubLoginAlongsideOIDC(true)}, true},
+		{"only the second switch", []Option{WithGitHubLogin(false), WithGitHubLoginAlongsideOIDC(true)}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st := mustStore(t)
+			if _, err := st.AddPerson("anna"); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetAccountGitHubVerified("person:1", "octocat", 583231); err != nil {
+				t.Fatal(err)
+			}
+			p := &scopelessProver{identProver{fakeProver: fakeProver{configured: true}, identity: forge.Identity{Login: "octocat", ID: 583231}}}
+			opts := append([]Option{WithSourceProver(p), WithGitHubLogin(true)}, c.extra...)
+			h := New(st, opts...)
+			h.(*appHandler).app.oidc = &oidcClient{} // an identity provider is configured
+			srv := httptest.NewServer(h)
+			defer srv.Close()
+			e := &ghLoginEnv{base: srv.URL, st: st, app: h.(*appHandler).app, prover: p, srv: srv}
+			b := e.browser(t)
+			if _, page := fetchPage(t, b, srv.URL+"/ui/login"); strings.Contains(page, `/ui/login/github`) != c.want {
+				t.Fatalf("button offered = %v, want %v", !c.want, c.want)
+			}
+			resp := sameOriginPostForm(t, b, srv.URL+"/ui/login/github", url.Values{})
+			resp.Body.Close()
+			if c.want != (resp.StatusCode == http.StatusSeeOther) {
+				t.Fatalf("start: %d, want open=%v", resp.StatusCode, c.want)
+			}
+			if !c.want {
+				if r := e.callback(t, b, "code=good&state=x"); r.StatusCode != http.StatusNotFound || hasSession(r) {
+					t.Fatalf("callback beside an identity provider: %d", r.StatusCode)
+				}
+			}
+		})
+	}
+}
+
+// A flood of started sign-ins takes no memory and pushes nobody out: the state is
+// signed, and the one of a legitimate person still works afterwards.
+func TestAFloodOfStartedSignInsDoesNotCrowdOutALegitimateOne(t *testing.T) {
+	e := newGHLoginEnv(t, true)
+	if err := e.st.SetAccountGitHubVerified("person:2", "octocat", 583231); err != nil {
+		t.Fatal(err)
+	}
+	victim := e.browser(t)
+	state := e.start(t, victim)
+	for i := 0; i < 2000; i++ {
+		if _, err := e.app.githubFlows.start(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := e.callback(t, victim, "code=good&state="+state); !hasSession(r) {
+		t.Fatalf("the legitimate sign-in after a flood: %d", r.StatusCode)
+	}
+}
+
+func TestAForgedOrAlteredGitHubStateIsRefused(t *testing.T) {
+	e := newGHLoginEnv(t, true)
+	if err := e.st.SetAccountGitHubVerified("person:2", "octocat", 583231); err != nil {
+		t.Fatal(err)
+	}
+	foreign, _ := newGitHubLoginFlows().start() // another key: never signed by this server
+	fp := strings.SplitN(foreign, ".", 3)
+	good, _ := e.app.githubFlows.start()
+	gp := strings.SplitN(good, ".", 3)
+	cases := map[string]string{
+		"foreign key":    foreign,
+		"no signature":   fp[0] + "." + fp[1],
+		"garbage":        "a.b.c",
+		"altered expiry": "99999999999." + gp[1] + "." + gp[2],
+	}
+	for name, st := range cases {
+		b := e.browser(t)
+		// The browser carries exactly that state in its cookie, so only the signature can refuse it.
+		u, _ := url.Parse(e.base)
+		b.Jar.SetCookies(u, []*http.Cookie{{Name: githubFlowCookie, Value: st, Path: githubLoginPath}})
+		if r := e.callback(t, b, "code=good&state="+url.QueryEscape(st)); r.StatusCode != http.StatusBadRequest || hasSession(r) {
+			t.Errorf("%s: %d", name, r.StatusCode)
+		}
+	}
+}

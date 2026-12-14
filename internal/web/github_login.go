@@ -2,9 +2,14 @@ package web
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"net/http"
-	"sync"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/forge"
@@ -23,8 +28,10 @@ import (
 //     picks an account (account takeover through a foreign address).
 //   - The sign-in gives a session and no right: GitHub membership in an
 //     organization changes no role (the member comparison only shows).
-//   - It is off unless the operator switches it on (WithGitHubLogin), and it
-//     needs the callback address registered with the GitHub App.
+//   - It is off unless the operator switches it on (WithGitHubLogin), it stays
+//     off where an identity provider is configured unless a second option allows
+//     it next to the provider, and it needs the callback address registered with
+//     the GitHub App.
 //
 // The flow is bound to the browser that started it: the state is kept in the
 // server's memory and in a cookie of this browser, must match in both, and works
@@ -38,72 +45,96 @@ const (
 	githubLoginCallback = githubLoginPath + "/callback"
 	githubFlowCookie    = "gt_gh_flow"
 	githubFlowTTL       = 10 * time.Minute
-	maxGitHubLoginFlows = 500
 )
 
 // WithGitHubLogin switches the sign-in with GitHub on. It stays unavailable
 // until the server also has GitHub credentials that can say who somebody is.
+// Where an identity provider (OIDC) is configured it stays off all the same: the
+// provider is where the operator's access policy lives (second factor, who may
+// sign in at all, offboarding), and a second way in beside it would go around
+// that. Only WithGitHubLoginAlongsideOIDC adds it to the provider.
 func WithGitHubLogin(on bool) Option { return func(a *app) { a.githubLogin = on } }
 
-// githubLoginReady: switched on, and the prover can identify a person.
+// WithGitHubLoginAlongsideOIDC is the explicit second switch that lets the
+// sign-in with GitHub exist next to an identity provider.
+func WithGitHubLoginAlongsideOIDC(on bool) Option { return func(a *app) { a.githubWithOIDC = on } }
+
+// githubLoginReady: switched on, the prover can identify a person, and no
+// identity provider stands in the way (or the operator said so, twice).
 func (a *app) githubLoginReady() bool {
 	_, ok := a.prover.(forge.Identifier)
-	return a.githubLogin && ok && a.sourceReady()
+	return a.githubLogin && ok && a.sourceReady() && (a.oidc == nil || a.githubWithOIDC)
 }
 
-// githubLoginFlows holds the states of started sign-ins.
+// githubLoginFlows makes and checks the states of started sign-ins. A state is
+// signed, not stored: it carries its expiry and a random part, and an HMAC with
+// a key that lives in this process. Starting a flow therefore takes no memory, and
+// a flood of starts cannot push a legitimate sign-in out. The state is also in
+// the cookie of the browser that started it, and the callback needs both to be
+// the same. Only the states that were used are remembered, until they expire.
 type githubLoginFlows struct {
-	mu    sync.Mutex
-	until map[string]time.Time
-	now   func() time.Time
+	key  []byte
+	used *usedStates
+	now  func() time.Time
 }
 
 func newGitHubLoginFlows() *githubLoginFlows {
-	return &githubLoginFlows{until: map[string]time.Time{}, now: time.Now}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		panic("web: no randomness for the GitHub sign-in")
+	}
+	return &githubLoginFlows{key: key, used: newUsedStates(), now: time.Now}
+}
+
+func (f *githubLoginFlows) sign(payload string) string {
+	m := hmac.New(sha256.New, f.key)
+	m.Write([]byte("ghosttree github login v1|" + payload))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
 func (f *githubLoginFlows) start() (string, error) {
-	state, err := randomToken()
+	nonce, err := randomToken()
 	if err != nil {
 		return "", err
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	now := f.now()
-	for k, t := range f.until {
-		if now.After(t) {
-			delete(f.until, k)
-		}
-	}
-	// A full table drops the oldest entry: nobody can push the others out for good.
-	for len(f.until) >= maxGitHubLoginFlows {
-		oldest, first := "", time.Time{}
-		for k, t := range f.until {
-			if oldest == "" || t.Before(first) {
-				oldest, first = k, t
-			}
-		}
-		delete(f.until, oldest)
-	}
-	f.until[state] = now.Add(githubFlowTTL)
-	return state, nil
+	payload := strconv.FormatInt(f.now().Add(githubFlowTTL).Unix(), 10) + "." + nonce
+	return payload + "." + f.sign(payload), nil
 }
 
-// take uses a state up: true once, and only before it expires.
+// take uses a state up: true once, and only for a state this server signed that
+// has not expired.
 func (f *githubLoginFlows) take(state string) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	t, ok := f.until[state]
-	if !ok {
+	i := strings.LastIndexByte(state, '.')
+	if i < 0 || len(state) > 128 {
 		return false
 	}
-	delete(f.until, state)
-	return !f.now().After(t)
+	payload, sig := state[:i], state[i+1:]
+	if subtle.ConstantTimeCompare([]byte(sig), []byte(f.sign(payload))) != 1 {
+		return false
+	}
+	exp, _, ok := strings.Cut(payload, ".")
+	unix, err := strconv.ParseInt(exp, 10, 64)
+	if !ok || err != nil {
+		return false
+	}
+	expires := time.Unix(unix, 0)
+	now := f.now()
+	if now.After(expires) {
+		return false
+	}
+	return f.used.use(state, now, expires)
 }
 
 func (a *app) githubFlowCookie(r *http.Request, value string, maxAge int) *http.Cookie {
-	return &http.Cookie{Name: githubFlowCookie, Value: value, Path: githubLoginPath, HttpOnly: true,
-		Secure: a.secureCookies(r), SameSite: http.SameSiteLaxMode, MaxAge: maxAge}
+	// Secure unless this very request is known to be plain HTTP (a local
+	// development server without TLS or a trusted proxy): the page is served over
+	// HTTPS everywhere else.
+	c := &http.Cookie{Name: githubFlowCookie, Value: value, Path: githubLoginPath, HttpOnly: true,
+		Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: maxAge}
+	if !a.secureCookies(r) {
+		c.Secure = false
+	}
+	return c
 }
 
 // githubLoginStart sends the browser to GitHub. POST with the same-origin

@@ -206,7 +206,8 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 ### Added
 
 - GitHub beyond reading (REQ-613). Sign in with GitHub is a second way in next to
-  the identity provider (`GHOSTTREE_GITHUB_LOGIN=1`, off by default; the callback
+  the identity provider (`GHOSTTREE_GITHUB_LOGIN=1`, off by default, and still off where an identity
+  provider is configured unless `GHOSTTREE_GITHUB_LOGIN_WITH_OIDC=1` says so too; the callback
   `<server>/ui/login/github/callback` has to be registered with the GitHub App). It
   signs in an account that linked GitHub on its profile page and nothing else: it
   never creates an account, never links one, never reads an e-mail address, and
@@ -218,7 +219,9 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   GitHub organization compare its members with the members of the ghosttree
   organization (per source, off by default, an owner's preview first, kept current
   by the webhook event Organization): it only lists who is on GitHub and not here,
-  who is not linked, and who left GitHub; it never changes a member or a role.
+  who is not linked, and who left GitHub; it never changes a member or a role; accounts the organization does not know
+  show only as "linked account exists". The requirements list names the GitHub App
+  that wrote a suggested check.
 - Coverage of the file descriptions (REQ-433, REQ-629): every file of a project
   is described, out of date, exempt or missing, counted per project and
   directory with `GET /api/ghosts/coverage`, `ctx ghost status`, the Code tab and

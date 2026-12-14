@@ -25,6 +25,10 @@ import (
 // calls; the callers above are the only ones, and the writer inventory lists both
 // methods as writes.
 
+// ErrGitHubHeld: the number or login belongs to an account that GitHub verified,
+// and an administrator's entry does not take it from there.
+var ErrGitHubHeld = fmt.Errorf("%w: that GitHub account is verified for another account", ErrInvalidInput)
+
 // ErrInvalidGitHubLogin is returned for a login that is not in GitHub's syntax.
 var ErrInvalidGitHubLogin = errors.New("not a GitHub login: letters, digits and single hyphens, at most 39 characters")
 
@@ -53,6 +57,11 @@ type GitHubLink struct {
 // SetAccountGitHub links an account to a GitHub login (and its number, 0 if not
 // known). A second call replaces the first. An invalid login is refused.
 func (s *Store) SetAccountGitHub(accountID, login string, githubID int64) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{accountID, login, githubID}, func(d *Store, p []any) error {
+			return d.SetAccountGitHub(p[0].(string), p[1].(string), p[2].(int64))
+		})
+	}
 	return s.setAccountGitHub(accountID, login, githubID, false)
 }
 
@@ -60,6 +69,11 @@ func (s *Store) SetAccountGitHub(accountID, login string, githubID int64) error 
 // proved in the callback of the link flow (REQ-613 AC-8). Only this sets
 // verified, and only a verified link can sign in (AccountByGitHubID).
 func (s *Store) SetAccountGitHubVerified(accountID, login string, githubID int64) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{accountID, login, githubID}, func(d *Store, p []any) error {
+			return d.SetAccountGitHubVerified(p[0].(string), p[1].(string), p[2].(int64))
+		})
+	}
 	if githubID <= 0 {
 		return fmt.Errorf("%w: a verified GitHub link needs its number", ErrInvalidInput)
 	}
@@ -67,11 +81,6 @@ func (s *Store) SetAccountGitHubVerified(accountID, login string, githubID int64
 }
 
 func (s *Store) setAccountGitHub(accountID, login string, githubID int64, verified bool) error {
-	if s.writer != nil {
-		return queueWrite(s, []any{accountID, login, githubID, verified}, func(d *Store, p []any) error {
-			return d.setAccountGitHub(p[0].(string), p[1].(string), p[2].(int64), p[3].(bool))
-		})
-	}
 	id, ok := accountNumericID(accountID)
 	if !ok {
 		return errAccountNotFound
@@ -96,6 +105,18 @@ func (s *Store) setAccountGitHub(accountID, login string, githubID int64, verifi
 	// only its login, so no two accounts are verified as the same person. The
 	// same for the login: GitHub gives a freed login to somebody else, and an
 	// older link to it must not stay verified.
+	if githubID > 0 && !verified {
+		// A number or login typed in by an administrator never takes the proof away
+		// from an account GitHub verified: it would be the way to unlink somebody
+		// else's sign-in.
+		var held int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM account_github WHERE verified=1 AND github_id>0 AND (github_id=? OR lower(login)=lower(?)) AND account_id<>?`, githubID, login, id).Scan(&held); err != nil {
+			return err
+		}
+		if held > 0 {
+			return ErrGitHubHeld
+		}
+	}
 	if githubID > 0 {
 		if _, err := tx.Exec(`UPDATE account_github SET github_id=0, verified=0 WHERE (github_id=? OR lower(login)=lower(?)) AND account_id<>?`, githubID, login, id); err != nil {
 			return err

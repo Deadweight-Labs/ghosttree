@@ -925,7 +925,7 @@ var messages = map[string]string{
 	"adm.members.reload":         "Reload",
 	"adm.members.switch_on":      "Switch on",
 	"adm.members.switch_off":     "Switch off",
-	"adm.members.kind.invite":    "Not in this organization",
+	"adm.members.kind.invite":    "Linked account exists, not in this organization",
 	"adm.members.kind.unlinked":  "No account linked",
 	"adm.members.kind.left":      "No longer on GitHub",
 	"adm.notice.members_on":      "Comparison switched on. Load the list to see it.",

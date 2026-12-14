@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 // REQ-613 AC-8: only the proof of the link flow sets "verified", and only a
 // verified link finds an account for the sign-in with GitHub.
@@ -88,5 +91,34 @@ func TestVerifiedColumnIsAddedToAnOlderTable(t *testing.T) {
 	l, ok := s.AccountGitHub("person:1")
 	if !ok || l.ID != 42 || l.Verified {
 		t.Fatalf("an old link keeps its number and starts unverified: %+v %v", l, ok)
+	}
+}
+
+// An entry of an administrator (ctx account link-github) never takes the proof
+// away from an account GitHub verified.
+func TestAnAdministratorsEntryDoesNotTakeAVerifiedLinkAway(t *testing.T) {
+	s := orgStore(t, "robin", "anna")
+	if err := s.SetAccountGitHubVerified("person:1", "octo", 42); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAccountGitHub("person:2", "other", 42); !errors.Is(err, ErrGitHubHeld) {
+		t.Fatalf("the number: %v", err)
+	}
+	if err := s.SetAccountGitHub("person:2", "Octo", 77); !errors.Is(err, ErrGitHubHeld) {
+		t.Fatalf("the login: %v", err)
+	}
+	l, _ := s.AccountGitHub("person:1")
+	if !l.Verified || l.ID != 42 {
+		t.Fatalf("the verified holder kept its link: %+v", l)
+	}
+	if _, ok := s.AccountByGitHubID(42); !ok {
+		t.Fatal("and can still sign in")
+	}
+	if _, linked := s.AccountGitHub("person:2"); linked {
+		t.Fatal("nothing was written for the other account")
+	}
+	// What nobody verified is still moved by an administrator.
+	if err := s.SetAccountGitHub("person:2", "free", 99); err != nil {
+		t.Fatal(err)
 	}
 }

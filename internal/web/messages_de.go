@@ -928,7 +928,7 @@ var messagesDE = map[string]string{
 	"adm.members.reload":         "Neu laden",
 	"adm.members.switch_on":      "Einschalten",
 	"adm.members.switch_off":     "Ausschalten",
-	"adm.members.kind.invite":    "Nicht in dieser Organisation",
+	"adm.members.kind.invite":    "Verknüpftes Konto vorhanden, nicht in dieser Organisation",
 	"adm.members.kind.unlinked":  "Kein Konto verknüpft",
 	"adm.members.kind.left":      "Nicht mehr auf GitHub",
 	"adm.notice.members_on":      "Abgleich eingeschaltet. Lade die Liste, um ihn zu sehen.",

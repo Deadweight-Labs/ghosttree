@@ -2,7 +2,6 @@ package store
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -32,7 +31,7 @@ CREATE TABLE IF NOT EXISTS github_org_members(
 CREATE TABLE IF NOT EXISTS github_ci_results(
   project TEXT NOT NULL, head_sha TEXT NOT NULL, name TEXT NOT NULL,
   conclusion TEXT NOT NULL, external_id INTEGER NOT NULL, kind TEXT NOT NULL,
-  recorded_at TEXT NOT NULL,
+  recorded_at TEXT NOT NULL, app_id INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(project, head_sha, name));
 CREATE INDEX IF NOT EXISTS github_ci_results_recorded ON github_ci_results(recorded_at);
 `
@@ -48,8 +47,14 @@ func ensureGitHubExtras(db *sql.DB) error {
 			return err
 		}
 	}
-	_, err := db.Exec(githubExtrasSchema)
-	return err
+	if _, err := db.Exec(githubExtrasSchema); err != nil {
+		return err
+	}
+	// The App that wrote the check (a table from before has no such column).
+	if err := addColumnIfMissing(db, "github_ci_results", "app_id", "INTEGER NOT NULL DEFAULT 0"); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
+	return nil
 }
 
 const (
@@ -64,6 +69,10 @@ const (
 type CIResult struct {
 	Project, HeadSHA, Name, Conclusion, Kind string
 	ExternalID                               int64
+	// AppID is the GitHub App that wrote the check, as GitHub reported it: any
+	// App with the right to write checks can name a check as it likes, so the
+	// reviewer is told whose it is.
+	AppID int64
 }
 
 // cleanCIName reduces a check name from GitHub to one short line of letters,
@@ -123,27 +132,39 @@ func (s *Store) RecordCIResult(installationID int64, remote string, r CIResult) 
 		return false, err
 	}
 	defer tx.Rollback()
-	var srcOrg int64
-	var srcKind, login string
-	if err := tx.QueryRow(`SELECT org_id, kind, login FROM git_sources WHERE installation_id=?`, installationID).Scan(&srcOrg, &srcKind, &login); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
+	// An installation number should belong to one source, but nothing but a
+	// convention says so: every source that names it is checked, and the event
+	// counts if one of them owns the repository and its organization owns the
+	// project.
+	rows, err := tx.Query(`SELECT org_id, kind, login FROM git_sources WHERE installation_id=?`, installationID)
+	if err != nil {
 		return false, err
 	}
-	host, _ := sourceHost(srcKind)
-	if !strings.HasPrefix(project, host+"/"+login+"/") {
-		return false, nil
+	bound := false
+	for rows.Next() {
+		var srcOrg int64
+		var srcKind, login string
+		if err := rows.Scan(&srcOrg, &srcKind, &login); err != nil {
+			rows.Close()
+			return false, err
+		}
+		host, _ := sourceHost(srcKind)
+		if !strings.HasPrefix(project, host+"/"+login+"/") {
+			continue
+		}
+		if proj, known := projectTx(tx, project); known && proj.OrgID == srcOrg {
+			bound = true
+		}
 	}
-	proj, known := projectTx(tx, project)
-	if !known || proj.OrgID != srcOrg {
+	rows.Close()
+	if !bound {
 		return false, nil
 	}
 	ts := now()
 	// A rerun has a higher number: only the newest result of a name stays.
-	res, err := tx.Exec(`INSERT INTO github_ci_results(project,head_sha,name,conclusion,external_id,kind,recorded_at) VALUES(?,?,?,?,?,?,?)
-		ON CONFLICT(project,head_sha,name) DO UPDATE SET conclusion=excluded.conclusion, external_id=excluded.external_id, kind=excluded.kind, recorded_at=excluded.recorded_at
-		WHERE excluded.external_id>=github_ci_results.external_id`, project, sha, name, conclusion, r.ExternalID, kind, ts)
+	res, err := tx.Exec(`INSERT INTO github_ci_results(project,head_sha,name,conclusion,external_id,kind,recorded_at,app_id) VALUES(?,?,?,?,?,?,?,?)
+		ON CONFLICT(project,head_sha,name) DO UPDATE SET conclusion=excluded.conclusion, external_id=excluded.external_id, kind=excluded.kind, recorded_at=excluded.recorded_at, app_id=excluded.app_id
+		WHERE excluded.external_id>=github_ci_results.external_id`, project, sha, name, conclusion, r.ExternalID, kind, ts, r.AppID)
 	if err != nil {
 		return false, err
 	}
@@ -178,7 +199,7 @@ func (s *Store) CIResultsAt(project, headSHA string) ([]CIResult, error) {
 	if s.reader != nil {
 		return s.reader.CIResultsAt(project, headSHA)
 	}
-	rows, err := s.db.Query(`SELECT project, head_sha, name, conclusion, external_id, kind FROM github_ci_results WHERE project=? AND head_sha=? ORDER BY name`,
+	rows, err := s.db.Query(`SELECT project, head_sha, name, conclusion, external_id, kind, app_id FROM github_ci_results WHERE project=? AND head_sha=? ORDER BY name`,
 		scopeNormalize(project), strings.ToLower(headSHA))
 	if err != nil {
 		return nil, err
@@ -187,7 +208,7 @@ func (s *Store) CIResultsAt(project, headSHA string) ([]CIResult, error) {
 	var out []CIResult
 	for rows.Next() {
 		var r CIResult
-		if err := rows.Scan(&r.Project, &r.HeadSHA, &r.Name, &r.Conclusion, &r.ExternalID, &r.Kind); err != nil {
+		if err := rows.Scan(&r.Project, &r.HeadSHA, &r.Name, &r.Conclusion, &r.ExternalID, &r.Kind, &r.AppID); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -252,7 +273,7 @@ func (a *ProjectAccess) ciSuggestions(project string, pr int64, members []reques
 					continue
 				}
 				list = append(list, requestdomain.CISuggestion{
-					Name: r.Name, RunID: r.ExternalID, Kind: r.Kind, SHA: head,
+					Name: r.Name, RunID: r.ExternalID, Kind: r.Kind, SHA: head, AppID: r.AppID,
 					EvidenceKind: "test",
 					EvidenceRef:  fmt.Sprintf("CI %s: %s, success at %s (%s %d)", "GitHub", r.Name, head[:12], r.Kind, r.ExternalID),
 				})

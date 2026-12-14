@@ -28,8 +28,8 @@ type GitHubMember struct {
 
 // Kinds of a row of the comparison.
 const (
-	// MemberInvite: on GitHub and linked, but not in the organization here. The
-	// suggestion is to invite them as a member, never as an owner.
+	// MemberInvite: on GitHub with a linked account that the organization here
+	// does not know. The row says only that; the name stays with the account.
 	MemberInvite = "invite"
 	// MemberUnlinked: on GitHub, no ghosttree account is linked to the number.
 	MemberUnlinked = "unlinked"
@@ -139,6 +139,17 @@ func (s *Store) ReplaceSourceMembers(actorPrincipal string, orgID int64, login s
 	if err := tx.QueryRow(`SELECT member_compare FROM git_sources WHERE id=?`, id).Scan(&on); err != nil || on != 1 {
 		return fmt.Errorf("%w: the comparison is switched off for this source", ErrInvalidInput)
 	}
+	// An empty list is no list: GitHub answering nothing (a failed read, a missing
+	// permission shown as empty) must not blank a comparison.
+	valid := 0
+	for _, m := range list {
+		if m.ID > 0 && ValidGitHubLogin(m.Login) {
+			valid++
+		}
+	}
+	if valid == 0 {
+		return fmt.Errorf("%w: GitHub gave no members", ErrInvalidInput)
+	}
 	if _, err := tx.Exec(`DELETE FROM github_org_members WHERE source_id=?`, id); err != nil {
 		return err
 	}
@@ -240,7 +251,9 @@ func (s *Store) MemberCompare(actorPrincipal string, orgID int64, login string) 
 		case account == 0 || name == "":
 			out.Rows = append(out.Rows, MemberRow{Kind: MemberUnlinked, Login: gl})
 		case role == "":
-			out.Rows = append(out.Rows, MemberRow{Kind: MemberInvite, Login: gl, Name: name, Account: principalOfID(account)})
+			// An account the organization does not know (no member, no guest) is not
+			// named to its owner: only that a linked account exists.
+			out.Rows = append(out.Rows, MemberRow{Kind: MemberInvite, Login: gl})
 		default:
 			out.Matched++
 			onGitHub[account] = true

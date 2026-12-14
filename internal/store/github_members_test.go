@@ -231,3 +231,46 @@ func TestAMemberEventIsBoundToTheInstallationAndTheOrganization(t *testing.T) {
 		t.Fatalf("a foreign event changed the list: %+v", got)
 	}
 }
+
+func TestAnEmptyListFromGitHubIsRefusedAndKeepsTheOldOne(t *testing.T) {
+	st, o := memberFixture(t)
+	if err := st.SetSourceMemberCompare("person:1", o.ID, prefixLogin, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceSourceMembers("person:1", o.ID, prefixLogin, ghMembers(1, 2)); err != nil {
+		t.Fatal(err)
+	}
+	for _, list := range [][]GitHubMember{nil, {}, {{ID: 0, Login: "x"}, {ID: 5, Login: "bad name!"}}} {
+		if err := st.ReplaceSourceMembers("person:1", o.ID, prefixLogin, list); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("an empty list: %v", err)
+		}
+	}
+	if c, _ := st.MemberCompare("person:1", o.ID, prefixLogin); c.GitHub != 2 {
+		t.Fatalf("the list was blanked: %+v", c)
+	}
+}
+
+// The owner learns of an account the organization does not know only that a linked
+// account exists, never its name.
+func TestAnUnknownLinkedAccountIsNotNamedToTheOwner(t *testing.T) {
+	st, o := memberFixture(t)
+	if err := st.SetSourceMemberCompare("person:1", o.ID, prefixLogin, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceSourceMembers("person:1", o.ID, prefixLogin, ghMembers(1, 2, 3)); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := st.MemberCompare("person:1", o.ID, prefixLogin)
+	found := false
+	for _, r := range c.Rows {
+		if r.Kind == MemberInvite {
+			found = true
+			if r.Name != "" || r.Account != "" || r.Login != "ben-gh" {
+				t.Fatalf("an unknown account is shown by its GitHub login only: %+v", r)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("ben is listed")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
@@ -54,9 +55,14 @@ func revokeUserToken(ctx context.Context, client *http.Client, apiBase, clientID
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
+		// Without the token and without the URL: only that it did not work.
+		slog.Debug("github_token_revoke_failed", "error", redactErr(err).Error())
 		return
 	}
 	_ = resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		slog.Debug("github_token_revoke_failed", "status", resp.StatusCode)
+	}
 }
 
 func (g *GitHub) revoke(ctx context.Context, token string) {

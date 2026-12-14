@@ -201,3 +201,36 @@ func TestCIMatchesNamesAWordTheCriterionAlsoHas(t *testing.T) {
 		}
 	}
 }
+
+// The App that wrote a check is kept and shown, and an installation number that
+// two sources name is checked against all of them.
+func TestTheWritingAppIsKeptAndShown(t *testing.T) {
+	st, _, pkg := ciFixture(t)
+	if ok, err := st.RecordCIResult(prInstall, prProject, CIResult{HeadSHA: ciHead, Name: "go-test", Conclusion: "success", ExternalID: 11, Kind: "check_run", AppID: 15368}); err != nil || !ok {
+		t.Fatalf("%v %v", ok, err)
+	}
+	got := reviewCriteria(t, st, pkg)[0].CISuggestions
+	if len(got) != 1 || got[0].AppID != 15368 {
+		t.Fatalf("the suggestion names the App: %+v", got)
+	}
+	text := requestdomain.RenderPackageReview(st.Access(Principal{}).PackageView(pkg, true))
+	if !strings.Contains(text, "written by GitHub App 15368") {
+		t.Fatalf("the requirements list says whose check it is: %s", text)
+	}
+}
+
+func TestAnInstallationNamedByTwoSourcesIsCheckedAgainstBoth(t *testing.T) {
+	st, _, _ := ciFixture(t)
+	// A second source of another organization names the same installation number first.
+	other := mustOrg(t, st, "person:3", "Other", "other")
+	if _, err := st.db.Exec(`INSERT INTO git_sources(org_id,kind,login,connected_by,connected_at,installation_id) VALUES(?,?,?,?,?,?)`,
+		other.ID, "github", "stranger", 3, "2026-01-01T00:00:00Z", prInstall); err != nil {
+		t.Fatal(err)
+	}
+	if !record(t, st, prInstall, prProject, "go-test", "success", 11) {
+		t.Fatal("the source that owns the repository counts, whichever row is read first")
+	}
+	if record(t, st, prInstall, "github.com/stranger/app", "go-test", "success", 12) {
+		t.Fatal("a repository of the other source is no project of its organization")
+	}
+}

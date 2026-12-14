@@ -158,6 +158,16 @@ URL of the App (the App may have several); the OAuth app fallback allows one
 callback only and needs it set to the server address so that both paths lie below
 it. Without the variable the button is not offered.
 
+Where an identity provider (OIDC) is configured, `GHOSTTREE_GITHUB_LOGIN=1` does
+nothing: the provider is where your access policy lives (second factor, who may sign
+in, offboarding), and a second way in beside it would go around that. To offer GitHub
+in addition to the provider you must say so with a second, explicit variable,
+`GHOSTTREE_GITHUB_LOGIN_WITH_OIDC=1`, and accept that a person who linked a GitHub
+account can then sign in without the provider. The state of the flow is signed
+(expiry, random part, HMAC with a key that lives in the process) and tied to a cookie
+of the browser that started it; nothing is stored per start, so a flood of starts
+crowds nobody out.
+
 ### What the App deliberately does not do
 
 - No mirroring of requests as GitHub issues (two truths).

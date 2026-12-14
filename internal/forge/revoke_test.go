@@ -1,8 +1,10 @@
 package forge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -143,4 +145,18 @@ func TestTheLinkFlowAsksForNoScope(t *testing.T) {
 	}
 	var _ LinkAuthorizer = gh
 	var _ LinkAuthorizer = &GitHubApp{}
+}
+
+func TestAFailedRevocationLeavesADebugLineWithoutTheToken(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(old)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", http.StatusBadGateway) }))
+	defer srv.Close()
+	revokeUserToken(context.Background(), srv.Client(), srv.URL, "Iv1.x", "shh", "SECRET-TOKEN")
+	out := buf.String()
+	if !strings.Contains(out, "github_token_revoke_failed") || strings.Contains(out, "SECRET-TOKEN") || strings.Contains(out, "shh") {
+		t.Fatalf("log: %q", out)
+	}
 }

@@ -594,6 +594,10 @@ func (a *app) orgMembersRefresh(w http.ResponseWriter, r *http.Request) {
 		orgRedirect(w, r, o.Slug, "members_failed")
 		return
 	}
+	if len(got) == 0 {
+		orgRedirect(w, r, o.Slug, "members_failed")
+		return
+	}
 	list := make([]store.GitHubMember, 0, len(got))
 	for _, m := range got {
 		list = append(list, store.GitHubMember{ID: m.ID, Login: m.Login})

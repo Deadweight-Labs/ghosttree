@@ -76,14 +76,17 @@ func TestStartingExemptionsAreCopiedOnceAndStayTheProjects(t *testing.T) {
 func TestAMergeIntoTheDefaultBranchMakesTheGardenerDueSoon(t *testing.T) {
 	st, o := gardenFixture(t)
 	const project = "github.com/alpha/one"
+	// The schedule's slot is the minute before now: it has passed, the run below
+	// serves it, and the next slot lies a day away, so no later instant the test
+	// looks at (up to about an hour on) reaches a new slot. A fixed time of day
+	// made this test fail whenever it ran shortly before that time.
+	now := time.Now().UTC()
 	g := DefaultGardenSettings(o.ID)
-	g.Enabled, g.AtMinute, g.BudgetRun, g.BudgetMon = true, 3*60+5, 3, 90
+	g.Enabled, g.AtMinute, g.BudgetRun, g.BudgetMon = true, (now.Hour()*60+now.Minute()-1+24*60)%(24*60), 3, 90
 	g.Repos = []string{project, "github.com/alpha/two"}
 	if err := st.SetGardenSettings("person:1", g); err != nil {
 		t.Fatal(err)
 	}
-	// The schedule's slot has been served, so only a merge can make it due now.
-	now := time.Now().UTC()
 	id, err := st.StartGardenRun("person:3", o.ID, "github.com/alpha/two")
 	if err != nil {
 		t.Fatal(err)

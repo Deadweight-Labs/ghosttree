@@ -354,6 +354,8 @@ func Code(err error) string {
 type CISuggestion struct {
 	Name  string `json:"name"`
 	RunID int64  `json:"run_id"`
+	// AppID ist die GitHub-App, die den Check geschrieben hat (0: unbekannt).
+	AppID int64 `json:"app_id,omitempty"`
 	// Kind ist check_run oder check_suite.
 	Kind string `json:"kind"`
 	SHA  string `json:"sha"`

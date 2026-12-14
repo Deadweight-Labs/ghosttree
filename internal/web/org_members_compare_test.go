@@ -94,8 +94,11 @@ func TestTheMemberComparisonIsAnOwnersSwitchAndOnlyShows(t *testing.T) {
 	prover.members = append(prover.members, forge.OrgMember{Login: "ben-gh", ID: 3})
 	postOrg(t, alice, srv.URL, "/ui/orgs/members/refresh", form)
 	page = getOrgs(t, alice, srv.URL, "?org=alpha")
-	if !strings.Contains(page, "Not in this organization") || !strings.Contains(page, "ben-gh") {
-		t.Fatalf("ben is a suggestion: %s", page)
+	if !strings.Contains(page, "Linked account exists, not in this organization") || !strings.Contains(page, "ben-gh") {
+		t.Fatalf("ben is shown: %s", page)
+	}
+	if strings.Contains(page, ">ben<") {
+		t.Fatal("the name of an account the organization does not know is not shown")
 	}
 	if roles() != before {
 		t.Fatalf("the comparison changed the members: %q -> %q", before, roles())
@@ -113,5 +116,30 @@ func TestTheMemberComparisonIsAnOwnersSwitchAndOnlyShows(t *testing.T) {
 	}
 	if roles() != before {
 		t.Fatal("roles changed")
+	}
+}
+
+func TestAnEmptyMemberListFromGitHubKeepsTheComparison(t *testing.T) {
+	prover := &memberProver{fakeProver: fakeProver{configured: true}, members: []forge.OrgMember{{Login: "alice-gh", ID: 1}}}
+	st := mustStore(t)
+	if _, err := st.AddPerson("alice"); err != nil {
+		t.Fatal(err)
+	}
+	org, _ := st.CreateOrg("person:1", "Alpha", "alpha")
+	if _, err := st.ConnectSourceWithInstallation("person:1", org.ID, "github", "alpha-gh", 77, nil); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(New(st, WithSourceProver(prover)))
+	defer srv.Close()
+	alice := loginInteractive(t, srv, st, "alice")
+	form := url.Values{"org": {"alpha"}, "login": {"alpha-gh"}, "on": {"1"}}
+	postOrg(t, alice, srv.URL, "/ui/orgs/members/compare", form)
+	postOrg(t, alice, srv.URL, "/ui/orgs/members/refresh", form)
+	prover.members = nil
+	if r := postOrg(t, alice, srv.URL, "/ui/orgs/members/refresh", form); !strings.Contains(r.Header.Get("Location"), "members_failed") {
+		t.Fatalf("an empty answer is a failure: %q", r.Header.Get("Location"))
+	}
+	if page := getOrgs(t, alice, srv.URL, "?org=alpha"); !strings.Contains(page, "1 on GitHub") {
+		t.Fatalf("the list stayed: %s", page)
 	}
 }
