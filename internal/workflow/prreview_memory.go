@@ -104,6 +104,8 @@ func pathMatches(file string, want []string) bool {
 // testChange is what a diff does to one test.
 type testChange struct {
 	name, file, change string
+	// free: the name is the text of the entry, not read from the diff.
+	free bool
 }
 
 // testChanges finds the tests a diff removes, renames or skips, from its lines.
@@ -146,7 +148,7 @@ func testChanges(sections []diffSection) []testChange {
 						}
 						addedIn[s.path][name] = true
 						if skipDecl || pending {
-							skips = append(skips, testChange{name, s.path, store.NoteSkipped})
+							skips = append(skips, testChange{name, s.path, store.NoteSkipped, false})
 						}
 					}
 					pending = false
@@ -156,7 +158,7 @@ func testChanges(sections []diffSection) []testChange {
 					if strings.HasPrefix(strings.TrimSpace(l.text), "@") {
 						pending = true
 					} else if cur != "" {
-						skips = append(skips, testChange{cur, s.path, store.NoteSkipped})
+						skips = append(skips, testChange{cur, s.path, store.NoteSkipped, false})
 					}
 				}
 			}
@@ -174,7 +176,7 @@ func testChanges(sections []diffSection) []testChange {
 				break
 			}
 		}
-		out = append(out, testChange{r.name, r.file, change})
+		out = append(out, testChange{r.name, r.file, change, false})
 	}
 	return append(out, skips...)
 }
@@ -201,7 +203,7 @@ func regressionNotes(sections []diffSection, covered []coverEntry) []store.Revie
 		// A removed file with no patch to read is known by its path alone.
 		for _, s := range sections {
 			if s.status == "removed" && len(s.lines) == 0 && pathMatches(s.path, c.paths) {
-				consider(testChange{c.test, s.path, store.NoteRemoved})
+				consider(testChange{c.test, s.path, store.NoteRemoved, true})
 			}
 		}
 		if best == nil {
@@ -210,6 +212,11 @@ func regressionNotes(sections []diffSection, covered []coverEntry) []store.Revie
 		n := c.note
 		n.Kind, n.Change, n.File = store.NoteRegression, best.change, best.file
 		n.Test = best.name
+		if best.free && !n.TitleOK {
+			// The name is the free text of the entry, not a line of the diff: it
+			// goes out only where the title may (fail-closed).
+			n.Test, n.File = "", ""
+		}
 		out = append(out, n)
 	}
 	sort.SliceStable(out, func(i, j int) bool {

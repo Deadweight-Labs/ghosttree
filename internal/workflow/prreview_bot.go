@@ -50,7 +50,7 @@ func (p *ReviewPublisher) bot(ctx context.Context, inst int64, rv store.PRReview
 		}
 		return true
 	}
-	body := renderReviewBody(rv, private, overridden, p.link(rv.Project, rv.RunID, rv.PR))
+	body := renderReviewBody(rv, private, overridden, p.link(rv.Project, rv.RunID, rv.PR, private))
 	id, err := p.Forge.UpsertPullComment(ctx, inst, rv.Project, rv.PR, body, st.CommentID)
 	if handle(err) {
 		return

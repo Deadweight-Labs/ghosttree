@@ -148,8 +148,17 @@ func judgeReview(scope []store.ReviewItem, answer []reviewAnswerItem, diff strin
 		a, ok := byRef[strings.ToUpper(it.Ref)]
 		if settled(it) {
 			// Met or waived in the ledger already, by an earlier pull request or a
-			// person: it is not judged again, whatever the answer says.
+			// person. It stays as context, so that a change that undoes it shows:
+			// the one verdict that can stand is "contradicted", on a passage of the
+			// diff. Anything else leaves it done, never open and never proven.
 			it.Verdict, it.Note = store.VerdictDone, "already "+it.State+" in the ledger"
+			if ok && !noDiff && strings.EqualFold(strings.TrimSpace(a.Verdict), store.VerdictContradicted) {
+				if where, found := findInDiff(sections, a.Quote, true); found {
+					it.Verdict, it.Where, it.Quote = store.VerdictContradicted, where, cut(quoteLines(a.Quote), 300)
+					it.Note = cut(oneLine(a.Note), 300)
+					it.Commit = commitOf(pr, a.Commit, where)
+				}
+			}
 			out = append(out, it)
 			continue
 		}
@@ -224,19 +233,10 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 	scope := in.Data.ReviewScope
 	var items []store.ReviewItem
 	prompt, answer := "", ""
-	judgeable := 0
-	for _, i := range scope {
-		if !settled(i) {
-			judgeable++
-		}
-	}
 	switch {
 	case len(scope) == 0:
 		// Nothing to judge: no call, no cost.
 		items = []store.ReviewItem{}
-	case judgeable == 0:
-		// Every criterion is settled in the ledger: nothing to ask either.
-		items = judgeReview(scope, nil, "", pr)
 	default:
 		var ans struct {
 			Criteria []reviewAnswerItem `json:"criteria"`
@@ -263,7 +263,7 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 		o.State, verdict = store.ReviewEmpty, "touches no request; nothing reviewed"
 	case blocking > 0:
 		o.State, verdict = store.ReviewBlock, fmt.Sprintf("blocks the merge (%d)", blocking)
-	case judgeable > 0 && diffIncomplete(diff, parseDiff(diff)):
+	case diffIncomplete(diff, parseDiff(diff)):
 		// What was read is not the whole change (cut, or a file without a patch): a
 		// contradiction or a missing criterion may lie in the rest, so nothing passes.
 		o.State, o.Reason = store.ReviewFailed, "the diff is incomplete (cut, or a file without a patch), so no verdict can pass"

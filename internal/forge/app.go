@@ -616,6 +616,12 @@ func (g *GitHubApp) PullRequestDiff(ctx context.Context, installationID int64, r
 		}
 		path := fmt.Sprintf("/repos/%s/%s/pulls/%d/files?per_page=100&page=%d", url.PathEscape(parts[1]), url.PathEscape(parts[2]), number, page)
 		if err := g.getAs(ctx, tok, path, &raw); err != nil {
+			if page > 1 && b.Len() > 0 {
+				// The pages read are worth more than nothing: they come back,
+				// marked as cut.
+				b.WriteString(DiffTruncatedMarker + "\n")
+				return b.String(), nil
+			}
 			return "", commitRefusal(err)
 		}
 		for i, f := range raw {

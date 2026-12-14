@@ -50,7 +50,12 @@ type ReviewPublisher struct {
 	// BaseURL is the address the links of the check run lead to; empty writes
 	// no links, as for the check run of the requirements list.
 	BaseURL string
-	Now     func() time.Time
+	// PrivateBaseURL is the address used only for a private repository when
+	// BaseURL is empty: the check run of a public repository is readable by
+	// everyone, so the host, the project path and the run number stay out of it
+	// unless the operator set BaseURL on purpose (KN-4509).
+	PrivateBaseURL string
+	Now            func() time.Time
 	// OnError is told about errors that nobody else sees.
 	OnError func(error)
 
@@ -100,11 +105,15 @@ func (p *ReviewPublisher) rest(key string, until time.Time) {
 
 func restKey(kind string, installation int64) string { return fmt.Sprintf("%s:%d", kind, installation) }
 
-func (p *ReviewPublisher) link(project string, runID, pr int64) string {
-	if p.BaseURL == "" {
+func (p *ReviewPublisher) link(project string, runID, pr int64, private bool) string {
+	root := p.BaseURL
+	if root == "" && private {
+		root = p.PrivateBaseURL
+	}
+	if root == "" {
 		return ""
 	}
-	base := fmt.Sprintf("%s/ui/%s", strings.TrimRight(p.BaseURL, "/"), strings.TrimPrefix(project, "github.com/"))
+	base := fmt.Sprintf("%s/ui/%s", strings.TrimRight(root, "/"), strings.TrimPrefix(project, "github.com/"))
 	if runID > 0 {
 		return fmt.Sprintf("%s/workflows/runs/%d", base, runID)
 	}
@@ -218,7 +227,7 @@ func (p *ReviewPublisher) publish(ctx context.Context, rv store.PRReview) (store
 		return rv, err
 	}
 	overridden := p.Store.PRReviewOverridden(rv.Project, rv.PR, rv.HeadSHA)
-	run := renderReviewCheck(rv, private, overridden, p.link(rv.Project, rv.RunID, rv.PR))
+	run := renderReviewCheck(rv, private, overridden, p.link(rv.Project, rv.RunID, rv.PR, private))
 	id, err := p.Forge.PublishCheckRun(ctx, inst, rv.Project, rv.HeadSHA, run, rv.CheckRunID)
 	var rl *forge.RateLimitError
 	switch {
@@ -400,7 +409,7 @@ func renderReviewNotes(notes []store.ReviewNote, private bool) string {
 	if len(regressions) > 0 {
 		b.WriteString("\n**A test that covers a fix is changed**\n\n")
 		for _, n := range regressions {
-			if private && n.Test != "" && n.File != "" {
+			if private && n.TitleOK && n.Test != "" && n.File != "" {
 				fmt.Fprintf(&b, "- KN-%d%s (%s %s in %s)\n", n.KnowledgeID, title(n), n.Change, mdCode(cut(oneLine(n.Test), 80)), mdCode(n.File))
 				continue
 			}

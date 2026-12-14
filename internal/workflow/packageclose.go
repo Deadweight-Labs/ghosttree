@@ -232,7 +232,7 @@ func (p *ClosePackage) addPains(a *assembler, requestID int64) {
 		if len(p.Pains) >= maxClosePains {
 			return
 		}
-		if pn.Project != a.run.Project || (pn.State != pain.Active && pn.State != pain.Mitigated) || a.st.HeldFromMembers(store.HeldPain, pn.ID) ||
+		if !a.membersReadPain(pn) || (pn.State != pain.Active && pn.State != pain.Mitigated) ||
 			a.st.PainCloseProposed(a.run.Project, pn.ID) || slices.ContainsFunc(p.Pains, func(c ClosePain) bool { return c.ID == pn.ID }) {
 			continue
 		}
@@ -370,6 +370,13 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 	for _, s := range parseDiff(diff) {
 		addedLines = append(addedLines, s.added)
 	}
+	// A pain is proposed as mitigated on code only (KN-5675): no comment, no
+	// prose or test data file.
+	var codeLines []string
+	for _, s := range parseDiff(diff) {
+		codeLines = append(codeLines, s.code)
+	}
+	painChange := normalizeSpace(strings.Join(codeLines, "\n"))
 	change := normalizeSpace(strings.Join(addedLines, "\n"))
 	var (
 		verdicts            []store.WorkflowVerdict
@@ -415,7 +422,7 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 		}
 	}
 	in.Data.Verdicts = verdicts
-	painProposals, painRefused := painCloseResults(pk, ans.Pains, shas, paths, change)
+	painProposals, painRefused := painCloseResults(pk, ans.Pains, shas, paths, painChange)
 	for _, r := range painProposals {
 		in.Propose(r)
 	}
