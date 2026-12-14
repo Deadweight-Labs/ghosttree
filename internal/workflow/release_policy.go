@@ -65,7 +65,7 @@ var ReleasePolicy = []KindRelease{
 	{ResultDescription, ReleaseNever, "", ""},
 	{ResultKnowledgeRetire, ReleaseNever, "", ""},
 	{ResultKnowledgePromote, ReleaseNever, "", ""},
-	{ResultChronicle, ReleaseNever, "", ""},
+	{ResultChronicle, ReleaseAlways, "none: the chronicle is a small newsletter, published without acceptance; what came from a private session is a proposal of its owner", "an owner withdraws the entry (undo or the chronicle page) or edits it"},
 	{ResultReview, ReleaseNever, "", ""},
 	{"distilled_knowledge", ReleaseRule, distilledEvidence(store.DistilledKnowledgeRule), "taken back to staged when the rule stops holding, or when it was delivered more often than nine in ten of the entries that proved useful and was never searched for or used; entries a person verified are never touched"},
 }

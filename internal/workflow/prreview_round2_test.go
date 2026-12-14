@@ -190,9 +190,9 @@ func TestACommitNobodyReviewedGetsASkippedReviewAndAnOverrideWorksWhilePending(t
 	}
 }
 
-// 5: nothing to judge is neutral on GitHub (not a pass), released in ghosttree,
-// and the bot writes no review for it.
-func TestAReviewWithoutAnyTouchedRequestIsNeutral(t *testing.T) {
+// 5: a pull request that names no request is action required on GitHub (KN-5766),
+// released in ghosttree, and the bot writes no review for it.
+func TestAReviewWithoutAnyTouchedRequestAsksForOne(t *testing.T) {
 	e := newReviewEnv(t, true, true, true)
 	body := "No request here."
 	private := true
@@ -207,11 +207,11 @@ func TestAReviewWithoutAnyTouchedRequestIsNeutral(t *testing.T) {
 		t.Fatal(err)
 	}
 	all, _ := e.st.PRReviewsOf(project, 8)
-	if len(all) != 1 || all[0].State != store.ReviewEmpty {
+	if len(all) != 1 || all[0].State != store.ReviewEmpty || all[0].Reason != store.ReviewReasonNoRequest {
 		t.Fatalf("review: %+v", all)
 	}
 	last := e.fg.checks[len(e.fg.checks)-1]
-	if last.sha != headTwo || last.run.Conclusion != forge.CheckNeutral || !strings.Contains(last.run.Title, "nothing to review") {
+	if last.sha != headTwo || last.run.Conclusion != forge.CheckActionRequired || !strings.Contains(last.run.Title, "Dieser PR nennt kein Issue") {
 		t.Fatalf("check: %+v", last)
 	}
 	if len(e.fg.reviews) != 0 {

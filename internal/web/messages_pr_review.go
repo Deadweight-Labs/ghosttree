@@ -33,6 +33,7 @@ func init() {
 		"wf.review.failed":               {"No verdict", "Kein Urteil"},
 		"wf.review.skipped":              {"Skipped", "Übersprungen"},
 		"wf.review.empty":                {"Nothing to review", "Nichts zu prüfen"},
+		"wf.review.norequest":            {"Names no issue: action required", "Nennt kein Issue: Handlung nötig"},
 		"wf.review.check_neutral":        {"Neutral", "Neutral"},
 		"wf.review.check_action":         {"Action required", "Handlung nötig"},
 		"wf.review.counts":               {"%[1]d proven, %[2]d open, %[3]d contradicted; %[4]d hold the merge", "%[1]d belegt, %[2]d offen, %[3]d widersprochen; %[4]d halten den Merge an"},

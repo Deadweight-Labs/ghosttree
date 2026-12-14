@@ -32,6 +32,17 @@ const (
 	ReviewEmpty = "empty"
 )
 
+// Why a review is empty (PRReview.Reason of a ReviewEmpty review). Legacy rows have
+// no reason and stay neutral on GitHub.
+const (
+	// ReviewReasonNoRequest: the pull request names no request and its package holds
+	// none, and nothing exempts it. GitHub shows action required (KN-5766).
+	ReviewReasonNoRequest = "no_request"
+	// ReviewReasonExempt: the same, but the branch prefix or the bot author exempts
+	// the pull request. GitHub shows neutral.
+	ReviewReasonExempt = "exempt"
+)
+
 // Verdicts per criterion.
 const (
 	VerdictProven       = "proven"

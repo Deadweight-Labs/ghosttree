@@ -199,9 +199,9 @@ func TestTheStepsOfAMergeRunInOrderAndProposeNothingTwice(t *testing.T) {
 	if len(promoted.Evidence) != 1 || promoted.Evidence[0] != "liefert der Server 410" {
 		t.Fatalf("evidence of the lifted entry: %v", promoted.Evidence)
 	}
-	// The chronicle quotes a line of the diff and is a proposal a person decides.
+	// The chronicle quotes a line of the diff and is published at once (KN-5766).
 	cr, _ := w.st.WorkflowResultsOf(runs["chronik"].ID)
-	if len(cr) != 1 || cr[0].State != store.ResultProposed {
+	if len(cr) != 1 || cr[0].State != store.ResultAuto {
 		t.Fatalf("results of chronik: %+v", cr)
 	}
 }
