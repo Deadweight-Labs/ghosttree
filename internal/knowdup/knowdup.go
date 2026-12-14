@@ -12,6 +12,7 @@
 package knowdup
 
 import (
+	"math"
 	"sort"
 	"strings"
 	"unicode"
@@ -45,6 +46,9 @@ const (
 	// minShared is the fewest content words two texts must share to be compared
 	// at all.
 	minShared = 3
+	// minRankShared is the fewest words an entry must share with a session to be
+	// ranked at all (see Rank).
+	minRankShared = 2
 	// stemLen shortens words so that "redirect", "redirected" and "redirects"
 	// are one word. Six letters keep "valida" apart from "redire".
 	stemLen = 6
@@ -270,3 +274,61 @@ func Partners(pairs []Pair) map[int64][]int64 {
 // quote that shares no word with the claim was found in the right transcript
 // and says nothing about it.
 func Shared(a, b string) int { return shared(stems(a), stems(b)) }
+
+// Match is an item the text of a session resembles, with the score that ranked it.
+type Match struct {
+	ID    int64
+	Score float64
+}
+
+// Rank orders the items by how much of their wording a text (a session, not an
+// entry) shares, best first, and returns at most k of those that share at least
+// minShared content words. It is the stand-in for the embedding ranking when no
+// embedding server answers (REQ-88): words, not meaning, so a paraphrase without
+// common words is missed, which is why it is only the fallback.
+//
+// A long text shares some words with nearly everything, so each shared word
+// counts by how rare it is among the items (inverse document frequency), and the
+// sum is divided by the root of the item's own word count so that a long entry
+// does not win by size alone. Ties go to the lower id.
+func Rank(text string, items []Item, k int) []Match {
+	if k <= 0 || len(items) == 0 {
+		return nil
+	}
+	query := stems(text)
+	if len(query) == 0 {
+		return nil
+	}
+	ps := prepare(items)
+	df := map[string]int{}
+	for _, p := range ps {
+		for w := range p.full {
+			df[w]++
+		}
+	}
+	var out []Match
+	for _, p := range ps {
+		n, sum := 0, 0.0
+		for w := range p.full {
+			if !query[w] {
+				continue
+			}
+			n++
+			sum += math.Log(1 + float64(len(ps))/float64(df[w]))
+		}
+		if n < minRankShared {
+			continue
+		}
+		out = append(out, Match{ID: p.id, Score: sum / math.Sqrt(float64(len(p.full)))})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Score != out[j].Score {
+			return out[i].Score > out[j].Score
+		}
+		return out[i].ID < out[j].ID
+	})
+	if len(out) > k {
+		out = out[:k]
+	}
+	return out
+}

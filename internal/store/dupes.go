@@ -28,6 +28,15 @@ type DuplicateReport struct {
 	PromptTitles int `json:"prompt_titles"`
 	PromptBytes  int `json:"prompt_bytes"`
 	PromptTokens int `json:"prompt_tokens"`
+	// CandidateLines, CandidateBytes and CandidateTokens are what the prompt
+	// carries instead since REQ-88: the existing entries most like the session,
+	// DefaultPromptCandidates of them at most, each with the start of its text.
+	// Which ones depends on the session, so this is the ceiling: the longest
+	// lines the project has, as many as a prompt shows. PromptTokens above is the
+	// size of the old list, kept for the comparison.
+	CandidateLines  int `json:"candidate_lines"`
+	CandidateBytes  int `json:"candidate_bytes"`
+	CandidateTokens int `json:"candidate_tokens"`
 }
 
 // accountsBehind counts the different accounts whose sessions carry an entry
@@ -126,6 +135,12 @@ func (s *Store) DuplicateReports(project string) ([]DuplicateReport, error) {
 			rep.PromptBytes += len(l) + len("\n- ")
 		}
 		rep.PromptTokens = rep.PromptBytes / 4
+		visible, err := s.KnowledgeVisibleToDistillation(p, nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		rep.CandidateLines, rep.CandidateBytes = candidateCeiling(visible)
+		rep.CandidateTokens = rep.CandidateBytes / 4
 		rec, err := s.recurrenceHistogram(p)
 		if err != nil {
 			return nil, err
@@ -230,4 +245,20 @@ func (s *Store) MeasureKnowledge(project string) (KnowledgeMeasure, error) {
 		m.BySessions[min(n, 3)]++
 	}
 	return m, rows.Err()
+}
+
+// candidateCeiling is the size of the longest candidate lines a prompt could
+// carry for these entries: the DefaultPromptCandidates longest, as they stand in
+// the prompt.
+func candidateCeiling(visible []PromptKnowledge) (lines, bytes int) {
+	sizes := make([]int, len(visible))
+	for i, k := range visible {
+		sizes[i] = len(k.Line()) + len("\n- ")
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(sizes)))
+	for _, n := range sizes[:min(len(sizes), DefaultPromptCandidates)] {
+		lines++
+		bytes += n
+	}
+	return lines, bytes
 }

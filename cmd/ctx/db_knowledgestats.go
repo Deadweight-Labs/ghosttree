@@ -92,7 +92,8 @@ func printKnowledgeStats(w io.Writer, m store.KnowledgeMeasure) {
 			d.Project, k.Items, k.Clusters, k.Involved, k.Largest, k.Redundant, share(k.Redundant, k.Items))
 		fmt.Fprintf(w, "  ledger:    %d requests, %d groups, %d redundant = %s\n", d.Requests.Items, d.Requests.Clusters, d.Requests.Redundant, share(d.Requests.Redundant, d.Requests.Items))
 		fmt.Fprintf(w, "  distilled entries on 0/1/2/3+ sessions: %d/%d/%d/%d\n", d.Recurrence[0], d.Recurrence[1], d.Recurrence[2], d.Recurrence[3])
-		fmt.Fprintf(w, "  title list of the prompt: %d lines, %d bytes, about %d tokens\n", d.PromptTitles, d.PromptBytes, d.PromptTokens)
+		fmt.Fprintf(w, "  old title list of the prompt (every entry): %d lines, %d bytes, about %d tokens\n", d.PromptTitles, d.PromptBytes, d.PromptTokens)
+		fmt.Fprintf(w, "  candidates in the prompt now: at most %d lines, %d bytes, about %d tokens per session (the entries most like it, with the start of their text)\n", d.CandidateLines, d.CandidateBytes, d.CandidateTokens)
 		for _, e := range d.Examples {
 			fmt.Fprintf(w, "  pair %.2f  #%d %q  ~  #%d %q\n", e.Score, e.A, e.TitleA, e.B, e.TitleB)
 		}
