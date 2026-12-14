@@ -80,6 +80,10 @@ func (a *ProjectAccess) PackageView(d requestdomain.PackageDetail, full bool) re
 		// Anforderungen der Ideen, aus denen die Requests stammen und die noch
 		// kein erfülltes Kriterium haben (REQ-611).
 		d.Uncovered = a.uncoveredForMembers(viewed)
+		// Successful CI runs at the head of the pull request, offered to the open
+		// criteria as a suggestion of evidence (REQ-613); the viewer already may read
+		// the criteria, and the runs say nothing more than a green check.
+		a.ciSuggestions(d.Project, d.PR, d.Members)
 	}
 	return d
 }

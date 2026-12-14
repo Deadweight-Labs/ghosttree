@@ -96,6 +96,9 @@ const (
 	envPublicURL      = "GHOSTTREE_PUBLIC_URL"
 	envCheckPublicURL = "GHOSTTREE_CHECK_PUBLIC_URL"
 	envTrustedProxies = "GHOSTTREE_TRUSTED_PROXIES"
+	// envGitHubLogin switches the sign-in with GitHub on ("1"); off otherwise
+	// (REQ-613 AC-5). It also needs the GitHub App and its callback address.
+	envGitHubLogin = "GHOSTTREE_GITHUB_LOGIN"
 	// envMetricsToken is the bearer token with which a scraper reads /metrics from
 	// outside the machine; without it only the machine itself reads them.
 	envMetricsToken = "GHOSTTREE_METRICS_TOKEN"
@@ -659,7 +662,18 @@ func buildServerHandler(st *store.Store, cfg serveConfig, stderr io.Writer) http
 	// OAuth-App der Rückfall. Der Webhook der App antwortet nur mit gültiger Signatur.
 	ghApp := forge.NewGitHubApp(forge.AppConfigFromOS())
 	webOptions = append(webOptions, web.WithSourceProver(forge.Prefer(ghApp, forge.NewGitHub(forge.ConfigFromOS()))))
+	webOptions = append(webOptions, web.WithGitHubLogin(strings.TrimSpace(os.Getenv(envGitHubLogin)) == "1"))
 	if ghApp.WebhookConfigured() {
+		// Finished checks and member changes (REQ-613). Both only record: a green
+		// check is a suggestion for a reviewer, the member list only feeds the
+		// comparison an owner reads; neither meets a criterion or changes a role.
+		ghApp.SetCISync(func(ev forge.CIEvent) error {
+			_, err := st.RecordCIResult(ev.InstallationID, ev.Remote, store.CIResult{HeadSHA: ev.HeadSHA, Name: ev.Name, Conclusion: ev.Conclusion, ExternalID: ev.ID, Kind: ev.Kind})
+			return err
+		})
+		ghApp.SetMemberSync(func(ev forge.MemberEvent) error {
+			return st.ApplyGitHubMemberEvent(ev.InstallationID, ev.Org, ev.Action, store.GitHubMember{ID: ev.ID, Login: ev.Login})
+		})
 		root.Handle("/api/github/webhook", ghApp.WebhookHandlerWithRenames(func(installationID int64, add, remove []string) error {
 			_, err := st.SyncInstallationRepos(installationID, add, remove)
 			return err

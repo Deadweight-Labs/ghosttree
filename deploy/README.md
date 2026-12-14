@@ -77,7 +77,7 @@ Register the App (organization settings, Developer settings, GitHub Apps) for
 | Webhook secret | a long random string, also written to the secret file below |
 | Repository permissions | Metadata: read (the only permission; mandatory for every App) |
 | Organization permissions | none |
-| Subscribe to events | Repository, Installation repositories |
+| Subscribe to events | Repository, Installation repositories (and, for the optional parts below: Pull request, Check run, Check suite, Organization) |
 | Where can this App be installed | Only on this account |
 
 No code, no write permission. The admin check uses the user's own token against
@@ -111,6 +111,62 @@ that may be seen there; without it there is no link and no server address in the
 check run. A later change at the same commit updates the existing check run; a
 commit GitHub does not know is skipped until the next head commit, and a rate
 limit pauses the installation until it resets.
+
+### What the App can do beyond reading (all optional)
+
+One App carries all of it; every part is a permission of its own, and what the
+installation has not been granted is simply skipped (no error, one attempt per
+hour and installation). An organization that wants read-only access leaves the
+write permissions unapproved on the installation's page on GitHub. There is no
+second, separate bot App: the permissions are per installation already, and a
+second App would only add a second key set and a second installation number to
+keep in step.
+
+| Part | Permission and event | What happens without it |
+|---|---|---|
+| Check run "ghosttree Review" and "ghosttree Lastenheft" at a pull request | Checks: write; event Pull request | No check run; the review stays in ghosttree |
+| Comment and review of the bot at a pull request (the review workflow with `results: comment`): one comment, updated with every push, with the pitfalls and decisions written on the files of the change; it asks for changes while the review blocks and never approves | Pull requests: write | The check run stands alone |
+| CI as a suggestion of evidence | Checks: read; events Check run, Check suite | No suggestions |
+| Comparison of the GitHub members with the members here | Members: read (organization permission); event Organization | The settings say that GitHub did not give the list |
+
+CI as a suggestion: a finished check run or suite is kept per commit (latest result
+per check name, 21 days, bounded) and only for a repository that is a project of the
+organization the installation belongs to. In the requirements list of a pull request
+(`package_review`) a successful run at the head commit stands under each open
+criterion that shares a word with the check's name, as a line marked "data from
+GitHub, not evidence yet" with the evidence kind (`test`) and reference to name. It
+meets nothing: a reviewer confirms with `request action=criterion_met`. The check
+name is foreign text and is cut to one short line of plain characters before it is
+kept; the App's own checks are left out.
+
+Member comparison: in the organization settings, under a connected source, an owner
+switches "Members on GitHub" on and loads the list once (the preview). From then on
+the Organization event keeps it current. The comparison lists who is on GitHub and
+linked but not in the organization here, who is on GitHub without a linked account,
+and who is here (linked) but no longer on GitHub. It never invites, adds, removes or
+changes a role; an owner role is not even a suggestion. A GitHub account counts as
+linked only through the proof of the link flow (by its number), never by name or
+address.
+
+Sign in with GitHub (off unless `GHOSTTREE_GITHUB_LOGIN=1`): the sign-in page offers
+"Continue with GitHub" next to the identity provider. It signs in an account that
+linked GitHub on its profile page, found by the number GitHub reports and only
+through a link the link flow proved. It creates no account, links no account, never
+reads an e-mail address and gives no role in any organization. Register
+`https://ghosttree.deadweightlabs.com/ui/login/github/callback` as one more callback
+URL of the App (the App may have several); the OAuth app fallback allows one
+callback only and needs it set to the server address so that both paths lie below
+it. Without the variable the button is not offered.
+
+### What the App deliberately does not do
+
+- No mirroring of requests as GitHub issues (two truths).
+- No Contents: write, no Workflows, no Administration, no Secrets, no Actions
+  permission. Contents: read is used only for the changed files on the commit page.
+- No approval of a pull request: the bot comments or asks for changes, never
+  approves, so it can never satisfy a required review.
+- No automatic decision from GitHub data: a green check does not meet a criterion,
+  a member list does not change a role, a sign-in does not link an account.
 
 Give the server the App's credentials. The private key (PEM, as downloaded from
 GitHub) and the webhook secret are read from files only and never logged or sent

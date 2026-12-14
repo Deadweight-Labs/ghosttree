@@ -154,6 +154,9 @@ type sourceRow struct {
 	Shared bool
 	// Toggle ist die Sichtbarkeit, auf die der Schalter das Präfix stellt.
 	Toggle string
+	// Members is the comparison with the GitHub organization (REQ-613), set for
+	// an owner when the server can read the members through the installation.
+	Members *store.MemberComparison
 }
 
 // sourcePick sind die GitHub-Organisationen, in denen der Mensch Admin ist und
@@ -288,7 +291,8 @@ func (a *app) orgSourceAdd(w http.ResponseWriter, r *http.Request) {
 	me := browserPrincipal(r).ID
 	fl, ok := a.sourceFlows.get(r.FormValue("pick"), me)
 	login := strings.ToLower(strings.TrimSpace(r.FormValue("login")))
-	if !ok || fl.org != o.Slug {
+	// A state of the link flow (purpose link) proves a person, never an organization.
+	if !ok || fl.org != o.Slug || fl.purpose != "" {
 		orgRedirect(w, r, o.Slug, "source_failed")
 		return
 	}
@@ -475,6 +479,11 @@ func (a *app) fillSources(r *http.Request, v *orgsView, me string) {
 	for _, s := range a.sourceListFor(me, v.Selected.ID) {
 		connected[s.Login] = true
 		row := sourceRow{Source: s}
+		if v.Owner && s.InstallationID > 0 && a.membersReady() {
+			if cmp, err := a.store.MemberCompare(me, v.Selected.ID, s.Login); err == nil {
+				row.Members = &cmp
+			}
+		}
 		if p, ok := byPrefix["github.com/"+s.Login]; ok {
 			row.Prefix, row.Shared = p, p.Visibility == store.VisibilityShared
 			row.Toggle = map[bool]string{true: store.VisibilityPrivate, false: store.VisibilityShared}[row.Shared]
@@ -518,4 +527,80 @@ func (a *app) recordRepoVisibility(login string, visibility map[string]bool) {
 		}
 	}
 	_ = a.store.SetRepoVisibility(private, public)
+}
+
+// membersReady: the server holds the GitHub App and the App can list members.
+func (a *app) membersReady() bool {
+	_, ok := a.prover.(forge.MemberLister)
+	return ok && a.sourceReady()
+}
+
+// memberSource finds the source of the form (org and login) for an owner of the
+// organization, with its installation.
+func (a *app) memberSource(r *http.Request) (store.Org, store.Source, error) {
+	o, err := a.formOrg(r)
+	if err != nil {
+		return store.Org{}, store.Source{}, err
+	}
+	me := browserPrincipal(r).ID
+	if !a.access(r).CanOrg(o.ID, store.RightOrgProjects) {
+		return o, store.Source{}, store.ErrNotOrgOwner
+	}
+	login := strings.ToLower(strings.TrimSpace(r.FormValue("login")))
+	for _, src := range a.sourceListFor(me, o.ID) {
+		if src.Login == login && src.InstallationID > 0 {
+			return o, src, nil
+		}
+	}
+	return o, store.Source{}, store.ErrInvalidInput
+}
+
+// orgMembersCompare switches the comparison with the GitHub organization of a
+// source on or off. It only decides whether the list is kept and shown.
+func (a *app) orgMembersCompare(w http.ResponseWriter, r *http.Request) {
+	o, src, err := a.memberSource(r)
+	on := r.FormValue("on") == "1"
+	if err == nil {
+		err = a.store.SetSourceMemberCompare(browserPrincipal(r).ID, o.ID, src.Login, on)
+	}
+	if err != nil {
+		a.orgFailure(w, r, err)
+		return
+	}
+	notice := "members_off"
+	if on {
+		notice = "members_on"
+	}
+	orgRedirect(w, r, o.Slug, notice)
+}
+
+// orgMembersRefresh reads the member list of the GitHub organization (the
+// preview) and keeps it for the comparison. It changes no member here.
+func (a *app) orgMembersRefresh(w http.ResponseWriter, r *http.Request) {
+	o, src, err := a.memberSource(r)
+	if err != nil {
+		a.orgFailure(w, r, err)
+		return
+	}
+	lister, ok := a.prover.(forge.MemberLister)
+	if !ok || !a.sourceReady() {
+		orgRedirect(w, r, o.Slug, "members_failed")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	got, err := lister.OrgMembers(ctx, src.InstallationID, src.Login)
+	if err != nil {
+		orgRedirect(w, r, o.Slug, "members_failed")
+		return
+	}
+	list := make([]store.GitHubMember, 0, len(got))
+	for _, m := range got {
+		list = append(list, store.GitHubMember{ID: m.ID, Login: m.Login})
+	}
+	if err := a.store.ReplaceSourceMembers(browserPrincipal(r).ID, o.ID, src.Login, list); err != nil {
+		a.orgFailure(w, r, err)
+		return
+	}
+	orgRedirect(w, r, o.Slug, "members_loaded")
 }

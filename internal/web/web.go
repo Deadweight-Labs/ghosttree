@@ -53,6 +53,8 @@ type app struct {
 	gardenLimits  llmusage.Limits  // caps of the gardener, shown to administrators
 	prover        forge.Prover     // proof behind "connect GitHub"; nil = off
 	sourceFlows   *sourceFlows
+	githubLogin   bool // sign-in with GitHub is switched on (github_login.go)
+	githubFlows   *githubLoginFlows
 	// Profile pictures of people with a linked GitHub account (avatars.go).
 	avatars      *avatarCache
 	avatarDir    string
@@ -126,6 +128,7 @@ type pageData struct {
 	Invite               bool
 	InviteV              *joinView
 	ProviderName         string
+	GitHubLogin          bool
 	Auth                 authView
 	Bootstrap, TokenOpen bool
 	Shell                shellView
@@ -256,6 +259,7 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 		opt(a)
 	}
 	a.guards = newEmailGuards()
+	a.githubFlows = newGitHubLoginFlows()
 	a.avatars = newAvatarCache(st, a.avatarClient, a.avatarDir)
 	serverVersionText.Store(version.Label(a.buildVersion))
 	mux := http.NewServeMux()
@@ -269,6 +273,8 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "POST /ui/login", a.requireSameOrigin(http.HandlerFunc(a.loginSubmit)))
 	a.handle(mux, "POST /ui/login/oidc", a.requireSameOrigin(http.HandlerFunc(a.oidcStart)))
 	a.handle(mux, "GET /ui/login/oidc/callback", a.oidcCallback)
+	a.handle(mux, "POST /ui/login/github", a.requireSameOrigin(http.HandlerFunc(a.githubLoginStart)))
+	a.handle(mux, "GET /ui/login/github/callback", a.githubLoginCallback)
 	a.handle(mux, "GET /ui/register", a.registerPage)
 	a.handle(mux, "POST /ui/register", a.requireSameOrigin(http.HandlerFunc(a.registerSubmit)))
 	a.handle(mux, "POST /ui/login/password", a.requireSameOrigin(http.HandlerFunc(a.passwordLoginSubmit)))
@@ -431,6 +437,7 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 		"/ui/orgs/source/connect": a.orgSourceConnect, "/ui/orgs/source/add": a.orgSourceAdd,
 		"/ui/orgs/source/remove": a.orgSourceRemove, "/ui/orgs/source/import": a.orgSourceImport,
 		"/ui/orgs/prefix/visibility": a.orgPrefixVisibility, "/ui/orgs/follow": a.orgFollowGitHub,
+		"/ui/orgs/members/compare": a.orgMembersCompare, "/ui/orgs/members/refresh": a.orgMembersRefresh,
 		"/ui/orgs/garden": a.orgGardenSave, "/ui/orgs/workflows": a.orgWorkflowsSave, "/ui/orgs/workflow-policy": a.orgWorkflowPolicySave, "/ui/orgs/session-sharing": a.orgSessionShareSave, "/ui/orgs/models": a.orgModelsSave, "/ui/gardener/undo": a.gardenAutoUndo,
 		"/ui/handover": a.handoverConsent, "/ui/orgs/takeover": a.handoverTakeOver,
 		"/ui/orgs/assign": a.orgAssign, "/ui/orgs/member/login-link": a.orgMemberLoginLink,
@@ -717,6 +724,8 @@ var webRoutes = map[string]webClass{
 	"POST /ui/login":                            webPublic,
 	"POST /ui/login/oidc":                       webPublic,
 	"GET /ui/login/oidc/callback":               webPublic,
+	"POST /ui/login/github":                     webPublic,
+	"GET /ui/login/github/callback":             webPublic,
 	"GET /ui/login/code":                        webPublic,
 	"GET /ui/register":                          webPublic,
 	"POST /ui/register":                         webPublic,
@@ -848,6 +857,8 @@ var webRoutes = map[string]webClass{
 	"POST /ui/orgs/source/import":               webAdmin,
 	"POST /ui/orgs/prefix/visibility":           webAdmin,
 	"POST /ui/orgs/follow":                      webAdmin,
+	"POST /ui/orgs/members/compare":             webAdmin,
+	"POST /ui/orgs/members/refresh":             webAdmin,
 	"POST /ui/orgs/assign":                      webAdmin,
 	"POST /ui/orgs/garden":                      webAdmin,
 	"POST /ui/orgs/workflows":                   webAdmin,
