@@ -221,21 +221,48 @@ func TestWhatAMemberMayExemptAndWhatAListPauses(t *testing.T) {
 	for i := 0; i < 60; i++ {
 		big = append(big, fmt.Sprintf("src/s%d.go", i))
 	}
-	if !WideForMember("*.go", nil) || !WideForMember("Makefile", nil) || WideForMember("a/b.go", nil) {
-		t.Error("no list: globs and extensionless names are for a lead, single files are not")
+	big = append(big, "config.go", "deep/er/config.go", "Makefile", "docs/one.md")
+	small := []string{"config.go", "a/config.go", "main.go"}
+	for name, c := range map[string]struct {
+		pattern string
+		paths   []string
+		wide    bool
+	}{
+		"single rooted file, no list":       {"cmd/main.go", nil, false},
+		"a bare name, no list":              {"Makefile", nil, true},
+		"glob, no list":                     {"cmd/*.go", nil, true},
+		"a bare name hits every depth":      {"config.go", small, true}, // also a/config.go
+		"a bare name hits every depth, big": {"config.go", big, true},
+		"a bare name that is one file":      {"main.go", small, false},
+		"rooted path":                       {"deep/er/config.go", big, false},
+		"glob over many":                    {"*.go", big, true},
+		"rooted glob over one file":         {"docs/*.md", big, false},
+		"rooted glob over many":             {"src/*.go", big, true},
+		"directory":                         {"src", big, true},
+		"glob, small list":                  {"a/*.go", small, true},
+	} {
+		if got := WideForMember(c.pattern, c.paths); got != c.wide {
+			t.Errorf("%s: WideForMember(%q) = %v, want %v", name, c.pattern, got, c.wide)
+		}
 	}
-	if !WideForMember("src", big) || !WideForMember("*.go", big) || WideForMember("src/s1.go", big) || WideForMember("*.txt", big) {
-		t.Error("a usable list: directories and wide globs are for a lead")
-	}
+	// The share on a usable list: 12 of 64 files is under a fifth, 13 is over.
 	var pats []string
 	for i := 0; i < 13; i++ {
 		pats = append(pats, fmt.Sprintf("src/s%d.go", i))
 	}
 	if MembersCoverTooMuch(pats[:12], big) || !MembersCoverTooMuch(pats, big) {
-		t.Error("the cap is a fifth of the list (12 of 60 fine, 13 not)")
+		t.Error("the cap is a fifth of the list (12 of 64 fine, 13 not)")
+	}
+	// A small list has no share, so an absolute cap holds.
+	var many []string
+	for i := 0; i <= MemberMaxSmallList; i++ {
+		many = append(many, fmt.Sprintf("d/f%d.go", i))
+	}
+	if MembersCoverTooMuch(many[:MemberMaxSmallList], small) || !MembersCoverTooMuch(many, small) || !MembersCoverTooMuch(many, nil) {
+		t.Errorf("at most %d exemptions of members while the list is small", MemberMaxSmallList)
 	}
 	ex := []store.GhostExemption{ // newest first
-		{ID: 3, Pattern: "src/s2.go"}, {ID: 2, Pattern: "*.go"}, {ID: 1, Pattern: "docs/a.md", ByLead: true}, {ID: 4, Pattern: "go.sum", Default: true},
+		{ID: 3, Pattern: "src/s2.go"}, {ID: 2, Pattern: "src/*.go"}, {ID: 1, Pattern: "docs/a.md", ByLead: true}, {ID: 4, Pattern: "go.sum", Default: true},
 	}
 	got := PauseMembersExemptions(ex, big)
 	if got[2] != true || got[3] != false || len(got) != 2 {

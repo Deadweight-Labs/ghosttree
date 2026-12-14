@@ -73,7 +73,7 @@ func TestAGuestReadsTheCoverageNumbersAndNoPathsOrReasons(t *testing.T) {
 func TestAnExemptionCannotWatchARequestOfAnotherProject(t *testing.T) {
 	f := accessAPI(t, true)
 	mk := func(request int64) int {
-		code, _ := f.call(t, "mia", "POST", "/api/ghosts/exemptions", ghost.ExemptionRequest{Project: accProject, Pattern: "a.go", Kind: store.ExemptTemporary, Reason: "wip", RequestID: request})
+		code, _ := f.call(t, "mia", "POST", "/api/ghosts/exemptions", ghost.ExemptionRequest{Project: accProject, Pattern: "src/a.go", Kind: store.ExemptTemporary, Reason: "wip", RequestID: request})
 		return code
 	}
 	if code := mk(f.id["r-other"]); code != 400 {

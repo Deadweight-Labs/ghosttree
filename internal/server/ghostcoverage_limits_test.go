@@ -217,8 +217,11 @@ func TestAMemberNamesSingleFilesWhereTheListSaysTooLittle(t *testing.T) {
 	if code := exemptBy(t, f, "mia", "pkg"); code != 403 {
 		t.Errorf("a directory: %d, want 403", code)
 	}
-	if code := exemptBy(t, f, "mia", "*.md"); code != 200 {
-		t.Errorf("a glob over three files: %d, want 200", code)
+	if code := exemptBy(t, f, "mia", "*.md"); code != 403 {
+		t.Errorf("a bare glob hits every depth: %d, want 403", code)
+	}
+	if code := exemptBy(t, f, "mia", "docs/d5.md"); code != 200 {
+		t.Errorf("a rooted single file: %d, want 200", code)
 	}
 	if code := exemptBy(t, f, "mia", "src/s20.go"); code != 200 {
 		t.Errorf("a single file: %d", code)
@@ -265,8 +268,8 @@ func TestANewFileListPausesWhatHasBecomeTooWide(t *testing.T) {
 		return fmt.Sprintf("src/s%d.go", i)
 	})
 	f.expect(t, "lena", 200, "POST", "/api/ghosts/inventory", mixed)
-	if code := exemptBy(t, f, "mia", "*.md"); code != 200 {
-		t.Fatalf("a narrow glob: %d", code)
+	if code := exemptBy(t, f, "mia", "docs/d1*.md"); code != 200 {
+		t.Fatalf("a rooted glob over one file: %d", code)
 	}
 	count := func() ghost.CoverageAnswer {
 		var cov ghost.CoverageAnswer
@@ -275,11 +278,11 @@ func TestANewFileListPausesWhatHasBecomeTooWide(t *testing.T) {
 		}
 		return cov
 	}
-	if c := count(); c.Totals.ExemptPermanent != 3 || c.Paused != 0 {
+	if c := count(); c.Totals.ExemptPermanent != 1 || c.Paused != 0 {
 		t.Fatalf("before: %+v", c)
 	}
 
-	// The list now holds 60 Markdown files: the same pattern covers all of it.
+	// The list now holds 60 Markdown files: the same pattern covers eleven of them.
 	var resp map[string]int
 	body := f.expect(t, "lena", 200, "POST", "/api/ghosts/inventory", listOf(60, func(i int) string { return fmt.Sprintf("docs/d%d.md", i) }))
 	if err := json.Unmarshal([]byte(body), &resp); err != nil || resp["paused"] != 1 {
@@ -294,7 +297,7 @@ func TestANewFileListPausesWhatHasBecomeTooWide(t *testing.T) {
 	}
 	var paused bool
 	for _, e := range list {
-		if e.Pattern == "*.md" {
+		if e.Pattern == "docs/d1*.md" {
 			paused = e.Paused
 		}
 	}
@@ -303,11 +306,11 @@ func TestANewFileListPausesWhatHasBecomeTooWide(t *testing.T) {
 	}
 
 	// A lead sets it again and owns it: it is no longer a member's to pause.
-	if code := exemptBy(t, f, "lena", "*.md"); code != 200 {
+	if code := exemptBy(t, f, "lena", "docs/d1*.md"); code != 200 {
 		t.Fatal(code)
 	}
 	f.expect(t, "lena", 200, "POST", "/api/ghosts/inventory", listOf(60, func(i int) string { return fmt.Sprintf("docs/d%d.md", i) }))
-	if c := count(); c.Totals.ExemptPermanent != 60 || c.Paused != 0 {
+	if c := count(); c.Totals.ExemptPermanent != 11 || c.Paused != 0 {
 		t.Fatalf("a lead's exemption stays: %+v", c)
 	}
 }
@@ -337,5 +340,39 @@ func TestTheFileListIsReportedByALeadOrTheGardenerOnly(t *testing.T) {
 	}
 	if code, body := f.call(t, "nora", "POST", "/api/ghosts/inventory", inv); code != 200 {
 		t.Errorf("the gardener's account: %d %s", code, body)
+	}
+}
+
+// (3) While the list is too small to judge a share, ten exemptions of members
+// are all a project gets.
+func TestWhileTheListIsSmallMembersGetOnlyTenExemptions(t *testing.T) {
+	f := accessAPI(t, true)
+	for i := 0; i < ghost.MemberMaxSmallList; i++ {
+		if code := exemptBy(t, f, "mia", fmt.Sprintf("cmd/f%d.go", i)); code != 200 {
+			t.Fatalf("exemption %d: %d", i, code)
+		}
+	}
+	if code := exemptBy(t, f, "rex", "cmd/one-more.go"); code != 403 {
+		t.Errorf("the eleventh: %d, want 403", code)
+	}
+	if code := exemptBy(t, f, "lena", "cmd/one-more.go"); code != 200 {
+		t.Errorf("a lead: %d", code)
+	}
+}
+
+// (1, 2) A bare name matches in every depth and is not a member's pattern, also
+// where the list is small and a prefix check would let it through.
+func TestABareNameThatMatchesInEveryDepthIsForALead(t *testing.T) {
+	f := accessAPI(t, true)
+	f.expect(t, "lena", 200, "POST", "/api/ghosts/inventory", store.GhostInventory{Project: accProject, Entries: []store.GhostInventoryEntry{
+		{Path: "config.go", GitBlob: "b", Drift: -1}, {Path: "a/config.go", GitBlob: "b", Drift: -1}, {Path: "b/config.go", GitBlob: "b", Drift: -1}, {Path: "main.go", GitBlob: "b", Drift: -1}}})
+	if code := exemptBy(t, f, "mia", "config.go"); code != 403 {
+		t.Errorf("config.go hits three files: %d, want 403", code)
+	}
+	if code := exemptBy(t, f, "mia", "a/config.go"); code != 200 {
+		t.Errorf("the rooted one: %d", code)
+	}
+	if code := exemptBy(t, f, "mia", "main.go"); code != 200 {
+		t.Errorf("a bare name that is exactly one listed file: %d", code)
 	}
 }

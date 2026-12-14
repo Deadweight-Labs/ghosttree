@@ -155,39 +155,36 @@ func MatchPattern(pattern, p string) bool { return CompilePattern(pattern).Match
 // into many small ones.
 const (
 	// MinListForMembers: below this many files the list says too little to judge
-	// how much a pattern covers, and a member may only name single files.
+	// the share a set of patterns covers, so an absolute cap holds instead.
 	MinListForMembers = 50
 	// MemberSharePercent caps the files all exemptions of members together cover.
 	MemberSharePercent = 20
-	wideMin            = 10
-	wideShare          = 5 // a fifth
+	// MemberMaxSmallList caps the exemptions of members in force while the list is
+	// below MinListForMembers.
+	MemberMaxSmallList = 10
 )
 
-// WideForMember says whether a pattern is for a lead only: with a list too small
-// to judge, every glob and every name that is no file with an extension; with a
-// usable list, a glob that covers a fifth of it (and at least ten files) or a
-// directory (a name that covers more than one file).
+// WideForMember says whether a pattern is for a lead only. A member's pattern
+// is a single file: the real matcher, run over the list, finds at most one file
+// it covers; it is rooted (it holds a slash, or it is exactly a listed file,
+// because a name without a slash matches in every depth); and while the list is
+// too small to judge, it holds no wildcard at all.
 func WideForMember(pattern string, paths []string) bool {
-	if len(paths) < MinListForMembers {
-		if HasGlob(pattern) {
-			return true
-		}
-		base := pattern[strings.LastIndex(pattern, "/")+1:]
-		if !strings.Contains(strings.TrimPrefix(base, "."), ".") {
-			return true
-		}
-		for _, p := range paths {
-			if strings.HasPrefix(p, pattern+"/") {
-				return true
-			}
-		}
+	if HasGlob(pattern) && len(paths) < MinListForMembers {
+		return true
+	}
+	if CountMatches(CompilePattern(pattern), paths) > 1 {
+		return true
+	}
+	if strings.Contains(pattern, "/") {
 		return false
 	}
-	n := CountMatches(CompilePattern(pattern), paths)
-	if HasGlob(pattern) {
-		return n >= wideMin && n*wideShare >= len(paths)
+	for _, p := range paths {
+		if p == pattern {
+			return false
+		}
 	}
-	return n > 1
+	return true
 }
 
 // CountMatches counts the paths a pattern covers.
@@ -201,12 +198,12 @@ func CountMatches(m *Matcher, paths []string) int {
 	return n
 }
 
-// MembersCoverTooMuch says whether the patterns together cover more than
-// MemberSharePercent of the list. A list too small to judge never lets them cover
-// a share: WideForMember already limits a member to single files there.
+// MembersCoverTooMuch says whether the patterns of members together cover more
+// than MemberSharePercent of the list, or, while the list is too small for a
+// share to mean anything, are more than MemberMaxSmallList.
 func MembersCoverTooMuch(patterns []string, paths []string) bool {
 	if len(paths) < MinListForMembers {
-		return false
+		return len(patterns) > MemberMaxSmallList
 	}
 	ms := make([]*Matcher, len(patterns))
 	for i, p := range patterns {
