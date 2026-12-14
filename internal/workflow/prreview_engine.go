@@ -40,6 +40,7 @@ func (r DefResolver) beginReview(ctx context.Context, run store.WorkflowRun, d *
 			if err != nil || o == nil || ctx.Err() != nil {
 				return
 			}
+			o.Notes = asm.reviewNotes()
 			res := reviewResult(*o)
 			payload, _ := json.Marshal(res)
 			_, _ = r.Store.RecordWorkflowDryResult(store.WorkflowDryResult{RunID: run.ID, Project: run.Project, Kind: ResultReview, Outcome: store.DryWouldApply,
@@ -80,6 +81,8 @@ func (r DefResolver) beginReview(ctx context.Context, run store.WorkflowRun, d *
 			reason = "the pull request moved during the review"
 		default:
 			o = asm.data.Review
+			// The findings that need no model, from everything the server read.
+			o.Notes = asm.reviewNotes()
 		}
 		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reviewPublishTimeout)
 		defer cancel()
@@ -120,6 +123,9 @@ func reviewResult(o ReviewOutcome) Result {
 		if i.Quote != "" {
 			quotes = append(quotes, i.Quote)
 		}
+	}
+	for _, n := range o.Notes {
+		fmt.Fprintf(&b, "KN-%d: %s %s %s %s\n", n.KnowledgeID, n.Kind, n.Change, n.Test, n.File)
 	}
 	return Result{Kind: ResultReview, Title: fmt.Sprintf("Review: %d proven, %d open, %d contradicted, %s", proven, open, contradicted, verdict),
 		Body: strings.TrimSpace(b.String()), Evidence: quotes}

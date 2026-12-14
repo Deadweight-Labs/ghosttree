@@ -178,6 +178,23 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Added
 
+- Project memory in the pull request review and the merge close (REQ-849): the
+  check "ghosttree Review" now names, without a model, a test that covers a
+  pitfall (`regression_cover`) when the change removes, renames or skips it, and
+  at most five pitfalls or decisions anchored to the files of the change, the
+  most trusted first. A public repository sees only KN numbers, a private one
+  titles too, never those of entries from a private session. The merge close
+  proposes "mitigated" (never "resolved") for pains of the package, with a proof
+  from the diff and a required sentence on what remains; the new result kind
+  `pain_close` never applies by itself, and the template `merge-abschluss`
+  declares it (`pain_close: 5`; saved copies need the line added). The review
+  shows criteria the ledger already has met or waived as "already done" (not
+  counted as open), spreads the diff budget
+  over the files instead of cutting after the first 60k characters, and the check
+  run links to the run page; without `--check-public-url` the link is written only for private
+  repositories (with `--public-url`), never into the check run of a public one.
+  Criteria the ledger has met or waived stay context for the model and can only
+  turn "contradicted" when the diff undoes them.
 - Review of a pull request by ghosttree: the workflow block
   `ghosttree/pr-review` judges, at the opening of a pull request and at every
   new head commit, each criterion of the requests the pull request touches (its

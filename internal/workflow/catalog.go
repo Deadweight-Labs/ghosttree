@@ -37,10 +37,14 @@ const (
 	// proposal that a criterion was met by the merge, with a checked proof.
 	ResultFollowUp     = "followup"
 	ResultCriterionMet = "criterion_met"
+	// ResultPainClose is the proposal that a merge mitigates a pain (REQ-849): the
+	// pain goes to "mitigated" with a proof from the diff and a sentence on what
+	// remains. It never says "resolved", and it never applies by itself.
+	ResultPainClose = "pain_close"
 )
 
 // ResultKinds lists every kind of result, in the order the pages show them.
-var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultCriterionMet, ResultFollowUp, ResultRequirement, ResultRelation, ResultComment, ResultDescription, ResultKnowledgeRetire, ResultKnowledgePromote, ResultChronicle, ResultReview, ResultHint}
+var ResultKinds = []string{ResultKnowledge, ResultIssue, ResultIdea, ResultPain, ResultCriterion, ResultCriterionMet, ResultFollowUp, ResultPainClose, ResultRequirement, ResultRelation, ResultComment, ResultDescription, ResultKnowledgeRetire, ResultKnowledgePromote, ResultChronicle, ResultReview, ResultHint}
 
 // InputSpec is one input the machine puts together for a run: a fixed piece of
 // the event or of the project. Events lists the events that provide it; empty
@@ -235,10 +239,10 @@ func DefaultCatalog() Catalog {
 		// The merge close (REQ-834): every open criterion of the package of a merged
 		// pull request is judged once against the change; what stays open becomes a
 		// follow-up issue, at once or after a confirmation as the owner decides.
-		{Name: PackageCloseName, Version: "v1", Summary: "after a merge: every open criterion of the package is met (with a proof), not met or uncertain; the rest becomes a follow-up issue",
+		{Name: PackageCloseName, Version: "v1", Summary: "after a merge: every open criterion of the package is met (with a proof), not met or uncertain; the rest becomes a follow-up issue; a pain the package answers may be proposed as mitigated, with a proof and what remains",
 			Events:  []string{store.EventPRMerged},
 			Inputs:  []string{"pr.package", "pr.text", "pr.commits", "pr.files", "pr.diff", "pr.knowledge", "pr.sessions.user_messages", "pr.sessions.writes", "pr.sessions.assistant"},
-			Results: []string{ResultCriterionMet, ResultFollowUp}, Model: true, Instruction: true, Run: PackageClose, After: afterPackageClose},
+			Results: []string{ResultCriterionMet, ResultFollowUp, ResultPainClose}, Model: true, Instruction: true, Run: PackageClose, After: afterPackageClose},
 		// The proposal queue (REQ-847): no model, on the clock. It bundles the open
 		// proposals about one object and sets aside those whose evidence is gone.
 		{Name: ProposalQueueName, Version: "v1", Summary: "on a schedule: bundles proposals about the same object and sets aside, never deletes, those whose evidence is gone or that are old; the numbers stand in the run",

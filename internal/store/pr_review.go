@@ -37,6 +37,10 @@ const (
 	VerdictProven       = "proven"
 	VerdictOpen         = "open"
 	VerdictContradicted = "contradicted"
+	// VerdictDone: the criterion is met or waived in the ledger already (an earlier
+	// pull request did it). It is not judged again and counts neither as open nor
+	// as proven.
+	VerdictDone = "done"
 )
 
 // What the check run on GitHub shows for a review (PRReview.CheckState).
@@ -85,10 +89,46 @@ type ReviewItem struct {
 // does, an open criterion of a mandatory request does unless the diff proves it
 // or a person already met or waived it.
 func (i ReviewItem) Blocks() bool {
+	if i.Verdict == VerdictDone {
+		return false
+	}
 	if i.Verdict == VerdictContradicted {
 		return true
 	}
 	return i.Required && i.Verdict != VerdictProven && i.State != "met" && i.State != "waived"
+}
+
+// What a note of a review is (ReviewNote.Kind).
+const (
+	// NoteRegression: the change removes, renames or skips a test that is entered
+	// as the cover of a pitfall (regression_cover).
+	NoteRegression = "regression"
+	// NoteAnchor: a pitfall or decision anchored to a file the change touches.
+	NoteAnchor = "anchor"
+)
+
+// What a change does to a covering test (ReviewNote.Change).
+const (
+	NoteRemoved = "removed"
+	NoteRenamed = "renamed"
+	NoteSkipped = "skipped"
+)
+
+// ReviewNote is a finding of the review that needs no model (REQ-849): the entry
+// of the knowledge it is about by number, and, for a regression, what happened
+// to which test. Title is the entry's title; TitleOK says it may leave ghosttree
+// in a private repository (the entry does not come from a private session). On a
+// public repository only the number is ever shown (KN-4509).
+type ReviewNote struct {
+	Kind        string `json:"kind"`
+	KnowledgeID int64  `json:"kn"`
+	Type        string `json:"type,omitempty"`
+	Confidence  string `json:"confidence,omitempty"`
+	Title       string `json:"title,omitempty"`
+	TitleOK     bool   `json:"title_ok,omitempty"`
+	Change      string `json:"change,omitempty"`
+	Test        string `json:"test,omitempty"`
+	File        string `json:"file,omitempty"`
 }
 
 // PRReview is the stored review of one head commit.
@@ -99,9 +139,13 @@ type PRReview struct {
 	HeadSHA, State                      string
 	Items                               []ReviewItem
 	Proven, Open, Contradicted, Blocked int
-	CheckRunID                          int64
-	CheckState, PublishNote             string
-	CreatedAt, FinishedAt               string
+	// Done counts the criteria the ledger had met or waived before (VerdictDone);
+	// it is read from Items, not stored. Notes are the findings without a model.
+	Done                    int
+	Notes                   []ReviewNote
+	CheckRunID              int64
+	CheckState, PublishNote string
+	CreatedAt, FinishedAt   string
 	// Reason says why a review has no verdict (failed, skipped). Bot: the workflow
 	// asked for the comment and the review of the bot.
 	Reason string
@@ -195,20 +239,28 @@ CREATE INDEX IF NOT EXISTS pr_review_overrides_pr ON pr_review_overrides(project
 `
 
 func ensurePRReview(db *sql.DB) error {
-	_, err := db.Exec(prReviewSchema)
-	return err
+	if _, err := db.Exec(prReviewSchema); err != nil {
+		return err
+	}
+	return addColumnIfMissing(db, "pr_reviews", "notes", "TEXT NOT NULL DEFAULT '[]'")
 }
 
-const prReviewCols = `id, run_id, project, pr, head_sha, state, items, proven, open_n, contradicted, blocked, check_run_id, check_state, publish_note, created_at, finished_at, reason, bot, rev`
+const prReviewCols = `id, run_id, project, pr, head_sha, state, items, proven, open_n, contradicted, blocked, check_run_id, check_state, publish_note, created_at, finished_at, reason, bot, rev, notes`
 
 func scanPRReview(r rowScanner) (PRReview, error) {
 	var v PRReview
-	var items string
+	var items, notes string
 	if err := r.Scan(&v.ID, &v.RunID, &v.Project, &v.PR, &v.HeadSHA, &v.State, &items, &v.Proven, &v.Open, &v.Contradicted, &v.Blocked,
-		&v.CheckRunID, &v.CheckState, &v.PublishNote, &v.CreatedAt, &v.FinishedAt, &v.Reason, &v.Bot, &v.Rev); err != nil {
+		&v.CheckRunID, &v.CheckState, &v.PublishNote, &v.CreatedAt, &v.FinishedAt, &v.Reason, &v.Bot, &v.Rev, &notes); err != nil {
 		return v, err
 	}
 	_ = json.Unmarshal([]byte(items), &v.Items)
+	_ = json.Unmarshal([]byte(notes), &v.Notes)
+	for _, i := range v.Items {
+		if i.Verdict == VerdictDone {
+			v.Done++
+		}
+	}
 	return v, nil
 }
 
@@ -227,7 +279,7 @@ func (s *Store) BeginPRReview(project string, pr int64, headSHA string, runID in
 	}
 	ts := now()
 	if _, err := s.db.Exec(`INSERT INTO pr_reviews(project,pr,head_sha,run_id,state,created_at,bot,rev) VALUES(?,?,?,?,?,?,?,(SELECT COALESCE(MAX(rev),0)+1 FROM pr_reviews))
-		ON CONFLICT(project,pr,head_sha) DO UPDATE SET run_id=excluded.run_id, state=excluded.state, items='[]', proven=0, open_n=0, contradicted=0, blocked=0, finished_at='', reason='', publish_note='', created_at=excluded.created_at, bot=excluded.bot, rev=(SELECT COALESCE(MAX(rev),0)+1 FROM pr_reviews)`,
+		ON CONFLICT(project,pr,head_sha) DO UPDATE SET run_id=excluded.run_id, state=excluded.state, items='[]', notes='[]', proven=0, open_n=0, contradicted=0, blocked=0, finished_at='', reason='', publish_note='', created_at=excluded.created_at, bot=excluded.bot, rev=(SELECT COALESCE(MAX(rev),0)+1 FROM pr_reviews)`,
 		project, pr, headSHA, runID, ReviewRunning, ts, boolInt(bot)); err != nil {
 		return PRReview{}, err
 	}
@@ -254,6 +306,8 @@ func (s *Store) FinishPRReview(id int64, state string, items []ReviewItem, reaso
 			proven++
 		case VerdictContradicted:
 			contradicted++
+		case VerdictDone:
+			// Settled before this pull request: neither open nor proven.
 		default:
 			open++
 		}
@@ -267,6 +321,21 @@ func (s *Store) FinishPRReview(id int64, state string, items []ReviewItem, reaso
 		return PRReview{}, err
 	}
 	return scanPRReview(s.db.QueryRow(`SELECT `+prReviewCols+` FROM pr_reviews WHERE id=?`, id))
+}
+
+// SetPRReviewNotes stores the findings of a review that need no model.
+func (s *Store) SetPRReviewNotes(id int64, notes []ReviewNote) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{id, notes}, func(d *Store, p []any) error {
+			return d.SetPRReviewNotes(p[0].(int64), p[1].([]ReviewNote))
+		})
+	}
+	if notes == nil {
+		notes = []ReviewNote{}
+	}
+	raw, _ := json.Marshal(notes)
+	_, err := s.db.Exec(`UPDATE pr_reviews SET notes=? WHERE id=?`, string(raw), id)
+	return err
 }
 
 // SetPRReviewPublished records what GitHub shows for a review: the check run,

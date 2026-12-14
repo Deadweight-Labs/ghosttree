@@ -6,10 +6,12 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/humantask"
+	"github.com/Deadweight-Labs/ghosttree/internal/pain"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -40,6 +42,9 @@ const (
 	maxCloseMembers  = 40
 	maxCloseCriteria = 300
 	maxCloseReason   = 300
+	maxClosePains    = 10
+	// minRemainingRunes is the shortest sentence on what remains of a pain.
+	minRemainingRunes = 12
 )
 
 // ClosePackage is the work package of a merged pull request as the merge close
@@ -60,6 +65,22 @@ type ClosePackage struct {
 	// larger than the input may be; like Hidden, it keeps the package from being
 	// called complete.
 	Truncated int
+	// Pains are the open pains the issues of the package answer (REQ-849), as
+	// far as the members read them and no proposal of theirs already waits.
+	Pains []ClosePain
+}
+
+// ClosePain is one pain the package answers.
+type ClosePain struct {
+	ID    int64
+	Title string
+	State string
+}
+
+// Line is how the pain stands in the input; a quote of it is evidence of the
+// proposal, so the block builds it.
+func (p ClosePain) Line() string {
+	return fmt.Sprintf("PAIN-%d [%s] %s", p.ID, p.State, cut(oneLine(p.Title), 200))
 }
 
 // CloseMember is one issue of the package.
@@ -100,6 +121,12 @@ func (p *ClosePackage) Text() string {
 	}
 	if p.Hidden+p.Truncated > 0 {
 		fmt.Fprintf(&b, "(%d issues or criteria are not shown)\n", p.Hidden+p.Truncated)
+	}
+	if len(p.Pains) > 0 {
+		b.WriteString("Pains the issues answer:\n")
+		for _, pn := range p.Pains {
+			b.WriteString("  " + pn.Line() + "\n")
+		}
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -189,9 +216,68 @@ func (a *assembler) closePackage() *ClosePackage {
 			cm.Criteria = append(cm.Criteria, cc)
 		}
 		p.Members = append(p.Members, cm)
+		p.addPains(a, m.RequestID)
 	}
 	a.data.Package = p
 	return p
+}
+
+// addPains takes the open pains that motivate an issue of the package, as far as
+// the members of the project read them.
+func (p *ClosePackage) addPains(a *assembler, requestID int64) {
+	if a.pa == nil {
+		return
+	}
+	for _, pn := range a.pa.PainsFor("request", requestID) {
+		if len(p.Pains) >= maxClosePains {
+			return
+		}
+		if !a.membersReadPain(pn) || (pn.State != pain.Active && pn.State != pain.Mitigated) ||
+			a.st.PainCloseProposed(a.run.Project, pn.ID) || slices.ContainsFunc(p.Pains, func(c ClosePain) bool { return c.ID == pn.ID }) {
+			continue
+		}
+		p.Pains = append(p.Pains, ClosePain{ID: pn.ID, Title: pn.Title, State: pn.State})
+	}
+}
+
+// closePainVerdict is one pain in the model's answer.
+type closePainVerdict struct {
+	Ref       string `json:"ref"`
+	Verdict   string `json:"verdict"`
+	Remaining string `json:"remaining"`
+	Proof     string `json:"proof"`
+	Quote     string `json:"quote"`
+}
+
+// painCloseResults checks the model's verdicts on the pains of the package and
+// returns the proposals that stand. A pain is proposed as mitigated only with a
+// proof that names a commit or a file of the change, a passage of what the diff
+// ADDS and a sentence on what remains; the verdict "resolved" does not exist, and
+// whatever else the model says leaves the pain alone. The count is of verdicts
+// that were not accepted.
+func painCloseResults(pk *ClosePackage, said []closePainVerdict, shas, paths []string, change string) (out []Result, refused int) {
+	byRef := map[string]closePainVerdict{}
+	for _, v := range said {
+		ref := strings.ToUpper(strings.TrimSpace(v.Ref))
+		if _, dup := byRef[ref]; !dup {
+			byRef[ref] = v
+		}
+	}
+	for _, pn := range pk.Pains {
+		v, ok := byRef["PAIN-"+strconv.FormatInt(pn.ID, 10)]
+		if !ok || strings.ToLower(strings.TrimSpace(v.Verdict)) != "mitigates" {
+			continue
+		}
+		proof := proofOf(v.Proof, shas, paths)
+		quote := normalizeSpace(v.Quote)
+		remaining := cut(oneLine(v.Remaining), maxCloseReason)
+		if proof == "" || len([]rune(quote)) < MinEvidenceRunes || !strings.Contains(change, quote) || len([]rune(remaining)) < minRemainingRunes {
+			refused++
+			continue
+		}
+		out = append(out, Result{Kind: ResultPainClose, Title: pn.Title, Body: remaining, Evidence: []string{pn.Line(), v.Quote}, PainID: pn.ID, Proof: proof, PackageID: pk.ID})
+	}
+	return out, refused
 }
 
 // closeVerdict is one entry of the model's answer.
@@ -244,13 +330,14 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 		return done("", "", "no work package for this pull request"), nil
 	}
 	open := pk.open()
-	if len(open) == 0 {
+	if len(open) == 0 && len(pk.Pains) == 0 {
 		// Nothing to judge: no call, no cost.
 		in.Data.Close = &CloseOutcome{PackageID: pk.ID, Remainder: pk.FollowUp > 0, FollowUp: pk.FollowUp}
 		return done("", "", "no open criteria in the package"), nil
 	}
 	var ans struct {
-		Criteria []closeVerdict `json:"criteria"`
+		Criteria []closeVerdict     `json:"criteria"`
+		Pains    []closePainVerdict `json:"pains"`
 	}
 	prompt, answer, err := callJSONTokens(ctx, in, promptPackageClose, &ans, maxCloseTokens)
 	if err != nil {
@@ -283,6 +370,13 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 	for _, s := range parseDiff(diff) {
 		addedLines = append(addedLines, s.added)
 	}
+	// A pain is proposed as mitigated on code only (KN-5675): no comment, no
+	// prose or test data file.
+	var codeLines []string
+	for _, s := range parseDiff(diff) {
+		codeLines = append(codeLines, s.code)
+	}
+	painChange := normalizeSpace(strings.Join(codeLines, "\n"))
 	change := normalizeSpace(strings.Join(addedLines, "\n"))
 	var (
 		verdicts            []store.WorkflowVerdict
@@ -328,6 +422,10 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 		}
 	}
 	in.Data.Verdicts = verdicts
+	painProposals, painRefused := painCloseResults(pk, ans.Pains, shas, paths, painChange)
+	for _, r := range painProposals {
+		in.Propose(r)
+	}
 	judged := map[store.CriterionRef]bool{}
 	for _, v := range verdicts {
 		judged[store.CriterionRef{RequestID: v.RequestID, Number: v.Number}] = true
@@ -337,8 +435,12 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 	if len(remain) > 0 && !pk.FollowUpProposed {
 		in.Propose(followUpOf(pk, remain))
 	}
-	return done(prompt, answer, fmt.Sprintf("%d open criteria: %d met with proof, %d not met, %d uncertain; %d answers discarded",
-		len(open), met, notMet, unsure, discarded)), nil
+	summary := fmt.Sprintf("%d open criteria: %d met with proof, %d not met, %d uncertain; %d answers discarded",
+		len(open), met, notMet, unsure, discarded)
+	if len(pk.Pains) > 0 {
+		summary += fmt.Sprintf("; %d pains: %d proposed as mitigated, %d without checkable proof", len(pk.Pains), len(painProposals), painRefused)
+	}
+	return done(prompt, answer, summary), nil
 })
 
 // followUpOf is the follow-up issue for the required criteria that stayed open:
@@ -479,6 +581,36 @@ func validPackageClose(st *store.Store, project string, r Result) string {
 		}
 	}
 	return ""
+}
+
+// validPainClose checks what a pain proposal is about: a pain of the project that
+// is still open work, a sentence on what remains, and a proof of the change.
+func validPainClose(st *store.Store, project string, r Result) string {
+	d, err := st.PainByID(r.PainID)
+	if err != nil || d.Project != project || (d.State != pain.Active && d.State != pain.Mitigated) {
+		return store.ResultBadTarget
+	}
+	if len([]rune(strings.TrimSpace(r.Body))) < minRemainingRunes {
+		return store.ResultInvalid
+	}
+	if kind, _ := splitProof(r.Proof); kind == "" {
+		return store.ResultInvalid
+	}
+	return ""
+}
+
+// applyPainClose makes a proposal effective: the pain becomes mitigated, never
+// resolved, with the proof the block checked and the sentence on what remains.
+func (w writer) applyPainClose(r Result) (string, error) {
+	kind, ref := splitProof(r.Proof)
+	if kind == "" {
+		return "", sql.ErrNoRows
+	}
+	if _, err := w.access().SetPainState(r.PainID, pain.Mitigated, r.Body, pain.Evidence{Kind: kind, Ref: ref},
+		fmt.Sprintf("proposed by the merge close, run %d", w.run.ID), pain.Actor{AccountID: w.account, Person: w.person}); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("PAIN-%d", r.PainID), nil
 }
 
 // applyCriterionMet makes a proposal effective: the criterion is met, with the
