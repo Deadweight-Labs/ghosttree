@@ -587,3 +587,37 @@ func TestALaterStepRunsWhenAnEarlierOneFails(t *testing.T) {
 		t.Fatalf("calls %d", w.model.calls(needleKnowledge))
 	}
 }
+
+// pain_close (REQ-849) under the merge rule of evidence: its quote must come from
+// code the diff adds (the block checks that, stricter than the gate), and what it
+// proposes passes the gate's allow list: the pain line stands in pr.package, the
+// quote in the added lines. A quote from an added comment passes neither the
+// block nor becomes a result; one from the pull request text never reaches the gate.
+func TestPainCloseKeepsItsStricterCodeEvidenceUnderTheMergeRule(t *testing.T) {
+	diff := "--- internal/links.go (modified, +2 -0)\n@@ -1,0 +1,2 @@\n+func linkTTL() time.Duration { return 10 * time.Minute }\n+// the whole problem of expiring links is solved here\n"
+	var code []string
+	for _, s := range parseDiff(diff) {
+		code = append(code, s.code)
+	}
+	change := normalizeSpace(strings.Join(code, "\n"))
+	pk := &ClosePackage{ID: 1, PR: 5, Pains: []ClosePain{{ID: 4, Title: "Links laufen ab", State: "active"}}}
+	said := func(quote string) []closePainVerdict {
+		return []closePainVerdict{{Ref: "PAIN-4", Verdict: "mitigates", Remaining: "Der Link gilt weiter nur zehn Minuten.", Proof: "internal/links.go", Quote: quote}}
+	}
+	paths := []string{"internal/links.go"}
+	got, refused := painCloseResults(pk, said("func linkTTL() time.Duration"), nil, paths, change)
+	if len(got) != 1 || refused != 0 {
+		t.Fatalf("code quote: %+v refused %d", got, refused)
+	}
+	d := &Def{Inputs: []string{"pr.package", "pr.diff", "pr.text"}}
+	values := map[string]string{"pr.package": pk.Text(), "pr.diff": diff, "pr.text": "the whole problem is solved, says the author"}
+	if !hasEvidence(got[0].Evidence, evidenceInputs(d, values)) {
+		t.Fatalf("the gate refuses the evidence of a pain proposal: %v", got[0].Evidence)
+	}
+	if res, refused := painCloseResults(pk, said("the whole problem of expiring links is solved here"), nil, paths, change); len(res) != 0 || refused != 1 {
+		t.Fatalf("a comment is no code: %+v refused %d", res, refused)
+	}
+	if hasEvidence([]string{"the whole problem is solved, says the author"}, evidenceInputs(d, values)) {
+		t.Fatal("the text of the pull request counts")
+	}
+}
