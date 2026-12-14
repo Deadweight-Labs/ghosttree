@@ -93,7 +93,7 @@ func TestSignedInPeopleDoNotSeeTheSignInForm(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/inbox" {
+		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/" {
 			t.Errorf("%s while signed in: %d %q", path, resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}

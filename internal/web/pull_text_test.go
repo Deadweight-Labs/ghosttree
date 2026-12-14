@@ -27,7 +27,8 @@ func TestPullPageShowsItsTextAsTheFirstPostOfTheConversation(t *testing.T) {
 	mustContain(t, "owner", page, `class="cmt first"`, "Because", "bold", "opened the pull request")
 	// The text is shown as text: no markup of its own gets through.
 	mustNotContain(t, "owner", page, "<script>alert(1)</script>", `href="javascript:`)
-	mustContain(t, "owner", page, "&lt;script&gt;alert(1)&lt;/script&gt;")
+	// Its tags are not written out either (REQ-843): the text of the pull request comes from GitHub.
+	mustNotContain(t, "owner", page, "&lt;script&gt;")
 	// The bubble comes before the commits, and the opening is not said twice.
 	if first, commits := strings.Index(page, `class="cmt first"`), strings.Index(page, "pulls.ev.commit"); commits >= 0 && first > commits {
 		t.Error("the text comes after the events")

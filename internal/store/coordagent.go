@@ -268,6 +268,9 @@ func (s *Store) RegisterCoordAgent(a CoordAgent) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if a.HookActivity && a.HookEvent == HookSessionEnd && a.SessionID != "" {
+		recordSessionEndedTx(tx, a, at)
+	}
 	return id, tx.Commit()
 }
 

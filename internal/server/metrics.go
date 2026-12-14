@@ -160,6 +160,7 @@ func (m *metricsRegistry) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	}
 
 	writeDBMetrics(w, runtimeStats)
+	writeDomainMetrics(w, m.store)
 	writeWriterMetrics(w, runtimeStats)
 	writeMetricHeader(w, "ghosttree_build_info", "Ghosttree build information.", "gauge")
 	fmt.Fprintf(w, "ghosttree_build_info{version=\"%s\"} 1\n", escapeLabel(m.version))
@@ -176,6 +177,31 @@ func (m *metricsRegistry) snapshot() metricsSnapshot {
 		errors:        cloneMap(m.errors),
 		durations:     cloneMap(m.durations),
 	}
+}
+
+// writeDomainMetrics schreibt Zähler über den Bestand: Workflow-Läufe nach
+// Zustand und Baustein, ihre Kosten, offene Requests und Vorschläge. Es sind
+// Summen ohne Projekt und Person. Ein Lesefehler lässt die Gruppe weg, statt
+// die ganze Abfrage scheitern zu lassen.
+func writeDomainMetrics(w http.ResponseWriter, st *store.Store) {
+	dm, err := st.DomainMetrics()
+	if err != nil {
+		return
+	}
+	writeMetricHeader(w, "ghosttree_workflow_runs", "Workflow runs by workflow and state.", "gauge")
+	for _, c := range dm.Runs {
+		fmt.Fprintf(w, "ghosttree_workflow_runs{workflow=\"%s\",state=\"%s\"} %d\n", escapeLabel(c.Workflow), escapeLabel(c.State), c.N)
+	}
+	writeMetricHeader(w, "ghosttree_workflow_cost_usd", "Summed cost of workflow runs in US dollars by workflow.", "gauge")
+	for _, c := range dm.Cost {
+		fmt.Fprintf(w, "ghosttree_workflow_cost_usd{workflow=\"%s\"} %s\n", escapeLabel(c.Workflow), formatFloat(c.USD))
+	}
+	writeMetricHeader(w, "ghosttree_requests_open", "Requests that are open.", "gauge")
+	fmt.Fprintf(w, "ghosttree_requests_open %d\n", dm.OpenRequests)
+	writeMetricHeader(w, "ghosttree_proposals_open", "Proposals waiting for a decision by kind.", "gauge")
+	fmt.Fprintf(w, "ghosttree_proposals_open{kind=\"idea\"} %d\n", dm.OpenIdeas)
+	fmt.Fprintf(w, "ghosttree_proposals_open{kind=\"knowledge\"} %d\n", dm.StagedKnowledge)
+	fmt.Fprintf(w, "ghosttree_proposals_open{kind=\"runbook\"} %d\n", dm.OpenRunbookProposals)
 }
 
 func writeDBMetrics(w http.ResponseWriter, stats store.RuntimeStats) {

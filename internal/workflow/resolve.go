@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
+	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -50,6 +52,12 @@ type DefResolver struct {
 	// and web.fetch, when the definition asks and the owner's policy allows;
 	// nil when the server has no search service (REQ-698).
 	Web *WebResearch
+	// Review shows the reviews of pull requests on GitHub (REQ-838); nil keeps
+	// them in ghosttree.
+	Review *ReviewPublisher
+	// MergeBudgetUSD is what the steps of one merge may spend together
+	// (REQ-846); 0 means DefaultMergeBudgetUSD.
+	MergeBudgetUSD float64
 }
 
 // NewDefResolver is the resolver of a server with the default catalogue.
@@ -97,12 +105,46 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 	if r.Store.WorkflowRunAccount(run) > 0 && r.Store.WorkflowRunActor(run) == 0 {
 		return nil, version, Skip(SkipAuthorRights)
 	}
-	return BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOutcome, error) {
+	isIntake := spec.Alias == IntakeName || spec.Name == IntakeName
+	// A step of the merge keeps to its order, its one rule of evidence and the
+	// budget of the merge (mergepipeline.go, REQ-846).
+	mergeStep := IsMergeStep(spec.Name)
+	// once is one reading of the inputs, one model call and one pass through the
+	// gate. A schedule of the intake looks at several open packages, each in its
+	// own pass; they share what counts against the caps of the run (used) and
+	// hand their tallies on (balances) instead of each writing its own.
+	once := func(ctx context.Context, in Input, pkg *requestdomain.Package, used map[string]int, balances *[]store.WorkflowBalance) (store.WorkflowRunOutcome, error) {
 		// The inputs of the run: what the definition declares and what the
 		// block always reads, assembled with the rights of the account the
 		// run acts for.
+		d := d
 		d.Inputs = mergeNames(d.Inputs, spec.Inputs)
+		merged := mergeStep && in.Event.Kind == store.EventPRMerged
+		if !merged {
+			// What the steps before proposed exists only at a merge.
+			d.Inputs = slices.DeleteFunc(d.Inputs, func(n string) bool { return n == MergeEarlierInput })
+		}
+		// The budget and the earlier steps belong to the real merge of the pull
+		// request, also for a run started by hand against it.
+		mergeEvent := mergeEventID(r.Store, run, in.Event)
+		var spentBefore, budget float64
+		if merged && !run.DryRun {
+			budget = r.mergeBudget()
+			if spentBefore = r.Store.WorkflowEventCost(mergeEvent, run.ID); spentBefore >= budget {
+				return mergeStop(r.Store, run, in.Event.SubjectID, spentBefore, budget), nil
+			}
+		}
+		// A repeated call, for a cut answer, needs room under every cap: the merge's
+		// budget (not for a dry run), the run's and the month's.
+		in.Budget = callBudget(r.Store, run, &d, spentBefore, budget)
 		asm := newAssembler(r.Store, run, in.Event, r.Store.WorkflowRunActor(run), r.PRDiff)
+		asm.pkg = pkg
+		// A look at an open pull request or package reads what came after the last one.
+		subjectKind, subjectID := checkinSubject(in.Event, pkg)
+		checkin := isIntake && subjectID != "" && (in.Event.Kind == store.EventPRPushed || in.Event.Kind == store.EventSchedule)
+		if checkin {
+			asm.seen = r.Store.WorkflowCheckinSeen(run.Project, subjectKind, subjectID)
+		}
 		if d.Research && spec.Research && r.Research != nil {
 			if q := researchQuery(asm); q != "" {
 				if found, err := r.Research(ctx, q); err == nil && strings.TrimSpace(found) != "" {
@@ -124,31 +166,198 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 			}
 		}
 		in.Data = &asm.data
+		// The run read the sessions of the project, private ones too: whose they
+		// are decides who reads what comes out of them (REQ-833, KN-5650). Set
+		// before the model is called, so that the text the run keeps is hidden
+		// from the first moment.
+		owners := privateOwners(asm.data.Sessions)
+		if len(owners) > 0 {
+			ids := make([]int64, 0, len(owners))
+			for _, o := range owners {
+				ids = append(ids, o)
+			}
+			if err := r.Store.SetWorkflowRunPrivate(run.ID, append(r.Store.WorkflowRunPrivateOwners(run.ID), ids...)); err != nil {
+				return store.WorkflowRunOutcome{}, err
+			}
+		}
+		if isIntake {
+			// A check-in does not propose again what an earlier run proposed.
+			var refs []string
+			for _, s := range asm.data.Sessions {
+				refs = append(refs, s.Ref)
+			}
+			if earlier, err := r.Store.WorkflowProposedWishes(run.Project, refs); err == nil {
+				asm.data.Proposed = ProposedSet(earlier)
+			}
+		}
 		if d.Stage() == StagePrompt {
 			in.Tools = newToolbox(asm, &d, r.Web)
 			in.Tools.allowSearchWords(inputsText(&d, in.Values))
 		}
 		var results []Result
 		in.Propose = func(r Result) { results = append(results, r) }
+		finishReview := r.beginReview(ctx, run, &d, spec, policy, asm)
 		out, err := inner.Run(ctx, in)
-		if err != nil || len(results) == 0 || ctx.Err() != nil {
+		finishReview(ctx, err, &out)
+		var stopped budgetStop
+		if errors.As(err, &stopped) {
+			// A cut answer that no cap leaves room to ask again: the run ends on the
+			// cap, with what it asked and got, not as a failure.
+			var stop store.WorkflowRunOutcome
+			if stopped.Reason == store.SkipMergeBudget {
+				own := 0.0
+				if u, uerr := r.Store.AIRunUsageOf(run.ID); uerr == nil {
+					own = u.CostUSD
+				}
+				stop = mergeStop(r.Store, run, in.Event.SubjectID, spentBefore+own, budget)
+			} else {
+				stop = store.WorkflowRunOutcome{State: store.RunBudget, Reason: stopped.Reason, Result: "the answer was cut off and the cap leaves no room to ask again"}
+			}
+			stop.Inputs, stop.Output = out.Inputs, out.Output
+			return stop, nil
+		}
+		if len(owners) > 0 {
+			// Counts of a run that read private sessions would tell what the
+			// owners wish; each owner reads them on the run page.
+			out.Result = "read private sessions: counts are shown to their owners"
+		}
+		if err == nil && len(asm.data.Balances) > 0 {
+			if balances != nil {
+				*balances = append(*balances, asm.data.Balances...)
+			} else if berr := r.Store.SetWorkflowBalance(run.ID, asm.data.Balances); berr != nil {
+				// The tally is data on the run, also for a dry run: it is what the
+				// run found, and writes nothing into the project.
+				return out, berr
+			}
+		}
+		if err == nil && len(asm.data.Verdicts) > 0 {
+			// The verdicts of a merge close are data on the run, also for a dry run.
+			if verr := r.Store.SetWorkflowVerdicts(run.ID, asm.data.Verdicts); verr != nil {
+				return out, verr
+			}
+		}
+		// What a block settles beside its results (the state of a package) is
+		// written once the gate has written them, never for a dry run.
+		after := func() error {
+			if run.DryRun || ctx.Err() != nil {
+				return nil
+			}
+			if checkin && len(asm.data.Sessions) > 0 {
+				if cerr := recordCheckin(r.Store, run, subjectKind, subjectID, &asm.data); cerr != nil {
+					return cerr
+				}
+			}
+			if spec.After == nil {
+				return nil
+			}
+			return spec.After(r.Store, run, &asm.data)
+		}
+		if err != nil || ctx.Err() != nil {
 			return out, err
+		}
+		repeats := 0
+		if merged && !run.DryRun {
+			// A step does not propose what an earlier step of the merge did.
+			var pub, priv int
+			results, pub, priv = dropRepeats(results, earlierResults(r.Store, run, mergeEvent))
+			repeats = pub
+			_ = priv // dropped silently: whose proposal it repeats is not said
+		}
+		if len(results) == 0 {
+			if repeats > 0 && len(owners) == 0 {
+				out.Result = strings.TrimPrefix(out.Result+fmt.Sprintf("; %d repeats of earlier steps dropped", repeats), "; ")
+			}
+			return out, after()
 		}
 		// Evidence counts only from the declared inputs, never from the prompt
 		// or the instruction around them.
 		// What the read tools returned counts as input as well: the model
 		// may quote it, and it was read with the run's rights.
-		g := Gate{Store: r.Store, Run: run, Def: &d, Policy: policy, Trusted: trustedText(&d, in.Values, in.Tools.TrustedEvidence()), Inputs: inputsText(&d, in.Values) + in.Tools.Evidence(), Sources: asm.sources()}
+		gateInputs := inputsText(&d, in.Values)
+		if mergeStep {
+			// One rule of evidence for the steps of a merge: of the pull request,
+			// only the lines its diff adds.
+			gateInputs = evidenceInputs(&d, in.Values)
+		}
+		g := Gate{Store: r.Store, Run: run, Def: &d, Policy: policy, Trusted: trustedText(&d, in.Values, in.Tools.TrustedEvidence()), Inputs: gateInputs + in.Tools.Evidence(), Sources: asm.sources(),
+			Owners: owners, Used: used}
 		grep, gerr := g.Apply(results)
 		if gerr != nil {
 			return out, gerr
 		}
-		if out.Result != "" {
-			out.Result += "; "
+		if len(owners) == 0 {
+			if out.Result != "" {
+				out.Result += "; "
+			}
+			if repeats > 0 {
+				out.Result += fmt.Sprintf("%d repeats of earlier steps dropped; ", repeats)
+			}
+			if run.DryRun {
+				out.Result += grep.Dry()
+			} else {
+				out.Result += grep.String()
+			}
 		}
-		out.Result += grep.String()
-		return out, nil
+		return out, after()
+	}
+	return BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOutcome, error) {
+		if isIntake && in.Event.Kind == store.EventSchedule {
+			return r.dailyIntake(ctx, in, run, once)
+		}
+		return once(ctx, in, nil, nil, nil)
 	}), version, nil
+}
+
+// maxDailyPackages bounds how many open packages one daily run looks at.
+const maxDailyPackages = 5
+
+// dailyIntake is the intake on a schedule (REQ-833, AC-833.8): while a package
+// of the project is open, each of them is looked at once a day, reading only
+// the sessions' messages since the last look. A project without an open
+// package has nothing to look at, and the run is skipped without a model call.
+func (r DefResolver) dailyIntake(ctx context.Context, in Input, run store.WorkflowRun,
+	once func(context.Context, Input, *requestdomain.Package, map[string]int, *[]store.WorkflowBalance) (store.WorkflowRunOutcome, error)) (store.WorkflowRunOutcome, error) {
+	pkgs, err := r.Store.OpenWorkPackages(run.Project)
+	if err != nil {
+		return store.WorkflowRunOutcome{}, err
+	}
+	if len(pkgs) == 0 {
+		return store.WorkflowRunOutcome{State: store.RunSkipped, Reason: "no_open_package"}, nil
+	}
+	if len(pkgs) > maxDailyPackages {
+		pkgs = pkgs[:maxDailyPackages]
+	}
+	var total store.WorkflowRunOutcome
+	var balances []store.WorkflowBalance
+	var parts []string
+	used := map[string]int{}
+	for _, p := range pkgs {
+		p := p
+		ev := in.Event
+		ev.SubjectKind, ev.SubjectID = "package", strconv.FormatInt(p.ID, 10)
+		ev.Data = map[string]string{"title": p.Name, "head": p.Branch, "pr": strconv.FormatInt(p.PR, 10)}
+		sub := in
+		sub.Event = ev
+		out, err := once(ctx, sub, &p, used, &balances)
+		total.Inputs += out.Inputs + "\n"
+		total.Output += out.Output + "\n"
+		if out.Result != "" {
+			parts = append(parts, fmt.Sprintf("package %d: %s", p.ID, out.Result))
+		}
+		if err != nil {
+			total.Result = strings.Join(parts, "; ")
+			total.State, total.Reason = store.RunFailed, err.Error()
+			return total, err
+		}
+	}
+	if len(balances) > 0 {
+		// A session that belongs to two packages has one row.
+		if err := r.Store.SetWorkflowBalance(run.ID, mergeBalances(balances)); err != nil {
+			return total, err
+		}
+	}
+	total.State, total.Result = store.RunDone, strings.Join(parts, "; ")
+	return total, nil
 }
 
 // SkipExternal: the block runs outside the engine (the gardener's unit) and
@@ -209,7 +418,7 @@ func renderInputs(d *Def, values map[string]string) string {
 	}
 	var b strings.Builder
 	for _, n := range d.Inputs {
-		fmt.Fprintf(&b, "<input name=%q>\n%s\n</input>\n", n, values[n])
+		fmt.Fprintf(&b, "<input name=%q>\n%s\n</input>\n", n, neutralizeInput(values[n]))
 	}
 	return b.String()
 }

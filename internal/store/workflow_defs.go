@@ -147,7 +147,7 @@ func WorkflowDefHash(text string) string {
 func CleanWorkflowDefName(name string) (string, bool) {
 	name = strings.TrimSpace(name)
 	// "new" and "runs" are addresses of the tab (the form, the pages of runs).
-	if len(name) < 2 || len(name) > 64 || name == "new" || name == "runs" {
+	if len(name) < 2 || len(name) > 64 || name == "new" || name == "runs" || name == "system" || name == "ghosttree" {
 		return "", false
 	}
 	for _, r := range name {
@@ -282,7 +282,7 @@ func syncWorkflowDefTriggerTx(tx *sql.Tx, defID int64, project, name string, ena
 		globs = strings.Join(in.Branches, "\n")
 	}
 	every := in.EveryMinutes
-	if in.Event != EventSchedule {
+	if in.Event != EventSchedule && in.Event != EventSessionIdle {
 		every = 0
 	}
 	_, err := tx.Exec(`INSERT INTO workflow_triggers(project,workflow,event_kind,branch,branch_globs,every_minutes,allow_chain,enabled,created_by,created_at)

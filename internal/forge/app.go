@@ -169,6 +169,11 @@ type GitHubApp struct {
 	// über viele Commits nicht für jeden Abruf ein neues bei GitHub holt.
 	tokMu  sync.Mutex
 	tokens map[string]cachedToken
+
+	// ciSync and memberSync take what the webhook reports about check runs and
+	// organization members (webhook_ci.go); nil: the events are answered and dropped.
+	ciSync     CISync
+	memberSync MemberSync
 }
 
 // cachedToken ist ein Installations-Token mit seinem Ablauf. Es steht nur im
@@ -250,6 +255,7 @@ func (g *GitHubApp) ProveInstallation(ctx context.Context, code, redirectURI str
 	if err != nil {
 		return nil, err
 	}
+	defer g.revoke(ctx, token)
 	var installs []appInstallation
 	for page := 1; page <= maxRepoPages; page++ {
 		var resp struct {
@@ -322,6 +328,7 @@ func (g *GitHubApp) Identify(ctx context.Context, code, redirectURI string) (Ide
 	if err != nil {
 		return Identity{}, err
 	}
+	defer g.revoke(ctx, token)
 	var u struct {
 		Login string `json:"login"`
 		ID    int64  `json:"id"`
@@ -616,24 +623,51 @@ func (g *GitHubApp) PullRequestDiff(ctx context.Context, installationID int64, r
 		}
 		path := fmt.Sprintf("/repos/%s/%s/pulls/%d/files?per_page=100&page=%d", url.PathEscape(parts[1]), url.PathEscape(parts[2]), number, page)
 		if err := g.getAs(ctx, tok, path, &raw); err != nil {
+			if page > 1 && b.Len() > 0 {
+				// The pages read are worth more than nothing: they come back,
+				// marked as cut.
+				b.WriteString(DiffTruncatedMarker + "\n")
+				return b.String(), nil
+			}
 			return "", commitRefusal(err)
 		}
-		for _, f := range raw {
-			fmt.Fprintf(&b, "--- %s (%s, +%d -%d)\n", f.Filename, f.Status, f.Additions, f.Deletions)
+		for i, f := range raw {
+			// A file name is text of the author: a line break in it would write
+			// header lines of its own.
+			name := strings.NewReplacer("\r", "?", "\n", "?").Replace(f.Filename)
+			fmt.Fprintf(&b, "--- %s (%s, +%d -%d)\n", name, f.Status, f.Additions, f.Deletions)
 			if f.Patch != "" {
 				b.WriteString(f.Patch)
 				b.WriteString("\n")
+			} else if f.Additions+f.Deletions > 0 {
+				// GitHub gives no patch for a file that is too large or binary:
+				// say so, so that nobody reads the missing change as no change.
+				b.WriteString(NoPatchMarker + "\n")
 			}
-			if maxBytes > 0 && b.Len() >= maxBytes {
+			if maxBytes > 0 && b.Len() >= maxBytes && (i < len(raw)-1 || len(raw) == 100) {
+				b.WriteString(DiffTruncatedMarker + "\n")
 				return b.String(), nil
 			}
 		}
 		if len(raw) < 100 {
-			break
+			return b.String(), nil
+		}
+		if page == maxPullFilePages {
+			// GitHub lists more files than the pages read.
+			b.WriteString(DiffTruncatedMarker + "\n")
 		}
 	}
 	return b.String(), nil
 }
+
+// DiffTruncatedMarker ends a diff that is not the whole change: it stopped at
+// the size bound or at the last page of files. A file without a patch (binary,
+// too large for GitHub) is named by its header only, which a reader sees from the
+// counts in it.
+const DiffTruncatedMarker = "(diff truncated)"
+
+// NoPatchMarker follows the header of a file that changes lines but has no patch.
+const NoPatchMarker = "(no patch)"
 
 func firstLine(s string) string {
 	s = strings.TrimSpace(s)

@@ -708,6 +708,11 @@ func (a *api) patchKnowledge(w http.ResponseWriter, r *http.Request) {
 				writeStoreError(w, http.StatusBadRequest, err)
 				return
 			}
+			// A proposal of a workflow from the owner's private session is shown to the reviewers.
+			if err := a.st.ReleaseWorkflowNote(id); err != nil {
+				writeStoreError(w, http.StatusInternalServerError, err)
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

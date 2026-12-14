@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/llm"
 )
 
 // AI connections, stage E1 of the workflows (REQ-694, IDEA-45, DEC-43 and
@@ -82,6 +84,20 @@ const (
 // DefaultAIAliases are the aliases the server gets on the first import of
 // llm.json, all on its model.
 var DefaultAIAliases = []string{"klein", "mittel", "gründlich"}
+
+// DefaultSmallModel is the model the alias "klein" points at on a new server
+// that reaches Anthropic: cheap enough for the steps that run at every merge
+// (REQ-846, KN-5670). The other aliases stay on the model of the connection.
+const DefaultSmallModel = "claude-haiku-5-5"
+
+// defaultAIAliasModel is the model a default alias gets instead of the model of
+// the connection, where there is one.
+func defaultAIAliasModel(alias, format string) (string, bool) {
+	if alias == "klein" && format == AIFormatAnthropic {
+		return DefaultSmallModel, true
+	}
+	return "", false
+}
 
 var (
 	ErrAIConnection = fmt.Errorf("%w: invalid AI connection", ErrInvalidInput)
@@ -846,7 +862,18 @@ func (s *Store) ImportFileAIConnection(in AIFileConnection) (AIConnection, error
 		_ = tx.QueryRow(`SELECT COUNT(*) FROM ai_aliases WHERE level='server'`).Scan(&aliases)
 		if aliases == 0 {
 			for _, a := range DefaultAIAliases {
-				if _, err := tx.Exec(`INSERT INTO ai_aliases(level, org_id, project, alias, connection_id, model, updated_at) VALUES('server',0,'',?,?,?,?)`, a, id, models[0].Model, ts); err != nil {
+				model := models[0].Model
+				if small, ok := defaultAIAliasModel(a, in.Format); ok {
+					// "klein" points at a cheap model (REQ-846); the connection
+					// serves it from now on, at its list price.
+					if p, priced := llm.DefaultPrice(small); priced {
+						if _, err := tx.Exec(`INSERT OR IGNORE INTO ai_connection_models(connection_id, model, in_usd_per_mtok, out_usd_per_mtok) VALUES(?,?,?,?)`, id, small, p.InUSD, p.OutUSD); err != nil {
+							return AIConnection{}, err
+						}
+						model = small
+					}
+				}
+				if _, err := tx.Exec(`INSERT INTO ai_aliases(level, org_id, project, alias, connection_id, model, updated_at) VALUES('server',0,'',?,?,?,?)`, a, id, model, ts); err != nil {
 					return AIConnection{}, err
 				}
 			}

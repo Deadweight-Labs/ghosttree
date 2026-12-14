@@ -1,0 +1,17 @@
+{{define "insights"}}{{template "head" .}}{{template "nav" .}}<main class="g2 is ft"><div class="wrap">
+{{with .InsightsV}}<div class="ins">
+<div class="ins-pulses">{{range .Pulses}}<section class="box ins-pulse"><h2>{{.Title}}</h2><dl class="ins-stats">{{range .Stats}}<div><dt>{{.Label}}</dt><dd>{{if .Href}}<a href="{{.Href}}">{{.N}}</a>{{else}}{{.N}}{{end}}</dd></div>{{end}}</dl></section>{{end}}</div>
+<div class="box-h lh ins-range">{{range .Buckets}}<a class="tab{{if .On}} on{{end}}" href="{{.Href}}">{{mi .Icon}}<span>{{t .Label}}</span></a>{{end}}</div>
+<div class="ins-charts">{{range .Charts}}<section class="box ins-chart"><h2>{{.Title}}{{range .Key}}<span class="ins-key"><i class="ins-dot {{.Class}}" aria-hidden="true"></i>{{.Label}}</span>{{end}}</h2>{{.SVG}}</section>{{end}}</div>
+<div class="box ins-table"><table><tbody>
+{{range .Rows}}<tr><th scope="row">{{.Label}}</th>{{template "insstat" .Created}}{{template "insstat" .Done}}{{template "insstat" .Dropped}}</tr>
+{{end}}</tbody></table></div>
+{{if .Flows}}<div class="box ins-table"><table><tbody>
+{{range .Flows}}<tr><th scope="row">{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</th><td><b>{{.Runs}}</b> {{t "insights.runs_short"}}</td><td><b>{{.Failed}}</b> {{t "insights.failed"}}{{if .Budget}} <small>{{.Budget}}</small>{{end}}</td><td><b>{{.Cost}}</b></td></tr>
+{{end}}</tbody></table></div>{{end}}
+{{if .Props}}<div class="box ins-table ins-props"><table><thead><tr><th scope="col">{{t "insights.props.workflow"}}</th><th scope="col">{{t "insights.props.accepted"}}</th><th scope="col">{{t "insights.props.rejected"}}</th><th scope="col">{{t "insights.props.unread"}}</th><th scope="col">{{t "insights.props.rate"}}</th><th scope="col">{{t "insights.props.cost"}}</th></tr></thead><tbody>
+{{range .Props}}<tr><th scope="row">{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{with .LowHref}}<a class="ins-low" href="{{.}}">{{t "insights.props.low"}}</a>{{end}}</th>{{if .Enough}}<td data-label="{{t "insights.props.accepted"}}"><b>{{.Accepted}}</b></td><td data-label="{{t "insights.props.rejected"}}"><b>{{.Rejected}}</b></td><td data-label="{{t "insights.props.unread"}}"><b>{{.Unread}}</b>{{with .Parked}}<span class="ins-sub">{{.}}</span>{{end}}</td><td data-label="{{t "insights.props.rate"}}"><b>{{.Rate}}</b></td><td data-label="{{t "insights.props.cost"}}">{{with .Cost}}<b>{{.}}</b>{{end}}</td>{{else}}<td colspan="5" class="ins-wait">{{.Wait}}</td>{{end}}</tr>
+{{end}}</tbody></table></div>{{end}}
+</div>{{end}}</div>{{template "foot" .}}{{end}}
+
+{{define "insstat"}}{{if not .Label}}<td></td>{{else}}<td>{{if .Href}}<a href="{{.Href}}"><b>{{.N}}</b> {{.Label}}</a>{{else}}<b>{{.N}}</b> {{.Label}}{{end}}</td>{{end}}{{end}}

@@ -96,6 +96,12 @@ const (
 	envPublicURL      = "GHOSTTREE_PUBLIC_URL"
 	envCheckPublicURL = "GHOSTTREE_CHECK_PUBLIC_URL"
 	envTrustedProxies = "GHOSTTREE_TRUSTED_PROXIES"
+	// envGitHubLogin switches the sign-in with GitHub on ("1"); off otherwise
+	// (REQ-613 AC-5). It also needs the GitHub App and its callback address.
+	envGitHubLogin = "GHOSTTREE_GITHUB_LOGIN"
+	// envGitHubLoginWithOIDC additionally allows it where an identity provider is
+	// configured; without it the provider is the only way in.
+	envGitHubLoginWithOIDC = "GHOSTTREE_GITHUB_LOGIN_WITH_OIDC"
 	// envMetricsToken is the bearer token with which a scraper reads /metrics from
 	// outside the machine; without it only the machine itself reads them.
 	envMetricsToken = "GHOSTTREE_METRICS_TOKEN"
@@ -130,6 +136,9 @@ var indexGapDelay = 2 * time.Minute
 // rawDictDelay is how long after the start the server looks whether the
 // database has a dictionary for packing transcript lines.
 var rawDictDelay = 90 * time.Second
+
+// webSessionPruneEvery is how often ended browser sessions are removed.
+const webSessionPruneEvery = time.Hour
 
 type snapshotRootValues []string
 
@@ -193,7 +202,7 @@ func parseServeConfig(args []string, output io.Writer) (serveConfig, error) {
 	fs.StringVar(&cfg.OIDC.Name, "oidc-name", os.Getenv(envOIDCName), "provider name on the sign-in button, e.g. ZITADEL; empty names no provider (env "+envOIDCName+")")
 	fs.StringVar(&cfg.OIDC.Signup, "oidc-signup", os.Getenv(envOIDCSignup), "offer \"Create an account\" on invitation links (OIDC prompt=create): 1 always, 0 never, empty only when the provider lists it (env "+envOIDCSignup+")")
 	fs.StringVar(&cfg.PublicURL, "public-url", os.Getenv(envPublicURL), "external base URL, e.g. https://ghosttree.example.com; an https URL makes every cookie Secure (env "+envPublicURL+")")
-	fs.StringVar(&cfg.CheckPublicURL, "check-public-url", os.Getenv(envCheckPublicURL), "base URL for the links in the GitHub check run of a pull request; empty writes no links, because the check run is readable by everyone who reads the pull request (env "+envCheckPublicURL+")")
+	fs.StringVar(&cfg.CheckPublicURL, "check-public-url", os.Getenv(envCheckPublicURL), "base URL for the links in the GitHub check run of a pull request; empty writes no links into the check run of a public repository, because it is readable by everyone; the check run \"ghosttree Review\" of a private repository then links with --public-url (env "+envCheckPublicURL+")")
 	fs.StringVar(&cfg.DistDir, "dist-dir", os.Getenv(envDistDir), "directory with ctx_<version>_<os>_<arch>.tar.gz archives and checksums.txt; enables /install.sh and /dist/ (env "+envDistDir+")")
 	smtpPort := 0
 	if v := os.Getenv(envSMTPPort); v != "" {
@@ -494,6 +503,24 @@ func runServer(ctx context.Context, st *store.Store, cfg serveConfig, stdout, st
 		}
 		logger.Info("session_index_gaps", "checked", rep.Checked, "missing", rep.Missing, "sessions", rep.Sessions, "repaired", rep.Repaired, "seconds", int(time.Since(started).Seconds()))
 	}()
+	// Browser sessions that ended are removed at the start and then every hour,
+	// so the table stays small without a sign-in having to happen.
+	pruneDone := make(chan struct{})
+	go func() {
+		defer close(pruneDone)
+		t := time.NewTicker(webSessionPruneEvery)
+		defer t.Stop()
+		for {
+			if err := st.PruneWebSessions(); err != nil && indexCtx.Err() == nil {
+				slog.New(slog.NewJSONHandler(stderr, nil)).Warn("web_session_prune", "error", err.Error())
+			}
+			select {
+			case <-indexCtx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
 	// Transcript lines are packed with a dictionary learned from the database
 	// itself (REQ-622). A database without one learns it once, a little after
 	// the start; until then lines are packed without one. The sample is read
@@ -526,7 +553,7 @@ func runServer(ctx context.Context, st *store.Store, cfg serveConfig, stdout, st
 	judgeCtx, stopJudge := context.WithCancel(ctx)
 	waitJudge := startUsageJudge(judgeCtx, st, slog.New(slog.NewJSONHandler(stderr, nil)))
 	workflowCtx, stopWorkflows := context.WithCancel(ctx)
-	waitWorkflows := startWorkflows(workflowCtx, st, slog.New(slog.NewJSONHandler(stderr, nil)), ai)
+	waitWorkflows := startWorkflows(workflowCtx, st, slog.New(slog.NewJSONHandler(stderr, nil)), ai, cfg.CheckPublicURL, cfg.PublicURL)
 	handler := buildServerHandler(st, cfg, stderr)
 	var acme *acmeServers
 	if cfg.TLS.enabled() {
@@ -550,6 +577,7 @@ func runServer(ctx context.Context, st *store.Store, cfg serveConfig, stdout, st
 	stopIndex()
 	<-indexDone
 	<-dictDone
+	<-pruneDone
 	if err != nil {
 		fmt.Fprintf(stdout, "serve: %v\n", err)
 		return 1
@@ -586,6 +614,7 @@ func buildServerHandler(st *store.Store, cfg serveConfig, stderr io.Writer) http
 		server.WithContextSnapshotLimits(cfg.SnapshotLimits),
 		server.WithLogger(logger),
 		server.WithBuildVersion(version),
+		server.WithRepoHref(web.RepoHref),
 		server.WithTrustedProxies(cfg.TrustedProxies),
 		server.WithAIProxy(cfg.AIProxyURL),
 	}
@@ -636,13 +665,31 @@ func buildServerHandler(st *store.Store, cfg serveConfig, stderr io.Writer) http
 	// OAuth-App der Rückfall. Der Webhook der App antwortet nur mit gültiger Signatur.
 	ghApp := forge.NewGitHubApp(forge.AppConfigFromOS())
 	webOptions = append(webOptions, web.WithSourceProver(forge.Prefer(ghApp, forge.NewGitHub(forge.ConfigFromOS()))))
+	webOptions = append(webOptions, web.WithGitHubLogin(strings.TrimSpace(os.Getenv(envGitHubLogin)) == "1"), web.WithGitHubLoginAlongsideOIDC(strings.TrimSpace(os.Getenv(envGitHubLoginWithOIDC)) == "1"))
 	if ghApp.WebhookConfigured() {
-		root.Handle("/api/github/webhook", ghApp.WebhookHandlerWithRenames(func(installationID int64, add, remove []string) error {
+		// Finished checks and member changes (REQ-613). Both only record: a green
+		// check is a suggestion for a reviewer, the member list only feeds the
+		// comparison an owner reads; neither meets a criterion or changes a role.
+		ghApp.SetCISync(func(ev forge.CIEvent) error {
+			_, err := st.RecordCIResult(ev.InstallationID, ev.Remote, store.CIResult{HeadSHA: ev.HeadSHA, Name: ev.Name, Conclusion: ev.Conclusion, ExternalID: ev.ID, Kind: ev.Kind, AppID: ev.AppID})
+			return err
+		})
+		ghApp.SetMemberSync(func(ev forge.MemberEvent) error {
+			return st.ApplyGitHubMemberEvent(ev.InstallationID, ev.Org, ev.Action, store.GitHubMember{ID: ev.ID, Login: ev.Login})
+		})
+		root.Handle("/api/github/webhook", ghApp.WebhookHandlerWithVisibility(func(installationID int64, add, remove []string) error {
 			_, err := st.SyncInstallationRepos(installationID, add, remove)
 			return err
 		}, lastenheftWebhook(st, ghApp, cfg.CheckPublicURL, logger), func(installationID int64, from, to string) error {
 			_, err := st.RenameInstallationRepo(installationID, from, to)
 			return err
+		}, func(remote string, private bool) error {
+			// Ein Repo, das öffentlich wird, verliert sofort, was ghosttree nur für
+			// private Repos auf GitHub schreibt (KN-4509).
+			if private {
+				return st.SetRepoVisibility([]string{remote}, nil)
+			}
+			return st.SetRepoVisibility(nil, []string{remote})
 		}, func(err error) { logger.Error("github_webhook", "error", err.Error()) }))
 	}
 	root.Handle("/", web.New(st, webOptions...))
@@ -730,7 +777,7 @@ func proxyConfigWarning(cfg serveConfig) string {
 // „Lastenheft“ (lastenheft.go). Dazu läuft eine Schleife, die geänderten Stand
 // nachträgt, solange der Prozess lebt.
 func lastenheftWebhook(st *store.Store, ghApp *forge.GitHubApp, publicURL string, logger *slog.Logger) forge.PullSync {
-	lh := newLastenheftPublisher(st, ghApp, publicURL, func(err error) { logger.Error("github_check_run", "error", err.Error()) })
+	lh := newLastenheftPublisher(st, ghApp, publicURL, func(err error) { logger.Error("github_check_run", "error", err.Error()) }).withSectionWriter(ghApp)
 	go lh.loop(context.Background(), lastenheftSweepEvery)
 	hook, _ := pullWebhookWith(st, ghApp, lh, func(err error) { logger.Error("github_pull_commits", "error", err.Error()) })
 	return hook

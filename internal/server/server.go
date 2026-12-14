@@ -107,6 +107,7 @@ type api struct {
 	uncheckedHook        func(route string)
 	writeLimit           *writeLimiter
 	metricsToken         string
+	repoHref             func(remote string) string
 }
 
 type personKey struct{}
@@ -146,6 +147,7 @@ func (a *api) registerRoutes(mux *http.ServeMux) {
 	a.routeFunc(mux, "POST /api/invitations/accept", a.acceptInvitation)
 	a.routeFunc(mux, "PUT /api/account/default-org", a.setDefaultOrg)
 	a.routeFunc(mux, "GET /api/garden/due", a.gardenDue)
+	a.routeFunc(mux, "GET /api/garden/enabled", a.gardenEnabled)
 	a.routeFunc(mux, "POST /api/garden/session-token", a.gardenSessionToken)
 	a.routeFunc(mux, "POST /api/garden/runs", a.gardenRunStart)
 	a.routeFunc(mux, "POST /api/garden/runs/{id}/finish", a.gardenRunFinish)
@@ -172,6 +174,11 @@ func (a *api) registerRoutes(mux *http.ServeMux) {
 	a.routeFunc(mux, "POST /api/sessions/{id}/chunks", a.appendChunks)
 	a.routeFunc(mux, "GET /api/sessions/{id}/raw", a.rawSession)
 	a.routeFunc(mux, "PUT /api/sessions/{id}/share", a.shareSession)
+	a.routeFunc(mux, "GET /api/account/session-sharing", a.sessionShareList)
+	a.routeFunc(mux, "PUT /api/account/session-sharing", a.sessionShareSet)
+	a.routeFunc(mux, "POST /api/account/session-sharing/backfill", a.sessionShareBackfill)
+	a.routeFunc(mux, "GET /api/account/org-session-sharing", a.orgSessionShare)
+	a.routeFunc(mux, "PUT /api/account/org-session-sharing", a.orgSessionShareSet)
 	a.routeFunc(mux, "GET /api/sessions/{id}", a.readSession)
 	a.routeFunc(mux, "POST /api/requests", a.createRequest)
 	a.routeFunc(mux, "GET /api/requests", a.searchRequests)
@@ -192,12 +199,15 @@ func (a *api) registerRoutes(mux *http.ServeMux) {
 	a.registerPullRoutes(mux)
 	a.registerCommitRoutes(mux)
 	a.registerSessionGitRoutes(mux)
+	a.registerSessionBalanceRoutes(mux)
 	a.registerRefRoutes(mux)
 	a.registerCommentRoutes(mux)
 	a.registerReactionRoutes(mux)
 	a.registerActorRoutes(mux)
 	a.registerInboxRoutes(mux)
 	a.registerRequestCountRoutes(mux)
+	a.registerInsightsRoutes(mux)
+	a.registerChronicleRoutes(mux)
 	a.registerLabelRoutes(mux)
 	a.registerIdeaWorkshopRoutes(mux)
 	a.registerFeatureRoutes(mux)
@@ -241,6 +251,11 @@ func (a *api) registerRoutes(mux *http.ServeMux) {
 	a.routeFunc(mux, "GET /api/ghosts/search", a.searchGhosts)
 	a.routeFunc(mux, "POST /api/ghosts/reviews", a.putGhostReview)
 	a.routeFunc(mux, "GET /api/ghosts/reviews", a.ghostReviews)
+	a.routeFunc(mux, "POST /api/ghosts/inventory", a.putGhostInventory)
+	a.routeFunc(mux, "GET /api/ghosts/coverage", a.ghostCoverage)
+	a.routeFunc(mux, "POST /api/ghosts/exemptions", a.putGhostExemption)
+	a.routeFunc(mux, "GET /api/ghosts/exemptions", a.ghostExemptions)
+	a.routeFunc(mux, "POST /api/ghosts/exemptions/revoke", a.revokeGhostExemption)
 	a.routeFunc(mux, "POST /api/coord/agents", a.registerCoordAgent)
 	a.routeFunc(mux, "GET /api/coord/agents", a.coordPeers)
 	a.routeFunc(mux, "POST /api/coord/status", a.setCoordStatus)

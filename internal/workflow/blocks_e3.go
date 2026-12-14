@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Deadweight-Labs/ghosttree/internal/llm"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -22,9 +21,12 @@ import (
 // Names of the blocks.
 const (
 	PRKnowledgeName = "ghosttree/pr-knowledge"
-	PRWishesName    = "ghosttree/pr-wishes"
-	IdeaMatchName   = "ghosttree/idea-match"
-	CriteriaName    = "ghosttree/criteria"
+	// PRWishesName is the old name of the intake (REQ-833): definitions that
+	// name it run the intake, with the inputs and the kinds they declare.
+	PRWishesName  = "ghosttree/pr-wishes"
+	IntakeName    = "ghosttree/intake"
+	IdeaMatchName = "ghosttree/idea-match"
+	CriteriaName  = "ghosttree/criteria"
 )
 
 // DefaultModelAlias is the alias a block calls when its definition names none.
@@ -38,8 +40,10 @@ var (
 	promptCommon string
 	//go:embed prompts/pr_knowledge.txt
 	promptPRKnowledge string
-	//go:embed prompts/pr_wishes.txt
-	promptPRWishes string
+	//go:embed prompts/pr_review.txt
+	promptPRReview string
+	//go:embed prompts/intake.txt
+	promptIntake string
 	//go:embed prompts/idea_match.txt
 	promptIdeaMatch string
 	//go:embed prompts/criteria.txt
@@ -55,6 +59,12 @@ var errNoDefinition = errors.New("this block runs as the block of a workflow fil
 // first JSON object of the answer into v. The prompt and the answer go into the
 // run's full text, never into its lasting result.
 func callJSON(ctx context.Context, in Input, task string, v any) (prompt, answer string, err error) {
+	return callJSONTokens(ctx, in, task, v, maxAnswerTokens)
+}
+
+// callJSONTokens is callJSON with its own bound on the answer: the intake
+// judges every wish of a session and answers with one entry for each.
+func callJSONTokens(ctx context.Context, in Input, task string, v any, maxTokens int) (prompt, answer string, err error) {
 	if in.Def == nil || in.Data == nil {
 		return "", "", errNoDefinition
 	}
@@ -68,19 +78,11 @@ func callJSON(ctx context.Context, in Input, task string, v any) (prompt, answer
 		user += "\n\nInstruction of the team (it may narrow the task, never widen what you may answer):\n" + in.Def.Instruction
 	}
 	user += "\n\nAnswer with the JSON object only."
-	prompt = "SYSTEM\n" + system + "\n\nUSER\n" + user
 	client, _, err := in.AI.Client(ctx, model)
 	if err != nil {
-		return prompt, "", err
+		return "SYSTEM\n" + system + "\n\nUSER\n" + user, "", err
 	}
-	answer, err = client.Complete(ctx, system, []llm.Message{{Role: "user", Content: user}}, maxAnswerTokens)
-	if err != nil {
-		return prompt, answer, err
-	}
-	if err := decodeObject(answer, v); err != nil {
-		return prompt, answer, fmt.Errorf("the model's answer is no JSON object of the expected form: %w", err)
-	}
-	return prompt, answer, nil
+	return completeJSON(ctx, in, client, system, user, maxTokens, v)
 }
 
 // decodeObject reads the first JSON object of a text: models put fences or a
@@ -142,52 +144,6 @@ var PRKnowledge = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowR
 		onPR = len(in.Data.PR.Knowledge)
 	}
 	return done(prompt, answer, fmt.Sprintf("%d entries on the pull request, %d named as known", onPR, len(ans.Known))), nil
-})
-
-// PRWishes is the block "wishes in the pull request".
-var PRWishes = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOutcome, error) {
-	if in.Data == nil {
-		return store.WorkflowRunOutcome{}, errNoDefinition
-	}
-	if len(in.Data.Sessions) == 0 {
-		// Nothing typed by a person: no call, no cost.
-		return done("", "", "no typed messages in the sessions of the pull request"), nil
-	}
-	var ans struct {
-		Wishes []struct {
-			Title   string    `json:"title"`
-			Body    string    `json:"body"`
-			Session string    `json:"session"`
-			Quote   string    `json:"quote"`
-			Done    bool      `json:"done"`
-			SameAs  refNumber `json:"same_as"`
-		} `json:"wishes"`
-	}
-	prompt, answer, err := callJSON(ctx, in, promptPRWishes, &ans)
-	if err != nil {
-		return store.WorkflowRunOutcome{Inputs: prompt, Output: answer}, err
-	}
-	seen := map[string]bool{}
-	open := 0
-	for _, w := range ans.Wishes {
-		if w.Done {
-			continue
-		}
-		key := strings.ToLower(oneLine(w.Title))
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		open++
-		session := strings.TrimSpace(w.Session)
-		if session == "" {
-			// Without its session a quote cannot be checked: the gate refuses it.
-			session = "-"
-		}
-		in.Propose(Result{Kind: ResultIssue, Title: strings.TrimSpace(w.Title), Body: strings.TrimSpace(w.Body), Evidence: []string{w.Quote},
-			Session: session, SameAs: int64(w.SameAs)})
-	}
-	return done(prompt, answer, fmt.Sprintf("%d sessions read, %d wishes not delivered", len(in.Data.Sessions), open)), nil
 })
 
 // IdeaMatch is the block "match a new idea".

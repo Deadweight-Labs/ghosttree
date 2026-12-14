@@ -224,7 +224,9 @@ func TestWorkflowTabCreatesAndChangesAWorkflowAndMembersOnlyRead(t *testing.T) {
 		t.Fatalf("member switches off: %d", r.StatusCode)
 	}
 	_, list = fetchPage(t, e.Member, e.Base+"/ui/x/shell/workflows")
-	mustContain(t, "member list", list, `href="/ui/x/shell/workflows/melden"`, "Version 3")
+	mustContain(t, "member list", list, `href="/ui/x/shell/workflows?workflow=melden"`)
+	_, picked := fetchPage(t, e.Member, e.Base+"/ui/x/shell/workflows?workflow=melden")
+	mustContain(t, "member list of one workflow", picked, `href="/ui/x/shell/workflows/melden"`, "Version 3")
 	mustNotContain(t, "member list", list, `href="/ui/x/shell/workflows/new"`)
 	// The next merge runs version 3, and its page names and links it.
 	for _, state := range []string{"open", "merged"} {

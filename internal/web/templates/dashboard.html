@@ -1,0 +1,16 @@
+{{define "dashboard"}}{{template "head" .}}{{template "nav" .}}<main class="g2 ib dash"><div class="wrap">{{if .Welcome}}{{template "welcome" (dict "Cards" .Welcome "CSRF" .CSRFToken)}}{{end}}
+{{with .DashV}}<div class="dgrid">
+<div class="dmain">
+<section class="box" aria-labelledby="dash-wait-h"><div class="box-h"><h2 class="t" id="dash-wait-h">{{t "home.dash.waiting"}}</h2>{{if .Total}}<span class="counter">{{.Total}}</span>{{end}}<span class="sp"></span>{{if .Total}}<a class="gbtn sm quiet" href="{{.InboxHref}}">{{t "home.dash.waiting_all" .Total}}</a>{{end}}</div>
+{{range .Cards}}{{template "ibrow" .}}{{else}}<div class="box-empty">{{t "home.dash.waiting_none"}}</div>{{end}}</section>
+{{if .Packages}}<section class="box gap" aria-labelledby="dash-pkg-h"><div class="box-h"><h2 class="t" id="dash-pkg-h">{{t "home.dash.packages"}}</h2></div>
+{{range .Packages}}<a class="row drow" href="{{.Href}}"><span class="dt"><span class="rl">{{.Name}}</span><span class="muted">{{.Repo}}</span></span>{{if .Total}}<span class="prog lead" title="{{t "home.dash.package_pct" .Done .Total}}"><span class="pt">{{.Done}}/{{.Total}}</span><span class="bar" aria-hidden="true"><i data-pct="{{.Percent}}"></i></span></span>{{end}}</a>{{end}}</section>{{end}}
+{{if .Merges}}<section class="box gap" aria-labelledby="dash-mrg-h"><div class="box-h"><h2 class="t" id="dash-mrg-h">{{t "home.dash.merges"}}</h2></div>
+{{range .Merges}}<a class="row drow" href="{{.Href}}"><span class="gav mk" aria-hidden="true">{{mi "merge"}}</span><span class="dt"><span class="rl">{{.Title}}</span><span class="muted">{{.Repo}} {{.Num}}</span></span><span class="muted">{{.Ago}}</span></a>{{end}}</section>{{end}}
+</div>
+<aside class="dside" aria-labelledby="dash-repos-h"><div class="box">
+<div class="box-h"><h2 class="t" id="dash-repos-h">{{t "home.dash.repos"}}</h2><span class="sp"></span>{{if .ReposOwn}}<a class="gbtn sm quiet" href="{{.ReposAll}}">{{t "home.dash.repos_all" .ReposOwn}}</a>{{end}}</div>
+{{if .Repos}}<div class="dsearch"><label class="gfield">{{mi "search"}}<input type="search" data-dash-filter placeholder="{{t "home.dash.repos_find"}}" aria-label="{{t "home.dash.repos_find"}}" autocomplete="off" spellcheck="false"></label></div>
+{{range .Repos}}<a class="drepo{{if .More}} more{{end}}" href="{{.Href}}"{{if .More}} hidden{{end}}><span class="rl">{{.Name}}</span>{{with .Ago}}<span class="muted">{{.}}</span>{{end}}</a>{{end}}
+<div class="box-empty" data-dash-none hidden>{{t "home.dash.no_repos_search"}}</div>{{end}}</div></aside>
+</div>{{end}}</div>{{template "foot" .}}{{end}}

@@ -92,7 +92,16 @@ func (a *app) commentTimeline(r *http.Request, l lang, pa *store.ProjectAccess, 
 			items = append(items, tlItem{ID: v.Anchor, Act: "comment.deleted", Comment: v, at: at})
 			continue
 		}
-		v.Blocks, v.Raw = bodyBlocks(c.Body, 0), c.Body
+		// What a bot, a workflow or the gardener wrote carries HTML more often than Markdown: it
+		// is shown as Markdown, never with its tags; the source for editing stays as written.
+		bot := isBotAuthor(v.Actor, c.Person)
+		shown := func(s string) string {
+			if bot {
+				return foreignMarkdown(s)
+			}
+			return s
+		}
+		v.Blocks, v.Raw = bodyBlocks(shown(c.Body), 0), c.Body
 		if s, ok := reacted[c.ID]; ok {
 			v.Reactions = a.reactionsFor(r, l, store.ReactOnComment, c.ID, s)
 		}
@@ -103,7 +112,7 @@ func (a *app) commentTimeline(r *http.Request, l lang, pa *store.ProjectAccess, 
 					if x.Revision >= c.Revision {
 						continue
 					}
-					v.Versions = append(v.Versions, commentVersionView{N: x.Revision, Age: age(x.CreatedAt), Long: x.CreatedAt, Blocks: bodyBlocks(x.Body, 0), Raw: x.Body})
+					v.Versions = append(v.Versions, commentVersionView{N: x.Revision, Age: age(x.CreatedAt), Long: x.CreatedAt, Blocks: bodyBlocks(shown(x.Body), 0), Raw: x.Body})
 				}
 			}
 		}
@@ -326,7 +335,7 @@ func (a *app) fillKnowledgeComments(r *http.Request, l lang, pa *store.ProjectAc
 		return
 	}
 	now := overviewNow().UTC()
-	ago := func(at string) string { return shortAgo(l, now, parseTime(at)) }
+	ago := func(at string) string { return longAge(l, now, parseTime(at)) }
 	base := knowledgeHref(project, k.ID)
 	v.Comments = a.commentTimeline(r, l, pa, store.CommentOnKnowledge, k.ID, k.Person, base, editingComment(r), ago)
 	for _, it := range v.Comments {

@@ -61,16 +61,16 @@ func TestPackageChipOnTheIssueHidesTheBranchNameForGuests(t *testing.T) {
 	}
 	path := "/ui/x/shell/issues/" + itoa(req.Request.ID)
 	chip := func(page string) string {
-		i := strings.Index(page, `<h3>Work package</h3>`)
+		i := strings.Index(page, `<h3>Package</h3>`)
 		if i < 0 {
 			return ""
 		}
 		return page[i:min(i+200, len(page))]
 	}
-	if _, page := fetchPage(t, e.Member, e.Base+path); !strings.Contains(chip(page), "<span>main</span>") {
+	if _, page := fetchPage(t, e.Member, e.Base+path); !strings.Contains(chip(page), ">main</a>") {
 		t.Errorf("the member sees no package chip with the name: %q", chip(page))
 	}
-	if _, page := fetchPage(t, e.Guest, e.Base+path); !strings.Contains(chip(page), "<span>Package #"+itoa(pk.ID)+"</span>") {
+	if _, page := fetchPage(t, e.Guest, e.Base+path); !strings.Contains(chip(page), ">Package #"+itoa(pk.ID)+"</a>") {
 		t.Errorf("the guest sees %q", chip(page))
 	}
 }

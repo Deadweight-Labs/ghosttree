@@ -43,6 +43,7 @@ type ideaPageView struct {
 	LabelBox                *labelBoxView
 	Pains, Issues           []ideaFact
 	People                  []string
+	Side                    *sideBar
 	Base, Token, Viewer     string
 	Result                  *requestResult
 	Phase                   string
@@ -91,11 +92,14 @@ func (a *app) ideaInRepo(w http.ResponseWriter, r *http.Request, remote, id stri
 	view := a.repoViewFor(r2, pa, a.shellBaseFor(r2).who.kind, remote, "issues")
 	r2 = r2.WithContext(context.WithValue(r2.Context(), repoCtxKey{}, view))
 	now := overviewNow().UTC()
-	age := func(at string) string { return shortAgo(l, now, parseTime(at)) }
-	v := &ideaPageView{ID: i.ID, Title: i.Title, Person: i.Person, Age: shortAgo(l, now, parseTime(i.CreatedAt)), State: i.State, StateLabel: label(l, ideaStateKeys, i.State),
+	age := func(at string) string { return longAge(l, now, parseTime(at)) }
+	v := &ideaPageView{ID: i.ID, Title: i.Title, Person: i.Person, Age: longAge(l, now, parseTime(i.CreatedAt)), State: i.State, StateLabel: label(l, ideaStateKeys, i.State),
 		Tone: ideaStateTone[i.State], Blocks: bodyBlocks(i.Body, 0), Reason: i.Reason, Base: view.Href, Token: csrfOf(r), Viewer: browserPrincipal(r).Label,
 		Git: anchorViewOf(pa, remote, i.GitAnchor, originVia(i.OriginContext))}
 	v.Actor = a.actorViewOf(l, pa, actor.Idea, i.ID, i.Person, true)
+	if isBotAuthor(v.Actor, i.Person) {
+		v.Blocks = bodyBlocks(foreignMarkdown(i.Body), 0)
+	}
 	for _, lb := range i.Labels {
 		v.Labels = append(v.Labels, rowLabel{Text: lb.Name, Class: labelClass(lb.Color), Href: view.Href + "/issues?q=" + url.QueryEscape("label:"+lb.Name)})
 	}
@@ -136,6 +140,24 @@ func (a *app) ideaInRepo(w http.ResponseWriter, r *http.Request, remote, id stri
 			v.People = append(v.People, p)
 		}
 	}
+	v.Side = newSideBar(l)
+	v.Side.set(sideAssignees, sidePeople(v.People))
+	v.Side.labels(v.LabelBox)
+	var derived []int64
+	for _, rid := range i.Requests {
+		if a.requestReadable(pa, rid) {
+			derived = append(derived, rid)
+		}
+	}
+	pkgs, feats, dev := a.requestsSide(r, l, pa, remote, view.Href, derived, nil)
+	if affects, err := pa.IdeaAffects(i.ID); err == nil {
+		for _, f := range affects {
+			feats = append(feats, factItem{Text: f.Name, Href: view.Href + "/features/" + strconv.FormatInt(f.ID, 10)})
+		}
+	}
+	v.Side.set(sidePackage, pkgs)
+	v.Side.set(sideFeatures, dedupeSide(feats))
+	v.Side.set(sideDev, dev)
 	if pa.CheckIdea(i, store.ActEdit) == nil {
 		v.Edit = &editPanel{Open: r.URL.Query().Get("panel") == "edit", Close: view.Href + "/ideas/" + strconv.FormatInt(i.ID, 10),
 			Action: "/ui/ideas/" + strconv.FormatInt(i.ID, 10) + "/correct", Token: v.Token, Title: i.Title, Body: i.Body}

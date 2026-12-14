@@ -24,18 +24,29 @@ import (
 
 // Kinds of events.
 const (
-	EventPRMerged             = "pr.merged"
+	EventPRMerged = "pr.merged"
+	// EventPROpened: a pull request was opened or reopened (REQ-838); with a
+	// push it shares the window of EventPRPushed.
+	EventPROpened = "pr.opened"
+	// EventPRPushed: new commits on a pull request that is still open
+	// (GitHub's synchronize), at most one per pull request in a window.
+	EventPRPushed             = "pr.pushed"
 	EventIdeaCreated          = "idea.created"
 	EventIdeaDiscussionClosed = "idea.discussion_closed"
 	EventSchedule             = "schedule"
+	// EventSessionEnded: the SessionEnd hook closed a session (REQ-848).
+	// EventSessionIdle: a session whose agent is alive has been quiet for the
+	// threshold of the trigger (REQ-848).
+	EventSessionEnded = "session.ended"
+	EventSessionIdle  = "session.idle"
 )
 
 // WorkflowEventKinds lists every kind of event the log accepts.
-var WorkflowEventKinds = []string{EventPRMerged, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule}
+var WorkflowEventKinds = []string{EventPRMerged, EventPROpened, EventPRPushed, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule, EventSessionEnded, EventSessionIdle}
 
 // WorkflowTriggerKinds lists the kinds of event a trigger may be set on:
 // all of them since stage E3, which writes idea.discussion_closed (DEC-46).
-var WorkflowTriggerKinds = []string{EventPRMerged, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule}
+var WorkflowTriggerKinds = []string{EventPRMerged, EventPROpened, EventPRPushed, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule, EventSessionEnded, EventSessionIdle}
 
 // Where an event came from.
 const (
@@ -228,7 +239,17 @@ type WorkflowRun struct {
 	StartedAt       string  `json:"started_at,omitempty"`
 	FinishedAt      string  `json:"finished_at,omitempty"`
 	TextPurgedAt    string  `json:"text_purged_at,omitempty"`
+	// DryRun: the run calls the model and checks its results but writes none
+	// (REQ-832). StartedBy is the principal who started it by hand; empty for a
+	// run an event caused.
+	DryRun    bool   `json:"dry_run,omitempty"`
+	StartedBy string `json:"started_by,omitempty"`
+	// Branch is the branch its event named (the base of the pull request).
+	Branch string `json:"branch,omitempty"`
 }
+
+// Manual says whether a person started the run by hand.
+func (r WorkflowRun) Manual() bool { return r.StartedBy != "" }
 
 // WorkflowRunText is the full text of a run: what went in and what came back.
 type WorkflowRunText struct {
@@ -238,6 +259,10 @@ type WorkflowRunText struct {
 	// Tools are the tool calls of an own prompt (REQ-698) as JSON, a list of
 	// WorkflowToolCall; empty for a block.
 	Tools string `json:"tools,omitempty"`
+	// Hidden: the run read private sessions of other people; its text, which
+	// holds their words, is not handed to this viewer (REQ-833). Inputs, Output
+	// and Tools are empty then.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // WorkflowToolCall is one tool call of the loop of an own prompt (REQ-698):
@@ -286,7 +311,7 @@ type WorkflowDispatchReport struct {
 const workflowSchema = `
 CREATE TABLE IF NOT EXISTS workflow_events(
   id INTEGER PRIMARY KEY,
-  kind TEXT NOT NULL CHECK(kind IN ('pr.merged','idea.created','idea.discussion_closed','schedule')),
+  kind TEXT NOT NULL CHECK(kind IN ('pr.merged','pr.opened','pr.pushed','idea.created','idea.discussion_closed','schedule','session.ended','session.idle')),
   project TEXT NOT NULL,
   org_id INTEGER NOT NULL DEFAULT 0,
   subject_kind TEXT NOT NULL DEFAULT '',
@@ -305,7 +330,7 @@ CREATE TABLE IF NOT EXISTS workflow_triggers(
   id INTEGER PRIMARY KEY,
   project TEXT NOT NULL,
   workflow TEXT NOT NULL,
-  event_kind TEXT NOT NULL CHECK(event_kind IN ('pr.merged','idea.created','idea.discussion_closed','schedule')),
+  event_kind TEXT NOT NULL CHECK(event_kind IN ('pr.merged','pr.opened','pr.pushed','idea.created','idea.discussion_closed','schedule','session.ended','session.idle')),
   branch TEXT NOT NULL DEFAULT '',
   every_minutes INTEGER NOT NULL DEFAULT 0,
   allow_chain INTEGER NOT NULL DEFAULT 0 CHECK(allow_chain IN (0,1)),
@@ -351,8 +376,27 @@ func ensureWorkflows(db *sql.DB) error {
 	if _, err := db.Exec(workflowSchema); err != nil {
 		return err
 	}
+	if err := allowEventPRPushed(db); err != nil {
+		return err
+	}
+	if err := allowEventPROpened(db); err != nil {
+		return err
+	}
+	if err := allowEventSession(db); err != nil {
+		return err
+	}
+	if err := ensurePRReview(db); err != nil {
+		return err
+	}
 	// The tool calls of an own prompt (REQ-698) go with the full text.
-	return addColumnIfMissing(db, "workflow_run_texts", "tools", "TEXT NOT NULL DEFAULT ''")
+	if err := addColumnIfMissing(db, "workflow_run_texts", "tools", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	// A run started by hand (REQ-832): who started it, and whether it is a dry run.
+	if err := addColumnIfMissing(db, "workflow_runs", "dry_run", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	return addColumnIfMissing(db, "workflow_runs", "started_by", "TEXT NOT NULL DEFAULT ''")
 }
 
 // recordWorkflowEventTx writes an event inside the transaction of the change
@@ -458,6 +502,9 @@ func (s *Store) WorkflowWorkPending() (events, runs bool) {
 	if s.db.QueryRowContext(s.ctx(), `SELECT 1 FROM workflow_events WHERE dispatched_at='' LIMIT 1`).Scan(&n) == nil {
 		events = true
 	}
+	if !events && s.db.QueryRowContext(s.ctx(), `SELECT 1 FROM pr_review_pending WHERE due_at<=? LIMIT 1`, now()).Scan(&n) == nil {
+		events = true
+	}
 	if s.db.QueryRowContext(s.ctx(), `SELECT 1 FROM workflow_runs WHERE state='queued' LIMIT 1`).Scan(&n) == nil {
 		runs = true
 	}
@@ -468,7 +515,8 @@ func (s *Store) WorkflowWorkPending() (events, runs bool) {
 // digits, '-', '_', '.', '/' and '@', up to 100 bytes.
 func cleanWorkflowName(name string) (string, bool) {
 	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 100 {
+	if name == "" || len(name) > 100 || name == "system" || name == "ghosttree" {
+		// The two names the server signs its own notes with.
 		return "", false
 	}
 	for _, r := range name {
@@ -547,6 +595,11 @@ func setWorkflowTriggerTx(tx *sql.Tx, t WorkflowTrigger, by string) (WorkflowTri
 		if t.EveryMinutes < 5 || t.EveryMinutes > 7*24*60 {
 			return WorkflowTrigger{}, fmt.Errorf("%w: a schedule runs every 5 minutes to 7 days", ErrWorkflowTrigger)
 		}
+	} else if t.EventKind == EventSessionIdle {
+		// The minutes of silence after which a session counts as idle; 0 means the default.
+		if t.EveryMinutes < 0 || (t.EveryMinutes != 0 && t.EveryMinutes < SessionIdleMin) || t.EveryMinutes > SessionIdleMax {
+			return WorkflowTrigger{}, fmt.Errorf("%w: a session is idle after %d minutes to %d hours of silence", ErrWorkflowTrigger, SessionIdleMin, SessionIdleMax/60)
+		}
 	} else {
 		t.EveryMinutes = 0
 	}
@@ -622,6 +675,9 @@ func triggerMatches(t WorkflowTrigger, ev WorkflowEvent) bool {
 		}
 	case EventSchedule:
 		return ev.SubjectID == strconv.FormatInt(t.ID, 10)
+	case EventSessionIdle:
+		// One event per threshold: a trigger reacts to the event of its own.
+		return ev.Data["threshold"] == strconv.Itoa(t.IdleMinutes())
 	}
 	return true
 }
@@ -659,6 +715,10 @@ func (s *Store) DispatchWorkflowEvents(limit int) (WorkflowDispatchReport, error
 		return WorkflowDispatchReport{}, err
 	}
 	defer tx.Rollback()
+	// A push that waited out the window of its pull request becomes its event first.
+	if _, err := flushPRPendingTx(tx); err != nil {
+		return WorkflowDispatchReport{}, err
+	}
 	rows, err := tx.Query(`SELECT `+workflowEventCols+` FROM workflow_events WHERE dispatched_at='' ORDER BY id LIMIT ?`, limit)
 	if err != nil {
 		return WorkflowDispatchReport{}, err
@@ -684,6 +744,9 @@ func (s *Store) DispatchWorkflowEvents(limit int) (WorkflowDispatchReport, error
 		if err != nil {
 			return rep, err
 		}
+		// The runs of a merge are made in the order of its steps; the executor
+		// takes them oldest first (workflow_mergeorder.go).
+		triggers = orderMergeTriggers(tx, ev, triggers)
 		for _, t := range triggers {
 			if !triggerMatches(t, ev) {
 				continue
@@ -811,14 +874,20 @@ func (s *Store) EmitWorkflowSchedules(at time.Time) (int, error) {
 }
 
 const workflowRunCols = `r.id, r.org_id, r.project, r.workflow, r.workflow_version, r.trigger_id, r.event_id, e.kind, e.subject_kind, e.subject_id,
-	r.chain_depth, r.state, r.reason, r.connection, r.model, r.cost_usd, r.result, r.created_at, r.started_at, r.finished_at, r.text_purged_at`
+	r.chain_depth, r.state, r.reason, r.connection, r.model, r.cost_usd, r.result, r.created_at, r.started_at, r.finished_at, r.text_purged_at, r.dry_run, r.started_by, ` + workflowRunBranch
+
+// workflowRunBranch is the branch the event of a run named: the base of the
+// pull request; empty for an event without one.
+const workflowRunBranch = `CASE WHEN json_valid(e.data) THEN COALESCE(json_extract(e.data,'$.base'),'') ELSE '' END`
 
 const workflowRunFrom = ` FROM workflow_runs r JOIN workflow_events e ON e.id=r.event_id`
 
 func scanWorkflowRun(r rowScanner) (WorkflowRun, error) {
 	var w WorkflowRun
+	var dry int
 	err := r.Scan(&w.ID, &w.OrgID, &w.Project, &w.Workflow, &w.WorkflowVersion, &w.TriggerID, &w.EventID, &w.EventKind, &w.SubjectKind, &w.SubjectID,
-		&w.ChainDepth, &w.State, &w.Reason, &w.Connection, &w.Model, &w.CostUSD, &w.Result, &w.CreatedAt, &w.StartedAt, &w.FinishedAt, &w.TextPurgedAt)
+		&w.ChainDepth, &w.State, &w.Reason, &w.Connection, &w.Model, &w.CostUSD, &w.Result, &w.CreatedAt, &w.StartedAt, &w.FinishedAt, &w.TextPurgedAt, &dry, &w.StartedBy, &w.Branch)
+	w.DryRun = dry == 1
 	return w, err
 }
 
@@ -960,6 +1029,12 @@ func (s *Store) AbandonStaleWorkflowRuns(before time.Time) (int, error) {
 	}
 	defer tx.Rollback()
 	ts := now()
+	// A merge's wish was taken by a run that never finished: it is open again.
+	if _, err := tx.Exec(`UPDATE garden_merge_wishes SET taken_at='' WHERE taken_at<>'' AND EXISTS(SELECT 1 FROM garden_runs g WHERE g.project=garden_merge_wishes.project
+		AND g.started_at=garden_merge_wishes.taken_at AND g.state='running' AND g.workflow_run_id IN
+		(SELECT id FROM workflow_runs WHERE state='running' AND trigger_id<0 AND started_at<=?))`, extCut); err != nil {
+		return 0, err
+	}
 	if _, err := tx.Exec(`UPDATE garden_runs SET state='failed', finished_at=?, note='interrupted' WHERE state='running' AND workflow_run_id IN
 		(SELECT id FROM workflow_runs WHERE state='running' AND trigger_id<0 AND started_at<=?)`, ts, extCut); err != nil {
 		return 0, err
@@ -1015,7 +1090,14 @@ type WorkflowRunFilter struct {
 	State       string
 	// Workflow narrows the list to the runs of one workflow.
 	Workflow string
-	Limit    int
+	// Event narrows the list to the runs an event of this kind caused.
+	Event string
+	// Branch narrows it to the runs whose event named this branch (the base of
+	// a pull request).
+	Branch string
+	// System narrows it to the runs of the system workflows (SystemWorkflows).
+	System bool
+	Limit  int
 }
 
 // workflowRunsOfSubject lists the runs of one subject of a project from its
@@ -1051,6 +1133,22 @@ func (s *Store) WorkflowRunsIn(project string, f WorkflowRunFilter) ([]WorkflowR
 	if f.Workflow != "" {
 		q += ` AND r.workflow=?`
 		args = append(args, f.Workflow)
+	}
+	if f.Event != "" {
+		q += ` AND e.kind=?`
+		args = append(args, f.Event)
+	}
+	if f.Branch != "" {
+		q += ` AND ` + workflowRunBranch + `=?`
+		args = append(args, f.Branch)
+	}
+	if f.System {
+		// Only runs outside the engine: a user's workflow may use a block of the
+		// catalogue under the same name (trigger_id >= 0).
+		q += ` AND r.trigger_id<0 AND r.workflow IN (` + strings.TrimSuffix(strings.Repeat("?,", len(SystemWorkflows)), ",") + `)`
+		for _, name := range SystemWorkflows {
+			args = append(args, name)
+		}
 	}
 	q += ` ORDER BY r.id DESC LIMIT ?`
 	args = append(args, f.Limit)
@@ -1178,6 +1276,13 @@ func (s *Store) PurgeWorkflowRunTexts(at time.Time) (int, error) {
 	if _, err := tx.Exec(`UPDATE workflow_run_results SET payload='' WHERE payload<>'' AND run_id IN (SELECT id FROM workflow_runs WHERE text_purged_at<>'')`); err != nil {
 		return 0, err
 	}
+	if _, err := tx.Exec(`UPDATE workflow_dry_results SET payload='' WHERE payload<>'' AND run_id IN (SELECT id FROM workflow_runs WHERE text_purged_at<>'')`); err != nil {
+		return 0, err
+	}
+	// The reasons of the model for its verdicts (REQ-834) are model text too.
+	if _, err := tx.Exec(`UPDATE workflow_run_verdicts SET reason='' WHERE reason<>'' AND run_id IN (SELECT id FROM workflow_runs WHERE text_purged_at<>'')`); err != nil {
+		return 0, err
+	}
 	return int(n), tx.Commit()
 }
 
@@ -1214,6 +1319,9 @@ func (a *ProjectAccess) WorkflowRun(project string, id int64) (WorkflowRun, *Wor
 	run, text, err := a.st.WorkflowRunByID(id)
 	if err != nil || run.Project != project {
 		return WorkflowRun{}, nil, ErrAccessNotFound
+	}
+	if text != nil && PrivateHiddenFrom(a.st.WorkflowRunPrivateOwners(id), a.ViewerAccount()) {
+		text = &WorkflowRunText{RunID: id, Hidden: true}
 	}
 	return run, text, nil
 }

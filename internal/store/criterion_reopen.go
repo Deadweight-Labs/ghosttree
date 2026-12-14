@@ -53,7 +53,7 @@ func (s *Store) ReopenCriterion(id int64, reason, person string, anchor *gitanch
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE request_criteria SET state='open',updated_at=? WHERE id=?`, ts, id); err != nil {
+	if _, err := tx.Exec(`UPDATE request_criteria SET state='open',updated_at=?,met_at='',waived_at='' WHERE id=?`, ts, id); err != nil {
 		return err
 	}
 	data := fmt.Sprintf("AC-%d.%d (was %s) — %s", requestID, number, criterionState, strings.TrimSpace(reason))
@@ -61,7 +61,7 @@ func (s *Store) ReopenCriterion(id int64, reason, person string, anchor *gitanch
 		return err
 	}
 	if requestState == "done" {
-		if _, err := tx.Exec(`UPDATE requests SET state='open',updated_at=? WHERE id=?`, ts, requestID); err != nil {
+		if _, err := tx.Exec(`UPDATE requests SET state='open',updated_at=?,done_at='' WHERE id=?`, ts, requestID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,anchor_id,origin_id) VALUES(?,'request.reopened',?,?,?,?,?)`, requestID, person,

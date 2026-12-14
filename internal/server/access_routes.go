@@ -64,6 +64,7 @@ var accessRoutes = map[string]routeClass{
 	"POST /api/invitations/accept":                classAccount,
 	"PUT /api/account/default-org":                classAccount,
 	"GET /api/garden/due":                         classAccount,
+	"GET /api/garden/enabled":                     classAccount,
 	"POST /api/garden/session-token":              classAccount,
 	"POST /api/garden/runs":                       classAccount,
 	"POST /api/garden/runs/{id}/finish":           classAccount,
@@ -146,6 +147,11 @@ var accessRoutes = map[string]routeClass{
 	"GET /api/ghosts/search":                      classProject,
 	"POST /api/ghosts/reviews":                    classProject,
 	"GET /api/ghosts/reviews":                     classProject,
+	"POST /api/ghosts/inventory":                  classProject,
+	"GET /api/ghosts/coverage":                    classProject,
+	"POST /api/ghosts/exemptions":                 classProject,
+	"GET /api/ghosts/exemptions":                  classProject,
+	"POST /api/ghosts/exemptions/revoke":          classProject,
 	"POST /api/coord/agents":                      classCoord,
 	"GET /api/coord/agents":                       classCoord,
 	"POST /api/coord/status":                      classCoord,
@@ -194,6 +200,14 @@ var accessRoutes = map[string]routeClass{
 	"POST /api/agent-control/{id}/events":         classAccount,
 	// Neu in Paket 7: Freigabe einer Session durch ihren Besitzer.
 	"PUT /api/sessions/{id}/share": classProject,
+	// REQ-833: Sessions je Konto und Projekt teilen. Kontodaten, bewusst nicht
+	// unter /api/sessions (dort erreicht ein Lese-Token des Projekts GETs).
+	"GET /api/account/session-sharing":           classAccount,
+	"PUT /api/account/session-sharing":           classAccount,
+	"POST /api/account/session-sharing/backfill": classAccount,
+	// REQ-833: dieselbe Einstellung für eine ganze Organisation, nur ihr Owner.
+	"GET /api/account/org-session-sharing": classAccount,
+	"PUT /api/account/org-session-sharing": classAccount,
 }
 
 // AccessRouteClasses gibt die Tabelle zur Ansicht her (Tests, Doku).

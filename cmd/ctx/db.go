@@ -22,6 +22,7 @@ const dbUsage = `usage: ctx db vacuum --db <path> [--tmpdir <dir>] [--fts-optimi
        ctx db restore --db <path> --from <backup>
        ctx db backfill-actors --db <path> [--dry-run] [--batch N] [--kind k,...] [--no-models] [--json]
        ctx db chunk-stats --db <path> [--sample N] [--json]
+       ctx db knowledge-stats --db <path> [--project <remote>] [--json]
        ctx db slim-sessions --db <path> [--dry-run] [--batch N] [--pause D] [--json]
        ctx db slim-search --db <path> [--dry-run] [--batch N] [--pause D] [--json]
        ctx db slim-text --db <path> [--dry-run] [--restore] [--batch N] [--pause D] [--json]
@@ -39,6 +40,7 @@ ghosttree_valid_utf8, which only ctx registers, so "sqlite3 <db> VACUUM" and
   restore put a backup in place of the database (server stopped)
   backfill-actors  who wrote existing entries (agent or person), only where proven
   chunk-stats  bytes of stored transcript lines per line type, from a sample
+  knowledge-stats  share of repeated findings, release rule dry run, usage spread, prompt title list; reads only
   slim-sessions  slim and pack the stored transcript lines (may run beside the server)
   slim-search    one search index over sessions, no text copies (may run beside the server)
   slim-text      empty session_chunks.text, readers derive it from the stored line (may run beside the server)
@@ -133,6 +135,8 @@ func cmdDB(args []string, stdout io.Writer) int {
 		return cmdDBBackfillActors(args[1:], stdout)
 	case "chunk-stats":
 		return cmdDBChunkStats(args[1:], stdout)
+	case "knowledge-stats":
+		return cmdDBKnowledgeStats(args[1:], stdout)
 	case "slim-sessions":
 		return cmdDBSlimSessions(args[1:], stdout)
 	case "slim-search":

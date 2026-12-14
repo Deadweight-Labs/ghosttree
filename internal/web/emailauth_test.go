@@ -428,7 +428,7 @@ func TestPasswordSetChangeSignInAndNoLeakOfAccounts(t *testing.T) {
 
 func csrfFromProfile(t *testing.T, m *mailInstance, c *http.Client) string {
 	t.Helper()
-	page := body(t, getURL(t, c, m.srv.URL+"/ui/profile"))
+	page := body(t, getURL(t, c, m.srv.URL+"/ui/settings"))
 	hit := regexp.MustCompile(`name="csrf_token" value="([0-9a-f]+)"`).FindStringSubmatch(page)
 	if hit == nil {
 		t.Fatalf("no csrf token on the profile: %s", page)
@@ -619,7 +619,7 @@ func TestProfileChangesTheAddressOnlyAfterConfirmation(t *testing.T) {
 	m.account("jonas", "alt@example.test")
 	c := m.signInByCode("alt@example.test")
 	csrf := csrfFromProfile(t, m, c)
-	page := body(t, getURL(t, c, m.srv.URL+"/ui/profile"))
+	page := body(t, getURL(t, c, m.srv.URL+"/ui/settings"))
 	if !strings.Contains(page, "alt@example.test") || !strings.Contains(page, "/ui/profile/email") {
 		t.Fatalf("profile shows no address form: %s", page)
 	}
@@ -759,7 +759,7 @@ func TestOwnerMakesALoginLinkForAMember(t *testing.T) {
 		t.Fatalf("redeeming: %d", resp.StatusCode)
 	}
 	jc.Jar = cookieJar{cookies: resp.Cookies()}
-	if who := body(t, getURL(t, jc, srv.URL+"/ui/profile")); !strings.Contains(who, "jonas") {
+	if who := body(t, getURL(t, jc, srv.URL+"/ui/settings")); !strings.Contains(who, "jonas") {
 		t.Fatalf("not signed in as jonas: %s", who)
 	}
 	resp = sameOriginPostForm(t, noRedirect(), srv.URL+"/ui/login/code", url.Values{"code": {u.Query().Get("code")}})

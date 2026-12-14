@@ -10,7 +10,8 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 )
 
-var requestVolatile = regexp.MustCompile(`"(created_at|updated_at|started_at|ended_at|at)":"[^"]*"`)
+// Every timestamp is volatile: two fixtures built a second apart differ in done_at and met_at.
+var requestVolatile = regexp.MustCompile(`"([a-z_]+_at|at)":"[^"]*"`)
 
 // requestOracleBodies legt einen Auftrag mit einer lesbaren und hidden
 // verborgenen Sessions an und liefert, was ein Gast über /api/requests/{id}

@@ -51,6 +51,14 @@ type gardenTabView struct {
 	Settings   string
 	Token      string
 	Org        string
+	// The gardener is a system workflow of the tab Workflows (REQ-837): this
+	// tab keeps no run list of its own but leads there, narrowed to the system
+	// workflows. WorkflowsHref is the list of the first repository the viewer
+	// may see runs of; StateKey and Jobs say what the one switch runs.
+	WorkflowsHref  string
+	StateKey, Tone string
+	Jobs           []string
+	Warn           *wfReachWarn
 }
 
 type gardenVerdictPill struct {
@@ -60,7 +68,8 @@ type gardenVerdictPill struct {
 }
 
 type gardenRunRow struct {
-	// Href is the same run in the tab Workflows of its repository.
+	// Href is the list of the gardener's runs of the repository in the tab
+	// Workflows.
 	Href                    string
 	When, Repo, State, Cost string
 	Proposals               int
@@ -183,7 +192,7 @@ func (a *app) gardenTab(w http.ResponseWriter, r *http.Request, org store.Org) {
 	}
 	now := overviewNow().UTC()
 	if next := store.NextGardenRun(g, now); !next.IsZero() {
-		v.Next = l.dateTime(next.Local())
+		v.Next = clockText(l, next, overviewNow())
 	}
 	spent := a.store.GardenSpent(org.ID, now)
 	v.Spent, v.Budget = fmt.Sprintf("%.2f $", spent), fmt.Sprintf("%.2f $", g.BudgetMon)
@@ -191,19 +200,42 @@ func (a *app) gardenTab(w http.ResponseWriter, r *http.Request, org store.Org) {
 		v.Percent = min(100, int(spent*100/g.BudgetMon))
 	}
 	runs, _ := a.store.GardenRuns(org.ID, 30)
+	seen := map[string]bool{}
 	for _, run := range runs {
-		if pa.Role(run.Project).Role == "" {
-			continue // a restricted repository stays unnamed
+		if pa.Role(run.Project).Role == "" || seen[run.Project] {
+			continue // a restricted repository stays unnamed; one row per repository
 		}
+		seen[run.Project] = true
 		row := gardenRunRow{When: shortAge(l, now, parseTime(run.StartedAt)), Repo: lastSegment(run.Project), State: l.msg(gardenRunKeys[run.State]),
 			Cost: fmt.Sprintf("%.2f $", run.CostUSD), Proposals: run.Proposals}
-		if run.WorkflowRunID > 0 && pa.CanSeeWorkflows(run.Project) {
-			row.Href = workflowRunHref(repoHref(run.Project), run.WorkflowRunID)
+		if pa.CanSeeWorkflows(run.Project) {
+			row.Href = wfListHref(repoHref(run.Project), store.WorkflowRunFilter{Workflow: store.GardenBlock})
+			if v.WorkflowsHref == "" {
+				v.WorkflowsHref = wfListHref(repoHref(run.Project), store.WorkflowRunFilter{System: true})
+			}
 		}
 		if run.State == "failed" || run.State == "budget" {
 			row.Tone = "warn"
 		}
 		v.Runs = append(v.Runs, row)
+	}
+	v.Jobs = []string{l.msg("wf.sys.job.ghosts"), l.msg("wf.sys.job.check"), l.msg("wf.sys.job.ledger"), l.msg("wf.sys.job.idle")}
+	// The state is that of a repository the gardener covers (the first one the
+	// viewer sees runs of); the link leads to the list of the first one seen.
+	var covered string
+	for _, p := range a.orgProjects(r, org) {
+		if !pa.CanSeeWorkflows(p.Remote) {
+			continue
+		}
+		if v.WorkflowsHref == "" {
+			v.WorkflowsHref = wfListHref(repoHref(p.Remote), store.WorkflowRunFilter{System: true})
+		}
+		if covered == "" || (!wfGardenOn(g, covered) && wfGardenOn(g, p.Remote)) {
+			covered = p.Remote
+		}
+	}
+	if covered != "" {
+		v.StateKey, v.Tone, v.Warn, _ = a.wfGardenState(l, r, org, covered, g)
 	}
 	log, _ := a.store.GardenAutoLog(org.ID, 30)
 	for _, e := range log {
@@ -271,6 +303,7 @@ func (a *app) orgGardenSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.ModelAlias = strings.TrimSpace(r.FormValue("model_alias"))
+	g.Distill = r.FormValue("distill") == "1"
 	g.Repos, g.Rules = nil, nil
 	if r.FormValue("repos_all") != "1" {
 		g.Repos = r.Form["repo"]
@@ -347,7 +380,7 @@ func (a *app) gardenSettingsFor(r *http.Request, org store.Org) *gardenSettingsV
 	now := overviewNow().UTC()
 	v.Spent = fmt.Sprintf("%.2f $", a.store.GardenSpent(org.ID, now))
 	if next := store.NextGardenRun(g, now); !next.IsZero() {
-		v.Next = l.dateTime(next.Local())
+		v.Next = clockText(l, next, overviewNow())
 	}
 	return v
 }
@@ -373,6 +406,17 @@ func (a *app) gardenAutoUndo(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if err := a.undoGardenAuto(e, browserPrincipal(r).ID); err != nil {
+		http.Error(w, "could not undo", http.StatusConflict)
+		return
+	}
+	http.Redirect(w, r, "/ui/"+url.PathEscape(org.Slug)+"/gardener#auto", http.StatusSeeOther)
+}
+
+// undoGardenAuto takes back one logged automatic approval and settles the
+// result of the run it belongs to. Callers check the right first (the gardener's
+// tab and the run page of the tab Workflows).
+func (a *app) undoGardenAuto(e store.GardenAuto, actor string) (err error) {
 	switch e.TargetKind {
 	case "criterion":
 		// The rule only added a proof; the undo takes exactly that one back.
@@ -393,14 +437,14 @@ func (a *app) gardenAutoUndo(w http.ResponseWriter, r *http.Request) {
 		err = a.store.SetRegressionCover(kid, state, test)
 	}
 	if err != nil {
-		http.Error(w, "could not undo", http.StatusConflict)
-		return
+		return err
 	}
-	if err := a.store.MarkGardenAutoUndone(e.ID, browserPrincipal(r).ID); err != nil {
-		http.Error(w, "could not undo", http.StatusConflict)
-		return
+	if err := a.store.MarkGardenAutoUndone(e.ID, actor); err != nil {
+		return err
 	}
-	http.Redirect(w, r, "/ui/"+url.PathEscape(org.Slug)+"/gardener#auto", http.StatusSeeOther)
+	by, _ := store.AccountNumericID(actor)
+	_ = a.store.SettleSystemResultOfNote(e.NoteID, store.ResultAuto, store.ResultUndone, by)
+	return nil
 }
 
 // orgByID finds an organization of the viewer by its number.
@@ -458,6 +502,9 @@ func (a *app) applyGardenAuto(g store.GardenSettings) int {
 				e.OrgID, e.NoteID, e.Project, e.EnabledBy = g.OrgID, note.ID, note.Scope.Project, g.UpdatedBy
 				if _, err := a.store.RecordGardenAuto(e); err == nil {
 					applied++
+					// The result of the run it came from was settled as accepted by
+					// the confirmation; by a rule it counts as automatic.
+					_ = a.store.SettleSystemResultOfNote(note.ID, store.ResultAccepted, store.ResultAuto, g.UpdatedBy)
 				}
 			}
 		}
@@ -502,7 +549,7 @@ func (a *app) autoApprove(pa *store.ProjectAccess, g store.GardenSettings, note 
 		if err != nil {
 			return store.GardenAuto{}, false
 		}
-		_ = a.confirmGardenNote(note, by)
+		_ = a.confirmGardenNote(note, by, g.UpdatedBy)
 		return store.GardenAuto{Rule: store.GardenRuleProof, TargetKind: "criterion",
 			TargetID: strconv.FormatInt(criterion, 10) + ":" + strconv.FormatInt(evID, 10), After: evidence}, true
 	case strings.HasPrefix(note.SessionRef, gardenGhostRef) && g.HasRule(store.GardenRuleDescription):
@@ -520,7 +567,7 @@ func (a *app) autoApprove(pa *store.ProjectAccess, g store.GardenSettings, note 
 		}); err != nil {
 			return store.GardenAuto{}, false
 		}
-		_ = a.confirmGardenNote(note, by)
+		_ = a.confirmGardenNote(note, by, g.UpdatedBy)
 		return store.GardenAuto{Rule: store.GardenRuleDescription, TargetKind: "ghost", TargetID: plan.path, After: ellipsize(plan.facts.Description, 200)}, true
 	case strings.HasPrefix(note.SessionRef, gardenRegressionRef) && g.HasRule(store.GardenRuleTest):
 		plan, err := a.planCover(pa, note)
@@ -531,7 +578,7 @@ func (a *app) autoApprove(pa *store.ProjectAccess, g store.GardenSettings, note 
 		if err := a.store.SetRegressionCover(plan.pitfall.ID, plan.state, plan.test); err != nil {
 			return store.GardenAuto{}, false
 		}
-		_ = a.confirmGardenNote(note, by)
+		_ = a.confirmGardenNote(note, by, g.UpdatedBy)
 		return store.GardenAuto{Rule: store.GardenRuleTest, TargetKind: "regression", TargetID: strconv.FormatInt(plan.pitfall.ID, 10),
 			Before: strings.TrimSpace(before), After: plan.test}, true
 	}

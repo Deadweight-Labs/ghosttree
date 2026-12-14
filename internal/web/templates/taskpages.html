@@ -32,9 +32,10 @@
 
 {{define "packages"}}{{template "head" .}}{{template "nav" .}}<main class="g2 is ft"><div class="wrap">
 {{with .PackagesV}}<div class="ilayout"><div class="imain">
-{{if or .Bar.Can .Bar.Need}}<div class="sbarrow mgbar">{{template "mgbtn" (dict "Can" .Bar.Can "Need" .Bar.Need "ID" "pk-need" "Href" .NewHref "Icon" "plus" "Label" "packages.new" "Primary" true)}}</div>{{end}}
+<div class="sbarrow mgbar"><form class="sbar" method="get" action="{{.Base}}" role="search"><label class="gfield mono-in">{{mi "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{t "packages.search_hint"}}" aria-label="{{t "packages.search_label"}}" autocomplete="off" spellcheck="false"></label><button class="sr">{{t "issues.search_go"}}</button></form>{{if or .Bar.Can .Bar.Need}}{{template "mgbtn" (dict "Can" .Bar.Can "Need" .Bar.Need "ID" "pk-need" "Href" .NewHref "Icon" "plus" "Label" "packages.new" "Primary" true)}}{{end}}</div>
+{{template "uiproblems" .Unsupported}}
 {{if .Form}}{{template "packageform" (dict "Form" .Form "Token" .Bar.Token "Open" .PanelOpen "Close" .Base)}}{{end}}
-<div class="box"><div class="box-h lh">{{range .Tabs}}<a class="tab{{if .On}} on{{end}}" href="{{.Href}}">{{mi .Icon}}<span><span class="n">{{.Count}}</span> {{t .Label}}</span></a>{{end}}{{if .Branch}}<span class="sp"></span><a class="chip br" href="{{.ClearHref}}" title="{{t "packages.clear_branch"}}">{{mi "branch"}}{{.Branch}}{{mi "x"}}</a>{{end}}</div>
+<div class="box"><div class="box-h lh">{{template "uistates" .Tabs}}{{if .Branch}}<span class="sp"></span><a class="chip br" href="{{.ClearHref}}" title="{{t "packages.clear_branch"}}">{{mi "branch"}}{{.Branch}}{{mi "x"}}</a>{{end}}</div>
 {{if .Rows}}{{range .Rows}}{{template "uirow" .}}
 {{end}}{{else if eq .EmptyKey "packages.empty"}}{{if .Bar.Can}}{{template "emptyact" (dict "Class" "empty" "Text" (t "packages.empty") "Action" (t "packages.new") "Href" .NewHref "Primary" true)}}{{else}}{{template "emptyact" (dict "Class" "empty" "Text" (t "packages.empty"))}}{{end}}
 {{else if .Branch}}{{template "emptyact" (dict "Class" "empty" "Text" (t .EmptyKey) "Action" (t "packages.all_branches") "Href" .ClearHref)}}
@@ -66,9 +67,7 @@
 </div>
 <aside class="side" aria-label="{{t "packages.side.facts"}}">
 <div class="sblk"><h3>{{t "packages.side.state"}}</h3><div class="v"><span class="lb {{.Tone}}">{{.StateLabel}}</span></div></div>
-{{if .Branch}}<div class="sblk"><h3>{{t "packages.side.branch"}}</h3><div class="v">{{branchPill .Branch ""}}{{if .Inherited}}<span class="muted">{{t "packages.inherited" .Inherited}}</span>{{end}}</div></div>{{end}}
-{{if .PRText}}<div class="sblk"><h3>{{t "packages.side.pull"}}</h3><div class="v">{{.PRPill}}{{if .PRGitHub}}{{pillx "url" (t "packages.on_github") .PRGitHub (t "packages.on_github") .PRGitHub}}{{end}}</div></div>{{end}}
-{{if .Required}}<div class="sblk"><h3>{{t "packages.side.required"}}</h3><div class="v"><span>{{t "packages.required_open" .RequiredOpen .Required}}</span></div></div>{{end}}
+{{template "uisidebar" .Side}}
 <div class="sblk"><h3>{{t "packages.side.list"}}</h3><div class="v"><a href="{{.Base}}">{{t "packages.side.all"}}</a></div></div>
 </aside></div>
 {{end}}</div>{{template "foot" .}}{{end}}

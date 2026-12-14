@@ -111,7 +111,7 @@ func TestShellAuthAndNavigation(t *testing.T) {
 	client := login(t, srv, token)
 	resp, _ = client.Get(srv.URL + "/ui/inbox")
 	html := body(t, resp)
-	for _, want := range []string{"Inbox", "Agents", "Rooms", "Issues", "Knowledge"} {
+	for _, want := range []string{"Inbox", "Agents", "Account settings"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page missing %q", want)
 		}
@@ -145,7 +145,7 @@ func TestLoginUsesFixedReturnTarget(t *testing.T) {
 	} {
 		resp := sameOriginPostForm(t, client, srv.URL+"/ui/login", url.Values{"token": {token}, "next": {next}})
 		resp.Body.Close()
-		if got := resp.Header.Get("Location"); got != "/ui/inbox" {
+		if got := resp.Header.Get("Location"); got != "/ui/" {
 			t.Errorf("next %q redirected to %q", next, got)
 		}
 	}

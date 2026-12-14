@@ -465,7 +465,8 @@ func (p *searchPlan) sizeGroup(g *searchGroup) {
 	g.Count = strconv.Itoa(g.Total)
 	g.TotalLabel = p.l.msg("search.total", g.Total)
 	if g.Capped {
-		g.Count += "+"
+		// The real number is not known: the facet shows none.
+		g.Count = ""
 		g.TotalLabel = p.l.msg("search.total_capped", g.Total)
 	}
 	if len(g.Hits) > p.shown {
@@ -493,7 +494,7 @@ func allCount(groups []searchGroup) string {
 		capped = capped || g.Capped
 	}
 	if capped {
-		return strconv.Itoa(total) + "+"
+		return ""
 	}
 	return strconv.Itoa(total)
 }
@@ -603,7 +604,7 @@ func (a *app) searchRequests(ctx context.Context, l lang, st *store.Store, pa *s
 		of := facts[h.Request.ID]
 		of.Parents, of.Blocks = readable(of.Parents), readable(of.Blocks)
 		facts[h.Request.ID] = of
-		if sl.qualified && !sl.q.Match(factsOf(pa, query.KindRequest, h.Request.ID, h.Request.State, h.Request.Type, h.Request.Scope.Project, h.Request.Person, "", h.Request.CreatedAt, h.Request.UpdatedAt, of)) {
+		if sl.qualified && !sl.q.Match(factsOf(pa, query.KindRequest, h.Request.ID, h.Request.State, h.Request.Type, h.Request.Scope.Project, h.Request.Person, "", h.Request.CreatedAt, h.Request.UpdatedAt, of).WithClosed(h.Request.ClosedAt())) {
 			continue
 		}
 		kept = append(kept, h)

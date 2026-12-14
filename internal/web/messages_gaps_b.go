@@ -19,7 +19,7 @@ var messagesGapsB = map[string]string{
 	// Labels on an object
 	"labels.add":     "Add a label",
 	"labels.add_btn": "Add",
-	"labels.none":    "None yet",
+	"labels.none":    "None",
 	"labels.remove":  "Remove label %s",
 	// Search: qualifiers, quick filters, notices
 	"search.err.unknown":         "The qualifier %[1]s is not known. Known qualifiers: %[2]s.",
@@ -104,12 +104,12 @@ var messagesGapsB = map[string]string{
 	// History entries that had no words yet
 	"requests.act.request_reopened":    "Issue reopened",
 	"requests.act.criterion_reopened":  "Requirement reopened",
-	"requests.act.relation_taken_over": "Link taken over into a work package",
+	"requests.act.relation_taken_over": "Link taken over into a package",
 	"requests.act.pr_merged":           "Pull request merged",
 	"issue.ev.reopened":                "reopened the issue",
 	"issue.ev.criterion_reopened":      "reopened %s",
 	"issue.ev.criterion_reopened_any":  "reopened a requirement",
-	"issue.ev.relation_taken_over":     "took a link over into the work package",
+	"issue.ev.relation_taken_over":     "took a link over into the package",
 	"issue.ev.pr_merged":               "pull request %s was merged",
 	"issue.ev.pr_merged_any":           "a pull request was merged",
 }
@@ -124,7 +124,7 @@ var messagesGapsBDE = map[string]string{
 	"ideas.result.pain_link":           "Die Idee wurde angelegt, aber die Verknüpfung mit dem Pain konnte nicht gespeichert werden.",
 	"labels.add":                       "Label hinzufügen",
 	"labels.add_btn":                   "Hinzufügen",
-	"labels.none":                      "Noch keine",
+	"labels.none":                      "Keine",
 	"labels.remove":                    "Label %s entfernen",
 	"search.err.unknown":               "Den Qualifier %[1]s gibt es nicht. Bekannte Qualifier: %[2]s.",
 	"search.err.invalid":               "Diese Suche lässt sich nicht lesen: %s",
@@ -206,12 +206,12 @@ var messagesGapsBDE = map[string]string{
 	"runbooks.form.err.changed":        "Dieses Runbook wurde geändert, während du es bearbeitet hast. Es wurde nichts gespeichert. Sieh dir Ziele und Text an, wie sie jetzt sind, und speichere dann noch einmal.",
 	"requests.act.request_reopened":    "Issue wieder geöffnet",
 	"requests.act.criterion_reopened":  "Anforderung wieder geöffnet",
-	"requests.act.relation_taken_over": "Verknüpfung in ein Arbeitspaket übernommen",
+	"requests.act.relation_taken_over": "Verknüpfung in ein Paket übernommen",
 	"requests.act.pr_merged":           "Pull Request gemergt",
 	"issue.ev.reopened":                "hat das Issue wieder geöffnet",
 	"issue.ev.criterion_reopened":      "hat %s wieder geöffnet",
 	"issue.ev.criterion_reopened_any":  "hat eine Anforderung wieder geöffnet",
-	"issue.ev.relation_taken_over":     "hat eine Verknüpfung in das Arbeitspaket übernommen",
+	"issue.ev.relation_taken_over":     "hat eine Verknüpfung in das Paket übernommen",
 	"issue.ev.pr_merged":               "Pull Request %s wurde gemergt",
 	"issue.ev.pr_merged_any":           "ein Pull Request wurde gemergt",
 }

@@ -6,7 +6,7 @@ package web
 
 func init() {
 	for _, m := range [][3]string{
-		{"wf.sum.proposed", "%d waiting for review", "%d warten auf Review"},
+		{"wf.sum.proposed", "%d waiting for review", "%d warten auf Prüfung"},
 		{"wf.sum.accepted", "%d accepted", "%d angenommen"},
 		{"wf.sum.auto", "%d applied automatically", "%d automatisch übernommen"},
 		{"wf.sum.undone", "%d undone", "%d rückgängig gemacht"},

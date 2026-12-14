@@ -1,6 +1,7 @@
 {{define "sessions"}}{{template "head" .}}{{template "nav" .}}<main class="g2 sess"><link rel="stylesheet" href="{{asset "ui-sessions.css"}}"><div class="wrap">
 {{with .SessionsV}}{{with $.Shell.Tabs}}{{if not $.Repo}}<div class="segrow"><nav class="gseg seg" aria-label="{{t $.Shell.TabsLabel}}">{{range .}}<a data-tab="{{.Key}}" href="{{.Href}}"{{if .Current}} class="on" aria-current="page"{{end}}>{{t .Label}}</a>{{end}}</nav></div>{{end}}{{end}}
-<form class="sbar" method="get" action="/ui/sessions" role="search"><label class="gfield mono-in">{{mi "search"}}<input id="sess-q" type="search" name="q" value="{{.Q}}" placeholder="{{t "sessions.search_placeholder"}}" aria-label="{{t "sessions.search_label"}}" autocomplete="off" spellcheck="false" data-sessions-search></label>{{if .Q}}<a class="gbtn" href="{{.ClearHref}}">{{t "sessions.clear_search"}}</a>{{end}}{{if .Kind}}<input type="hidden" name="kind" value="{{.Kind}}">{{end}}<button class="sr">{{t "sessions.apply"}}</button></form>
+<form class="sbar" method="get" action="/ui/sessions" role="search"><label class="gfield mono-in">{{mi "search"}}<input id="sess-q" type="search" name="q" value="{{.Q}}" placeholder="{{t "sessions.search_placeholder"}}" aria-label="{{t "sessions.search_label"}}" autocomplete="off" spellcheck="false" data-sessions-search></label>{{if .Q}}<a class="gbtn" href="/ui/sessions">{{t "sessions.clear_search"}}</a>{{end}}{{if .Kind}}<input type="hidden" name="kind" value="{{.Kind}}">{{end}}<button class="sr">{{t "sessions.apply"}}</button></form>
+{{template "uiproblems" .Unsupported}}
 {{if .Indexing}}<p class="callout" role="status">{{mi "tri"}}<span>{{.Indexing}}</span></p>{{end}}
 {{if .Searching}}
 <section class="box" aria-label="{{t "sessions.results"}}">
@@ -18,19 +19,13 @@
 {{else}}
 {{if .Empty}}<div class="box"><div class="box-empty">{{if .Guest}}<span>{{t "sessions.empty_guest"}}</span>{{else}}<span>{{.EmptyHint.Text}}</span><a class="gbtn pri" href="{{.EmptyHint.Href}}">{{.EmptyHint.Action}}</a>{{end}}</div></div>
 {{else}}
-<form class="box" method="get" action="/ui/sessions"><div class="box-h lh"><span class="t">{{mi "term"}} {{t "sessions.n_sessions" .Total}}</span>{{if .LiveCount}}<span class="tab">{{mi "play"}}{{t "sessions.n_live" .LiveCount}}</span>{{end}}<span class="sp"></span>
-<div class="gfilters">{{range .Selects}}<select class="gfield quiet" name="{{.Name}}" aria-label="{{.Label}}" data-autosubmit><option value="">{{.Label}}</option>{{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{end}}
-{{if .ShowMine}}<nav class="seg" aria-label="{{t "sessions.owner_filter"}}"><a href="{{.EveryoneHref}}"{{if not .Mine}} class="on" aria-current="true"{{end}}>{{t "sessions.everyone"}}</a><a href="{{.MineHref}}"{{if .Mine}} class="on" aria-current="true"{{end}}>{{t "sessions.mine"}}</a></nav>{{end}}</div>
-{{if .Q}}<input type="hidden" name="q" value="{{.Q}}">{{end}}{{if .Kind}}<input type="hidden" name="kind" value="{{.Kind}}">{{end}}<noscript><button class="gbtn sm">{{t "sessions.apply"}}</button></noscript></div>
+<div class="box"><div class="box-h lh">{{template "uistates" .Tabs2}}<span class="sp"></span>{{template "uifilters" .Menus}}</div>
 {{if .NoMatch}}<div class="empty"><span>{{t "sessions.no_match"}}</span><a class="gbtn sm" href="{{.ClearFilters}}">{{t "sessions.clear_filters"}}</a></div>{{end}}
 {{range .Days}}<div class="sday">{{.Label}}</div>
-{{range .Rows}}<div class="row srow{{if .Private}} is-private{{end}}"><span class="st {{if .Live}}open{{else}}closed{{end}}" role="img" aria-label="{{if .Live}}{{t "sessions.live"}}{{else}}{{t "sessions.state.done"}}{{end}}" title="{{if .Live}}{{t "sessions.live"}}{{else}}{{t "sessions.state.done"}}{{end}}">{{if .Live}}{{mi "play"}}{{else}}{{mi "done"}}{{end}}</span>
-<div class="sinfo"><div class="stt">{{avatarX "lg" .Kind "" .Owner false}}{{if .Href}}<a class="title rl" href="{{.Href}}">{{.Title}}</a>{{else}}<span class="title">{{.Title}}</span>{{end}}</div>
-<div class="meta">{{if .Machine}}{{if .MachineHref}}<a class="mono" href="{{.MachineHref}}">{{.Machine}}</a>{{else}}<span class="mono">{{.Machine}}</span>{{end}}{{end}}{{if .Branch}}{{branchPill .Branch ""}}{{end}}{{if .Duration}}<span class="dur">{{mi "clock"}}{{.Duration}}</span>{{end}}{{if and (not .Machine) (not .Branch)}}<span>{{.Meta}}</span>{{end}}{{range .Areas}}{{pillx "folder" (printf "%s/" .) "" . ""}}{{end}}{{range .Linked}}{{if .Pill}}{{.Pill}}{{else if .Href}}<a class="chip ar" href="{{.Href}}">{{.Text}}</a>{{else}}<span class="chip ar">{{.Text}}</span>{{end}}{{end}}</div></div>
-<div class="stime"><time datetime="{{.Stamp}}" data-clock>{{.Time}}</time></div></div>
+{{range .Rows}}{{template "uirow" .}}
 {{end}}{{end}}
 {{if .Next}}<a class="morelink" href="{{.Next}}">{{t "sessions.show_older"}}</a>{{end}}
-</form>
+</div>
 {{end}}
 {{end}}
 {{end}}
@@ -76,6 +71,7 @@
 {{if .Project}}<div class="sblk"><h3>{{t "sessions.side.project"}}</h3><div class="v"><span class="mono">{{.Project}}</span>{{if .Branch}}<span class="sub mono">{{.Branch}}</span>{{end}}</div></div>{{end}}
 {{if .Side.Areas}}<div class="sblk"><h3>{{t "sessions.side.areas"}}</h3><div class="v pills">{{range .Side.Areas}}{{.}}{{end}}</div></div>{{end}}
 {{if .Side.Issues}}<div class="sblk"><h3>{{t "sessions.side.issues"}}</h3><div class="v pills">{{range .Side.Issues}}{{.}}{{end}}</div></div>{{end}}
+{{if .Side.Outcome}}<div class="sblk"><h3>{{t "sessions.side.outcome"}}</h3><div class="v">{{.Side.Outcome}}</div></div>{{end}}
 {{if .Side.Made}}<div class="sblk"><h3>{{t "sessions.side.made"}}</h3><div class="v made">{{range .Side.Made}}<span>{{mi .Icon}}{{.Text}}</span>{{end}}</div></div>{{end}}
 {{if and .RawView .Prompts}}<div class="sblk prompts"><h3>{{t "sessions.prompts"}}</h3><ol>{{range .Prompts}}<li class="pr{{if .Current}} is-current{{end}}"><a href="{{.Href}}"><span class="pr-n">{{.N}}</span><span class="pr-t">{{.Text}}</span><span class="pr-m"><span>{{.Time}}</span><span>{{.Tools}}</span></span>{{if .Hits}}<span class="pr-hits">{{.Hits}}</span>{{end}}</a></li>{{end}}</ol>{{if .MorePrompts.Href}}<a class="pr-more" href="{{.MorePrompts.Href}}">{{.MorePrompts.Text}}</a>{{end}}</div>{{end}}
 </aside></div>

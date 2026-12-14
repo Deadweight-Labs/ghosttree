@@ -545,6 +545,35 @@ CREATE TABLE IF NOT EXISTS ghost_reviews(
   person TEXT NOT NULL DEFAULT '',
   at TEXT NOT NULL,
   PRIMARY KEY(project, path));
+-- Abdeckung der Beschreibungen (REQ-433). Eigene Tabellen aus demselben Grund wie
+-- ghost_reviews. ghost_inventory ist die Dateiliste des letzten Checkouts, der
+-- gemeldet hat; der Server hat kein Repo, aus dem er sie lesen könnte. Der
+-- Zustand eines Pfades wird aus Inventar, Beschreibungen und Ausnahmen
+-- abgeleitet, nicht gespeichert. Eine zurückgenommene Ausnahme bleibt als Zeile
+-- stehen: der nächste Agent soll die alte Begründung sehen.
+CREATE TABLE IF NOT EXISTS ghost_inventory(
+  project TEXT NOT NULL, path TEXT NOT NULL,
+  git_blob TEXT NOT NULL DEFAULT '', lines INTEGER NOT NULL DEFAULT 0,
+  drift INTEGER NOT NULL DEFAULT -1,
+  PRIMARY KEY(project, path));
+CREATE TABLE IF NOT EXISTS ghost_inventory_meta(
+  project TEXT PRIMARY KEY, branch TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ghost_exemptions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project TEXT NOT NULL, pattern TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('permanent','temporary')),
+  reason TEXT NOT NULL, person TEXT NOT NULL DEFAULT '', at TEXT NOT NULL,
+  git_blob TEXT NOT NULL DEFAULT '', expires_at TEXT NOT NULL DEFAULT '',
+  request_id INTEGER NOT NULL DEFAULT 0,
+  revoked_at TEXT NOT NULL DEFAULT '',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  -- by_lead: a lead set it; what members set is checked again whenever the file
+  -- list is replaced, and paused (not deleted) when it has become too wide.
+  by_lead INTEGER NOT NULL DEFAULT 0,
+  paused INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS ghost_exemptions_project ON ghost_exemptions(project, revoked_at);
+CREATE TABLE IF NOT EXISTS ghost_exemption_seeded(
+  project TEXT PRIMARY KEY, at TEXT NOT NULL);
 -- Vektoren für die hybride Suche (REQ-535). Eigene Tabelle und keine Spalte auf
 -- knowledge: eine neue Pflichtspalte entsteht auf einer bestehenden Datenbank
 -- nicht von selbst (#432), eine neue Tabelle bei jedem Open(). Ohne
@@ -996,7 +1025,7 @@ CREATE TABLE IF NOT EXISTS context_deliveries(
   delivered_at TEXT NOT NULL,
   PRIMARY KEY(account_id, session_key, knowledge_id, term));
 CREATE INDEX IF NOT EXISTS context_deliveries_age ON context_deliveries(delivered_at);
-`
+` + webSessionSchema
 
 func Open(path string) (*Store, error) {
 	if sqliteFilePath(path) == "" {
@@ -1213,6 +1242,10 @@ func openWithOptions(path string, options OpenOptions, seed bool) (*Store, error
 		_ = db.Close()
 		return nil, err
 	}
+	if err := ensureRequestClosure(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if err := ensureCanonicalSessionProjects(db); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -1249,6 +1282,10 @@ func openWithOptions(path string, options OpenOptions, seed bool) (*Store, error
 		return nil, err
 	}
 	if err := ensureLabelsAndIdeas(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureRetirementUndo(db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -1296,7 +1333,19 @@ func openWithOptions(path string, options OpenOptions, seed bool) (*Store, error
 		_ = db.Close()
 		return nil, err
 	}
+	if _, err := db.Exec(chronicleSchema); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(sessionShareSchema + orgSessionShareSchema); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if err := ensureWorkPackages(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureHumanTaskHidden(db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -1325,6 +1374,10 @@ func openWithOptions(path string, options OpenOptions, seed bool) (*Store, error
 		return nil, err
 	}
 	if err := ensureUsageJudge(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureKnowledgeRelease(db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

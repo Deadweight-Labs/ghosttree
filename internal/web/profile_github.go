@@ -49,7 +49,7 @@ func (a *app) githubLinkReady() bool {
 }
 
 func profileNotice(w http.ResponseWriter, r *http.Request, notice string) {
-	http.Redirect(w, r, "/ui/profile?"+url.Values{"notice": {notice}}.Encode(), http.StatusSeeOther)
+	http.Redirect(w, r, settingsHref+"?"+url.Values{"notice": {notice}}.Encode()+"#connections", http.StatusSeeOther)
 }
 
 // guestAccount: guests have no name of their own and no GitHub link either.
@@ -72,7 +72,17 @@ func (a *app) profileGitHubLink(w http.ResponseWriter, r *http.Request) {
 		profileNotice(w, r, "github_failed")
 		return
 	}
-	http.Redirect(w, r, a.prover.AuthorizeURL(state, a.callbackURL(r)), http.StatusSeeOther)
+	http.Redirect(w, r, a.linkAuthorizeURL(state, a.callbackURL(r)), http.StatusSeeOther)
+}
+
+// linkAuthorizeURL is the address that asks GitHub who the person is. It asks
+// for no scope (REQ-613 AC-8): the organization flow of the OAuth app asks for
+// read:org, and a link flow must not inherit that.
+func (a *app) linkAuthorizeURL(state, redirectURI string) string {
+	if la, ok := a.prover.(forge.LinkAuthorizer); ok {
+		return la.AuthorizeLinkURL(state, redirectURI)
+	}
+	return a.prover.AuthorizeURL(state, redirectURI)
 }
 
 // finishGitHubLink is the return from GitHub of a flow with the purpose link; the
@@ -91,7 +101,7 @@ func (a *app) finishGitHubLink(w http.ResponseWriter, r *http.Request, me string
 		profileNotice(w, r, "github_failed")
 		return
 	}
-	if err := a.store.SetAccountGitHub(me, who.Login, who.ID); err != nil {
+	if err := a.store.SetAccountGitHubVerified(me, who.Login, who.ID); err != nil {
 		profileNotice(w, r, "github_failed")
 		return
 	}

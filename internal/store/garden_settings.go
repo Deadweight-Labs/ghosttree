@@ -64,8 +64,12 @@ type GardenSettings struct {
 	// ModelAlias is the model alias of the owner the gardener's runs use
 	// (REQ-695); empty keeps the server's model.
 	ModelAlias string `json:"model_alias,omitempty"`
-	UpdatedBy  int64  `json:"updated_by,omitempty"`
-	UpdatedAt  string `json:"updated_at,omitempty"`
+	// Distill: the distiller of finished sessions works for this namespace
+	// (the system workflow ghosttree/distill-sessions). Off by default; kept in
+	// its own table, so the gardener's rows and their readers stay as they are.
+	Distill   bool   `json:"distill,omitempty"`
+	UpdatedBy int64  `json:"updated_by,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
 // DefaultGardenSettings is what a namespace gets when the gardener is first
@@ -105,6 +109,9 @@ type GardenJob struct {
 	SpentMon float64 `json:"spent_month_usd"`
 	// ModelAlias is the alias the owner chose for the gardener (REQ-695).
 	ModelAlias string `json:"model_alias,omitempty"`
+	// Cause is "merge" when the job exists because merges wait for a description
+	// (REQ-629), empty for the schedule.
+	Cause string `json:"cause,omitempty"`
 }
 
 // GardenAI is how a run of the gardener reaches its model through the model
@@ -179,6 +186,15 @@ CREATE TABLE IF NOT EXISTS garden_runs(
   state TEXT NOT NULL CHECK(state IN ('running','done','failed','budget')),
   proposals INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0,
   note TEXT NOT NULL DEFAULT '');
+-- A merge into the default branch asks for a run soon (REQ-629): the gardener
+-- describes what the merge changed, without waiting for the night. The runner
+-- stays external; this is only the wish it reads through GardenDue.
+CREATE TABLE IF NOT EXISTS garden_merge_wishes(
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL, pr INTEGER NOT NULL, merge_sha TEXT NOT NULL DEFAULT '',
+  requested_at TEXT NOT NULL, taken_at TEXT NOT NULL DEFAULT '',
+  UNIQUE(project, pr));
+CREATE INDEX IF NOT EXISTS garden_merge_wishes_open ON garden_merge_wishes(project) WHERE taken_at='';
 CREATE INDEX IF NOT EXISTS garden_runs_org ON garden_runs(org_id, id DESC);
 CREATE TABLE IF NOT EXISTS garden_auto_log(
   id INTEGER PRIMARY KEY,
@@ -196,10 +212,15 @@ CREATE TRIGGER IF NOT EXISTS garden_auto_log_no_delete BEFORE DELETE ON garden_a
 `
 
 func ensureGardenSettings(db *sql.DB) error {
-	if _, err := db.Exec(gardenSettingsSchema); err != nil {
+	if _, err := db.Exec(gardenSettingsSchema + distillSettingsSchema); err != nil {
 		return err
 	}
 	if err := addColumnIfMissing(db, "garden_runs", "workflow_run_id", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	// "merge" for a run a merge asked for; such a run does not count as the
+	// scheduled one, or a merge in the morning would skip the night.
+	if err := addColumnIfMissing(db, "garden_runs", "cause", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	// The model alias the gardener's runs use (REQ-695); empty keeps the
@@ -234,8 +255,11 @@ const gardenSettingsCols = `org_id, enabled, frequency, at_minute, weekday, repo
 func gardenSettingsTx(q rowQuerier, orgID int64) (GardenSettings, bool) {
 	g, err := scanGardenSettings(q.QueryRow(`SELECT `+gardenSettingsCols+` FROM garden_settings WHERE org_id=?`, orgID))
 	if err != nil {
-		return DefaultGardenSettings(orgID), false
+		d := DefaultGardenSettings(orgID)
+		d.Distill = distillOnTx(q, orgID)
+		return d, false
 	}
+	g.Distill = distillOnTx(q, orgID)
 	return g, true
 }
 
@@ -283,6 +307,11 @@ func (s *Store) SetGardenSettings(actorPrincipal string, in GardenSettings) erro
 		in.OrgID, boolInt(in.Enabled), in.Frequency, in.AtMinute, in.Weekday, strings.Join(in.Repos, "\n"), in.BudgetRun, in.BudgetMon,
 		strings.Join(in.Rules, "\n"), actor, now(), in.ModelAlias)
 	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO distill_settings(org_id,enabled,updated_by,updated_at) VALUES(?,?,?,?)
+		ON CONFLICT(org_id) DO UPDATE SET enabled=excluded.enabled, updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+		in.OrgID, boolInt(in.Distill), actor, now()); err != nil {
 		return err
 	}
 	// The gardener is a service: it works only where a project names it. The
@@ -470,7 +499,7 @@ func (s *Store) GardenDue(t time.Time) ([]GardenJob, error) {
 			continue
 		}
 		var last string
-		_ = s.db.QueryRow(`SELECT COALESCE(MAX(started_at),'') FROM garden_runs WHERE org_id=?`, g.OrgID).Scan(&last)
+		_ = s.db.QueryRow(`SELECT COALESCE(MAX(started_at),'') FROM garden_runs WHERE org_id=? AND cause<>'merge'`, g.OrgID).Scan(&last)
 		if last != "" && last >= slot.Format(time.RFC3339) {
 			continue
 		}
@@ -507,7 +536,95 @@ func (s *Store) GardenDue(t time.Time) ([]GardenJob, error) {
 			out = append(out, job)
 		}
 	}
+	for _, g := range all {
+		if job, ok := s.mergeDueJob(g, t, out); ok {
+			out = append(out, job)
+		}
+	}
 	return out, nil
+}
+
+const (
+	// mergeSettle lets a merge sit before a run is asked for, so a few merges in
+	// a row make one run.
+	mergeSettle = 5 * time.Minute
+	// mergeGap is the least time between two runs a merge asked for in one
+	// repository: each run costs, and the next one takes what came since.
+	mergeGap = 30 * time.Minute
+)
+
+// mergeDueJob is the job for the repositories of a namespace that have a merge
+// waiting (REQ-629): switched on, budget left, and not already in a scheduled
+// job of this call. It counts as the gardener's own start, not the schedule's.
+func (s *Store) mergeDueJob(g GardenSettings, t time.Time, scheduled []GardenJob) (GardenJob, bool) {
+	spent := s.gardenSpent(g.OrgID, t)
+	if g.BudgetMon > 0 && spent >= g.BudgetMon {
+		return GardenJob{}, false
+	}
+	o, err := orgByIDTx(s.db, g.OrgID)
+	if err != nil {
+		return GardenJob{}, false
+	}
+	rows, err := s.db.Query(`SELECT w.project FROM garden_merge_wishes w JOIN projects p ON p.remote=w.project
+		WHERE w.taken_at='' AND w.requested_at<=? AND p.org_id=? AND p.archived_at=''
+		GROUP BY w.project ORDER BY w.project LIMIT ?`, t.Add(-mergeSettle).UTC().Format(time.RFC3339), g.OrgID, maxListRows)
+	if err != nil {
+		return GardenJob{}, false
+	}
+	var wished []string
+	for rows.Next() {
+		var r string
+		if rows.Scan(&r) == nil {
+			wished = append(wished, r)
+		}
+	}
+	rows.Close()
+	job := GardenJob{OrgID: g.OrgID, Slug: o.Slug, BudgetRun: g.BudgetRun, BudgetMon: g.BudgetMon, SpentMon: spent, ModelAlias: g.ModelAlias, Cause: GardenCauseMerge}
+	gardener := s.GardenerAccountID()
+	for _, r := range wished {
+		if len(g.Repos) > 0 && !slices.Contains(g.Repos, r) {
+			continue
+		}
+		if gardener <= 0 || projectRoleTx(s.db, r, gardener).Role == "" {
+			continue
+		}
+		dup := false
+		for _, sj := range scheduled {
+			if sj.OrgID == g.OrgID && slices.Contains(sj.Projects, r) {
+				dup = true
+			}
+		}
+		var recent int
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM garden_runs WHERE project=? AND started_at>?`, r, t.Add(-mergeGap).UTC().Format(time.RFC3339)).Scan(&recent)
+		if !dup && recent == 0 {
+			job.Projects = append(job.Projects, r)
+		}
+	}
+	return job, len(job.Projects) > 0
+}
+
+// scheduleDue: a scheduled start has passed since the last scheduled run.
+func (s *Store) scheduleDue(g GardenSettings, t time.Time) bool {
+	slot := lastGardenSlot(g, t)
+	if slot.IsZero() {
+		return false
+	}
+	var last string
+	_ = s.db.QueryRow(`SELECT COALESCE(MAX(started_at),'') FROM garden_runs WHERE org_id=? AND cause<>'merge'`, g.OrgID).Scan(&last)
+	return last == "" || last < slot.Format(time.RFC3339)
+}
+
+// GardenCauseMerge marks a job and a run that a merge asked for.
+const GardenCauseMerge = "merge"
+
+// recordGardenMergeTx notes that a pull request was merged into the default
+// branch, so the gardener comes soon. Only for an organization's project with
+// the gardener switched on; otherwise nobody would take the wish.
+func recordGardenMergeTx(tx *sql.Tx, project string, pr int64, sha, ts string) error {
+	_, err := tx.Exec(`INSERT OR IGNORE INTO garden_merge_wishes(project,pr,merge_sha,requested_at)
+		SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM projects p JOIN garden_settings g ON g.org_id=p.org_id AND g.enabled=1 WHERE p.remote=?)`,
+		project, pr, sha, ts, project)
+	return err
 }
 
 // gardenSpent is what the runs of this calendar month (UTC) cost.
@@ -557,13 +674,29 @@ func (s *Store) StartGardenRun(accountPrincipal string, orgID int64, project str
 	if s.db.QueryRow(`SELECT org_id FROM projects WHERE remote=?`, project).Scan(&owner) != nil || owner != orgID {
 		return 0, ErrProjectNotFound
 	}
+	scheduled := s.scheduleDue(g, time.Now())
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
 	ts := now()
-	res, err := tx.Exec(`INSERT INTO garden_runs(org_id, project, started_at, state) VALUES(?,?,?,'running')`, orgID, project, ts)
+	// A run starts with the merges waiting in the repository; they are what a
+	// merge-driven job came for, and the run's first work either way.
+	cause := ""
+	var waiting int
+	_ = tx.QueryRow(`SELECT COUNT(*) FROM garden_merge_wishes WHERE project=? AND taken_at=''`, project).Scan(&waiting)
+	// A wish only makes it a merge run when the schedule is not what brought the
+	// run: a scheduled run that finds a wish waiting is still the scheduled one.
+	if waiting > 0 {
+		if !scheduled {
+			cause = GardenCauseMerge
+		}
+		if _, err := tx.Exec(`UPDATE garden_merge_wishes SET taken_at=? WHERE project=? AND taken_at=''`, ts, project); err != nil {
+			return 0, err
+		}
+	}
+	res, err := tx.Exec(`INSERT INTO garden_runs(org_id, project, started_at, state, cause) VALUES(?,?,?,'running',?)`, orgID, project, ts, cause)
 	if err != nil {
 		return 0, err
 	}
@@ -652,6 +785,13 @@ func (s *Store) FinishGardenRun(accountPrincipal string, runID int64, state stri
 	if _, err := tx.Exec(`UPDATE garden_runs SET finished_at=?, state=?, proposals=?, cost_usd=?, note=? WHERE id=?`, ts, state, proposals, costUSD, note, runID); err != nil {
 		return err
 	}
+	// A wish is done when the run that took it is done. A failed run gives it
+	// back, so the next due check asks again; a run a budget stopped keeps it.
+	if state == "failed" {
+		if _, err := tx.Exec(`UPDATE garden_merge_wishes SET taken_at='' WHERE project=? AND taken_at=?`, project, started); err != nil {
+			return err
+		}
+	}
 	// The workflow run of the same run ends with it. The note is the runner's
 	// own line, not model text; it stays as the reason of a failed run only.
 	reason := ""
@@ -661,6 +801,15 @@ func (s *Store) FinishGardenRun(accountPrincipal string, runID int64, state stri
 	if _, err := tx.Exec(`UPDATE workflow_runs SET state=?, reason=?, cost_usd=?, result=?, finished_at=? WHERE state='running' AND id=(SELECT workflow_run_id FROM garden_runs WHERE id=?)`,
 		state, reason, costUSD, fmt.Sprintf("%d proposals", proposals), ts, runID); err != nil {
 		return err
+	}
+	// What it filed is the run's results: each entry waits on the review page,
+	// and the person's decision there settles the result (REQ-837).
+	var wrID int64
+	_ = tx.QueryRow(`SELECT workflow_run_id FROM garden_runs WHERE id=?`, runID).Scan(&wrID)
+	if wrID > 0 {
+		if _, err := recordSystemResultsTx(tx, wrID, project, started, "harness", GardenerHarness); err != nil {
+			return err
+		}
 	}
 	// Its token for the model proxy ends with it.
 	if err := revokeRunTokensTx(tx, `id=(SELECT workflow_run_id FROM garden_runs WHERE id=?)`, runID); err != nil {

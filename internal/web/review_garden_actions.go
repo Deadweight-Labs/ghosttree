@@ -466,8 +466,13 @@ func (a *app) refuseGardenAction(w http.ResponseWriter, r *http.Request, err err
 
 // confirmGardenNote closes the note as confirmed by the person, the way approving
 // it does.
-func (a *app) confirmGardenNote(note store.Knowledge, person string) error {
-	return a.store.UpdateKnowledgeFromWeb(note.ID, map[string]string{"confidence": "verified", "confirmed_by": person}, person)
+func (a *app) confirmGardenNote(note store.Knowledge, person string, by int64) error {
+	err := a.store.UpdateKnowledgeFromWeb(note.ID, map[string]string{"confidence": "verified", "confirmed_by": person}, person)
+	if err == nil {
+		// The proposal was a result of a run of the gardener (REQ-837).
+		_ = a.store.SettleSystemResultOfNote(note.ID, store.ResultProposed, store.ResultAccepted, by)
+	}
+	return err
 }
 
 // reviewMerge merges the duplicates a note of the gardener names: the newest entry
@@ -502,7 +507,7 @@ func (a *app) reviewMerge(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not save", http.StatusInternalServerError)
 		return
 	}
-	if err := a.confirmGardenNote(note, person); err != nil {
+	if err := a.confirmGardenNote(note, person, a.accountNumber(r)); err != nil {
 		http.Error(w, "could not save", http.StatusInternalServerError)
 		return
 	}
@@ -526,7 +531,7 @@ func (a *app) reviewCover(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not save", http.StatusBadRequest)
 		return
 	}
-	if err := a.confirmGardenNote(note, personOf(r)); err != nil {
+	if err := a.confirmGardenNote(note, personOf(r), a.accountNumber(r)); err != nil {
 		http.Error(w, "could not save", http.StatusInternalServerError)
 		return
 	}

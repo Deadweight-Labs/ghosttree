@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,12 +27,22 @@ type wfRunRow struct {
 	Reason               string
 	Trigger              wfTrigger
 	Result, Cost, Age    string
+	// Label is the name shown: the word of a system workflow, else Workflow.
+	Label string
+	// System marks a block the server runs itself; Manual a run a person
+	// started by hand.
+	System, Manual bool
+	// Elapsed is how long the run took, "" while it has not ended; Branch the
+	// branch its event named (only where the viewer may see the name).
+	Elapsed, Branch string
 }
 
 // wfTrigger names the event of a run and links its subject: the pull request,
 // the idea.
 type wfTrigger struct {
 	EventKey, Label, Href string
+	// DryRun marks a run that wrote nothing (REQ-832).
+	DryRun bool
 }
 
 type workflowsView struct {
@@ -41,6 +52,19 @@ type workflowsView struct {
 	// button for a new one and the switches.
 	Defs    []wfDefRow
 	CanEdit bool
+	// Side is the list of workflows on the left: the system workflows pinned,
+	// then the project's own (REQ-837).
+	SideSystem, SideDefs []wfSideItem
+	Filter               wfFilterView
+	// System is the head of a chosen system workflow, Selected the head of a
+	// chosen workflow of the project.
+	System   *wfSystemView
+	Selected *wfSelectedView
+	// TplWarns warn, before "From template", that the aliases of the templates
+	// cannot be reached.
+	TplWarns []*wfReachWarn
+	// Total is how many runs the filter lets through.
+	Total   int
 	NewHref string
 	Token   string
 	Project string
@@ -61,7 +85,12 @@ type workflowsView struct {
 // wfTemplateKeys word the templates of workflow.TemplateNames.
 var wfTemplateKeys = map[string]string{
 	"wissen-nach-merge": "wf.tpl.wissen_nach_merge", "wuensche-im-pr": "wf.tpl.wuensche_im_pr",
-	"idee-abgleich": "wf.tpl.idee_abgleich", "kriterien-aus-diskussion": "wf.tpl.kriterien_aus_diskussion",
+	"pr-review": "wf.tpl.pr_review", "pr-review-opened": "wf.tpl.pr_review_opened",
+	"idee-abgleich": "wf.tpl.idee_abgleich", "kriterien-aus-diskussion": "wf.tpl.kriterien_aus_diskussion", "merge-abschluss": "wf.tpl.merge_abschluss",
+	"branch-wissen-nach-merge": "wf.tpl.branch_wissen_nach_merge", "vorschlags-stau": "wf.tpl.vorschlags_stau",
+	"festhaenger-waechter": "wf.tpl.festhaenger_waechter", "uebergabe-bei-session-ende": "wf.tpl.uebergabe_bei_session_ende",
+	"aufraeumer": "wf.tpl.aufraeumer", "wiedervorlage": "wf.tpl.wiedervorlage", "wissens-freigabe": "wf.tpl.wissens_freigabe",
+	"wunsch-checkin": "wf.tpl.wunsch_checkin", "wunsch-taeglich": "wf.tpl.wunsch_taeglich",
 }
 
 // wfTemplateOption is one template in the choice "From template".
@@ -76,13 +105,23 @@ type workflowRunView struct {
 	// Purged is when the full text went; Kept says it never had one.
 	Purged string
 	NoText bool
-	Base   string
+	// Private: the text holds words from private sessions of other members.
+	Private bool
+	Base    string
 	// VersionHref leads to the version of a stored workflow the run ran with.
 	VersionHref  string
 	WorkflowHref string
 	// Results are what the run created or was refused (REQ-695).
 	Results []wfResultRow
-	Token   string
+	// Balance is the tally of an intake run per session (REQ-833), with the
+	// sum as its last row.
+	Balance []wfBalanceRow
+	// Review is the verdict of a run of ghosttree/pr-review (REQ-838).
+	Review *wfReviewView
+	// Verdicts are the judgements of a merge close on the open criteria of the
+	// package (REQ-834).
+	Verdicts []wfVerdictRow
+	Token    string
 	// Tools are the tool calls of an own prompt (REQ-698), from the full text.
 	Tools []wfToolRow
 	// Why says in words how a run that has no result ended (S02).
@@ -102,6 +141,9 @@ type workflowRunView struct {
 	Active bool
 	// Summary words how the results stand now (N-G), not as the run left them.
 	Summary string
+	// StartedBy names whoever started the run by hand (REQ-832); empty for a
+	// run an event caused.
+	StartedBy string
 }
 
 // wfToolRow is one tool call of the loop of an own prompt: the round, the
@@ -160,6 +202,13 @@ type wfResultRow struct {
 	Waiting bool
 	// State is the stored state, for the summary of the run.
 	State string
+	// Dry marks a result a dry run would have created (REQ-832): Title, Body and
+	// the quotes of the model, and whether every quote was found in the inputs.
+	Dry        bool
+	Title      string
+	Body       string
+	Quotes     []string
+	EvidenceOK bool
 }
 
 var wfStateLook = map[string]struct{ icon, tone, key string }{
@@ -173,9 +222,13 @@ var wfStateLook = map[string]struct{ icon, tone, key string }{
 
 var wfEventKeys = map[string]string{
 	store.EventPRMerged:             "wf.event.pr.merged",
+	store.EventPRPushed:             "wf.event.pr.pushed",
+	store.EventPROpened:             "wf.event.pr.opened",
 	store.EventIdeaCreated:          "wf.event.idea.created",
 	store.EventIdeaDiscussionClosed: "wf.event.idea.discussion_closed",
 	store.EventSchedule:             "wf.event.schedule",
+	store.EventSessionEnded:         "wf.event.session.ended",
+	store.EventSessionIdle:          "wf.event.session.idle",
 }
 
 // wfReasonKeys word the reasons the server gives; a block's own reason is
@@ -200,6 +253,7 @@ var wfReasonKeys = map[string]string{
 	store.AICapConnection: "wf.reason.cap.connection",
 	store.AICapServer:     "wf.reason.cap.server",
 	store.AICapLoan:       "wf.reason.cap.loan",
+	store.SkipMergeBudget: "wf.reason.cap.merge",
 }
 
 // wfDuration words how long a run took: seconds below two minutes, then
@@ -246,16 +300,17 @@ func wfCost(l lang, usd float64) string {
 func (a *app) wfRow(l lang, base string, run store.WorkflowRun) wfRunRow {
 	look := wfStateLook[run.State]
 	row := wfRunRow{ID: run.ID, Href: workflowRunHref(base, run.ID), Workflow: run.Workflow, StateKey: look.key, Icon: look.icon, Tone: look.tone,
-		Result: run.Result, Cost: wfCost(l, run.CostUSD), Trigger: wfTriggerOf(base, run)}
+		Result: run.Result, Cost: wfCost(l, run.CostUSD), Trigger: wfTriggerOf(base, run), Label: wfLabel(l, run.Workflow),
+		System: wfSystemKeys[run.Workflow] != "", Manual: run.Manual(), Elapsed: wfDuration(l, run.StartedAt, run.FinishedAt)}
 	row.Reason = wfReasonText(l, run.Reason)
 	if t := parseTime(run.CreatedAt); !t.IsZero() {
-		row.Age = shortAgo(l, overviewNow().UTC(), t)
+		row.Age = longAge(l, overviewNow().UTC(), t)
 	}
 	return row
 }
 
 func wfTriggerOf(base string, run store.WorkflowRun) wfTrigger {
-	t := wfTrigger{EventKey: wfEventKeys[run.EventKind]}
+	t := wfTrigger{EventKey: wfEventKeys[run.EventKind], DryRun: run.DryRun}
 	switch run.SubjectKind {
 	case "pr":
 		t.Label, t.Href = "#"+run.SubjectID, base+"/pulls/"+run.SubjectID
@@ -274,7 +329,8 @@ func (a *app) workflowsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pa := a.access(r)
-	runs, err := pa.WorkflowRuns(rv.Project, store.WorkflowRunFilter{Limit: 200})
+	f := wfListParams(pa, rv.Project, r.URL.Query())
+	runs, err := pa.WorkflowRuns(rv.Project, f)
 	if err != nil {
 		if errors.Is(err, store.ErrAccessNotFound) || errors.Is(err, store.ErrAccessForbidden) {
 			http.NotFound(w, r)
@@ -283,8 +339,22 @@ func (a *app) workflowsPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	v := &workflowsView{Defs: a.workflowDefRows(l, pa, rv.Href, rv.Project), CanEdit: pa.CanEditWorkflows(rv.Project),
+	defs := a.workflowDefRows(l, r, pa, rv.Href, rv.Project)
+	v := &workflowsView{Defs: defs, CanEdit: pa.CanEditWorkflows(rv.Project),
 		NewHref: rv.Href + "/workflows/" + workflowNew, Token: csrfOf(r), Project: rv.Project}
+	last, _ := a.store.LastWorkflowRuns(rv.Project)
+	v.SideSystem = a.wfSystemSide(l, r, rv.Href, rv.Project, f, last)
+	v.SideDefs = a.wfSideDefs(l, r, rv.Href, f, defs)
+	v.Filter = a.wfFilterFor(l, pa, rv.Href, rv.Project, f, defs)
+	if _, isSystem := wfSystemKeys[f.Workflow]; isSystem {
+		v.System = a.wfSystemHead(l, r, rv.Project, f.Workflow)
+	} else if f.Workflow != "" {
+		for _, d := range defs {
+			if d.Name == f.Workflow {
+				v.Selected = &wfSelectedView{Def: d, Warn: d.Reach, Blocked: d.Blocked}
+			}
+		}
+	}
 	if !v.CanEdit {
 		v.Need = roleNeededShort(l, roleNeededOf(pa.Check(rv.Project, store.ResWorkflow, store.ActEdit, store.Object{})))
 	}
@@ -294,12 +364,25 @@ func (a *app) workflowsPage(w http.ResponseWriter, r *http.Request) {
 				v.Templates = append(v.Templates, wfTemplateOption{Name: t, Key: key})
 			}
 		}
+		v.TplWarns = a.wfTemplateWarns(l, r, rv.Project)
+		// The head of a chosen workflow says the same already; once is enough.
+		var head string
+		switch {
+		case v.System != nil && v.System.Warn != nil:
+			head = v.System.Warn.Text
+		case v.Selected != nil && v.Selected.Warn != nil:
+			head = v.Selected.Warn.Text
+		}
+		v.TplWarns = slices.DeleteFunc(v.TplWarns, func(w *wfReachWarn) bool { return w.Text == head })
 	}
 	for _, run := range runs {
-		v.Rows = append(v.Rows, a.wfRow(l, rv.Href, run))
+		row := a.wfRow(l, rv.Href, run)
+		row.Branch = pa.BranchView(rv.Project, run.Branch)
+		v.Rows = append(v.Rows, row)
 	}
+	v.Total = len(v.Rows)
 	v.Empty = len(v.Rows) == 0 && len(v.Defs) == 0
-	if v.Waiting = a.store.WorkflowProposalsWaiting(rv.Project); v.Waiting > 0 && reviews(pa.Role(rv.Project)) {
+	if v.Waiting = a.store.WorkflowProposalsWaitingFor(rv.Project, pa.ViewerAccount()); v.Waiting > 0 && reviews(pa.Role(rv.Project)) {
 		v.ReviewHref = rv.Href + "/review"
 	} else if v.Waiting > 0 {
 		if v.ReviewNeed = reviewNeedLine(l, pa, rv.Project); v.ReviewNeed == "" {
@@ -334,6 +417,7 @@ func (a *app) workflowRunPage(w http.ResponseWriter, r *http.Request, remote, id
 		}
 		return ""
 	}
+	v.Branch = pa.BranchView(remote, run.Branch)
 	v.Started, v.Finished = stamp(run.StartedAt), stamp(run.FinishedAt)
 	v.Duration = wfDuration(l, run.StartedAt, run.FinishedAt)
 	v.NoCall = run.CostUSD == 0 && run.Connection == ""
@@ -346,7 +430,17 @@ func (a *app) workflowRunPage(w http.ResponseWriter, r *http.Request, remote, id
 		}
 		v.WorkflowHref = workflowHref(remote, run.Workflow)
 	}
-	v.Results, v.Token = a.wfResultRows(r, pa, remote, run.ID), csrfOf(r)
+	if run.DryRun {
+		v.Results, v.Token = a.wfDryResultRows(pa, remote, run.ID, reviews(pa.Role(remote))), csrfOf(r)
+	} else {
+		v.Results, v.Token = a.wfResultRows(r, pa, remote, run.ID), csrfOf(r)
+	}
+	v.Balance = a.wfBalanceRows(l, pa, run.ID)
+	v.Review = a.wfReviewOf(l, remote, run.ID)
+	v.Verdicts = a.wfVerdictRows(pa, remote, run.ID)
+	if run.Manual() {
+		v.StartedBy = a.wfStartedBy(run.StartedBy)
+	}
 	for _, res := range v.Results {
 		if res.Waiting {
 			v.Waiting++
@@ -367,6 +461,9 @@ func (a *app) workflowRunPage(w http.ResponseWriter, r *http.Request, remote, id
 		}
 	}
 	switch {
+	case text != nil && text.Hidden:
+		// The run read private sessions of other members (REQ-833).
+		v.Private = true
 	case text != nil:
 		v.Inputs, v.Output, v.Tools = text.Inputs, text.Output, wfToolRows(text.Tools)
 	case run.TextPurgedAt != "":

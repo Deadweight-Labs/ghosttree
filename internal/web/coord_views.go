@@ -1348,10 +1348,7 @@ func coordClock(l lang, raw string) string {
 		return raw
 	}
 	local := parsed.In(time.Local)
-	if local.YearDay() == time.Now().YearDay() && local.Year() == time.Now().Year() {
-		return local.Format("15:04")
-	}
-	return l.dateTime(local)
+	return clockText(l, local, time.Now())
 }
 
 // coordWaiting words how long an open request has been waiting.

@@ -89,8 +89,8 @@ func (s *Store) RerunWorkflowRun(actorPrincipal string, id int64) (WorkflowRun, 
 		return WorkflowRun{}, err
 	}
 	evID, _ := res.LastInsertId()
-	res, err = tx.Exec(`INSERT INTO workflow_runs(org_id,project,workflow,trigger_id,event_id,chain_depth,state,created_at) VALUES(?,?,?,?,?,?,?,?)`,
-		old.OrgID, old.Project, old.Workflow, old.TriggerID, evID, old.ChainDepth, RunQueued, ts)
+	res, err = tx.Exec(`INSERT INTO workflow_runs(org_id,project,workflow,trigger_id,event_id,chain_depth,state,created_at,dry_run,started_by) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		old.OrgID, old.Project, old.Workflow, old.TriggerID, evID, old.ChainDepth, RunQueued, ts, boolInt(old.DryRun), actorPrincipal)
 	if err != nil {
 		return WorkflowRun{}, err
 	}
@@ -116,12 +116,22 @@ func (a *ProjectAccess) RerunWorkflowRun(project string, id int64) (WorkflowRun,
 }
 
 // WorkflowProposalsWaiting counts the results of a project's runs that wait
-// for a person on the review page.
+// for a person on the review page and that every member reads: not those taken
+// from somebody's private session (REQ-833).
 func (s *Store) WorkflowProposalsWaiting(project string) int {
 	if s.reader != nil {
 		return s.reader.WorkflowProposalsWaiting(project)
 	}
+	return s.WorkflowProposalsWaitingFor(project, 0)
+}
+
+// WorkflowProposalsWaitingFor is that count for one viewer, who reads the
+// proposals from their own private sessions as well.
+func (s *Store) WorkflowProposalsWaitingFor(project string, viewer int64) int {
+	if s.reader != nil {
+		return s.reader.WorkflowProposalsWaitingFor(project, viewer)
+	}
 	var n int
-	_ = s.db.QueryRowContext(s.ctx(), `SELECT COUNT(*) FROM workflow_run_results WHERE project=? AND state=?`, project, ResultProposed).Scan(&n)
+	_ = s.db.QueryRowContext(s.ctx(), `SELECT COUNT(*) FROM workflow_run_results WHERE project=? AND state=? AND (owner=0 OR owner=?)`, project, ResultProposed, viewer).Scan(&n)
 	return n
 }

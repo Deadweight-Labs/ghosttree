@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"time"
 )
 
@@ -54,4 +55,26 @@ func (s *Store) CreateGardenSessionToken(accountPrincipal, project string) (stri
 		return "", err
 	}
 	return token, tx.Commit()
+}
+
+// GardenEnabledFor says whether the gardener's switch is on for a project: its
+// namespace has the gardener on and the project is among those it covers (none
+// named: all). Only the gardener's account asks. "ctx garden check-knowledge"
+// warns, without --force, when the answer is no (REQ-837).
+func (s *Store) GardenEnabledFor(accountPrincipal, project string) (bool, error) {
+	if s.reader != nil {
+		return s.reader.GardenEnabledFor(accountPrincipal, project)
+	}
+	if err := s.requireGardener(accountPrincipal); err != nil {
+		return false, err
+	}
+	var orgID int64
+	if s.db.QueryRow(`SELECT org_id FROM projects WHERE remote=?`, project).Scan(&orgID) != nil {
+		return false, ErrProjectNotFound
+	}
+	g, ok := gardenSettingsTx(s.db, orgID)
+	if !ok || !g.Enabled {
+		return false, nil
+	}
+	return len(g.Repos) == 0 || slices.Contains(g.Repos, project), nil
 }

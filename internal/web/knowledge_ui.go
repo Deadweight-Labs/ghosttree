@@ -105,7 +105,7 @@ func reviewRows(l lang, garden *gardenView, cards []knowledgeCard) []rvRow {
 // agents. The current one follows ?source=.
 func reviewTabs(r *http.Request, l lang, gardener, agents int, source string) []knTab {
 	mk := func(label, src string, n int) knTab {
-		return knTab{Label: l.msg(label), Href: withQuery(r, map[string]string{"source": src}), Count: countText(n), Current: source == src}
+		return knTab{Label: l.msg(label), Href: withQuery(r, map[string]string{"source": src}), Count: zeroless(strconv.Itoa(n)), Current: source == src}
 	}
 	return []knTab{mk("review.tab.all", "", gardener+agents), mk("review.tab.gardener", "gardener", gardener), mk("review.tab.agents", "agents", agents)}
 }
@@ -142,7 +142,7 @@ func contextLines(text, delivered string) []contextLine {
 	return out
 }
 
-// pendingFor counts the entries waiting for review that the viewer may see.
+// pendingFor counts the entries waiting for review that the viewer may see (at most reviewShown).
 func (a *app) pendingFor(pa *store.ProjectAccess, project string) int {
 	pend, err := a.store.PendingKnowledge(project, a.overfetch(reviewShown), pa.Viewer())
 	if err != nil {
@@ -151,15 +151,25 @@ func (a *app) pendingFor(pa *store.ProjectAccess, project string) int {
 	return len(keep(pend, reviewShown, pa.CanSeeKnowledge))
 }
 
-// knowledgeCountText is the number of live entries the viewer sees in the
-// project (all projects when empty), as the tab shows it.
+// pendingCount is the number of entries waiting for review that the viewer may see; ok is false when the scan came
+// back full and the real number is not known.
+func (a *app) pendingCount(pa *store.ProjectAccess, project string) (n int, ok bool) {
+	pend, err := a.store.PendingKnowledge(project, scanKnowledge, pa.Viewer())
+	if err != nil || len(pend) >= scanKnowledge {
+		return 0, false
+	}
+	return len(keep(pend, 0, pa.CanSeeKnowledge)), true
+}
+
+// knowledgeCountText is the number of live entries the viewer sees in the project (all projects when empty), "0"
+// for none and "" when the scan came back full.
 func (a *app) knowledgeCountText(pa *store.ProjectAccess, project string) string {
-	found, err := a.store.BrowseKnowledge(project, "", "", a.overfetch(repoCountAt), pa.Viewer())
-	if err != nil {
+	found, err := a.store.BrowseKnowledge(project, "", "", scanKnowledge, pa.Viewer())
+	if err != nil || len(found) >= scanKnowledge {
 		return ""
 	}
-	return countText(len(keep(found, repoCountAt, func(k store.Knowledge) bool {
-		return pa.CanSeeKnowledge(k) && (k.Status == "active" || k.Status == "stale")
+	return strconv.Itoa(len(keep(found, 0, func(k store.Knowledge) bool {
+		return pa.CanSeeKnowledge(k) && (k.Status == "active" || k.Status == "stale") && !isProposal(k)
 	})))
 }
 
@@ -255,6 +265,8 @@ type contextView struct {
 	Size    string
 	Waiting int
 	Segs    []knSeg
+	// EntriesHref is the list of entries, the next step of an empty page; "" when the viewer has no project to list.
+	EntriesHref string
 	// DeliveredHref and PreviewHref are the two views, Review the page behind "n to review".
 	DeliveredHref, PreviewHref, ReviewHref string
 	// Described are the newest descriptions of files and folders of the project (the ghosts an agent gets with a
@@ -301,7 +313,7 @@ func (a *app) describedPaths(r *http.Request, pa *store.ProjectAccess, project s
 func (a *app) contextPage(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	project := a.projectParam(r)
-	r = a.repoScopedChosen(r, project, "knowledge")
+	r = a.repoScopedChosen(r, project, "context")
 	preview := r.URL.Query().Get("preview") == "1"
 	view := &contextView{Project: project, Preview: preview}
 	if project == "" {
@@ -369,6 +381,9 @@ func (a *app) contextPage(w http.ResponseWriter, r *http.Request) {
 	view.PreviewHref = withQuery(r, map[string]string{"preview": "1"})
 	view.ReviewHref = knowledgeSub(r, project, "/ui/review", "/review")
 	view.Segs = a.knowledgeSegs(r, pa, l, project, "context", a.knowledgeCountText(pa, project))
+	if project != "" {
+		view.EntriesHref = knowledgeBase(r, project)
+	}
 	view.Described, view.DescribedN = a.describedPaths(r, pa, project)
 	view.CodeHref = repoHref(project)
 	a.renderBrowser(w, r, "context", pageData{Title: l.msg("context.title"), ContextV: view})

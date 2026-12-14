@@ -135,7 +135,9 @@ func TestGermanDatesAndAges(t *testing.T) {
 		{langDE.date(at, false), "4. Mär"},
 		{langDE.date(at, true), "4. Mär 2026"},
 		{langDE.weekdayDate(at), "Mi 4. Mär"},
-		{langDE.dateTime(at), "4. Mär 15:30"},
+		{clockText(langDE, at.Local(), at.Local().AddDate(0, 0, 2)), "4. Mär " + at.Local().Format("15:04")},
+		{clockText(langDE, at.Local(), at.Local().AddDate(1, 0, 0)), "4. Mär 2026 " + at.Local().Format("15:04")},
+		{clockText(langEN, at.Local(), at.Local()), at.Local().Format("15:04")},
 		{langEN.weekdayDate(at), "Wed 4 Mar"},
 		{langEN.date(at, true), "4 Mar 2026"},
 		{shortAge(langDE, at.Add(90*time.Minute), at), "1 Std."},
@@ -166,7 +168,7 @@ func TestGermanServerTranslatesPublicAndAccountPages(t *testing.T) {
 	deClient, enClient := login(t, de, token), login(t, en, enToken)
 	for _, path := range []string{
 		"/join/x", "/join/pair", "/ui/login/code", "/ui/device", "/ui/account/tokens",
-		"/ui/profile", "/ui/sessions", "/ui/agents", "/ui/inbox",
+		"/ui/settings", "/ui/sessions", "/ui/agents", "/ui/inbox",
 	} {
 		deResp := getURL(t, deClient, de.URL+path)
 		enResp := getURL(t, enClient, en.URL+path)

@@ -84,7 +84,7 @@ func configuredProver() *identProver {
 
 func (e *linkEnv) post(t *testing.T, c *http.Client, path string, form url.Values) *http.Response {
 	t.Helper()
-	form.Set("csrf_token", renderedCSRFToken(t, c, e.base+"/ui/profile"))
+	form.Set("csrf_token", renderedCSRFToken(t, c, e.base+"/ui/settings"))
 	return sameOriginPostForm(t, c, e.base+path, form)
 }
 
@@ -118,7 +118,7 @@ func (e *linkEnv) callback(t *testing.T, c *http.Client, query string) string {
 
 func (e *linkEnv) profile(t *testing.T, c *http.Client) string {
 	t.Helper()
-	_, page := fetchPage(t, c, e.base+"/ui/profile")
+	_, page := fetchPage(t, c, e.base+"/ui/settings")
 	return page
 }
 
@@ -136,7 +136,7 @@ func TestProfileLinksTheGitHubAccountGitHubNamed(t *testing.T) {
 	}
 	// The return carries a login of the attacker's choice next to the real state.
 	loc := e.callback(t, e.alice, "code=good&state="+state+"&login=mallory&github_id=1&account=person:2")
-	if loc != "/ui/profile?notice=github_linked" {
+	if loc != "/ui/settings?notice=github_linked#connections" {
 		t.Fatalf("callback: %q", loc)
 	}
 	l, ok := e.st.AccountGitHub("person:1")
@@ -159,7 +159,7 @@ func TestProfileLinksTheGitHubAccountGitHubNamed(t *testing.T) {
 	if strings.Contains(page, "/ui/profile/github/link") {
 		t.Error("a linked profile does not offer to connect again")
 	}
-	_, ownNotice := fetchPage(t, e.alice, e.base+"/ui/profile?notice=github_linked")
+	_, ownNotice := fetchPage(t, e.alice, e.base+"/ui/settings?notice=github_linked")
 	if !strings.Contains(ownNotice, "GitHub account connected") {
 		t.Errorf("the notice is shown: %s", ownNotice)
 	}
@@ -176,7 +176,7 @@ func TestGitHubLinkStateBelongsToTheAccountThatStartedIt(t *testing.T) {
 		t.Fatal("alice got linked through anna's state")
 	}
 	// The refused try did not burn anna's state.
-	if loc := e.callback(t, e.anna, "code=good&state="+annasState); loc != "/ui/profile?notice=github_linked" {
+	if loc := e.callback(t, e.anna, "code=good&state="+annasState); loc != "/ui/settings?notice=github_linked#connections" {
 		t.Fatalf("anna's own return: %q", loc)
 	}
 	if l, ok := e.st.AccountGitHub("person:2"); !ok || l.Login != "octocat" {
@@ -226,7 +226,7 @@ func TestGitHubLinkFailureLeavesNothingBehind(t *testing.T) {
 			e := newLinkEnv(t, p)
 			state := e.start(t, e.alice)
 			loc := e.callback(t, e.alice, c.query+"&state="+state)
-			if loc != "/ui/profile?notice=github_failed" {
+			if loc != "/ui/settings?notice=github_failed#connections" {
 				t.Fatalf("callback: %q", loc)
 			}
 			if _, linked := e.st.AccountGitHub("person:1"); linked {
@@ -256,7 +256,7 @@ func TestUnlinkClearsTheLinkAndTheKeptPicture(t *testing.T) {
 
 	// An account in the form is not looked at: only the signed-in one is unlinked.
 	resp := e.post(t, e.alice, "/ui/profile/github/unlink", url.Values{"account": {"person:2"}, "login": {"hubot"}})
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/profile?notice=github_unlinked" {
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/settings?notice=github_unlinked#connections" {
 		t.Fatalf("unlink: %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	if _, linked := e.st.AccountGitHub("person:1"); linked {
@@ -313,7 +313,7 @@ func TestProfileOffersNoButtonWhenGitHubCannotBeAsked(t *testing.T) {
 				t.Fatalf("a button that cannot work: %s", page)
 			}
 			resp := e.post(t, e.alice, "/ui/profile/github/link", url.Values{})
-			if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/profile?notice=github_failed" {
+			if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/settings?notice=github_failed#connections" {
 				t.Fatalf("starting anyway: %d %q", resp.StatusCode, resp.Header.Get("Location"))
 			}
 		})
@@ -336,7 +336,7 @@ func TestGitHubLinkRoutesNeedCSRFOriginAndAnInteractiveSession(t *testing.T) {
 	if err := e.st.SetAccountGitHub("person:1", "octocat", 5); err != nil {
 		t.Fatal(err)
 	}
-	good := renderedCSRFToken(t, e.alice, e.base+"/ui/profile")
+	good := renderedCSRFToken(t, e.alice, e.base+"/ui/settings")
 	for _, path := range []string{"/ui/profile/github/link", "/ui/profile/github/unlink"} {
 		for name, tok := range map[string]string{"missing": "", "wrong": "nope"} {
 			if resp := sameOriginPostForm(t, e.alice, e.base+path, url.Values{"csrf_token": {tok}}); resp.StatusCode == http.StatusSeeOther {
@@ -384,7 +384,7 @@ func TestGuestsCannotLinkOrUnlinkGitHub(t *testing.T) {
 	e := newLinkEnv(t, configuredProver())
 	guest := guestSession(t, e)
 	for _, path := range []string{"/ui/profile/github/link", "/ui/profile/github/unlink"} {
-		resp := sameOriginPostForm(t, guest, e.base+path, url.Values{"csrf_token": {renderedCSRFToken(t, guest, e.base+"/ui/profile")}})
+		resp := sameOriginPostForm(t, guest, e.base+path, url.Values{"csrf_token": {renderedCSRFToken(t, guest, e.base+"/ui/settings")}})
 		if resp.StatusCode != http.StatusForbidden {
 			t.Errorf("%s as guest answers %d", path, resp.StatusCode)
 		}

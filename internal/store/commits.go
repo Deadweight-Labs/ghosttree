@@ -851,6 +851,10 @@ func (a *ProjectAccess) PullCommits(project string, n int64) (PullCommitList, er
 			out.Items = append(out.Items, ci)
 		}
 	}
+	// The state of the checks GitHub reported for each commit (not for a guest).
+	if err := a.attachCommitMeta(project, out.Items, false); err != nil {
+		return PullCommitList{}, err
+	}
 	return out, nil
 }
 

@@ -10,20 +10,20 @@ import (
 func TestProfilePageShowsTheNameAndChangesIt(t *testing.T) {
 	srv, st, _ := testWeb(t)
 	c := loginInteractive(t, srv, st, "alice")
-	resp, _ := c.Get(srv.URL + "/ui/profile")
+	resp, _ := c.Get(srv.URL + "/ui/settings")
 	page := body(t, resp)
 	if resp.StatusCode != 200 || !strings.Contains(page, `value="alice"`) || !strings.Contains(page, `name="name"`) {
 		t.Fatalf("profile page %d: %s", resp.StatusCode, page)
 	}
-	form := url.Values{"name": {"  Alice   Wonder "}, "csrf_token": {renderedCSRFToken(t, c, srv.URL+"/ui/profile")}}
+	form := url.Values{"name": {"  Alice   Wonder "}, "csrf_token": {renderedCSRFToken(t, c, srv.URL+"/ui/settings")}}
 	resp = sameOriginPostForm(t, c, srv.URL+"/ui/profile", form)
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/profile?notice=saved" {
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/settings?notice=saved" {
 		t.Fatalf("post: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	if a, _ := st.AccountByPrincipalID("person:1"); a.Name != "Alice Wonder" {
 		t.Fatalf("stored %q", a.Name)
 	}
-	resp, _ = c.Get(srv.URL + "/ui/profile?notice=saved")
+	resp, _ = c.Get(srv.URL + "/ui/settings?notice=saved")
 	page = body(t, resp)
 	if !strings.Contains(page, `value="Alice Wonder"`) || !strings.Contains(page, `role="status"`) {
 		t.Fatalf("after save: %s", page)
@@ -41,7 +41,7 @@ func TestProfileRejectsBadNamesAndTakenOnes(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := loginInteractive(t, srv, st, "alice")
-	csrf := renderedCSRFToken(t, c, srv.URL+"/ui/profile")
+	csrf := renderedCSRFToken(t, c, srv.URL+"/ui/settings")
 	for name, want := range map[string]int{
 		"":                                http.StatusBadRequest,
 		"...":                             http.StatusBadRequest,
@@ -66,7 +66,7 @@ func TestProfileRejectsBadNamesAndTakenOnes(t *testing.T) {
 func TestProfileNeedsCSRFOriginAndAnInteractiveSession(t *testing.T) {
 	srv, st, token := testWeb(t)
 	c := loginInteractive(t, srv, st, "alice")
-	good := renderedCSRFToken(t, c, srv.URL+"/ui/profile")
+	good := renderedCSRFToken(t, c, srv.URL+"/ui/settings")
 	for name, tok := range map[string]string{"missing": "", "wrong": "nope"} {
 		resp := sameOriginPostForm(t, c, srv.URL+"/ui/profile", url.Values{"name": {"X"}, "csrf_token": {tok}})
 		if resp.StatusCode == http.StatusSeeOther {
@@ -81,11 +81,11 @@ func TestProfileNeedsCSRFOriginAndAnInteractiveSession(t *testing.T) {
 	}
 	// A pasted token is a read-only session: the page shows, the form does not post.
 	paste := login(t, srv, token)
-	resp, _ := paste.Get(srv.URL + "/ui/profile")
+	resp, _ := paste.Get(srv.URL + "/ui/settings")
 	if page := body(t, resp); strings.Contains(page, `name="name"`) {
 		t.Fatalf("read-only session sees the form: %s", page)
 	}
-	resp = sameOriginPostForm(t, paste, srv.URL+"/ui/profile", url.Values{"name": {"X"}, "csrf_token": {renderedCSRFToken(t, paste, srv.URL+"/ui/overview")}})
+	resp = sameOriginPostForm(t, paste, srv.URL+"/ui/profile?view=settings", url.Values{"name": {"X"}, "csrf_token": {renderedCSRFToken(t, paste, srv.URL+"/ui/overview")}})
 	if resp.StatusCode == http.StatusSeeOther {
 		t.Fatal("token session changed the name")
 	}

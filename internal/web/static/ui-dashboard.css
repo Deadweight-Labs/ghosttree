@@ -1,0 +1,29 @@
+/* The dashboard: the repositories at the side, what waits for the person in the
+   middle, the open packages and the merges below it. Quiet rows in the boxes of
+   the other pages, no tiles. */
+
+:is(.g2.dash) {
+  & .dgrid { display: grid; grid-template-columns: 296px minmax(0, 1fr); gap: 24px; align-items: start; }
+  & .dmain { min-width: 0; }
+  & .dside { min-width: 0; order: -1; }
+  & .box-h .sp { flex: 1; }
+  & .dsearch { padding: 8px 12px; border-bottom: 1px solid var(--border-muted); }
+  & .dsearch .gfield { width: 100%; }
+  & .drepo { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 16px; color: var(--fg-default); font-size: 14px; }
+  & .drepo + .drepo { border-top: 1px solid var(--border-muted); }
+  & .drepo[hidden] { display: none; }
+  & .drepo:hover { background: var(--row-hover); text-decoration: none; }
+  & .drepo .rl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  & .drepo .muted, & .drow .muted { flex: none; font-size: 12px; color: var(--fg-muted); }
+  & .drow { display: flex; align-items: center; gap: 12px; padding: 10px 16px; color: var(--fg-default); }
+  & .drow:hover { background: var(--row-hover); text-decoration: none; }
+  & .drow .dt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  & .drow .dt .rl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+  & .drow .dt .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & .drow .gav.mk { flex: none; }
+}
+
+@media (max-width: 899px) {
+  :is(.g2.dash) .dgrid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  :is(.g2.dash) .dside { order: 2; }
+}

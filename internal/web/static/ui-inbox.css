@@ -77,6 +77,56 @@
   }
 }
 
+/* The waiting rows by age (today, this week, older); what is older than two weeks is folded. A row that can be
+   finished in bulk carries a tick in front of it. */
+:is(.g2) {
+  & .ibgh { display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: var(--canvas-subtle); border-top: 1px solid var(--border-muted); border-bottom: 1px solid var(--border-muted); }
+  & .ibg:first-of-type .ibgh { border-top: 0; }
+  & .ibgh .t, & .ibstale summary .t { margin: 0; font-size: 12px; font-weight: 600; color: var(--fg-muted); }
+  & .ibstale > summary { display: flex; align-items: center; gap: 8px; padding: 8px 16px; cursor: pointer; list-style: none; border-top: 1px solid var(--border-muted); }
+  & .ibstale > summary::-webkit-details-marker { display: none; }
+  & .ibstale > summary .chv { display: inline-flex; transform: rotate(-90deg); transition: transform .12s; color: var(--fg-muted); }
+  & .ibstale[open] > summary .chv { transform: none; }
+  & .ibstale > summary:hover { background: var(--row-hover); }
+  & .ibstale-acts { display: flex; justify-content: flex-end; padding: 8px 16px; border-top: 1px solid var(--border-muted); }
+  & .nrow.has-pick { grid-template-columns: 20px 32px minmax(0, 1fr) auto; }
+  & .nrow.has-pick .inreply { grid-column: 3 / -1; }
+  & .ibpick { display: flex; align-items: flex-start; justify-content: center; padding-top: 6px; position: relative; z-index: 1; cursor: pointer; }
+  & .ibpick input { margin: 0; accent-color: var(--accent-emphasis); }
+  & .nrow.picked { background: var(--accent-subtle); }
+}
+@media (max-width: 767px) {
+  :is(.g2) .nrow.has-pick .inreply { grid-column: 1 / -1; }
+}
+
+/* The proposals of a run (REQ-847): one row, every proposal a tick, the verdict in a batch. The links of
+   the list are plain links; only the title of the row covers it. */
+:is(.g2) {
+  & .props { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; min-width: 0; }
+  & .props .plist { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-muted); border-radius: 6px; overflow: hidden; }
+  & .props .pit { border-top: 1px solid var(--border-muted); }
+  & .props .pit:first-child, & .props .pgrp + .pit { border-top: 0; }
+  & .props .pit label { display: flex; align-items: baseline; gap: 8px; padding: 5px 10px; min-width: 0; cursor: pointer; }
+  & .props .pit input { flex: none; margin: 0; align-self: center; accent-color: var(--accent-emphasis); }
+  & .props .pit.picked { background: var(--accent-subtle); }
+  & .props .pk { flex: none; min-width: 72px; font-size: 12px; color: var(--fg-muted); }
+  & .props .pl { min-width: 0; overflow-wrap: anywhere; color: var(--fg-default); }
+  & .props .pl:hover { color: var(--accent-fg); text-decoration: none; }
+  & .props .why { flex: none; margin-left: auto; padding-left: 8px; font-size: 12px; color: var(--fg-muted); }
+  & .props .pgrp { padding: 4px 10px; font-size: 12px; font-weight: 600; color: var(--fg-muted); background: var(--bg-subtle); border-top: 1px solid var(--border-muted); }
+  & .props .pgrp:first-child { border-top: 0; }
+  & .props .pparked > summary { display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; font-size: 12px; color: var(--fg-muted); padding: 2px 0 6px; }
+  & .props .pparked > summary::-webkit-details-marker { display: none; }
+  & .props .pparked > summary .chv { display: inline-flex; transition: transform .12s; transform: rotate(-90deg); }
+  & .props .pparked[open] > summary .chv { transform: none; }
+  & .props .pparked .pit { color: var(--fg-muted); }
+  & .props .pact { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  & .props .pall { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-muted); cursor: pointer; }
+  & .props .pall input { margin: 0; accent-color: var(--accent-emphasis); }
+  & .props .sp { flex: 1; }
+  & .props .gb-n:empty { display: none; }
+}
+
 /* An empty inbox says so and offers the next step; the answer toast is the shared one (ui-parts.css). */
 :is(.g2) {
   & .ib-empty-acts { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 8px; }

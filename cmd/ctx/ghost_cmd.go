@@ -21,7 +21,8 @@ const ghostUsage = `usage: ctx ghost history <pfad> [anzahl] [--voll]
 
   history   was sich an der Beschreibung eines Pfades geändert hat, neueste zuerst
   --voll    statt der Änderung den Wortlaut jeder früheren Fassung
-  archive   ausgewählte gelöschte Pfade archivieren; ohne Bestätigung nur Vorschau`
+  archive   ausgewählte gelöschte Pfade archivieren; ohne Bestätigung nur Vorschau
+` + "\n" + ghostCoverageUsage
 
 // cmdGhost ist die Terminalseite der Dateibeschreibungen — für den Menschen,
 // unabhängig davon, ob gerade ein Agent läuft. Bisher gibt es nur die Historie:
@@ -37,6 +38,14 @@ func cmdGhost(args []string, stdout io.Writer) int {
 		return ghostHistory(args[1:], stdout)
 	case "archive":
 		return ghostArchive(args[1:], stdout)
+	case "status":
+		return ghostStatus(args[1:], stdout)
+	case "exempt":
+		return ghostExempt(args[1:], stdout)
+	case "exemptions":
+		return ghostExemptions(args[1:], stdout)
+	case "unexempt":
+		return ghostUnexempt(args[1:], stdout)
 	default:
 		fmt.Fprintln(stdout, ghostUsage)
 		return 2

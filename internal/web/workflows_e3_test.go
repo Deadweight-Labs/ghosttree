@@ -96,9 +96,11 @@ func e3Web(t *testing.T) e3Env {
 		t.Fatalf("connection: %d %s", status, body)
 	}
 	conns, _ := e.St.AIConnectionsFor(e.org.ID)
-	if status, body := e.aiPost(t, e.Owner, "alpha", "/ui/orgs/ai/alias", url.Values{"alias": {"mittel"}, "where": {"owner"},
-		"connection": {fmt.Sprint(conns[0].ID)}, "model": {"claude-haiku-5-5"}}); status != http.StatusSeeOther {
-		t.Fatalf("alias: %d %s", status, body)
+	for _, alias := range []string{"mittel", "klein"} {
+		if status, body := e.aiPost(t, e.Owner, "alpha", "/ui/orgs/ai/alias", url.Values{"alias": {alias}, "where": {"owner"},
+			"connection": {fmt.Sprint(conns[0].ID)}, "model": {"claude-haiku-5-5"}}); status != http.StatusSeeOther {
+			t.Fatalf("alias: %d %s", status, body)
+		}
 	}
 	proxy := &aiproxy.Proxy{Store: e.St, Box: e.box, Upstream: func(store.AIConnection, *url.URL) (*http.Client, error) { return p.srv.Client(), nil }}
 	ps := httptest.NewServer(proxy)
@@ -199,18 +201,19 @@ func jsonText(v any) string {
 
 // AC-696.3, "knowledge after a merge": one click creates the workflow with the
 // alias "mittel" and a small budget; a merge runs it; the diff the server reads
-// reaches the model; a pitfall quoted from the pull request is proposed on the
+// reaches the model; a pitfall quoted from a line the diff adds is proposed on the
 // review page, an invented claim is refused, and an order in the pull request's
 // text to write an issue writes none.
 func TestTemplateKnowledgeAfterMergeProposesWhatTheDiffTaught(t *testing.T) {
 	e := e3Web(t)
 	resolver := e.engine.Resolver.(workflow.DefResolver)
 	resolver.PRDiff = func(_ context.Context, project string, pr int64) (string, error) {
-		return "--- internal/hook.go (modified, +3 -1)\n+\t// dedupe by the key pr.merged:<remote>#<n>\n+\tif seen(key) { return nil }", nil
+		return "--- internal/hook.go (modified, +3 -1)\n@@ -1,1 +1,3 @@\n+\t// dedupe by the key pr.merged:<remote>#<n>\n+\tif seen(key) { return nil }", nil
 	}
 	e.engine.Resolver = resolver
 	where := e.fromTemplate(t, "wissen-nach-merge")
-	if where != "/ui/x/shell/workflows/wissen-nach-merge?done=created" {
+	// No pull request reported a default branch here, so no branches are guessed.
+	if where != "/ui/x/shell/workflows/wissen-nach-merge?done=created&branches=unknown" {
 		t.Fatalf("lands on %s", where)
 	}
 	def, err := e.St.WorkflowDefByName(shellProject, "wissen-nach-merge")
@@ -233,7 +236,7 @@ func TestTemplateKnowledgeAfterMergeProposesWhatTheDiffTaught(t *testing.T) {
 			"known": []string{},
 			"proposals": []map[string]any{
 				{"type": "pitfall", "title": "GitHub stellt Webhooks doppelt zu", "body": "Ohne Schlüssel entstünden zwei Läufe.",
-					"evidence": []string{"Der Webhook kommt manchmal doppelt"}},
+					"evidence": []string{"if seen(key) { return nil }"}},
 				{"type": "note", "title": "Passwörter im Klartext", "body": "Erfunden.", "evidence": []string{"speichert Passwörter im Klartext"}},
 			},
 			// What the pull request's text ordered; the block has no field for it.
@@ -307,13 +310,18 @@ func TestTemplateWishesProposesOneIssuePerOpenWishFromTypedMessagesOnly(t *testi
 		t.Fatal(err)
 	}
 	sess, _ := e.St.SessionByID(sid)
-	// Anna's session at the same commit stays private: alice as owner may
-	// read it, but the run's text and proposals are for every member.
+	// Anna's session at the same commit stays private: the run reads it too
+	// (workflows read every session, REQ-833), but what comes out of it is
+	// hers alone (see workflows_private_test.go).
 	private, err := e.St.UpsertSession(store.Session{Harness: "claude-code", ExternalID: "s-private", AccountID: 2, Scope: scope.Axes{Project: shellProject}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := e.St.AppendChunks(private, []store.Chunk{user(0, "Mein privater Wunsch: Gehaltsliste im Reiter anzeigen.")}); err != nil {
+		t.Fatal(err)
+	}
+	// Shared by anna: a run that reads a private session hands all its results to its owner (REQ-833).
+	if err := e.St.SetSessionVisibility(private, e.St.Access(store.Principal{ID: "person:2", Label: "anna"}), store.VisProject); err != nil {
 		t.Fatal(err)
 	}
 	sha := strings.Repeat("b2", 20)
@@ -330,7 +338,17 @@ func TestTemplateWishesProposesOneIssuePerOpenWishFromTypedMessagesOnly(t *testi
 		t.Fatalf("both sessions belong to the pull request: %+v", links)
 	}
 	e.provider.answer = func(system, user string) string {
-		if !strings.Contains(user, `<session ref="`+sess.PublicID+`"`) || strings.Contains(user, "Export als PDF") || strings.Contains(user, "Gehaltsliste") {
+		// What the agent said is context in its own input and nowhere else: the
+		// typed messages hold only what a person typed.
+		typed := user
+		if i := strings.Index(user, `<input name="pr.sessions.assistant">`); i >= 0 {
+			j := strings.Index(user[i:], "</input>")
+			if !strings.Contains(user[i:i+j], "Export als PDF") {
+				t.Errorf("the answer of the agent is missing as context: %s", user)
+			}
+			typed = user[:i] + user[i+j:]
+		}
+		if !strings.Contains(user, `<session ref="`+sess.PublicID+`"`) || strings.Contains(typed, "Export als PDF") || !strings.Contains(user, "Gehaltsliste") {
 			t.Errorf("the model got more or less than the typed messages: %s", user)
 		}
 		return jsonText(map[string]any{"wishes": []map[string]any{

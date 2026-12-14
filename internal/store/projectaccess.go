@@ -796,11 +796,19 @@ func knowledgeObject(a *ProjectAccess, k Knowledge) Object {
 	if ref := knowledgeHeldRef(k); ref != "" {
 		_, obj.OriginOwner = a.heldOrigin(ref)
 	}
+	if a.ownsWorkflowNote(k) {
+		obj.OriginOwner = true
+	}
 	return obj
 }
 
 // knowledgeHeld: gestagtes Wissen aus der privaten Session eines anderen Kontos.
 func (a *ProjectAccess) knowledgeHeld(k Knowledge) bool {
+	// The proposal of a workflow that was taken from a private session is read
+	// by that session's owner alone, until somebody accepts it (REQ-833).
+	if a.st.workflowNoteHeldFrom(k, a.ViewerAccount()) {
+		return true
+	}
 	ref := knowledgeHeldRef(k)
 	if ref == "" {
 		return false

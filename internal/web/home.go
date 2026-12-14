@@ -34,6 +34,8 @@ const (
 	rankHandoff
 	rankTask
 	rankProposals
+	// rankWatch: the quiet cards of the chronicle one follows (REQ-836) come last.
+	rankWatch
 )
 
 // forYouRow is one line of "Für dich": mark, title, source and one action.
@@ -71,6 +73,8 @@ type forYouRow struct {
 	roomKey                string
 	explainKind            string
 	explainID              int64
+	// chronicleID names the chronicle entry a card "Subscription" stands for (0 for other rows).
+	chronicleID int64
 	// decisionID names the open decision a row stands for (0 for other rows);
 	// Brief is its short text.
 	decisionID int64
@@ -257,7 +261,7 @@ func (a *app) homeAttention(r *http.Request, now time.Time) ([]forYouRow, error)
 			row.Mark, row.Action, row.rank, row.Tone = "handoff", l.msg("home.act.accept"), rankHandoff, ""
 		}
 		if !created.IsZero() {
-			row.Age = shortAgo(l, now, created)
+			row.Age = longAge(l, now, created)
 		}
 		rows = append(rows, row)
 	}
@@ -280,7 +284,9 @@ func (a *app) homeBundles(l lang, pa *store.ProjectAccess, project string, now t
 	for _, k := range pending {
 		// The gardener's notes are no inbox row (REQ-624): they wait on the
 		// Gardener tab of their organization or person.
-		if k.Harness != gardenerHarness {
+		// What a run of a workflow proposes stands in the inbox as the run's own
+		// entry (REQ-847), once.
+		if k.Harness != gardenerHarness && !a.waitingWorkflowProposal(k) {
 			agents = append(agents, k)
 		}
 	}
@@ -292,7 +298,7 @@ func (a *app) homeBundles(l lang, pa *store.ProjectAccess, project string, now t
 		case len(agents) == 1:
 			title = l.msg("home.proposals_one")
 		case len(agents) >= overviewMaxProposals:
-			title = l.msg("home.proposals_more", overviewMaxProposals)
+			title = l.msg("home.proposals_more")
 		}
 		row := forYouRow{Mark: "knowledge", Title: title, Action: l.msg("home.act.check"), Href: "/ui/review", rank: rankProposals, at: oldest}
 		if len(projects) > 1 {

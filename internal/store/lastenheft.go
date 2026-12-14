@@ -24,6 +24,12 @@ CREATE TABLE IF NOT EXISTS github_check_runs(
   digest TEXT NOT NULL,
   published_at TEXT NOT NULL,
   PRIMARY KEY(project, pr)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS github_pr_sections(
+  project TEXT NOT NULL,
+  pr INTEGER NOT NULL,
+  digest TEXT NOT NULL,
+  published_at TEXT NOT NULL,
+  PRIMARY KEY(project, pr)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS github_repo_visibility(
   remote TEXT PRIMARY KEY,
   private INTEGER NOT NULL CHECK(private IN (0,1)),
@@ -99,24 +105,48 @@ func (s *Store) PullLastenheft(project string, pr int64) (Lastenheft, bool, erro
 	if err != nil {
 		return Lastenheft{}, false, err
 	}
-	rows, err := s.db.Query(`SELECT m.request_id, m.role, r.state,
+	rows, err := s.db.Query(`SELECT m.request_id, m.role, r.state, r.origin, r.person, r.session_ref, r.machine,
 			COALESCE(SUM(c.state='open'),0), COALESCE(SUM(c.state='met'),0), COALESCE(SUM(c.state='waived'),0)
 		FROM work_package_requests m JOIN requests r ON r.id=m.request_id
 		LEFT JOIN request_criteria c ON c.request_id=m.request_id
-		WHERE m.package_id=? GROUP BY m.request_id, m.role, r.state ORDER BY m.request_id`, pkgID)
+		WHERE m.package_id=? GROUP BY m.request_id, m.role, r.state, r.origin, r.person, r.session_ref, r.machine ORDER BY m.request_id`, pkgID)
 	if err != nil {
 		return Lastenheft{}, false, err
 	}
-	defer rows.Close()
 	l := Lastenheft{Project: project, PR: pr, PackageID: pkgID}
+	type held struct {
+		origin, person, ref, machine string
+	}
+	var marks []held
 	for rows.Next() {
 		var m LastenheftMember
-		if err := rows.Scan(&m.RequestID, &m.Role, &m.State, &m.Open, &m.Met, &m.Waived); err != nil {
+		var h held
+		if err := rows.Scan(&m.RequestID, &m.Role, &m.State, &h.origin, &h.person, &h.ref, &h.machine, &m.Open, &m.Met, &m.Waived); err != nil {
+			rows.Close()
 			return Lastenheft{}, false, err
 		}
 		l.Members = append(l.Members, m)
+		marks = append(marks, h)
 	}
-	return l, true, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return Lastenheft{}, false, err
+	}
+	rows.Close()
+	// Was der Besitzer einer privaten Session noch nicht übernommen hat und was an
+	// eine Maschine gebunden ist, steht nicht auf GitHub, auch nicht als Nummer: der
+	// Check-Run und der PR-Text sind für jeden Leser des PRs sichtbar. Die Zahlen und
+	// der Digest kommen nur aus dem, was bleibt. (Nach dem Schließen der Zeilen: die
+	// Prüfung fragt die Datenbank selbst.)
+	kept := l.Members[:0]
+	for i, m := range l.Members {
+		if marks[i].machine != "" || s.requestHeld(marks[i].origin, marks[i].person, marks[i].ref) {
+			continue
+		}
+		kept = append(kept, m)
+	}
+	l.Members = kept
+	return l, true, nil
 }
 
 // LastenheftTarget ist ein offener PR mit Paket, bekanntem Head-Commit und
@@ -268,4 +298,31 @@ func (s *Store) RepoPrivate(project string) (bool, error) {
 		return false, nil
 	}
 	return private == 1, err
+}
+
+// LastenheftSectionDigest sagt, mit welchem Stand der Abschnitt im PR-Text zuletzt
+// geschrieben wurde; leer, wenn noch nie.
+func (s *Store) LastenheftSectionDigest(project string, pr int64) (string, error) {
+	if s.reader != nil {
+		return s.reader.LastenheftSectionDigest(project, pr)
+	}
+	var d string
+	err := s.db.QueryRow(`SELECT digest FROM github_pr_sections WHERE project=? AND pr=?`, scopeNormalize(project), pr).Scan(&d)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return d, err
+}
+
+// MarkLastenheftSection merkt sich den Stand des Abschnitts im PR-Text.
+func (s *Store) MarkLastenheftSection(project string, pr int64, digest string) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{project, pr, digest}, func(d *Store, p []any) error {
+			return d.MarkLastenheftSection(p[0].(string), p[1].(int64), p[2].(string))
+		})
+	}
+	_, err := s.db.Exec(`INSERT INTO github_pr_sections(project,pr,digest,published_at) VALUES(?,?,?,?)
+		ON CONFLICT(project,pr) DO UPDATE SET digest=excluded.digest, published_at=excluded.published_at`,
+		scopeNormalize(project), pr, digest, now())
+	return err
 }

@@ -153,8 +153,10 @@ func CheckAgent(ctx context.Context, repo *Repo, entries []Entry, opt AgentOptio
 	}
 	res.Deferred = len(entries) - total
 	pkgs := Partition(repo, entries[:total], opt.Sessions, opt.PerSession)
+	suspects := FindSuspects(pkgs, opt.Known)
 	for i, p := range pkgs {
 		p.Name = fmt.Sprintf("%d/%d %s", i+1, len(pkgs), p.Name)
+		p.Suspects = suspects[i]
 		pkgs[i] = p
 	}
 	res.Packages = pkgs
