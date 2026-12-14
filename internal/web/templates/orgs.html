@@ -93,6 +93,8 @@
 <fieldset class="box wfcard"><legend>{{t "wf.policy.auto"}}</legend>
 {{range .Kinds}}{{if .CanAuto}}<label class="wfchk"><input type="checkbox" name="auto_kind" value="{{.Kind}}"{{if .Auto}} checked{{end}}><span>{{t .Key}}{{with .Affects}}<small class="muted">{{.}}</small>{{end}}</span></label>{{end}}{{end}}
 <label class="wfchk"><input type="checkbox" name="release_knowledge" value="1"{{if .ReleaseKnowledge}} checked{{end}}><span>{{t "wf.policy.release_knowledge"}}</span></label>
+<p class="muted">{{t "wf.policy.check_gardener"}}</p>
+{{range .CheckGardener}}<label class="wfchk"><input type="checkbox" name="check_gardener" value="{{.Kind}}"{{if .On}} checked{{end}}><span>{{t .Key}}</span></label>{{end}}
 <p class="wfwarn{{if .AnyAuto}} on{{end}}" role="note">{{mi "tri"}}<span>{{t "wf.policy.auto_warn"}}</span></p>
 <p class="muted">{{t "wf.policy.auto_members"}}</p></fieldset>
 </div>

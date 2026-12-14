@@ -9,11 +9,11 @@ import (
 // alias, is stage 1 (a block without an instruction), calls a model with a
 // small budget, and creates only kinds its block can create.
 func TestTemplatesPassTheCheckWithAliasMittelAndASmallBudget(t *testing.T) {
-	if len(Templates()) != 17 {
+	if len(Templates()) != 18 {
 		t.Fatalf("templates: %d", len(Templates()))
 	}
 	for _, tpl := range Templates() {
-		d, rep := Check(tpl.Text, Env{Alias: func(name string) bool { return name == "mittel" || name == "klein" }})
+		d, rep := Check(tpl.Text, Env{Alias: func(name string) bool { return name == "mittel" || name == "klein" || name == "gründlich" }})
 		if !rep.OK() {
 			t.Fatalf("%s: %v", tpl.Name, rep.Errors)
 		}
@@ -26,7 +26,7 @@ func TestTemplatesPassTheCheckWithAliasMittelAndASmallBudget(t *testing.T) {
 			}
 			continue
 		}
-		if (d.Model != "mittel" && d.Model != "klein") || d.RunUSD <= 0 || d.RunUSD > 0.5 || d.MonthUSD > 10 || d.Stage() != StageBlock || (len(d.Results) == 0 && !(len(spec.Results) == 1 && spec.Results[0] == ResultHint)) {
+		if (d.Model != "mittel" && d.Model != "klein" && d.Model != "gründlich") || d.RunUSD <= 0 || d.RunUSD > 0.5 || d.MonthUSD > 10 || d.Stage() != StageBlock || (len(d.Results) == 0 && !(len(spec.Results) == 1 && spec.Results[0] == ResultHint)) {
 			t.Fatalf("%s: %+v", tpl.Name, d)
 		}
 		if !strings.HasPrefix(d.Uses, BlockPrefix) {

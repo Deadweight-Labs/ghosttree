@@ -61,6 +61,11 @@ type WorkflowPolicy struct {
 	// back. Only an owner sets it, like the rest of the policy; without it the
 	// block runs as a dry run and writes nothing but its numbers.
 	ReleaseKnowledge bool `json:"release_knowledge,omitempty"`
+	// CheckGardener names the kinds of proposal of the gardener the machine
+	// check (ghosttree/gardener-check, KN-5767) may take over without a person:
+	// some of GardenerCheckKinds. Only an owner sets it; empty takes over nothing
+	// and the block only reports what it would have done.
+	CheckGardener []string `json:"check_gardener,omitempty"`
 }
 
 // Auto says whether results of the kind apply without acceptance.
@@ -180,6 +185,11 @@ func (s *Store) SetWorkflowPolicy(actorPrincipal string, orgID int64, p Workflow
 	}
 	for _, k := range p.AutoKinds {
 		if !slices.Contains(WorkflowAutoKinds, k) {
+			return ErrWorkflowSettings
+		}
+	}
+	for _, k := range p.CheckGardener {
+		if !slices.Contains(GardenerCheckKinds, k) {
 			return ErrWorkflowSettings
 		}
 	}

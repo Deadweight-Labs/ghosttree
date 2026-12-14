@@ -538,6 +538,10 @@ func (a *app) wfResultRows(r *http.Request, pa *store.ProjectAccess, remote stri
 		row.CanUndo = canUndo && res.Kind != workflow.ResultHint && (res.State == store.ResultAuto || (res.State == store.ResultAccepted && (res.Kind == workflow.ResultKnowledgeRetire || res.Kind == workflow.ResultKnowledgePromote)))
 		row.Waiting = res.State == store.ResultProposed
 		row.State = res.State
+		if rec, ok := a.store.GardenerCheckOfNote(res.NoteID); ok && res.NoteID > 0 {
+			// Taken over by the machine check: say which check held and which quote.
+			row.Machine = a.langFor(r).msg("wf.result.machine", rec.Check, rec.Quote)
+		}
 		if res.State == store.ResultRejected && res.Reason == store.ResultExists {
 			row.State = "linked"
 		}
@@ -570,6 +574,16 @@ func (a *app) workflowUndo(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// A proposal of the gardener the machine check took over (KN-5767) is taken
+	// back by the store, which knows what it wrote.
+	if rec, ok := a.store.GardenerCheckOfNote(res.NoteID); ok && res.State == store.ResultAuto && res.NoteID > 0 {
+		if rec.UndoneAt != "" || workflow.UndoByCheck(a.store, res.NoteID, a.accountNumber(r)) != nil {
+			http.Error(w, "could not undo", http.StatusConflict)
+			return
+		}
+		http.Redirect(w, r, workflowRunHref(repoHref(res.Project), res.RunID), http.StatusSeeOther)
+		return
+	}
 	// An automatic approval of the gardener's rules is taken back the way the
 	// gardener's tab does it.
 	if e, ok := a.store.SystemResultAuto(res); ok && res.State == store.ResultAuto {
@@ -587,12 +601,28 @@ func (a *app) workflowUndo(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, workflowRunHref(repoHref(res.Project), res.RunID), http.StatusSeeOther)
 }
 
+// wfCheckKeys are the texts of the kinds the machine check may take over.
+var wfCheckKeys = map[string]string{
+	store.CheckKindDescription: "wf.policy.check.description",
+	store.CheckKindTest:        "wf.policy.check.test",
+	store.CheckKindStale:       "wf.policy.check.stale",
+}
+
+// wfCheckChoice is one kind of proposal of the gardener in the owner's policy.
+type wfCheckChoice struct {
+	Kind, Key string
+	On        bool
+}
+
 // wfPolicyView is the owner's policy in the settings of a namespace, each
 // choice with the workflows it concerns.
 type wfPolicyView struct {
 	DenyInstruction, DenyPrompt, DenyResearch bool
 	// ReleaseKnowledge: the knowledge release may change what it judges.
 	ReleaseKnowledge bool
+	// CheckGardener: which kinds of proposal of the gardener the machine check
+	// may take over (KN-5767).
+	CheckGardener []wfCheckChoice
 	// Affects name the workflows that use what the choice is about.
 	AffectsInstruction, AffectsPrompt, AffectsResearch string
 	Kinds                                              []wfPolicyKind
@@ -673,7 +703,10 @@ func (a *app) wfPolicyViewOf(r *http.Request, org store.Org, p store.WorkflowPol
 	use := a.wfPolicyUseOf(r, org)
 	v := &wfPolicyView{DenyInstruction: p.DenyInstruction, DenyPrompt: p.DenyPrompt, DenyResearch: p.DenyResearch,
 		AffectsInstruction: wfAffects(l, use.instruction), AffectsPrompt: wfAffects(l, use.prompt), AffectsResearch: wfAffects(l, use.research),
-		AnyAuto: len(p.AutoKinds) > 0 || p.ReleaseKnowledge, ReleaseKnowledge: p.ReleaseKnowledge}
+		AnyAuto: len(p.AutoKinds) > 0 || p.ReleaseKnowledge || len(p.CheckGardener) > 0, ReleaseKnowledge: p.ReleaseKnowledge}
+	for _, k := range store.GardenerCheckKinds {
+		v.CheckGardener = append(v.CheckGardener, wfCheckChoice{Kind: k, Key: wfCheckKeys[k], On: p.CheckKind(k)})
+	}
 	for _, k := range workflow.ResultKinds {
 		v.Kinds = append(v.Kinds, wfPolicyKind{Kind: k, Key: wfKindKeys[k], Deny: slices.Contains(p.DenyKinds, k), Auto: p.Auto(k),
 			CanAuto: slices.Contains(store.WorkflowAutoKinds, k), Affects: wfAffects(l, use.kinds[k])})
@@ -694,6 +727,11 @@ func (a *app) orgWorkflowPolicySave(w http.ResponseWriter, r *http.Request) {
 	for _, k := range r.Form["deny_kind"] {
 		if slices.Contains(workflow.ResultKinds, k) && !slices.Contains(p.DenyKinds, k) {
 			p.DenyKinds = append(p.DenyKinds, k)
+		}
+	}
+	for _, k := range r.Form["check_gardener"] {
+		if slices.Contains(store.GardenerCheckKinds, k) && !slices.Contains(p.CheckGardener, k) {
+			p.CheckGardener = append(p.CheckGardener, k)
 		}
 	}
 	for _, k := range r.Form["auto_kind"] {

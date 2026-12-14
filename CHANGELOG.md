@@ -63,6 +63,26 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   person verified are left alone. Which kind of workflow result applies by
   itself, on which evidence and how it is taken back is one table
   (`workflow.ReleasePolicy`), and a test holds it to what the gate does.
+- A workflow may now take over proposals of the gardener, but only what a
+  program can prove. The new template `gaertner-pruefen` (block
+  `ghosttree/gardener-check`, on a schedule and right after each run of the
+  gardener, model alias `gründlich`) checks three kinds against the default
+  branch: a description that fits the blob of its file (and the file has none
+  yet), a test that stands in the code while the last CI run of the commit is
+  green (the pitfall is recorded as covered by it), and an entry whose named path
+  is gone (marked `stale`, never deprecated or deleted). A proposal is taken over
+  only if all of this holds: the mechanical check passes, a second model, not the
+  gardener's own and without its reasoning, agrees and quotes the code word for
+  word and the quote is found in the code without comments (for an outdated entry
+  it must name what is gone), the owner ticked the kind in the workflow policy
+  (all off by default), the proposal comes from no private session, and the caps
+  hold (10 per run, 25 per day and project). Corrections, duplicates,
+  contradictions, a met criterion and a missing test are never taken over. A
+  taken-over proposal is accepted as machine checked with the check and the quote
+  on the run page, never as `verified`, and can be undone there; the owners get
+  at most one note a day with the number. The check reads the default branch
+  through the GitHub App (the right Contents: read); without it nothing is taken
+  over. `workflow.ReleasePolicy` has a row for it (KN-5767).
 - The gardener gets candidate pairs for duplicates: a word filter picks at most
   five similar pairs per session, the model compares them, and a confirmed one
   is a staged note with a verbatim quote from each entry, as before. Nothing

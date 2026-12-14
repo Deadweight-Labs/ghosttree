@@ -266,6 +266,9 @@ func DefaultCatalog() Catalog {
 	for _, b := range releaseBlocks() {
 		c[b.Name] = b
 	}
+	for _, b := range gardenerCheckBlocks() {
+		c[b.Name] = b
+	}
 	return c
 }
 
