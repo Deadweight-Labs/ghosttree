@@ -51,7 +51,7 @@ export GHOSTTREE_RELEASE_BASE=http://127.0.0.1:18080/dl
 export GHOSTTREE_API_URL=http://127.0.0.1:18080/api
 
 # ---- install: the one line, the server way ----------------------------------
-sed "s|__GHOSTTREE_MINISIGN_PUBKEY__|$pub|" /e2e/install.sh >/tmp/install.sh
+sed "s|^  pubkey='[^']*'|  pubkey='$pub'|" /e2e/install.sh >/tmp/install.sh
 # A model provider, so that the service has to open llm.json (a dynamic user, in
 # /etc/ghosttree: the install used to leave that directory closed to it).
 printf 'sk-test-e2e\n' >/tmp/ai-key
