@@ -6,11 +6,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/knref"
 	"github.com/Deadweight-Labs/ghosttree/internal/pain"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 )
 
-const painCols = `p.id,p.project,p.title,p.body,p.state,p.remaining,p.person,p.created_at,p.updated_at,COALESCE(au.account_id,0)`
+const painCols = `p.id,p.project,p.title,p.body,p.state,p.remaining,p.person,p.created_at,p.updated_at,COALESCE(au.account_id,0),p.accepted_reason`
 
 const painFrom = ` FROM pains p LEFT JOIN pain_authors au ON au.pain_id=p.id`
 
@@ -18,7 +19,7 @@ func scanPains(rows *sql.Rows) ([]pain.Pain, error) {
 	var out []pain.Pain
 	for rows.Next() {
 		var p pain.Pain
-		if err := rows.Scan(&p.ID, &p.Project, &p.Title, &p.Body, &p.State, &p.Remaining, &p.Person, &p.CreatedAt, &p.UpdatedAt, &p.AuthorID); err != nil {
+		if err := rows.Scan(&p.ID, &p.Project, &p.Title, &p.Body, &p.State, &p.Remaining, &p.Person, &p.CreatedAt, &p.UpdatedAt, &p.AuthorID, &p.AcceptedReason); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -64,12 +65,15 @@ func (a *ProjectAccess) resolveTargets(project string, targets []pain.Target) ([
 		if t.KnowledgeID != 0 {
 			n++
 		}
+		if t.IdeaID != 0 {
+			n++
+		}
 		if strings.TrimSpace(t.ExternalRef) != "" {
 			n++
 		}
 		if n != 1 {
 			return nil, requestdomain.NewRuleError("link_target_required", "a link needs exactly one target",
-				"give one of request_id, knowledge_id or external_ref", nil)
+				"give one of request_id, knowledge_id, idea_id or external_ref", nil)
 		}
 		switch {
 		case t.RequestID != 0:
@@ -84,6 +88,12 @@ func (a *ProjectAccess) resolveTargets(project string, targets []pain.Target) ([
 				return nil, err
 			}
 			out = append(out, resolvedTarget{Kind: "knowledge", ID: t.KnowledgeID, Title: title})
+		case t.IdeaID != 0:
+			title, err := a.resolveLinkTarget(project, "idea", t.IdeaID)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, resolvedTarget{Kind: "idea", ID: t.IdeaID, Title: title})
 		default:
 			out = append(out, resolvedTarget{Kind: "external", Ref: strings.TrimSpace(t.ExternalRef)})
 		}
@@ -113,8 +123,12 @@ func insertLinkTx(tx txExec, painID int64, project string, t resolvedTarget, a p
 		return id, false, err
 	}
 	id, _ := res.LastInsertId()
-	if _, err := tx.Exec(`INSERT INTO pain_events(pain_id,kind,data,person,account_id,session_id,created_at) VALUES(?,'link_added',?,?,?,?,?)`,
-		painID, targetData(t), a.Person, a.AccountID, a.SessionID, ts); err != nil {
+	anchorID, originID, err := insertWriteMetaTx(tx, a.GitAnchor, a.Origin)
+	if err != nil {
+		return 0, false, err
+	}
+	if _, err := tx.Exec(`INSERT INTO pain_events(pain_id,kind,data,person,account_id,session_id,created_at,anchor_id,origin_id) VALUES(?,'link_added',?,?,?,?,?,?,?)`,
+		painID, targetData(t), a.Person, a.AccountID, a.SessionID, ts, anchorID, originID); err != nil {
 		return 0, false, err
 	}
 	if t.Kind == "request" {
@@ -148,6 +162,9 @@ func (a *ProjectAccess) CreatePain(in CreatePainInput) (pain.Detail, error) {
 	if err := a.Check(in.Project, ResPain, ActCreate, Object{Own: true}); err != nil {
 		return pain.Detail{}, err
 	}
+	if err := refuseSecrets("title", in.Title, "body", in.Body); err != nil {
+		return pain.Detail{}, err
+	}
 	targets, err := a.resolveTargets(in.Project, in.Motivates)
 	if err != nil {
 		return pain.Detail{}, err
@@ -156,6 +173,8 @@ func (a *ProjectAccess) CreatePain(in CreatePainInput) (pain.Detail, error) {
 	if err != nil {
 		return pain.Detail{}, err
 	}
+	_, _ = a.st.recordTextMentions(textMentionSource{Project: in.Project, SourceKind: MentionInPain, SourceID: id,
+		ObjectKind: CommentOnPain, ObjectID: id, AuthorAccount: a.account, Author: in.Actor.Person}, in.Title+"\n"+in.Body)
 	return a.st.painDetail(a, id)
 }
 
@@ -171,8 +190,11 @@ func (s *Store) commitPain(in CreatePainInput, targets []resolvedTarget) (int64,
 	}
 	defer tx.Rollback()
 	ts := now()
-	res, err := tx.Exec(`INSERT INTO pains(project,title,body,state,remaining,person,created_at,updated_at) VALUES(?,?,?,'active','',?,?,?)`,
-		in.Project, strings.TrimSpace(in.Title), in.Body, in.Actor.Person, ts, ts)
+	// session_ref ist die Kennung der Session des Schreibers; der Server setzt die
+	// Session-Id nur für eine eigene Session (REQ-620: vorher blieb sie leer).
+	res, err := tx.Exec(`INSERT INTO pains(project,title,body,state,remaining,person,session_ref,created_at,updated_at)
+		VALUES(?,?,?,'active','',?,COALESCE((SELECT external_id FROM sessions WHERE id=?),''),?,?)`,
+		in.Project, strings.TrimSpace(in.Title), in.Body, in.Actor.Person, in.Actor.SessionID, ts, ts)
 	if err != nil {
 		return 0, err
 	}
@@ -183,8 +205,12 @@ func (s *Store) commitPain(in CreatePainInput, targets []resolvedTarget) (int64,
 	}
 	actor := in.Actor
 	actor.AccountID = account
-	if _, err := tx.Exec(`INSERT INTO pain_events(pain_id,kind,to_state,person,account_id,session_id,created_at) VALUES(?,'created','active',?,?,?,?)`,
-		id, actor.Person, account, actor.SessionID, ts); err != nil {
+	anchorID, originID, err := insertWriteMetaTx(tx, actor.GitAnchor, actor.Origin)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`INSERT INTO pain_events(pain_id,kind,to_state,person,account_id,session_id,created_at,anchor_id,origin_id) VALUES(?,'created','active',?,?,?,?,?,?)`,
+		id, actor.Person, account, actor.SessionID, ts, anchorID, originID); err != nil {
 		return 0, err
 	}
 	for _, t := range targets {
@@ -208,6 +234,9 @@ func (a *ProjectAccess) SetPainState(id int64, to, remaining string, ev pain.Evi
 	}
 	remaining, note = strings.TrimSpace(remaining), strings.TrimSpace(note)
 	ev.Kind, ev.Ref = strings.TrimSpace(ev.Kind), strings.TrimSpace(ev.Ref)
+	if err := refuseSecrets("remaining", remaining, "note", note, "evidence_ref", ev.Ref); err != nil {
+		return pain.Detail{}, err
+	}
 	if err := pain.ValidateTransition(p.State, to, remaining, ev, note); err != nil {
 		return pain.Detail{}, err
 	}
@@ -224,7 +253,13 @@ func (a *ProjectAccess) SetPainState(id int64, to, remaining string, ev pain.Evi
 	if to != pain.Mitigated {
 		remaining = ""
 	}
-	if err := a.st.commitPainState(id, p.State, to, remaining, ev, note, actor); err != nil {
+	// The reason of an accepted pain stays on the pain; it is gone when the pain
+	// leaves the state (the history keeps it in the note of the event).
+	acceptedReason := ""
+	if to == pain.Accepted {
+		acceptedReason = note
+	}
+	if err := a.st.commitPainState(id, p.State, to, remaining, acceptedReason, ev, note, actor); err != nil {
 		return pain.Detail{}, err
 	}
 	return a.st.painDetail(a, id)
@@ -234,7 +269,7 @@ func (a *ProjectAccess) SetPainState(id int64, to, remaining string, ev pain.Evi
 // and is readable, and normalizes its spelling.
 func (a *ProjectAccess) checkEvidenceRef(project string, ev pain.Evidence) (string, error) {
 	bad := requestdomain.NewRuleError("evidence_invalid", "the evidence points at nothing you can see",
-		"name an existing request (REQ-n) or decision (#n) of this project", nil)
+		"name an existing request (REQ-n) or decision (KN-n) of this project", nil)
 	switch ev.Kind {
 	case "request":
 		n, ok := pain.ParseNumberRef(ev.Ref, "REQ-")
@@ -246,14 +281,14 @@ func (a *ProjectAccess) checkEvidenceRef(project string, ev pain.Evidence) (stri
 		}
 		return idRef("REQ-", n), nil
 	case "decision":
-		n, ok := pain.ParseNumberRef(ev.Ref, "")
+		n, ok := knref.Parse(ev.Ref)
 		if !ok {
 			return "", bad
 		}
 		if _, err := a.resolveLinkTarget(project, "knowledge", n); err != nil {
 			return "", bad
 		}
-		return idRef("#", n), nil
+		return knref.Format(n), nil
 	case "session":
 		if canon, ok := canonicalSessionRef(ev.Ref); ok {
 			return canon, nil
@@ -262,10 +297,10 @@ func (a *ProjectAccess) checkEvidenceRef(project string, ev pain.Evidence) (stri
 	return ev.Ref, nil
 }
 
-func (s *Store) commitPainState(id int64, from, to, remaining string, ev pain.Evidence, note string, actor pain.Actor) error {
+func (s *Store) commitPainState(id int64, from, to, remaining, acceptedReason string, ev pain.Evidence, note string, actor pain.Actor) error {
 	if s.writer != nil {
-		return queueWrite(s, []any{id, from, to, remaining, ev, note, actor}, func(d *Store, q []any) error {
-			return d.commitPainState(q[0].(int64), q[1].(string), q[2].(string), q[3].(string), q[4].(pain.Evidence), q[5].(string), q[6].(pain.Actor))
+		return queueWrite(s, []any{id, from, to, remaining, acceptedReason, ev, note, actor}, func(d *Store, q []any) error {
+			return d.commitPainState(q[0].(int64), q[1].(string), q[2].(string), q[3].(string), q[4].(string), q[5].(pain.Evidence), q[6].(string), q[7].(pain.Actor))
 		})
 	}
 	tx, err := s.db.Begin()
@@ -284,11 +319,15 @@ func (s *Store) commitPainState(id int64, from, to, remaining string, ev pain.Ev
 		from = cur
 	}
 	ts := now()
-	if _, err := tx.Exec(`UPDATE pains SET state=?,remaining=?,updated_at=? WHERE id=?`, to, remaining, ts, id); err != nil {
+	if _, err := tx.Exec(`UPDATE pains SET state=?,remaining=?,accepted_reason=?,updated_at=? WHERE id=?`, to, remaining, acceptedReason, ts, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO pain_events(pain_id,kind,from_state,to_state,remaining,evidence_kind,evidence_ref,note,person,account_id,session_id,created_at)
-		VALUES(?,'state',?,?,?,?,?,?,?,?,?,?)`, id, from, to, remaining, ev.Kind, ev.Ref, note, actor.Person, actor.AccountID, actor.SessionID, ts); err != nil {
+	anchorID, originID, err := insertWriteMetaTx(tx, actor.GitAnchor, actor.Origin)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO pain_events(pain_id,kind,from_state,to_state,remaining,evidence_kind,evidence_ref,note,person,account_id,session_id,created_at,anchor_id,origin_id)
+		VALUES(?,'state',?,?,?,?,?,?,?,?,?,?,?,?)`, id, from, to, remaining, ev.Kind, ev.Ref, note, actor.Person, actor.AccountID, actor.SessionID, ts, anchorID, originID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -324,6 +363,9 @@ func (a *ProjectAccess) CorrectPain(id int64, title, body *string, reason string
 	if len(changed) == 0 {
 		return pain.Detail{}, requestdomain.NewRuleError("nothing_to_change", "give a new title or body", "pass title or body", nil)
 	}
+	if err := refuseSecretsChanged(map[string]string{"title": p.Title, "body": p.Body}, "title", newTitle, "body", newBody, "reason", reason); err != nil {
+		return pain.Detail{}, err
+	}
 	if err := a.st.commitPainCorrection(id, newTitle, newBody, reason, strings.Join(changed, ","), actor); err != nil {
 		return pain.Detail{}, err
 	}
@@ -345,14 +387,18 @@ func (s *Store) commitPainCorrection(id int64, title, body, reason, changed stri
 	if _, err := tx.Exec(`UPDATE pains SET title=?,body=?,updated_at=? WHERE id=?`, title, body, ts, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO pain_events(pain_id,kind,note,data,person,account_id,session_id,created_at) VALUES(?,'corrected',?,?,?,?,?,?)`,
-		id, reason, changed, actor.Person, actor.AccountID, actor.SessionID, ts); err != nil {
+	anchorID, originID, err := insertWriteMetaTx(tx, actor.GitAnchor, actor.Origin)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO pain_events(pain_id,kind,note,data,person,account_id,session_id,created_at,anchor_id,origin_id) VALUES(?,'corrected',?,?,?,?,?,?,?,?)`,
+		id, reason, changed, actor.Person, actor.AccountID, actor.SessionID, ts, anchorID, originID); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// AddPainLink adds an edge pain -> request, knowledge entry or external text.
+// AddPainLink adds an edge pain -> request, knowledge entry, idea or external text.
 func (a *ProjectAccess) AddPainLink(id int64, target pain.Target, actor pain.Actor) (pain.Detail, error) {
 	p, err := a.st.PainByID(id)
 	if err != nil {
@@ -360,6 +406,9 @@ func (a *ProjectAccess) AddPainLink(id int64, target pain.Target, actor pain.Act
 		return pain.Detail{}, err
 	}
 	if err := a.CheckPain(p, ActWork); err != nil {
+		return pain.Detail{}, err
+	}
+	if err := refuseSecrets("external_ref", target.ExternalRef); err != nil {
 		return pain.Detail{}, err
 	}
 	targets, err := a.resolveTargets(p.Project, []pain.Target{target})
@@ -406,7 +455,7 @@ func (a *ProjectAccess) RemovePainLink(linkID int64, reason string, actor pain.A
 		return err
 	}
 	// An edge to something the viewer may not read answers like an unknown link id.
-	if dstKind == "request" || dstKind == "knowledge" {
+	if dstKind == "request" || dstKind == "knowledge" || dstKind == "idea" {
 		if _, err := a.resolveLinkTarget(p.Project, dstKind, dstID); err != nil {
 			a.Filtered()
 			return sql.ErrNoRows
@@ -415,6 +464,9 @@ func (a *ProjectAccess) RemovePainLink(linkID int64, reason string, actor pain.A
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return pain.ReasonRequired()
+	}
+	if err := refuseSecrets("reason", reason); err != nil {
+		return err
 	}
 	return a.st.commitPainUnlink(linkID, painID, resolvedTarget{Kind: dstKind, ID: dstID, Ref: dstRef}, reason, actor)
 }
@@ -434,8 +486,12 @@ func (s *Store) commitPainUnlink(linkID, painID int64, t resolvedTarget, reason 
 		return err
 	}
 	ts := now()
-	if _, err := tx.Exec(`INSERT INTO pain_events(pain_id,kind,note,data,person,account_id,session_id,created_at) VALUES(?,'link_removed',?,?,?,?,?,?)`,
-		painID, reason, targetData(t), actor.Person, actor.AccountID, actor.SessionID, ts); err != nil {
+	anchorID, originID, err := insertWriteMetaTx(tx, actor.GitAnchor, actor.Origin)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO pain_events(pain_id,kind,note,data,person,account_id,session_id,created_at,anchor_id,origin_id) VALUES(?,'link_removed',?,?,?,?,?,?,?,?)`,
+		painID, reason, targetData(t), actor.Person, actor.AccountID, actor.SessionID, ts, anchorID, originID); err != nil {
 		return err
 	}
 	if t.Kind == "request" {
@@ -479,7 +535,7 @@ func (s *Store) painDetail(pa *ProjectAccess, id int64) (pain.Detail, error) {
 	}
 	visible := map[string]bool{}
 	for _, l := range links {
-		key := targetData(resolvedTarget{Kind: l.Kind, ID: l.RequestID + l.KnowledgeID, Ref: l.ExternalRef})
+		key := targetData(resolvedTarget{Kind: l.Kind, ID: l.RequestID + l.KnowledgeID + l.IdeaID, Ref: l.ExternalRef})
 		switch l.Kind {
 		case "request":
 			title, err := pa.resolveLinkTarget(p.Project, "request", l.RequestID)
@@ -493,6 +549,15 @@ func (s *Store) painDetail(pa *ProjectAccess, id int64) (pain.Detail, error) {
 				continue
 			}
 			l.Title = title
+		case "idea":
+			title, err := pa.resolveLinkTarget(p.Project, "idea", l.IdeaID)
+			if err != nil {
+				continue
+			}
+			l.Title = title
+			if i, err := pa.st.IdeaByID(l.IdeaID); err == nil {
+				d.Pain.Ideas = append(d.Pain.Ideas, pain.IdeaRef{ID: i.ID, Title: i.Title, State: i.State})
+			}
 		}
 		visible[key] = true
 		d.Motivates = append(d.Motivates, l)
@@ -560,7 +625,7 @@ func (a *ProjectAccess) linkDataVisible(project, data string, current map[string
 	switch kind {
 	case "external":
 		return true
-	case "request", "knowledge":
+	case "request", "knowledge", "idea":
 		var n int64
 		fmt.Sscanf(rest, "%d", &n)
 		_, err := a.resolveLinkTarget(project, kind, n)
@@ -590,6 +655,8 @@ func (s *Store) painLinksAndEvents(id int64) ([]pain.Link, []pain.Event, error) 
 			l.RequestID = dst
 		case "knowledge":
 			l.KnowledgeID = dst
+		case "idea":
+			l.IdeaID = dst
 		}
 		links = append(links, l)
 	}
@@ -607,77 +674,26 @@ func (s *Store) painLinksAndEvents(id int64) ([]pain.Link, []pain.Event, error) 
 		}
 		events = append(events, e)
 	}
-	return links, events, erows.Err()
-}
-
-// SearchPains lists pains of a project for a viewer. Without a state filter it
-// returns active and mitigated; "all" returns every state.
-func (a *ProjectAccess) SearchPains(f pain.Filter) ([]pain.Pain, error) {
-	if f.Limit <= 0 {
-		f.Limit = 50
+	if err := erows.Err(); err != nil {
+		return nil, nil, err
 	}
-	if f.Limit > 200 {
-		f.Limit = 200
-	}
-	if f.RequestID != 0 {
-		// An edge to a request the viewer cannot read must not be provable
-		// through the filter.
-		if _, err := a.resolveLinkTarget(f.Project, "request", f.RequestID); err != nil {
-			return []pain.Pain{}, nil
+	if len(events) > 0 {
+		ids := make([]int64, len(events))
+		for i, e := range events {
+			ids[i] = e.ID
+		}
+		anchors, err := s.anchorsFor("pain_events", ids)
+		if err != nil {
+			return nil, nil, err
+		}
+		via, err := s.viaFor("pain_events", ids)
+		if err != nil {
+			return nil, nil, err
+		}
+		for i := range events {
+			events[i].GitAnchor = anchors[events[i].ID]
+			events[i].Via = via[events[i].ID]
 		}
 	}
-	rows, err := a.st.painRows(f)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]pain.Pain, 0, len(rows))
-	for _, p := range rows {
-		if a.CanSeePain(p) {
-			out = append(out, p)
-			if len(out) >= f.Limit {
-				break
-			}
-		}
-	}
-	return out, nil
-}
-
-func likeEscape(q string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
-}
-
-func (s *Store) painRows(f pain.Filter) ([]pain.Pain, error) {
-	if s.reader != nil {
-		return s.reader.painRows(f)
-	}
-	where, args := []string{`p.project=?`}, []any{f.Project}
-	switch f.State {
-	case "", "open":
-		where = append(where, `p.state IN ('active','mitigated')`)
-	case "all":
-	default:
-		where = append(where, `p.state=?`)
-		args = append(args, f.State)
-	}
-	if q := strings.TrimSpace(f.Query); q != "" {
-		where = append(where, `(p.title LIKE ? ESCAPE '\' OR p.body LIKE ? ESCAPE '\')`)
-		like := "%" + likeEscape(q) + "%"
-		args = append(args, like, like)
-	}
-	if f.RequestID != 0 {
-		where = append(where, `EXISTS(SELECT 1 FROM entity_links l WHERE l.src_kind='pain' AND l.src_id=p.id AND l.dst_kind='request' AND l.dst_id=?)`)
-		args = append(args, f.RequestID)
-	}
-	limit := f.Limit * 4
-	if limit < 200 {
-		limit = 200
-	}
-	args = append(args, limit)
-	rows, err := s.db.Query(`SELECT `+painCols+painFrom+` WHERE `+strings.Join(where, ` AND `)+
-		` ORDER BY CASE p.state WHEN 'active' THEN 0 WHEN 'mitigated' THEN 1 WHEN 'resolved' THEN 2 ELSE 3 END, p.id LIMIT ?`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanPains(rows)
+	return links, events, nil
 }

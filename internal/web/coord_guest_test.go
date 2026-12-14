@@ -43,7 +43,7 @@ func TestGuestOpensProjectRoomWithoutMemberList(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.EnsureProject("person:1", project); err != nil {
+	if _, err := claimInOrg(st, "person:1", project); err != nil {
 		t.Fatal(err)
 	}
 	for who, role := range map[string]string{"person:2": store.RoleMember, "person:3": store.RoleGuest} {
@@ -117,7 +117,7 @@ func TestGuestWebViewsShowTypedMentionsNotDeliveredOnes(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := st.EnsureProject("person:1", project); err != nil {
+		if _, err := claimInOrg(st, "person:1", project); err != nil {
 			t.Fatal(err)
 		}
 		for who, role := range map[string]string{"person:2": store.RoleMember, "person:3": store.RoleGuest} {
@@ -137,11 +137,9 @@ func TestGuestWebViewsShowTypedMentionsNotDeliveredOnes(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := st.CoordinationFor(store.Principal{ID: "person:3", Label: "gus"}, "claude:gus").Send(store.CoordMessage{
-			DestinationKind: store.DestinationRoom, DestinationID: room, SenderExternalID: "claude:gus", ClientID: "c1",
-			Body: "a question", Intent: store.IntentQuestion, Mentions: []string{"claude:ghost"}}); err != nil {
-			t.Fatal(err)
-		}
+		legacyGuestSend(t, st, "person:3", "claude:gus", store.CoordMessage{
+			DestinationKind: store.DestinationRoom, DestinationID: room, ClientID: "c1",
+			Body: "a question", Intent: store.IntentQuestion, Mentions: []string{"claude:ghost"}}, "claude:ghost")
 		srv := httptest.NewServer(New(st))
 		t.Cleanup(srv.Close)
 		get := func(path string) string {
@@ -166,7 +164,7 @@ func TestGuestWebViewsShowTypedMentionsNotDeliveredOnes(t *testing.T) {
 	inPage, inOverview := build(true)
 	outPage, outOverview := build(false)
 	for name, page := range map[string]string{"room/in": inPage, "room/out": outPage} {
-		if !strings.Contains(page, "Asks Claude") {
+		if !strings.Contains(page, "to Claude") {
 			t.Errorf("%s: the guest does not read back what it typed", name)
 		}
 	}
@@ -214,7 +212,7 @@ func guestStream(t *testing.T, targetInRoom bool, fillers int) (events []string,
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.EnsureProject("person:1", project); err != nil {
+	if _, err := claimInOrg(st, "person:1", project); err != nil {
 		t.Fatal(err)
 	}
 	for who, role := range map[string]string{"person:2": store.RoleMember, "person:3": store.RoleGuest} {
@@ -254,12 +252,8 @@ func guestStream(t *testing.T, targetInRoom bool, fillers int) (events []string,
 	}
 	start := read("")
 	cursor := lastSSEIDOrEmpty(start)
-	gus := st.CoordinationFor(store.Principal{ID: "person:3", Label: "gus"}, "claude:gus")
-	id, err := gus.Send(store.CoordMessage{DestinationKind: store.DestinationRoom, DestinationID: room, SenderExternalID: "claude:gus",
-		ClientID: "q", Body: "question", Intent: store.IntentQuestion, Mentions: []string{"claude:target"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := legacyGuestSend(t, st, "person:3", "claude:gus", store.CoordMessage{DestinationKind: store.DestinationRoom, DestinationID: room,
+		ClientID: "q", Body: "question", Intent: store.IntentQuestion, Mentions: []string{"claude:target"}}, "claude:target")
 	mia := st.CoordinationFor(store.Principal{ID: "person:2", Label: "mia"}, "claude:mia")
 	if targetInRoom {
 		if err := mia.MarkDelivery(id, store.DeliveryFetched); err != nil {
@@ -269,9 +263,8 @@ func guestStream(t *testing.T, targetInRoom bool, fillers int) (events []string,
 	if err := mia.MarkRead(store.DestinationRoom, room, 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gus.Send(store.CoordMessage{DestinationKind: store.DestinationRoom, DestinationID: room, SenderExternalID: "claude:gus", ClientID: "marker", Body: "marker"}); err != nil {
-		t.Fatal(err)
-	}
+	legacyGuestSend(t, st, "person:3", "claude:gus", store.CoordMessage{DestinationKind: store.DestinationRoom, DestinationID: room, ClientID: "marker", Body: "marker"})
+	gus := st.CoordinationFor(store.Principal{ID: "person:3", Label: "gus"}, "claude:gus")
 	// Füllereignisse des Gastes selbst: jedes Umschalten ist ein Ereignis.
 	for i := 0; i < fillers; i++ {
 		var err error
@@ -406,7 +399,7 @@ func TestCoordCursorCarriesItsTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	a := &app{store: st, sessions: newSessions()}
+	a := &app{store: st, sessions: newSessions(st)}
 	principal := store.Principal{ID: "person:1", Label: "robin"}
 	room := store.RoomKeyForProject("github.com/x/y")
 	materializeWebRoom(t, st, room)

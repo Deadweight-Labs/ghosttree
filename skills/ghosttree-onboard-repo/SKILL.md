@@ -108,6 +108,14 @@ deliberately left alone is not read again until the file changes. It shows up in
 `.ghosttree/tree/**/__dir.md` as its own group, next to the work list. Watch that
 group - if it grows faster than the described one, the criteria are too strict.
 
+The server counts the same four states per project and directory (`ctx ghost
+status`, the Code tab, Insights), with one more outcome: a path can be exempt on
+purpose, with a reason. Lockfiles, generated files, test data, vendored code and
+binaries are exempt from the start. For anything else that needs no description,
+`context_remember action=exempt_file` (permanent for a pattern, temporary for one
+file until it changes, a date or a request) is the way to say so, instead of
+describing it.
+
 ## Three rules that hold everywhere in this skill
 
 These are here, in the file every session reads, and not only in the reference

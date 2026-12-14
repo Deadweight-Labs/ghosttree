@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/humantask"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -18,7 +19,7 @@ var painTaskTools = []string{"pain_record", "pain_get", "pain_search", "pain_upd
 func TestPainAndTaskToolsHaveSchemasAndOptionalFields(t *testing.T) {
 	c, _ := newTestClient(t)
 	session := connect(t, &Server{client: c, ctxAxes: scope.Axes{Project: "github.com/x/y"}})
-	tools, err := session.ListTools(t.Context(), nil)
+	tools, err := listRegistered(t.Context(), session)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,8 +150,9 @@ func TestHumanTaskToolsOverTheWire(t *testing.T) {
 	if got, failed := callTool(t, session, "human_task_create", map[string]any{"kind": "input", "title": "Key " + leak, "request_id": rid}); !failed || strings.Contains(got, leak) || !strings.Contains(got, "secret") {
 		t.Errorf("secret over MCP: %v %s", failed, got)
 	}
-	// Ohne request_id und ohne laufende Arbeit: eine Auskunft, die den Weg nennt.
-	if got, failed := callTool(t, session, "human_task_create", map[string]any{"kind": "action", "title": "Handgriff"}); !failed || !strings.Contains(got, "request_start_work") {
+	// Ohne request_id und ohne laufende Arbeit klappt es im ersten Versuch: die Aufgabe hängt am
+	// Standard-Request des Schreibers (REQ-688).
+	if got, failed := callTool(t, session, "human_task_create", map[string]any{"kind": "action", "title": "Handgriff"}); failed || !strings.Contains(got, `"request_id":`) {
 		t.Errorf("no request: %v %s", failed, got)
 	}
 	// Mit laufender Arbeit der Session ergibt sich der Request von selbst.
@@ -166,7 +168,11 @@ func TestHumanTaskToolsOverTheWire(t *testing.T) {
 	if _, failed := callTool(t, session, "human_task_resolve", map[string]any{"id": 1, "action": "done"}); !failed {
 		t.Error("an agent marked a task done")
 	}
-	if _, err := c.MarkTasksDone([]int64{1}, "gesetzt", 0); err != nil {
+	// Über die API meldet ein Token nichts als erledigt; der Mensch tut es im Browser.
+	if _, err := c.MarkTasksDone([]int64{1}, "gesetzt", 0); err == nil {
+		t.Fatal("a token marked a task done over the API")
+	}
+	if _, err := st.Access(store.Principal{ID: "person:1", Label: "alice", TokenKind: store.WebSessionKind}).MarkTasksDone([]int64{1}, "gesetzt", humantask.Actor{AccountID: 1, Person: "alice", Web: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got, failed := callTool(t, session, "human_task_list", map[string]any{}); failed || !strings.Contains(got, `"state":"done"`) {

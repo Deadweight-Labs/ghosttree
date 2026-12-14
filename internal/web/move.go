@@ -40,6 +40,23 @@ func writableOptions(pa *store.ProjectAccess, current string) []filterOption {
 	return out
 }
 
+// otherProjectOptions are the projects an issue can be moved to: the ones the viewer may write to, without the
+// one it lies in (moving it there changes nothing, the server answers 409). Empty means there is no target, and the
+// page offers no move at all.
+func otherProjectOptions(pa *store.ProjectAccess, current string) []filterOption {
+	var out []filterOption
+	for _, o := range writableOptions(pa, current) {
+		if o.Value != current {
+			o.Selected = false
+			out = append(out, o)
+		}
+	}
+	if len(out) > 0 {
+		out[0].Selected = true
+	}
+	return out
+}
+
 func (a *app) knowledgeMoveView(r *http.Request, pa *store.ProjectAccess, k store.Knowledge) *moveView {
 	return &moveView{Projects: writableOptions(pa, k.Scope.Project), GlobalSelected: k.Scope.Project == "", Machine: k.Scope.Machine, Token: csrfOf(r)}
 }
@@ -72,6 +89,11 @@ func (a *app) knowledgeMove(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		to.Project = resolved
+		// The form preselects the entry's own project. For an entry with project AND
+		// machine, submitting it unchanged keeps the machine instead of dropping it.
+		if resolved == k.Scope.Project {
+			to.Machine = k.Scope.Machine
+		}
 	case machine != "":
 		if err := a.store.MachineClaimable(machine, browserPrincipal(r).ID); err != nil {
 			http.Error(w, "nothing to change", http.StatusConflict)
@@ -105,7 +127,7 @@ func (a *app) requestMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pa := a.access(r)
-	reason, valid := cleanText(r.FormValue("reason"), maxFieldBytes)
+	reason, valid := cleanText(r.FormValue("reason"), maxFieldChars)
 	if !valid {
 		http.Error(w, "invalid input", http.StatusBadRequest)
 		return

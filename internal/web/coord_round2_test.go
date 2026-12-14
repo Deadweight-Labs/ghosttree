@@ -99,11 +99,11 @@ func TestCoordShortRoomName(t *testing.T) {
 // contains needle.
 func attentionCard(t *testing.T, page, needle string) string {
 	t.Helper()
-	at := strings.Index(page, `<p class="ask-t">`+needle+`</p>`)
+	at := strings.Index(page, `<div class="ask-t"><div class="kn-body prose" data-md="`+needle+`"><p>`+needle+`</p></div></div>`)
 	if at < 0 {
 		t.Fatalf("no attention card for %q", needle)
 	}
-	start := strings.LastIndex(page[:at], `<article class="rm-msg is-ask">`)
+	start := strings.LastIndex(page[:at], `<article tabindex="-1" class="rm-msg is-ask">`)
 	return page[start : start+strings.Index(page[start:], "</article>")]
 }
 
@@ -142,25 +142,55 @@ func TestCoordAttentionPreviewTruncatesByRunes(t *testing.T) {
 	}
 }
 
-func TestCoordApprovalVerdictsAreVisibleAndOnlyDismissIsFolded(t *testing.T) {
+func TestCoordApprovalCardHasOneMainActionAndTheRestInOneMenu(t *testing.T) {
 	page, _ := coordCompactAttentionFixture(t)
 	card := attentionCard(t, page, "Eingehende Anfrage 1")
-	details := strings.Index(card, `<details class="coord-attention-actions"`)
-	if details < 0 {
-		t.Fatalf("approval card lost its actions disclosure: %s", card)
+	menu := strings.Index(card, `<details class="dd top-menu rq4-menu"`)
+	if menu < 0 {
+		t.Fatalf("approval card lost its menu: %s", card)
 	}
-	for _, want := range []string{"Note approval", "Note rejection"} {
-		at := strings.Index(card, want)
-		if at < 0 || at > details {
-			t.Errorf("%q must be visible before the disclosure (at=%d, details=%d)", want, at, details)
-		}
+	foot := card[strings.Index(card, `class="rq4-f"`):]
+	if strings.Count(foot[:strings.Index(foot, "</details>")], `class="gbtn sm pri"`) != 1 || strings.Index(card, "Note approval") > menu {
+		t.Errorf("the card has one main action, outside the menu: %s", card)
 	}
-	folded := card[details:]
-	if strings.Contains(folded, "Note ") || !strings.Contains(folded, "Dismiss") {
-		t.Errorf("The disclosure must hold only Dismiss: %s", folded)
+	folded := card[menu:]
+	if !strings.Contains(folded, "Note rejection") || !strings.Contains(folded, "Dismiss") || strings.Contains(folded, "Note approval") {
+		t.Errorf("the menu holds the other verdict and dismissing, not the main action: %s", folded)
 	}
 	note, button := strings.Index(card, "Coordination only"), strings.Index(card, "Note approval")
-	if note < 0 || note > button || note > strings.Index(card, `class="acts rm-foot"`) {
-		t.Errorf("honest note must sit on the card directly above the verdict row: note=%d button=%d", note, button)
+	if note < 0 || note > button || note > strings.Index(card, `class="rq4-f"`)+len(`class="rq4-f"`)+200 {
+		t.Errorf("the honest note stands in the foot of the card before the main action: note=%d button=%d", note, button)
+	}
+}
+
+// REQ-702: a question the viewer asked has no verdict to give, only withdrawing.
+// The foot of its card then shows that action as a button with its name, not an
+// empty bar with a lone "…" menu; a card with nothing to do has no foot at all.
+func TestCoordRequestFootShowsNoBareMenuWithoutAMainAction(t *testing.T) {
+	page, _ := coordCompactAttentionFixture(t)
+	at := strings.Index(page, "Ausgehende Frage")
+	if at < 0 {
+		t.Fatal("no outgoing question")
+	}
+	start := strings.LastIndex(page[:at], `<article tabindex="-1" class="rm-msg is-ask">`)
+	card := page[start : start+strings.Index(page[start:], "</article>")]
+	if strings.Contains(card, "rq4-menu") {
+		t.Errorf("a card without a main action hides its only action behind a menu: %s", card)
+	}
+	if !strings.Contains(card, `class="rq4-f"`) || !strings.Contains(card, `value="`+store.AttentionActionWithdraw+`"`) {
+		t.Errorf("the foot shows the withdraw action: %s", card)
+	}
+	if !strings.Contains(card, `class="gbtn sm quiet" name="action"`) {
+		t.Errorf("the action is a button with a label: %s", card)
+	}
+	// Every foot that is drawn holds a button, a note or a menu.
+	for _, c := range strings.Split(page, `class="rq4-f"`)[1:] {
+		end := strings.Index(c, "</article>")
+		if end < 0 {
+			end = len(c)
+		}
+		if !strings.Contains(c[:end], "<button") && !strings.Contains(c[:end], "<summary") && !strings.Contains(c[:end], "rq4-n") {
+			t.Errorf("an empty foot: %s", c[:end])
+		}
 	}
 }

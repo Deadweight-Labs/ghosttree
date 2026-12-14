@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"github.com/Deadweight-Labs/ghosttree/internal/actor"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/gitanchor"
+	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -55,8 +58,23 @@ func (a *app) browserCoord(r *http.Request) store.CoordAccess {
 	return a.store.CoordinationFor(browserPrincipal(r), "")
 }
 
+// coordCandidateLabel makes one candidate of an ambiguous @name readable: a bare
+// identifier in front of the bracket becomes a neutral name.
+func coordCandidateLabel(l lang, candidate string) string {
+	name, rest, hasRest := strings.Cut(candidate, " (")
+	if looksLikeIdentifier(name, "") || strings.Contains(name, ":") {
+		name = neutralIdentityLabel(l, name)
+	}
+	if hasRest {
+		return name + " (" + rest
+	}
+	return name
+}
+
 func coordHTTPError(l lang, w http.ResponseWriter, err error) {
 	switch {
+	case requestdomain.Code(err) == "secret_detected":
+		http.Error(w, l.msg("err.write_secret"), http.StatusUnprocessableEntity)
 	case errors.Is(err, store.ErrCoordNotFound):
 		http.Error(w, "coordination target not found", http.StatusNotFound)
 	case errors.Is(err, store.ErrCoordForbidden):
@@ -69,24 +87,33 @@ func coordHTTPError(l lang, w http.ResponseWriter, err error) {
 		http.Error(w, "coordination message already has a different task thread", http.StatusConflict)
 	case errors.Is(err, store.ErrCoordInvalidExpiry):
 		http.Error(w, l.msg("coord.expiry_invalid"), http.StatusBadRequest)
+	case errors.Is(err, store.ErrCoordBodyTooLong):
+		http.Error(w, l.msg("coord.body_too_long", store.CoordMaxBody>>10), http.StatusRequestEntityTooLarge)
 	case errors.Is(err, store.ErrCoordInvalidSequence):
 		http.Error(w, "invalid coordination sequence", http.StatusBadRequest)
 	case errors.Is(err, store.ErrCoordUnknownRecipient):
-		http.Error(w, "coordination recipient is not available", http.StatusBadRequest)
+		http.Error(w, l.msg("coord.err.recipient_unknown"), http.StatusBadRequest)
 	case errors.Is(err, store.ErrCoordAmbiguousMention):
 		var ambiguous *store.AmbiguousMentionError
 		errors.As(err, &ambiguous)
-		http.Error(w, l.msg("coord.mention_ambiguous", ambiguous.Token, strings.Join(ambiguous.Candidates, ", ")), http.StatusBadRequest)
+		names := make([]string, len(ambiguous.Candidates))
+		for i, c := range ambiguous.Candidates {
+			names[i] = coordCandidateLabel(l, c)
+		}
+		http.Error(w, l.msg("coord.mention_ambiguous", ambiguous.Token, strings.Join(names, ", ")), http.StatusBadRequest)
 	case errors.Is(err, store.ErrBroadcastLimited):
 		var limited *store.BroadcastLimitedError
 		errors.As(err, &limited)
 		http.Error(w, l.msg("coord.broadcast_limited", int(limited.Wait.Minutes())+1), http.StatusTooManyRequests)
+	case errors.Is(err, store.ErrCoordRateLimited):
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, l.msg("coord.err.rate_limited"), http.StatusTooManyRequests)
 	case errors.Is(err, store.ErrInvalidAttentionAction):
-		http.Error(w, "invalid coordination attention action", http.StatusBadRequest)
+		http.Error(w, l.msg("coord.err.action_invalid"), http.StatusBadRequest)
 	case errors.Is(err, store.ErrAttentionRecipientRequired):
-		http.Error(w, "coordination attention requires a recipient", http.StatusBadRequest)
+		http.Error(w, l.msg("coord.err.recipient_required"), http.StatusBadRequest)
 	case errors.Is(err, store.ErrAttentionClosed):
-		http.Error(w, "coordination attention item is already closed", http.StatusConflict)
+		http.Error(w, l.msg("coord.err.closed"), http.StatusConflict)
 	default:
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
@@ -109,25 +136,55 @@ func coordHTTPError(l lang, w http.ResponseWriter, err error) {
 // viewer may not see (#2447): nothing on it depends on the room.
 func (a *app) roomPageError(w http.ResponseWriter, r *http.Request, err error) {
 	l := a.langFor(r)
-	page, status, title := "", 0, ""
+	var status int
+	v := &errorView{BackHref: "/ui/inbox", BackLabel: l.msg("err.back_inbox")}
+	// A member of the organization the project belongs to is told why they may
+	// not use its room; for anyone else the room does not exist.
+	var denied *denial
+	if errors.Is(err, store.ErrCoordNotFound) || errors.Is(err, store.ErrCoordForbidden) {
+		room := r.URL.Query().Get("room")
+		if r.Method != http.MethodGet {
+			room = r.FormValue("room")
+		}
+		if remote, ok := strings.CutPrefix(room, "project:"); ok {
+			denied = a.denialFor(r, remote)
+		}
+	}
+	if r.Method != http.MethodGet && (errors.Is(err, store.ErrCoordNotFound) || errors.Is(err, store.ErrCoordForbidden)) {
+		// The composer shows the sentence it is given instead of the bare status.
+		switch {
+		case denied != nil:
+			http.Error(w, a.deniedText(r, denied), http.StatusForbidden)
+		case errors.Is(err, store.ErrCoordForbidden):
+			http.Error(w, l.msg("err.form.forbidden"), http.StatusForbidden)
+		default:
+			http.Error(w, l.msg("err.form.gone"), http.StatusNotFound)
+		}
+		return
+	}
 	switch {
+	case denied != nil:
+		status = http.StatusForbidden
+		v = a.deniedView(r, denied)
 	case errors.Is(err, store.ErrCoordForbidden):
-		page, status, title = "roomforbidden", http.StatusForbidden, l.msg("coord.forbidden.title")
+		status = http.StatusForbidden
+		v.Icon, v.Title, v.Text = "lock", l.msg("coord.forbidden.title"), l.msg("coord.forbidden.body")
 	case errors.Is(err, store.ErrCoordNotFound):
-		page, status, title = "roomnotfound", http.StatusNotFound, l.msg("coord.notfound.title")
+		status = http.StatusNotFound
+		v.Icon, v.Title, v.Text = "search", l.msg("coord.notfound.title"), l.msg("coord.notfound.body")
 	default:
 		coordHTTPError(l, w, err)
 		return
 	}
+	v.Code = codeText(status)
 	// A way out that leads somewhere: the rooms when the viewer has any, the
-	// overview otherwise (a guest has no rooms to go back to).
-	back := "/ui/overview"
+	// inbox otherwise (a guest has no rooms to go back to).
 	if summaries, serr := a.browserCoord(r).RoomSummaries(); serr == nil && len(summaries) > 0 {
-		back = "/ui/coord"
+		v.BackHref, v.BackLabel = "/ui/coord", l.msg("coord.forbidden.back")
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	a.renderBrowser(w, r, page, pageData{Title: title, BackURL: back})
+	a.renderBrowser(w, r, "errorpage", pageData{Title: v.Title, ErrV: v})
 }
 
 func (a *app) mayEnter(w http.ResponseWriter, r *http.Request, room string) bool {
@@ -141,6 +198,12 @@ func (a *app) mayEnter(w http.ResponseWriter, r *http.Request, room string) bool
 func (a *app) coordRoomPage(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	room := r.URL.Query().Get("room")
+	// The project choice is read before the band replaces the project selector.
+	selected := selectedProject(a.shellFor(r, "coord"))
+	// The room of a project stands in the band of that project.
+	if remote, ok := strings.CutPrefix(room, "project:"); ok {
+		r = a.repoScoped(r, remote, "rooms")
+	}
 	eventCursor, err := a.store.LatestCoordEventSequence()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -183,10 +246,19 @@ func (a *app) coordRoomPage(w http.ResponseWriter, r *http.Request) {
 	sidebar := buildCoordSidebar(l, summaries, humanMember(r), room, labels)
 	annotateCoordAttention(l, incomingAttention, attention, sidebar, attentionLabels)
 	annotateCoordAttention(l, outgoingAttention, attention, sidebar, attentionLabels)
+	a.attachAnswerOptions(r, incomingAttention, attention)
 	a.explainAttention(l, incomingAttention, attention)
 	a.explainAttention(l, outgoingAttention, attention)
 	// Badge und Aufmerksamkeit zählen alle Räume; nur die Liste folgt dem Projekt.
-	sidebar = sidebar.inProject(selectedProject(a.shellFor(r, "coord")), room)
+	sidebar = sidebar.inProject(selected, room)
+	if rv := repoFrom(r); rv != nil {
+		// In the band of a repository its room is simply "General".
+		for i := range sidebar.Projects {
+			if sidebar.Projects[i].Key == "project:"+rv.Project {
+				sidebar.Projects[i].Name = l.msg("coord.general")
+			}
+		}
+	}
 	view := coordPageView{
 		Texts:             coordClientTexts(l),
 		EventCursor:       a.sealCoordCursor(browserPrincipal(r), eventCursor, time.Now()),
@@ -280,7 +352,7 @@ func (a *app) coordRoomPage(w http.ResponseWriter, r *http.Request) {
 		Standing:     buildCoordStandingViews(l, standing, labels), HighWater: page.HighWater,
 		HasOlder: page.HasOlder, HasNewer: page.HasNewer,
 		CanLeave: activeRoom.Kind == store.RoomGroup,
-		FormID:   newCoordFormID(), StandingFormID: newCoordFormID(), Threads: buildCoordThreadViews(roomThreads),
+		FormID:   newCoordFormID(), StandingFormID: newCoordFormID(), Threads: buildCoordThreadViews(l, roomThreads),
 	}
 	detail.Room.Name = coordShortRoomName(detail.Room.Kind, detail.Room.Label)
 	for _, tab := range sidebar.Projects {
@@ -299,6 +371,8 @@ func (a *app) coordRoomPage(w http.ResponseWriter, r *http.Request) {
 	detail.Broadcast = coordCanBroadcast(activeRoom.Kind, detail.Participants)
 	applyParticipantRoles(l, a.store, activeRoom.Key, detail.Participants)
 	a.applyParticipantControls(r, activeRoom.Key, detail.Participants)
+	detail.Here = groupParticipantsHere(l, detail.Participants)
+	detail.Stack = stackHere(detail.Here)
 	applyMessageRoles(l, a.store, activeRoom.Key, current.ID, detail.Messages, presentations)
 	markViewerMentions(detail.Messages, presentations, current.ID)
 	detail.CanDirect = true
@@ -318,6 +392,14 @@ func (a *app) coordRoomPage(w http.ResponseWriter, r *http.Request) {
 	decorateCoordMessages(l, detail.Messages, presentations, current.ID, activeRoom.Key, detail.Room.Label, detail.Standing, append(append([]coordAttentionView{}, incomingAttention...), outgoingAttention...), roleRoom, time.Now())
 	a.explainMessages(l, detail.Messages)
 	applyRequestStates(l, detail.Messages, presentations, activeRoom.Key, attention, attentionLabels)
+	for _, summary := range summaries {
+		if summary.Room.Key == room {
+			detail.UnreadFrom = firstUnreadSequence(detail.Messages, summary.ReadThrough, summary.ManualUnreadFrom)
+		}
+	}
+	for i := range detail.Messages {
+		detail.Messages[i].NewFrom = detail.UnreadFrom > 0 && detail.Messages[i].Sequence == detail.UnreadFrom
+	}
 	detail.ReplyTo, detail.ReplyTarget, err = coordReplyTarget(l, presentations, r.URL.Query().Get("reply_to"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -349,9 +431,15 @@ func (a *app) coordRoomPage(w http.ResponseWriter, r *http.Request) {
 		if thread, ok := threadByAnchor[detail.Messages[i].ID]; ok && thread.URL != "" {
 			detail.Messages[i].ThreadURL = thread.URL
 			detail.Messages[i].ThreadTitle = thread.Title
-			detail.Messages[i].ThreadMeta = thread.State
+			detail.Messages[i].ThreadMeta = thread.StateText
 		} else {
 			detail.Messages[i].CanPromote = detail.CanPost
+		}
+	}
+	for i := range detail.Messages {
+		// The threads are known only now: an answered question leads to its thread.
+		if rq := detail.Messages[i].Request; rq != nil && rq.State != "" && rq.StateHref == "" {
+			rq.StateHref = answerHref(detail.Messages, i)
 		}
 	}
 	if selectedText := strings.TrimSpace(r.URL.Query().Get("thread")); selectedText != "" {
@@ -400,12 +488,33 @@ func (a *app) coordRoomPage(w http.ResponseWriter, r *http.Request) {
 			HighWater: threadPage.HighWater, HasOlder: threadPage.HasOlder, HasNewer: threadPage.HasNewer,
 			ClearReplyURL: coordThreadComposerURL(room, selectedID),
 		}
-		markViewerMentions(threadDetail.Messages, presentations, current.ID)
-		for i := range threadDetail.Messages {
-			message := presentations[i].Message
-			threadDetail.Messages[i].CanReply = detail.CanPost
-			threadDetail.Messages[i].Own = message.AuthorKind == store.AuthorHuman && message.AuthorPrincipalID == current.ID
+		threadDetail.Events = a.threadStateEvents(l, selectedID)
+		// Who is in the thread is who wrote in it, not who is in the room.
+		authors, loadErr := access.ThreadAuthors(selectedID)
+		if loadErr != nil {
+			coordHTTPError(l, w, loadErr)
+			return
 		}
+		threadDetail.Who = buildThreadWho(l, authors, detail.Participants, labels)
+		cycles, loadErr := access.ThreadWaitCycles(selectedID)
+		if loadErr != nil {
+			coordHTTPError(l, w, loadErr)
+			return
+		}
+		threadDetail.WaitLines = buildThreadWaitLines(l, cycles, detail.Participants, labels)
+		threadDetail.Addressees = threadAddressees(l, threadDetail.Who, detail.Participants, detail.ToDefault)
+		markViewerMentions(threadDetail.Messages, presentations, current.ID)
+		applyMessageRoles(l, a.store, activeRoom.Key, current.ID, threadDetail.Messages, presentations)
+		allAttention := append(append([]coordAttentionView{}, incomingAttention...), outgoingAttention...)
+		decorateCoordMessages(l, threadDetail.Messages, presentations, current.ID, activeRoom.Key, detail.Room.Label, detail.Standing, allAttention, roleRoom, time.Now(), selectedID)
+		a.explainMessages(l, threadDetail.Messages)
+		applyRequestStatesIn(l, threadDetail.Messages, presentations, store.DestinationDiscussion, store.ThreadDestinationID(selectedID), attention, attentionLabels)
+		for i := range threadDetail.Messages {
+			threadDetail.Messages[i].CanReply = detail.CanPost
+			threadDetail.Messages[i].CSRFToken = csrfOf(r)
+		}
+		threadDetail.Anchor = a.coordThreadAnchor(r, l, access, room, selected, detail, labels, attention, attentionLabels, allAttention, roleRoom)
+		linkAnsweredAnchor(threadDetail, room, detail.Messages)
 		threadDetail.ReplyTo, threadDetail.ReplyTarget, parseErr = coordReplyTarget(l, presentations, r.URL.Query().Get("thread_reply_to"))
 		if parseErr != nil {
 			http.Error(w, parseErr.Error(), http.StatusBadRequest)
@@ -450,9 +559,13 @@ func (a *app) coordRoomPage(w http.ResponseWriter, r *http.Request) {
 		for _, item := range roomThreads {
 			if item.Thread.ID == detail.Thread.ID {
 				detail.Thread.CanSetState = a.browserCoord(r).CanSetThreadState(item.Thread.ID)
+				if detail.Thread.CanSetState {
+					detail.Thread.States = coordStateOptions(l, detail.Thread.State)
+				}
 			}
 		}
 	}
+	detail.Draft = shortWords(r.URL.Query().Get("draft"), 500)
 	view.Active = detail
 	data := pageData{Title: l.msg("page.coordination"), Coord: view}
 	var firstSequence, lastSequence, before, after int64
@@ -535,25 +648,53 @@ func (a *app) coordPostThread(w http.ResponseWriter, r *http.Request) {
 	}
 	threadID, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("thread_id")), 10, 64)
 	body := strings.TrimSpace(r.FormValue("body"))
-	if err != nil || threadID <= 0 || body == "" {
-		http.Error(w, "thread and body are required", http.StatusBadRequest)
+	// The status row of the composer: a change of state may come with a reply or alone.
+	state := strings.TrimSpace(r.FormValue("state"))
+	if state == strings.TrimSpace(r.FormValue("state_was")) {
+		state = ""
+	}
+	if err != nil || threadID <= 0 || (body == "" && state == "") {
+		http.Error(w, l.msg("coord.thread_need_text"), http.StatusBadRequest)
 		return
 	}
-	replyTo, err := coordOptionalReplyTo(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+	// A state change comes after the reply: a reply that fails must not leave
+	// the thread already closed. Reply and intent are checked first, the
+	// state is set only once the post went through.
+	var (
+		replyTo  int64
+		intent   string
+		mentions []string
+	)
+	if body != "" {
+		replyTo, err = coordOptionalReplyTo(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		intent = strings.TrimSpace(r.FormValue("intent"))
+		if !validCoordComposerIntent(intent) {
+			http.Error(w, "a valid intent is required", http.StatusBadRequest)
+			return
+		}
+		mentions, body = coordBroadcastChip(splitCoordPrincipals(r.Form["mentions"]...), body)
 	}
-	intent := strings.TrimSpace(r.FormValue("intent"))
-	mentions, body := coordBroadcastChip(splitCoordPrincipals(r.Form["mentions"]...), body)
-	if !validCoordComposerIntent(intent) {
-		http.Error(w, "a valid intent is required", http.StatusBadRequest)
-		return
+	unsent := false
+	if body != "" {
+		_, err = a.browserCoord(r).ThreadPost(threadID, store.CoordMessage{ClientID: newFormClientID(r), Body: body, Intent: intent, Mentions: mentions, ReplyTo: replyTo})
+		unsent = errors.Is(err, store.ErrAttentionRecipientRequired) && store.BodyHasBroadcast(body)
+		if err != nil && !unsent {
+			coordHTTPError(l, w, err)
+			return
+		}
 	}
-	_, err = a.browserCoord(r).ThreadPost(threadID, store.CoordMessage{ClientID: newFormClientID(r), Body: body, Intent: intent, Mentions: mentions, ReplyTo: replyTo})
-	unsent := errors.Is(err, store.ErrAttentionRecipientRequired) && store.BodyHasBroadcast(body)
-	if err != nil && !unsent {
-		coordHTTPError(l, w, err)
+	if state != "" && !unsent {
+		if err := a.browserCoord(r).SetThreadState(threadID, state, gitanchor.Web()); err != nil {
+			coordHTTPError(l, w, err)
+			return
+		}
+	}
+	if body == "" {
+		a.redirectToThread(w, r, l, threadID)
 		return
 	}
 	home, err := a.browserCoord(r).ThreadHome(threadID)
@@ -581,10 +722,15 @@ func (a *app) coordSetThreadState(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "thread is required", http.StatusBadRequest)
 		return
 	}
-	if err := a.browserCoord(r).SetThreadState(threadID, strings.TrimSpace(r.FormValue("state"))); err != nil {
+	if err := a.browserCoord(r).SetThreadState(threadID, strings.TrimSpace(r.FormValue("state")), gitanchor.Web()); err != nil {
 		coordHTTPError(l, w, err)
 		return
 	}
+	a.redirectToThread(w, r, l, threadID)
+}
+
+// redirectToThread sends the browser back to the thread it came from.
+func (a *app) redirectToThread(w http.ResponseWriter, r *http.Request, l lang, threadID int64) {
 	home, err := a.browserCoord(r).ThreadHome(threadID)
 	if err != nil {
 		coordHTTPError(l, w, err)
@@ -709,7 +855,7 @@ func (a *app) coordSend(w http.ResponseWriter, r *http.Request) {
 	room := strings.TrimSpace(r.FormValue("room"))
 	body := strings.TrimSpace(r.FormValue("body"))
 	if room == "" || body == "" {
-		http.Error(w, "room and body are required", http.StatusBadRequest)
+		http.Error(w, l.msg("coord.err.body_required"), http.StatusBadRequest)
 		return
 	}
 	if !a.mayEnter(w, r, room) {
@@ -734,13 +880,20 @@ func (a *app) coordSend(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt: expiresAt,
 	}
 	msg.Mentions, msg.Body = coordBroadcastChip(splitCoordPrincipals(r.Form["mentions"]...), msg.Body)
-	msg.Intent = strings.TrimSpace(r.FormValue("intent"))
+	// The form may carry the kind twice: the select and the button "as a request"
+	// that submitted it. The button comes last and wins.
+	if kinds := r.Form["intent"]; len(kinds) > 0 {
+		msg.Intent = strings.TrimSpace(kinds[len(kinds)-1])
+	}
 	if !validCoordComposerIntent(msg.Intent) {
 		http.Error(w, "a valid intent is required", http.StatusBadRequest)
 		return
 	}
 
-	_, err = a.browserCoord(r).Send(msg)
+	mid, err := a.browserCoord(r).Send(msg)
+	if err == nil {
+		a.stampActor(r, actor.Message, mid)
+	}
 	if errors.Is(err, store.ErrAttentionRecipientRequired) && store.BodyHasBroadcast(msg.Body) {
 		// Frage oder Blocker an "alle aktiven Agenten", aber niemand ist aktiv:
 		// nichts wurde gesendet. Das ist ein Hinweis unter dem Raum, keine Fehlerseite.
@@ -792,20 +945,68 @@ func isAttentionIntent(intent string) bool {
 	}
 }
 
+// maxAttentionActionIDs caps how many items one attention action may name.
+const maxAttentionActionIDs = 10
+
 func (a *app) coordAttentionAction(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	id, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("attention_id")), 10, 64)
-	if err != nil || id <= 0 {
+	// One card can carry several items (one per addressee); its buttons name all of them.
+	// The list is deduplicated and capped: a card never holds more than a few addressees.
+	var ids []int64
+	seen := map[int64]bool{}
+	for _, raw := range r.Form["attention_id"] {
+		id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil || id <= 0 {
+			http.Error(w, "attention item is required", http.StatusBadRequest)
+			return
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 || len(ids) > maxAttentionActionIDs {
 		http.Error(w, "attention item is required", http.StatusBadRequest)
 		return
 	}
-	if err := a.browserCoord(r).ResolveAttention(id, strings.TrimSpace(r.FormValue("action"))); err != nil {
-		coordHTTPError(l, w, err)
-		return
+	access := a.browserCoord(r)
+	action := strings.TrimSpace(r.FormValue("action"))
+	if len(ids) > 1 {
+		// Check every id against what this person may act on before resolving
+		// any: a foreign id in the list stops the whole action and answers like
+		// an id that does not exist, so nothing is resolved and nothing is told.
+		items, err := access.Attention()
+		if err != nil {
+			coordHTTPError(l, w, err)
+			return
+		}
+		mine := make(map[int64]bool, len(items))
+		for _, item := range items {
+			// The list also holds items this person only sent: they may withdraw
+			// those, but not answer them.
+			mine[item.ID] = item.IsRecipient && action != store.AttentionActionWithdraw || item.CanWithdraw && action == store.AttentionActionWithdraw
+		}
+		for _, id := range ids {
+			if !mine[id] {
+				coordHTTPError(l, w, store.ErrCoordNotFound)
+				return
+			}
+		}
+	}
+	for _, id := range ids {
+		err := access.ResolveAttention(id, action)
+		if errors.Is(err, store.ErrAttentionClosed) && len(ids) > 1 {
+			// Another addressee answered first: already done, not an error.
+			continue
+		}
+		if err != nil {
+			coordHTTPError(l, w, err)
+			return
+		}
 	}
 	location := "/ui/coord"
 	if room := strings.TrimSpace(r.FormValue("room")); room != "" {
@@ -866,12 +1067,34 @@ func (a *app) coordSetReadState(w http.ResponseWriter, r *http.Request, unread b
 		err = access.MarkUnread(store.DestinationRoom, room, sequence)
 	} else {
 		err = access.MarkRead(store.DestinationRoom, room, sequence)
+		if err == nil && r.FormValue("threads") == "1" {
+			err = markThreadMentionsRead(access, room)
+		}
 	}
 	if err != nil {
 		coordHTTPError(l, w, err)
 		return
 	}
-	http.Redirect(w, r, "/ui/coord?room="+url.QueryEscape(room), http.StatusSeeOther)
+	http.Redirect(w, r, backTo(r, "/ui/coord?room="+url.QueryEscape(room)), http.StatusSeeOther)
+}
+
+// markThreadMentionsRead reads the threads of the room in which the viewer has unread mentions, each
+// through its last mention: the inbox row of a room stands for the mentions in its threads too.
+func markThreadMentionsRead(access store.CoordAccess, room string) error {
+	list, err := access.UnreadThreadMentions(room)
+	if err != nil {
+		return err
+	}
+	through := map[int64]int64{}
+	for _, tm := range list {
+		through[tm.ThreadID] = max(through[tm.ThreadID], tm.Sequence)
+	}
+	for thread, seq := range through {
+		if err := access.MarkRead(store.DestinationDiscussion, store.ThreadDestinationID(thread), seq); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // coordEndStanding beendet eine Vorgabe. Ausdrücklich und von einem
@@ -1050,4 +1273,44 @@ func coordCanBroadcast(kind string, participants []coordParticipantView) bool {
 		}
 	}
 	return false
+}
+
+// coordThreadAnchor is the message a thread was started from, shown at its top.
+// It is taken from the window of the room when it is there, else loaded on its
+// own: an old anchor must not vanish from its thread.
+func (a *app) coordThreadAnchor(r *http.Request, l lang, access store.CoordAccess, room string, thread *coordThreadView, detail *coordRoomDetailView, labels map[string]string, attention []store.AttentionItem, attentionLabels map[string]string, allAttention []coordAttentionView, roleRoom bool) *coordMessageView {
+	if thread.AnchorMessageID == 0 {
+		return nil
+	}
+	var anchor *coordMessageView
+	for i := range detail.Messages {
+		if detail.Messages[i].ID == thread.AnchorMessageID {
+			copyOf := detail.Messages[i]
+			// The "New" divider belongs to the room's stream, not above the anchor.
+			copyOf.NewFrom = false
+			anchor = &copyOf
+		}
+	}
+	if anchor == nil && thread.AnchorSequence > 0 {
+		_, pres, err := access.MessagePresentationWindow(store.DestinationRoom, room, store.BeforeWindow(thread.AnchorSequence+1, 1))
+		if err != nil || len(pres) != 1 || pres[0].Message.ID != thread.AnchorMessageID {
+			return nil
+		}
+		views := buildCoordMessageViews(l, pres, room, labels)
+		current := browserPrincipal(r)
+		applyMessageRoles(l, a.store, room, current.ID, views, pres)
+		markViewerMentions(views, pres, current.ID)
+		decorateCoordMessages(l, views, pres, current.ID, room, detail.Room.Label, detail.Standing, allAttention, roleRoom, time.Now())
+		a.explainMessages(l, views)
+		applyRequestStates(l, views, pres, room, attention, attentionLabels)
+		views[0].CSRFToken = csrfOf(r)
+		anchor = &views[0]
+	}
+	if anchor == nil {
+		return nil
+	}
+	anchor.ThreadAnchor, anchor.GroupStart = true, true
+	anchor.DOMID = "thread-anchor-" + strconv.FormatInt(anchor.Sequence, 10)
+	anchor.ReplyCount, anchor.ThreadURL, anchor.CanReply, anchor.CanPromote = 0, "", false, false
+	return anchor
 }

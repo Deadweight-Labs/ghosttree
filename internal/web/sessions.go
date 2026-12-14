@@ -16,8 +16,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	"github.com/Deadweight-Labs/ghosttree/internal/redact"
-	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 	"github.com/Deadweight-Labs/ghosttree/internal/transcript"
 )
@@ -28,7 +28,9 @@ import (
 // diese Datei bildet keine zweite Zählung.
 
 const (
-	pageSize      = 50
+	pageSize = 50
+	// listAreas is how many folder pills a session row shows.
+	listAreas     = 3
 	resultLines   = 12
 	liveWindow    = 3 * time.Minute
 	promptsShown  = 30
@@ -51,6 +53,8 @@ var maxBlocksPerPage = 2000
 
 type chip struct {
 	Href, Text string
+	// Pill is the reference as a pill (pill.go); when it is set, the template writes it instead of Text.
+	Pill template.HTML
 }
 
 type filterOption struct {
@@ -72,16 +76,69 @@ type listRow struct {
 	Href, Title, Meta, Messages, Duration, Time, Stamp string
 	Private, Live                                      bool
 	Linked                                             []chip
+	// Kind is the avatar of the agent (claude, codex, system), Machine and Branch
+	// the second line, Project the repository's short name.
+	Kind, Machine, Branch, Project string
+	// Owner is the person the session belongs to, as far as the viewer may know
+	// it; the picture of the owner sits in the corner of the agent's avatar.
+	Owner string
+	// MachineHref is the machine page, empty when the viewer cannot reach it.
+	MachineHref string
+	// Areas are the folders the session worked in ("internal/web"), heaviest first.
+	Areas []string
 }
 
 type dayGroup struct {
 	Label string
-	Rows  []listRow
+	Rows  []uiRow
 }
 
 type partView struct {
 	Text string
 	Hit  bool
+	// CodeStart and CodeEnd open and close a piece between backticks; the
+	// backticks themselves are not shown. A hit inside stays inside the code.
+	CodeStart, CodeEnd bool
+}
+
+// codePieces cuts the pieces of a snippet at its backticks: what stands between
+// two of them is code, even when a hit lies inside. A backtick without a partner
+// (an odd number: the last one) stays a character.
+func codePieces(parts []partView) []partView {
+	total := 0
+	for _, p := range parts {
+		total += strings.Count(p.Text, "`")
+	}
+	var out []partView
+	code, seen := false, 0
+	for _, p := range parts {
+		for i, seg := range strings.Split(p.Text, "`") {
+			if i > 0 {
+				seen++
+				switch {
+				case total%2 == 1 && seen == total:
+					seg = "`" + seg
+				case code:
+					code = false
+					if n := len(out); n > 0 {
+						out[n-1].CodeEnd = true
+					}
+				default:
+					code = true
+					if seg != "" {
+						out = append(out, partView{Text: seg, Hit: p.Hit, CodeStart: true})
+						seg = ""
+					} else {
+						out = append(out, partView{CodeStart: true})
+					}
+				}
+			}
+			if seg != "" {
+				out = append(out, partView{Text: seg, Hit: p.Hit})
+			}
+		}
+	}
+	return out
 }
 
 type hitView struct {
@@ -99,27 +156,31 @@ type groupView struct {
 }
 
 type sessionsView struct {
-	Q, Kind        string
-	Searching      bool
-	Guest          bool
-	Selects        []filterSelect
-	Mine, ShowMine bool
-	MineHref       string
-	EveryoneHref   string
-	Tabs           []kindTab
-	Days           []dayGroup
-	Groups         []groupView
-	Found          string
-	SortLabel      string
-	SortHref       string
-	Next           string
-	Empty          bool // keine Sitzung, nichts gefiltert
-	NoMatch        bool // Filter ohne Zeilen
-	NoResults      bool
-	ClearHref      string
-	ClearFilters   string
-	Indexing       string
-	FiltersOn      bool
+	Q, Kind   string
+	Searching bool
+	Guest     bool
+	// Tabs2 is the switch between running and ended sessions with its numbers,
+	// Menus the filters; both write into the search text (Q).
+	Tabs2       []issueStateTab
+	Menus       []issueMenu
+	Unsupported []string
+	Tabs        []kindTab
+	Days        []dayGroup
+	Groups      []groupView
+	Found       string
+	SortLabel   string
+	SortHref    string
+	Next        string
+	Empty       bool // keine Sitzung, nichts gefiltert
+	// EmptyHint says, for an empty list, what is missing: nothing is connected,
+	// or a machine is, and its transcripts have not arrived.
+	EmptyHint    emptyHint
+	NoMatch      bool // Filter ohne Zeilen
+	NoResults    bool
+	ClearHref    string
+	ClearFilters string
+	Indexing     string
+	FiltersOn    bool
 	// HasLinked: at least one listed session links a request or knowledge entry;
 	// without any, the column is left out.
 	HasLinked bool
@@ -186,6 +247,8 @@ type blockView struct {
 
 type shareConfirm struct {
 	Action, Level, Text, Back string
+	// Secrets: the transcript looks like it holds credentials; the button then says "anyway".
+	Secrets bool
 }
 
 type levelForm struct {
@@ -194,7 +257,6 @@ type levelForm struct {
 }
 
 type sessionView struct {
-	Missing             bool
 	Confirm             *shareConfirm
 	PID, Title          string
 	Live                bool
@@ -220,6 +282,17 @@ type sessionView struct {
 	WindowError         bool
 	RetryHref           string
 	Empty               bool
+	// The head of the page: avatar of the agent, machine, branch, how long it ran.
+	Kind, Machine, Branch, Project, Duration string
+	Owner                                    string
+	Messages                                 int
+	MachineHref                              string
+	// RawView is the raw log; otherwise the page shows the ghosttree view
+	// (session_ghost.go). GhostHref and RawHref are the two tabs. Side holds the
+	// results of the session for the side bar, Items the entries of the view.
+	RawView            bool
+	GhostHref, RawHref string
+	Side               sessionGhost
 }
 
 // ------------------------------------------------------------------- Helfer
@@ -296,7 +369,7 @@ func parseStamp(s string) time.Time {
 	return t.In(time.Local)
 }
 
-func formatDuration(from, to string) string {
+func formatDuration(l lang, from, to string) string {
 	a, b := parseStamp(from), parseStamp(to)
 	if a.IsZero() || b.IsZero() || b.Before(a) {
 		return ""
@@ -304,27 +377,16 @@ func formatDuration(from, to string) string {
 	d := b.Sub(a)
 	switch {
 	case d < time.Minute:
-		return "<1m"
+		return l.msg("sessions.dur_short")
 	case d < time.Hour:
-		return fmt.Sprintf("%dm", int(d.Minutes()))
+		return l.msg("age.short.min", int(d.Minutes()))
+	case int(d.Minutes())%60 == 0:
+		return l.msg("age.short.hours", int(d.Hours()))
 	}
-	return fmt.Sprintf("%dh %02dm", int(d.Hours()), int(d.Minutes())%60)
+	return l.msg("sessions.dur_hm", int(d.Hours()), int(d.Minutes())%60)
 }
 
-func dayLabel(l lang, t, now time.Time) string {
-	t, now = t.In(time.Local), now.In(time.Local)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-	switch {
-	case day.Equal(today):
-		return l.msg("sessions.today")
-	case day.Equal(today.AddDate(0, 0, -1)):
-		return l.msg("sessions.yesterday")
-	case t.Year() == now.Year():
-		return l.weekdayDate(t)
-	}
-	return l.date(t, true)
-}
+func dayLabel(l lang, t, now time.Time) string { return dayHeading(l, t, now) }
 
 func clock(stamp string) string {
 	if t := parseStamp(stamp); !t.IsZero() {
@@ -405,71 +467,64 @@ func ellipsize(s string, max int) string {
 
 // ------------------------------------------------------------------- Liste
 
-func sessionFilterFromQuery(r *http.Request, guest bool) (store.SessionFilter, url.Values) {
-	q := r.URL.Query()
-	f := store.SessionFilter{
-		Project: scope.NormalizeRemote(q.Get("project")),
-		Harness: q.Get("agent"),
-	}
+// sessionsListSpec is what the search field of the sessions list understands
+// (REQ-842): open (still running) and closed (ended) as the states, the agent,
+// the machine, the owner (author:me) and a time since. The free text is the
+// search in the transcripts. Guests have no machine and no owner filter: both
+// would say something about the stock they may not know.
+func sessionsListSpec(guest bool) listSpec {
+	keys := []string{query.KeyHarness, query.KeySince}
 	if !guest {
-		f.Machine = strings.ToLower(strings.TrimSpace(q.Get("machine")))
-		f.Mine = q.Get("owner") == "mine"
+		keys = append(keys, query.KeyMachine, query.KeyAuthor)
 	}
-	now := time.Now().In(time.Local)
+	return listSpec{Keys: keys, States: []string{"open", "closed"}, Allowed: map[string][]string{query.KeyAuthor: {"me", "@me"}}}
+}
+
+// sessionsLine is the text of the search field. The old parameters of the
+// filters (agent, machine, owner, period) are folded into it, so an old link
+// shows the same list and the field says why.
+func sessionsLine(r *http.Request) string {
+	q := r.URL.Query()
+	line := strings.TrimSpace(q.Get("q"))
+	if utf8.RuneCountInString(line) > maxQueryRunes {
+		line = string([]rune(line)[:maxQueryRunes])
+	}
+	line = foldParam(line, "harness", q.Get("agent"))
+	line = foldParam(line, "machine", q.Get("machine"))
+	if q.Get("owner") == "mine" {
+		line = foldParam(line, "author", "me")
+	}
 	switch q.Get("period") {
 	case "today":
-		f.Since = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
-	case "7d":
-		f.Since = now.AddDate(0, 0, -7)
-	case "30d":
-		f.Since = now.AddDate(0, 0, -30)
+		line = foldParam(line, "since", sessionsToday(time.Now()))
+	case "7d", "30d":
+		line = foldParam(line, "since", q.Get("period"))
 	}
-	keep := url.Values{}
-	if f.Project != "" {
-		keep.Set("project", f.Project)
-	}
-	if f.Harness != "" {
-		keep.Set("agent", f.Harness)
-	}
-	if f.Machine != "" {
-		keep.Set("machine", f.Machine)
-	}
-	if f.Mine {
-		keep.Set("owner", "mine")
-	}
-	if p := q.Get("period"); !f.Since.IsZero() {
-		keep.Set("period", p)
-	}
-	return f, keep
+	return line
 }
 
-// facetSelect baut eine Auswahl. Mit counts=false (Gäste) steht keine Zahl
-// dabei: jede Zahl wäre eine Aussage über den Bestand.
-func facetSelect(name, label string, opts []store.FacetOption, chosen string, display func(string) string, counts bool) filterSelect {
-	sel := filterSelect{Name: name, Label: label}
-	found := false
-	text := func(v string, n int) string {
-		if !counts {
-			return display(v)
+// sessionsToday is midnight of the day as a time with its zone: "today" means
+// since midnight, not the last 24 hours.
+func sessionsToday(now time.Time) string {
+	now = now.In(time.Local)
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local).Format(time.RFC3339)
+}
+
+// sessionFilterOf is the filter of the store for a read search text.
+func sessionFilterOf(ll listLine, guest bool) store.SessionFilter {
+	f := store.SessionFilter{Harness: ll.Value(query.KeyHarness)}
+	if !guest {
+		f.Machine = strings.ToLower(ll.Value(query.KeyMachine))
+		f.Mine = ll.Value(query.KeyAuthor) != ""
+	}
+	for _, t := range ll.Q.Terms {
+		if t.Key == query.KeySince && !t.Neg && len(t.Spans) > 0 {
+			if at, err := time.Parse(time.RFC3339, t.Spans[0].From); err == nil {
+				f.Since = at
+			}
 		}
-		return fmt.Sprintf("%s (%d)", display(v), n)
 	}
-	for _, o := range opts {
-		found = found || o.Value == chosen
-		sel.Options = append(sel.Options, filterOption{Value: o.Value, Label: text(o.Value, o.Count), Selected: o.Value == chosen})
-	}
-	if chosen != "" && !found {
-		sel.Options = append(sel.Options, filterOption{Value: chosen, Label: text(chosen, 0), Selected: true})
-	}
-	return sel
-}
-
-func periodSelect(l lang, chosen string) filterSelect {
-	sel := filterSelect{Name: "period", Label: l.msg("sessions.any_time")}
-	for _, p := range []struct{ v, k string }{{"today", "sessions.period.today"}, {"7d", "sessions.period.7d"}, {"30d", "sessions.period.30d"}} {
-		sel.Options = append(sel.Options, filterOption{Value: p.v, Label: l.msg(p.k), Selected: p.v == chosen})
-	}
-	return sel
+	return f
 }
 
 func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
@@ -477,14 +532,14 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 	pa := a.access(r)
 	who := a.viewerOf(r, pa)
 	guest := who.kind == viewerGuest
-	filter, keep := sessionFilterFromQuery(r, guest)
-	// Das Projekt kommt aus der Auswahl im Kopf, nicht aus einem eigenen Filter.
-	filter.Project = selectedProject(a.shellFor(r, "sessions"))
-	keep.Del("project")
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	if utf8.RuneCountInString(query) > maxQueryRunes {
-		query = string([]rune(query)[:maxQueryRunes])
-	}
+	now := time.Now().UTC()
+	ll := parseListLine(sessionsLine(r), sessionsListSpec(guest), now)
+	filter := sessionFilterOf(ll, guest)
+	// Das Projekt kommt aus dem Repo der Seite oder der Auswahl im Kopf, nicht aus
+	// einem eigenen Filter (projectParam; auf Repo-Seiten ist die Auswahl leer).
+	filter.Project = a.projectParam(r)
+	r = a.repoScoped(r, filter.Project, "sessions")
+	text := ll.Q.Text
 	kind := r.URL.Query().Get("kind")
 	if !slices.Contains(kindKeys, kind) {
 		kind = ""
@@ -494,34 +549,30 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 		sortBy = "newest"
 	}
 	cursor := r.URL.Query().Get("cursor")
+	base := "/ui/sessions"
+	if rv := repoFrom(r); rv != nil {
+		base = rv.Href + "/sessions"
+	}
 
-	v := &sessionsView{Q: query, Kind: kind, Guest: guest, Searching: query != "", ShowMine: !guest, Mine: filter.Mine}
-	v.FiltersOn = len(keep) > 0
+	v := &sessionsView{Q: ll.Raw, Kind: kind, Guest: guest, Searching: text != "", Unsupported: ll.Problems}
+	v.FiltersOn = len(ll.Q.Terms) > 0 || len(ll.Problems) > 0
 	if !guest {
 		if p := a.store.IndexProgress(); !p.Done {
 			v.Indexing = l.msg("sessions.indexing", fmt.Sprintf("%d %%", p.Percent))
 		}
 	}
-	now := time.Now().UTC()
 	var facets store.Facets
 
 	linkURL := func(extra url.Values) string {
-		q := url.Values{}
-		for k, vs := range keep {
-			q[k] = vs
-		}
-		for k, vs := range extra {
-			q[k] = vs
-		}
-		if len(q) == 0 {
+		if len(extra) == 0 {
 			return "/ui/sessions"
 		}
-		return "/ui/sessions?" + q.Encode()
+		return "/ui/sessions?" + extra.Encode()
 	}
 	withQuery := func(extra url.Values) url.Values {
 		q := url.Values{}
-		if query != "" {
-			q.Set("q", query)
+		if ll.Raw != "" {
+			q.Set("q", ll.Raw)
 		}
 		if kind != "" {
 			q.Set("kind", kind)
@@ -533,7 +584,22 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if v.Searching {
-		page, err := a.store.SearchTranscripts(pa, store.SearchQuery{Q: query, Kind: kind, Filter: filter, Sort: sortBy, Cursor: cursor, Limit: pageSize})
+		// The search of transcripts is as long a read as the search page's: it
+		// takes a place among the searches too, so that the hooks and the other
+		// pages keep their connection.
+		release, ok := a.store.AcquireSearchSlotFor(r.Context(), browserPrincipal(r).ID, sessionsSearchWait)
+		if !ok {
+			if r.Context().Err() == nil {
+				w.Header().Set("Retry-After", "2")
+				http.Error(w, "the server is busy with other searches, try again in a moment", http.StatusServiceUnavailable)
+			}
+			return
+		}
+		if ll.namesState() {
+			filter.LiveWithin, filter.State = liveWindow, ll.State
+		}
+		page, err := a.store.SearchTranscripts(pa, store.SearchQuery{Q: text, Kind: kind, Filter: filter, Sort: sortBy, Cursor: cursor, Limit: pageSize})
+		release()
 		if err != nil {
 			http.Error(w, "search failed", http.StatusInternalServerError)
 			return
@@ -543,7 +609,7 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 			v.Found = foundText(l, page.Matches, page.Sessions)
 		}
 		for _, g := range page.Groups {
-			gv := a.groupView(l, g, query, kind, now)
+			gv := a.groupView(l, g, text, kind, now)
 			if guest {
 				gv.Count, gv.MoreText = "", ""
 			}
@@ -564,7 +630,7 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 			if k != "" {
 				ex.Set("kind", k)
 			}
-			q := url.Values{"q": {query}}
+			q := url.Values{"q": {ll.Raw}}
 			for key, vs := range ex {
 				q[key] = vs
 			}
@@ -572,10 +638,21 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 		}
 		v.ClearHref = linkURL(nil)
 	} else {
+		filter.LiveWithin = liveWindow
+		filter.State = ll.State
 		page, err := a.store.BrowseSessions(pa, filter, cursor, pageSize)
 		if err != nil {
 			http.Error(w, "listing failed", http.StatusInternalServerError)
 			return
+		}
+		// With nothing running the list opens on the ended sessions, not on an
+		// empty half: a state the text names is always respected.
+		if page.Open == 0 && page.Closed > 0 && ll.State == "open" && !ll.namesState() {
+			ll.State, filter.State = "closed", "closed"
+			if page, err = a.store.BrowseSessions(pa, filter, cursor, pageSize); err != nil {
+				http.Error(w, "listing failed", http.StatusInternalServerError)
+				return
+			}
 		}
 		facets = page.Facets
 		var readableIDs []int64
@@ -585,49 +662,134 @@ func (a *app) sessionsPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		links, _ := a.store.SessionLinks(pa, readableIDs)
-		var lastDay string
+		var readable []store.Session
 		for _, row := range page.Rows {
-			lr := a.listRow(l, row, links[row.Session.ID], now)
+			if row.Readable {
+				readable = append(readable, row.Session)
+			}
+		}
+		areas := a.store.SessionAreas(readable, listAreas)
+		machineLink := a.machineLinker(r)
+		var lastDay string
+		rowIDs := make([]int64, len(page.Rows))
+		for i, row := range page.Rows {
+			rowIDs[i] = row.Session.ID
+		}
+		ended := a.endedSessions(rowIDs)
+		for _, row := range page.Rows {
+			lr := a.listRow(l, row, links[row.Session.ID], now, ended)
+			lr.Areas = areas[row.Session.ID]
+			lr.MachineHref = machineLink(lr.Machine)
 			v.HasLinked = v.HasLinked || len(lr.Linked) > 0
 			label := dayLabel(l, parseStamp(row.Session.LastSeenAt), now)
 			if label != lastDay || len(v.Days) == 0 {
 				v.Days = append(v.Days, dayGroup{Label: label})
 				lastDay = label
 			}
-			v.Days[len(v.Days)-1].Rows = append(v.Days[len(v.Days)-1].Rows, lr)
+			v.Days[len(v.Days)-1].Rows = append(v.Days[len(v.Days)-1].Rows, sessionUIRow(l, lr, base, ll, now))
 		}
 		if page.Next != "" {
-			v.Next = linkURL(url.Values{"cursor": {page.Next}})
+			v.Next = linkURL(url.Values{"q": {ll.Raw}, "cursor": {page.Next}})
 		}
-		v.Empty = len(page.Rows) == 0 && !v.FiltersOn && cursor == ""
-		v.NoMatch = len(page.Rows) == 0 && v.FiltersOn
-		v.ClearFilters = "/ui/sessions"
+		v.Tabs2 = []issueStateTab{
+			{Icon: "play", Label: "sessions.tab.open", Count: strconv.Itoa(page.Open), Href: ll.stateHref(base, "open"), On: ll.State == "open"},
+			{Icon: "done", Label: "sessions.tab.closed", Count: strconv.Itoa(page.Closed), Href: ll.stateHref(base, "closed"), On: ll.State == "closed"},
+		}
+		v.Empty = page.Open+page.Closed == 0 && !v.FiltersOn && cursor == ""
+		if v.Empty && !guest {
+			v.EmptyHint = a.sessionsEmptyHint(r, pa, l, now)
+		}
+		v.NoMatch = len(page.Rows) == 0 && !v.Empty
+		v.ClearFilters = base
 	}
 
-	if !guest && len(facets.Machines) > 0 || filter.Machine != "" {
-		v.Selects = append(v.Selects, facetSelect("machine", l.msg("sessions.all_machines"), facets.Machines, filter.Machine, func(s string) string { return s }, !guest))
+	// The filter menus write into the search text; the choices are what the
+	// sessions of the list know (the facets), the number beside each as before.
+	if !guest && len(facets.Machines) > 0 || ll.Value(query.KeyMachine) != "" {
+		v.Menus = append(v.Menus, ll.keyMenu(base, query.KeyMachine, l.msg("sessions.menu.machine"), l.msg("sessions.all_machines"), facetChoices(facets.Machines, func(s string) string { return s }, !guest)))
 	}
-	v.Selects = append(v.Selects, facetSelect("agent", l.msg("sessions.any_agent"), facets.Harnesses, filter.Harness, agentName, !guest))
-	v.Selects = append(v.Selects, periodSelect(l, r.URL.Query().Get("period")))
-	if v.ShowMine {
-		ev := url.Values{}
-		mv := url.Values{"owner": {"mine"}}
-		for k, vs := range keep {
-			if k != "owner" {
-				ev[k], mv[k] = vs, vs
-			}
-		}
-		if query != "" {
-			ev.Set("q", query)
-			mv.Set("q", query)
-		}
-		v.EveryoneHref = "/ui/sessions"
-		if len(ev) > 0 {
-			v.EveryoneHref += "?" + ev.Encode()
-		}
-		v.MineHref = "/ui/sessions?" + mv.Encode()
+	v.Menus = append(v.Menus, ll.keyMenu(base, query.KeyHarness, l.msg("sessions.menu.agent"), l.msg("sessions.any_agent"), facetChoices(facets.Harnesses, agentName, !guest)))
+	v.Menus = append(v.Menus, ll.keyMenu(base, query.KeySince, l.msg("sessions.menu.period"), l.msg("sessions.any_time"), []listChoice{
+		{Value: sessionsToday(now), Label: l.msg("sessions.period.today")}, {Value: "7d", Label: l.msg("sessions.period.7d")}, {Value: "30d", Label: l.msg("sessions.period.30d")}}))
+	if !guest {
+		v.Menus = append(v.Menus, ll.keyMenu(base, query.KeyAuthor, l.msg("sessions.menu.owner"), l.msg("sessions.everyone"), []listChoice{{Value: "me", Label: l.msg("sessions.mine")}}))
 	}
 	a.renderBrowser(w, r, "sessions", pageData{Title: l.msg("nav.sessions"), SessionsV: v})
+}
+
+// namesState says whether the text picks a state itself (is:open or is:closed).
+func (ll listLine) namesState() bool {
+	for _, w := range strings.Fields(strings.ToLower(ll.Raw)) {
+		if w == "is:open" || w == "is:closed" {
+			return true
+		}
+	}
+	return false
+}
+
+// facetChoices are the options of a facet as choices of a menu: the value that
+// goes into the text and the words with the number beside them (none for guests).
+func facetChoices(opts []store.FacetOption, display func(string) string, counts bool) []listChoice {
+	var out []listChoice
+	for _, o := range opts {
+		label := display(o.Value)
+		if counts {
+			label = fmt.Sprintf("%s (%d)", label, o.Count)
+		}
+		out = append(out, listChoice{Value: o.Value, Label: label})
+	}
+	return out
+}
+
+// sessionUIRow is a session as a row of the list component: the state icon (running or
+// ended), the title, in line two the agent and the owner, the machine, the
+// branch, the duration and the folders it worked in; the time at the right place
+// of every list.
+func sessionUIRow(l lang, s listRow, base string, ll listLine, now time.Time) uiRow {
+	row := uiRow{Icon: "done", Tone: "closed", StateLabel: l.msg("sessions.state.done"), Title: s.Title, Href: s.Href, Class: "srow",
+		Person: agentName(s.Kind), Actor: actorView{Agent: true, Kind: s.Kind, Label: agentName(s.Kind), Person: s.Owner}}
+	if s.Live {
+		row.Icon, row.Tone, row.StateLabel = "play", "open", l.msg("sessions.live")
+	}
+	if s.Private {
+		row.Class = "srow is-private"
+	}
+	if at := parseStamp(s.Stamp); !at.IsZero() {
+		row.setAge(l, now, at)
+	}
+	var meta []template.HTML
+	if s.Machine != "" {
+		m := html.EscapeString(s.Machine)
+		if s.MachineHref != "" {
+			meta = append(meta, template.HTML(`<a class="mono" href="`+html.EscapeString(s.MachineHref)+`">`+m+`</a>`))
+		} else {
+			meta = append(meta, template.HTML(`<span class="mono">`+m+`</span>`))
+		}
+	}
+	if s.Branch != "" {
+		meta = append(meta, branchPill(l, s.Branch, ""))
+	}
+	if s.Duration != "" {
+		meta = append(meta, template.HTML(`<span class="dur">`+string(mockIcon("clock"))+html.EscapeString(s.Duration)+`</span>`))
+	}
+	if s.Machine == "" && s.Branch == "" && s.Meta != "" {
+		meta = append(meta, template.HTML("<span>"+html.EscapeString(s.Meta)+"</span>"))
+	}
+	for _, area := range s.Areas {
+		meta = append(meta, kindPill(l, "folder", area+"/", "", pillCard{Title: area}))
+	}
+	for _, c := range s.Linked {
+		switch {
+		case c.Pill != "":
+			meta = append(meta, c.Pill)
+		case c.Href != "":
+			meta = append(meta, template.HTML(`<a class="chip ar" href="`+html.EscapeString(c.Href)+`">`+html.EscapeString(c.Text)+`</a>`))
+		default:
+			meta = append(meta, template.HTML(`<span class="chip ar">`+html.EscapeString(c.Text)+`</span>`))
+		}
+	}
+	row.Meta = meta
+	return row
 }
 
 func foundText(l lang, matches, sessions int) string {
@@ -642,16 +804,34 @@ func foundText(l lang, matches, sessions int) string {
 	return m + " " + s
 }
 
-func (a *app) listRow(l lang, row store.SessionRow, links []store.SessionLink, now time.Time) listRow {
+// endedSessions names the sessions among ids that an agent closed (the SessionEnd hook): the transcript of such a
+// run keeps arriving for a minute or two, which the age of the last upload alone would read as "running".
+func (a *app) endedSessions(ids []int64) map[int64]bool {
+	out := map[int64]bool{}
+	states, err := a.store.SessionRunStates(ids)
+	if err != nil {
+		return out
+	}
+	for id, st := range states {
+		if st.Ended {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+func (a *app) listRow(l lang, row store.SessionRow, links []store.SessionLink, now time.Time, ended map[int64]bool) listRow {
 	s := row.Session
 	lr := listRow{
 		Meta:     sessionMeta(s),
-		Duration: formatDuration(s.StartedAt, s.LastSeenAt),
+		Duration: formatDuration(l, s.StartedAt, s.LastSeenAt),
 		Time:     clock(s.LastSeenAt),
 		Stamp:    s.LastSeenAt,
 		Private:  !row.Readable,
+		Kind:     harnessKind(s.Harness), Machine: s.Scope.Machine, Branch: s.Scope.Branch, Project: projectName(s.Scope.Project),
+		Owner: s.Owner,
 	}
-	if t := parseStamp(s.LastSeenAt); !t.IsZero() && now.Sub(t) < liveWindow {
+	if t := parseStamp(s.LastSeenAt); !t.IsZero() && now.Sub(t) < liveWindow && !ended[s.ID] {
 		lr.Live = true
 		lr.Time = l.msg("sessions.live")
 	}
@@ -659,7 +839,7 @@ func (a *app) listRow(l lang, row store.SessionRow, links []store.SessionLink, n
 		lr.Title = l.msg("sessions.private")
 		return lr
 	}
-	lr.Href = "/ui/sessions/" + s.PublicID
+	lr.Href = sessionPageHref(s.Scope.Project, s.PublicID)
 	lr.Title = s.Title
 	if lr.Title == "" {
 		lr.Title = l.msg("sessions.untitled")
@@ -671,7 +851,8 @@ func (a *app) listRow(l lang, row store.SessionRow, links []store.SessionLink, n
 
 // linkChips fasst die Verknüpfungen für die Liste zusammen: bis zu zwei
 // Requests, dazu die Zahl der Wissenseinträge.
-func linkChips(l lang, links []store.SessionLink) []chip {
+func linkChips(lg lang, links []store.SessionLink) []chip {
+	l := lg
 	var out []chip
 	knowledge, requests := 0, 0
 	for _, l := range links {
@@ -679,7 +860,8 @@ func linkChips(l lang, links []store.SessionLink) []chip {
 		case "request":
 			requests++
 			if requests <= 2 {
-				out = append(out, chip{Href: "/ui/requests/" + strconv.FormatInt(l.ID, 10), Text: fmt.Sprintf("REQ-%d", l.ID)})
+				href := "/ui/requests/" + strconv.FormatInt(l.ID, 10)
+				out = append(out, chip{Href: href, Text: fmt.Sprintf("REQ-%d", l.ID), Pill: refHTML(lg, "request", l.ID, href)})
 			}
 		case "knowledge":
 			knowledge++
@@ -723,7 +905,11 @@ func (a *app) groupView(l lang, g store.SearchGroup, query, kind string, now tim
 	if g.Total == 1 {
 		count = l.msg("sessions.matches_one")
 	}
-	gv := groupView{PID: s.PublicID, Href: "/ui/sessions/" + s.PublicID, Title: title, Meta: sessionMeta(s), Count: count, Time: dayAndClock(l, s.LastSeenAt, now)}
+	if g.Match == store.MatchSemantic {
+		// Found by meaning: no word of the query is in it to be counted.
+		count = ""
+	}
+	gv := groupView{PID: s.PublicID, Href: sessionPageHref(s.Scope.Project, s.PublicID), Title: title, Meta: sessionMeta(s), Count: count, Time: dayAndClock(l, s.LastSeenAt, now)}
 	for _, h := range g.Hits {
 		q := url.Values{"at": {strconv.Itoa(h.Seq)}, "q": {query}, "back": {"1"}}
 		if kind != "" {
@@ -733,6 +919,7 @@ func (a *app) groupView(l lang, g store.SearchGroup, query, kind string, now tim
 		for _, p := range h.Parts {
 			hv.Parts = append(hv.Parts, partView{Text: p.Text, Hit: p.Hit})
 		}
+		hv.Parts = codePieces(hv.Parts)
 		gv.Hits = append(gv.Hits, hv)
 	}
 	if more := g.Total - len(g.Hits); more > 0 {
@@ -762,11 +949,10 @@ func dayAndClock(l lang, stamp string, now time.Time) template.HTML {
 
 // ------------------------------------------------------------------ Detail
 
+// sessionMissing answers for a session that is not there and for one the viewer may not
+// read, the same: the plain 404 becomes the error page of the shell (errorViewFor).
 func (a *app) sessionMissing(w http.ResponseWriter, r *http.Request) {
-	l := a.langFor(r)
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusNotFound)
-	a.renderBrowser(w, r, "session", pageData{Title: l.msg("nav.sessions"), SessionV: &sessionView{Missing: true}})
+	http.NotFound(w, r)
 }
 
 // lookupSession löst die Adresse auf. Nur die zufällige Adresse führt zu einer
@@ -788,6 +974,12 @@ func (a *app) sessionPage(w http.ResponseWriter, r *http.Request) {
 		a.sessionMissing(w, r)
 		return
 	}
+	// The old address leads to the page in the repository of the session.
+	if r.PathValue("a") == "" && sess.Scope.Project != "" && a.canOpenRepo(r, pa, sess.Scope.Project) {
+		http.Redirect(w, r, withRawQuery(sessionPageHref(sess.Scope.Project, sess.PublicID), r), http.StatusFound)
+		return
+	}
+	r = a.repoScoped(r, sess.Scope.Project, "sessions")
 	qv := r.URL.Query()
 	q := strings.TrimSpace(qv.Get("q"))
 	if utf8.RuneCountInString(q) > maxQueryRunes {
@@ -805,8 +997,9 @@ func (a *app) sessionPage(w http.ResponseWriter, r *http.Request) {
 	if !slices.Contains(kindKeys, kind) {
 		kind = ""
 	}
+	raw := rawWanted(qv)
 
-	if !a.store.IndexProgress().Done {
+	if !a.store.IndexProgress().Done && pageView(r) {
 		if err := a.store.IndexSessionContext(r.Context(), sess.ID); err != nil && r.Context().Err() == nil {
 			slog.Warn("session_index_on_demand", "error", err.Error())
 		}
@@ -818,7 +1011,11 @@ func (a *app) sessionPage(w http.ResponseWriter, r *http.Request) {
 	if v.Title == "" {
 		v.Title = l.msg("sessions.untitled")
 	}
-	if t := parseStamp(sess.LastSeenAt); !t.IsZero() && time.Since(t) < liveWindow {
+	v.Kind, v.Machine, v.Branch, v.Project = harnessKind(sess.Harness), view.Scope.Machine, view.Scope.Branch, projectName(sess.Scope.Project)
+	v.Owner = view.Owner
+	v.Duration, v.Messages = formatDuration(l, sess.StartedAt, sess.LastSeenAt), sess.Messages
+	v.MachineHref = a.machineLinker(r)(v.Machine)
+	if t := parseStamp(sess.LastSeenAt); !t.IsZero() && time.Since(t) < liveWindow && !a.endedSessions([]int64{sess.ID})[sess.ID] {
 		v.Live = true
 	}
 	v.Meta = detailMeta(l, view)
@@ -826,6 +1023,9 @@ func (a *app) sessionPage(w http.ResponseWriter, r *http.Request) {
 	// Zustand der Seite, der in jedem Link erhalten bleibt.
 	state := func(extra url.Values, drop ...string) url.Values {
 		out := url.Values{}
+		if raw {
+			out.Set("view", viewRaw)
+		}
 		if q != "" {
 			out.Set("q", q)
 		}
@@ -882,17 +1082,21 @@ func (a *app) sessionPage(w http.ResponseWriter, r *http.Request) {
 
 	// Rückfrage vor dem Teilen mit Gästen, wenn das Transkript Zugangsdaten
 	// zu enthalten scheint; nur dem, der teilen darf.
-	if qv.Get("confirm") == store.VisGuests && v.Share != nil && sess.Visibility != store.VisGuests {
-		if n := a.countSecrets(sess.ID); n > 0 {
-			text := l.msg("sessions.secrets_many", n)
-			if n == 1 {
-				text = l.msg("sessions.secrets_one")
-			}
-			back := "/ui/sessions/" + sess.PublicID
-			a.renderBrowser(w, r, "session", pageData{Title: l.msg("nav.sessions"), SessionV: &sessionView{
-				PID: sess.PublicID, Confirm: &shareConfirm{Action: back + "/share", Level: store.VisGuests, Text: text, Back: back}}})
-			return
+	if level := qv.Get("confirm"); (level == store.VisGuests || level == store.VisProject) && v.Share != nil && shareWidens(sess.Visibility, level) {
+		text := l.msg("sessions.share_ask_project")
+		if level == store.VisGuests {
+			text = l.msg("sessions.share_ask_guests")
 		}
+		n := a.countSecrets(sess.ID)
+		switch {
+		case n == 1:
+			text += " " + l.msg("sessions.secrets_one")
+		case n > 1:
+			text += " " + l.msg("sessions.secrets_many", n)
+		}
+		// The question stands over the session itself, as a dialog; the session is not replaced by it (S17).
+		back := "/ui/sessions/" + sess.PublicID
+		v.Confirm = &shareConfirm{Action: back + "/share", Level: level, Text: text, Back: back, Secrets: n > 0}
 	}
 
 	// Verknüpfungen: nur Ziele, die der Betrachter sehen darf.
@@ -900,6 +1104,14 @@ func (a *app) sessionPage(w http.ResponseWriter, r *http.Request) {
 	created := links[sess.ID]
 	for _, link := range created {
 		v.Created = append(v.Created, linkChip(l, link))
+	}
+	v.RawView = raw
+	v.GhostHref = sessionURL(sess.PublicID, url.Values{"view": {viewGhost}}, "")
+	v.RawHref = sessionURL(sess.PublicID, url.Values{"view": {viewRaw}}, "")
+	v.Side = a.ghostView(l, pa, sess, view, created, !raw)
+	if !raw {
+		a.renderBrowser(w, r, "session", pageData{Title: v.Title, SessionV: v})
+		return
 	}
 
 	// Suche in der Session: Positionen gelten für die ganze Session.
@@ -914,7 +1126,7 @@ func (a *app) sessionPage(w http.ResponseWriter, r *http.Request) {
 	v.HasFind = q != ""
 	v.FindAction = "/ui/sessions/" + sess.PublicID
 	v.Hidden = nil
-	for _, key := range []string{"tools", "thinking", "open", "back", "kind"} {
+	for _, key := range []string{"view", "tools", "thinking", "open", "back", "kind"} {
 		if val := state(nil).Get(key); val != "" {
 			v.Hidden = append(v.Hidden, chip{Text: key, Href: val})
 		}
@@ -998,7 +1210,7 @@ func (a *app) sessionPage(w http.ResponseWriter, r *http.Request) {
 	}
 	allPrompts := qv.Get("prompts") == "all"
 	for i, p := range outline {
-		pv := promptView{N: i + 1, Text: ellipsize(p.Text, 140), Time: clock(p.Time), Tools: l.msg("sessions.tool_calls", p.ToolCalls)}
+		pv := promptView{N: i + 1, Text: plainSnippet(l, p.Text, 140), Time: clock(p.Time), Tools: l.msg("sessions.tool_calls", p.ToolCalls)}
 		if p.ToolCalls == 1 {
 			pv.Tools = l.msg("sessions.tool_call_one")
 		}
@@ -1044,28 +1256,25 @@ func toggleParam(name string, on bool) url.Values {
 func linkChip(l lang, link store.SessionLink) chip {
 	switch link.Kind {
 	case "request":
-		return chip{Href: "/ui/requests/" + strconv.FormatInt(link.ID, 10), Text: fmt.Sprintf("REQ-%d %s", link.ID, ellipsize(link.Label, 40))}
+		href := "/ui/requests/" + strconv.FormatInt(link.ID, 10)
+		return chip{Href: href, Text: fmt.Sprintf("REQ-%d %s", link.ID, ellipsize(link.Label, 40)), Pill: numberedPill(l, "request", link.ID, href, ellipsize(link.Label, 40))}
 	}
-	return chip{Href: "/ui/knowledge", Text: l.msg("sessions.knowledge_ref", link.ID)}
+	href := "/ui/knowledge/" + strconv.FormatInt(link.ID, 10)
+	return chip{Href: href, Text: l.msg("sessions.knowledge_ref", link.ID), Pill: numberedPill(l, "knowledge", link.ID, href, "")}
 }
 
-// detailMeta is the line under the title of a session. Its start time is a
-// <time> element that app.js shows in the reader's zone, like every other time.
+// detailMeta is the start time of a session under the title, a <time> element
+// that localtime.js shows in the reader's zone. Agent, machine, branch and
+// duration are pills of their own and are not said again.
 func detailMeta(l lang, s store.Session) template.HTML {
-	parts := []string{html.EscapeString(sessionMeta(s))}
-	if t := parseStamp(s.StartedAt); !t.IsZero() {
-		parts = append(parts, `<time datetime="`+html.EscapeString(t.UTC().Format(time.RFC3339))+`" data-local="datetime">`+html.EscapeString(l.dateTime(t))+`</time>`)
+	t := parseStamp(s.StartedAt)
+	if t.IsZero() {
+		return ""
 	}
-	if d := formatDuration(s.StartedAt, s.LastSeenAt); d != "" {
-		parts = append(parts, html.EscapeString(d))
-	}
-	if s.Messages > 0 {
-		parts = append(parts, html.EscapeString(l.msg("sessions.n_messages", s.Messages)))
-	}
-	return template.HTML(strings.Join(parts, " · "))
+	return template.HTML(`<time datetime="` + html.EscapeString(t.UTC().Format(time.RFC3339)) + `" data-local="datetime">` + html.EscapeString(clockText(l, t, time.Now())) + `</time>`)
 }
 
-// sessionShare stellt die Freigabestufe ein (POST, CSRF, interaktive Sitzung).
+// sessionShare stellt die Freigabestufe ein (POST, CSRF; eine Token-Sitzung darf, was ihr Token darf).
 func (a *app) sessionShare(w http.ResponseWriter, r *http.Request) {
 	pa := a.access(r)
 	sess, ok := a.lookupSession(r, pa)
@@ -1080,16 +1289,14 @@ func (a *app) sessionShare(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown level", http.StatusBadRequest)
 		return
 	}
-	// Vor der Stufe "mit Gästen" fragt die Seite nach, wenn das Transkript
-	// aussieht, als enthielte es Zugangsdaten. Die Frage kommt nur dem, der
-	// teilen darf.
-	if level == store.VisGuests && sess.Visibility != store.VisGuests && r.FormValue("confirm") != "1" && pa.CanShareSession(sess) {
-		if a.countSecrets(sess.ID) > 0 {
-			// Post/Redirect/Get: die Frage ist eine Seite für sich, die man
-			// neu laden kann, ohne den Wechsel erneut zu senden.
-			http.Redirect(w, r, "/ui/sessions/"+sess.PublicID+"?confirm="+store.VisGuests, http.StatusSeeOther)
-			return
-		}
+	// Wer mehr Leute lesen lässt, wird vorher gefragt (REQ-688): eine Session ist alles, was
+	// der Agent und der Mensch darin gesagt und getan haben. Die Frage kommt nur dem, der
+	// teilen darf; weniger Leute lesen zu lassen geht ohne Frage.
+	if shareWidens(sess.Visibility, level) && sess.Scope.Project != "" && r.FormValue("confirm") != "1" && pa.CanShareSession(sess) {
+		// Post/Redirect/Get: die Frage ist eine Seite für sich, die man
+		// neu laden kann, ohne den Wechsel erneut zu senden.
+		http.Redirect(w, r, "/ui/sessions/"+sess.PublicID+"?confirm="+level, http.StatusSeeOther)
+		return
 	}
 	if err := a.store.SetSessionVisibility(sess.ID, pa, level); err != nil {
 		switch {
@@ -1107,7 +1314,19 @@ func (a *app) sessionShare(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/ui/sessions/"+sess.PublicID, http.StatusSeeOther)
 }
 
-// countSecrets zählt mögliche Zugangsdaten im Rohtranskript.
+// shareWidens says whether the level lets more people read than the session has now.
+func shareWidens(current, level string) bool {
+	rank := map[string]int{store.VisPrivate: 0, store.VisProject: 1, store.VisGuests: 2}
+	if current == "" {
+		current = store.VisPrivate
+	}
+	return rank[level] > rank[current]
+}
+
+// countSecrets zählt mögliche Zugangsdaten im Rohtranskript. Es ist dieselbe
+// Erkennung, mit der der Server beim Speichern schwärzt (redact), auf die
+// JSON-Zeile angewandt: neue Chunks haben nichts mehr zu melden, die Frage gilt
+// dem Bestand, den ctx redact-sessions noch nicht erreicht hat.
 func (a *app) countSecrets(id int64) int {
 	n := 0
 	for from := 0; ; {
@@ -1116,7 +1335,7 @@ func (a *app) countSecrets(id int64) int {
 			return n
 		}
 		for _, c := range chunks {
-			n += len(redact.FindSecrets(c.Raw))
+			n += len(redact.FindSecretsIn(c.Raw, redact.JSON))
 			from = c.Seq + 1
 		}
 	}
@@ -1434,7 +1653,10 @@ func firstLine(s string) string {
 func resultSummary(l lang, b transcript.Block) string {
 	switch {
 	case b.Failed:
-		return b.Status
+		if b.Status != "" && b.Status != "error" {
+			return b.Status
+		}
+		return l.msg("sessions.failed")
 	case !b.HasOutput:
 		return ""
 	}

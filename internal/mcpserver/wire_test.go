@@ -24,8 +24,7 @@ import (
 // one call. This is the cheap version of that agent.
 func connect(t *testing.T, s *Server) *mcp.ClientSession {
 	t.Helper()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "ghosttree", Version: "test"}, nil)
-	s.Register(srv)
+	srv := s.NewMCP("test")
 	serverT, clientT := mcp.NewInMemoryTransports()
 	ctx := context.Background()
 	if _, err := srv.Connect(ctx, serverT, nil); err != nil {
@@ -146,7 +145,7 @@ func TestCurrentSessionDoesNotComeBackAsEvidenceOverTheWire(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := st.AppendChunks(id, []store.Chunk{{Seq: 0, Role: "user", Text: "eigenbeleg", Raw: "{}"}}); err != nil {
+		if err := st.AppendChunks(id, []store.Chunk{{Seq: 0, Role: "user", Text: "eigenbeleg", Raw: promptRaw("codex", "eigenbeleg")}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -188,7 +187,7 @@ func TestPlacementIsRequiredAtTheWire(t *testing.T) {
 	if failed {
 		t.Fatalf("a placed entry was rejected: %s", got)
 	}
-	if !strings.Contains(got, "stored #") {
+	if !strings.Contains(got, "stored KN-") {
 		t.Errorf("unexpected reply: %s", got)
 	}
 }
@@ -199,7 +198,7 @@ func TestThePlacementQuestionIsInTheSchema(t *testing.T) {
 	c, _ := newTestClient(t)
 	session := connect(t, &Server{client: c, ctxAxes: scope.Axes{Project: "github.com/x/y"}})
 
-	tools, err := session.ListTools(context.Background(), nil)
+	tools, err := listRegistered(context.Background(), session)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,4 +422,10 @@ func TestDescribeFileRefusesBothAtOnce(t *testing.T) {
 	if !failed {
 		t.Fatalf("beides zugleich muss abgewiesen werden, got %q", got)
 	}
+}
+
+// listRegistered lists every registered tool with its own schema and
+// description, not the core list an agent sees.
+func listRegistered(ctx context.Context, session *mcp.ClientSession) (*mcp.ListToolsResult, error) {
+	return session.ListTools(ctx, &mcp.ListToolsParams{Meta: mcp.Meta{registeredMeta: true}})
 }

@@ -26,10 +26,30 @@ const (
 // gardenRow is one note of the gardener: verdict, the entry it is about, why.
 type gardenRow struct {
 	ID, Href, Project, Verdict, Subject, Reason, Age string
-	Old                                              bool
-	Explain                                          *explainView
-	CanApprove, CanReject                            bool
-	Token, Next, Filter                              string
+	// Tone is the colour class of the verdict label.
+	Tone                  string
+	Old                   bool
+	Explain               *explainView
+	CanApprove, CanReject bool
+	Token, Next, Filter   string
+	// Lines are what the note holds beyond its reason (the test, the sketch);
+	// Refs the entries a merge keeps and replaces; Act the one action besides
+	// rejecting, for a note that has one (see review_garden_actions.go).
+	Lines []string
+	Refs  []gardenRef
+	Act   *gardenAct
+	// Texts are longer texts the card shows whole, each under its label (the old
+	// and the proposed description).
+	Texts []gardenText
+	// Warn says a note claims to be the gardener's and is not vouched for: no
+	// action is offered on it.
+	Warn string
+}
+
+// gardenText is a text a card shows under a label, in paragraphs.
+type gardenText struct {
+	Label string
+	Lines []string
 }
 
 // Selectable: the row has a tick box, because at least one bulk action is open.
@@ -71,11 +91,12 @@ func (a *app) gardenBlock(r *http.Request, pa *store.ProjectAccess, project stri
 		verdict, subject := parseGardenTitle(l, view.Title)
 		created := firstNonEmpty(k.ObservedAt, k.CreatedAt)
 		row := gardenRow{
-			ID: card.ID, Href: card.Href, Project: lastSegment(k.Scope.Project), Verdict: verdict, Subject: subject,
-			Reason: ellipsize(gardenReason(view.Body), gardenReasonRunes), Age: card.Age, Old: olderThan(created, now, reviewOldAfter),
+			ID: card.ID, Href: card.Href, Project: lastSegment(k.Scope.Project), Verdict: verdict, Subject: subject, Tone: gardenTone(view.Title),
+			Reason: plainSnippet(l, gardenReason(view.Body), gardenReasonRunes), Age: card.Age, Old: olderThan(created, now, reviewOldAfter),
 			Explain: card.Explain, CanApprove: card.CanApprove, CanReject: card.CanReject,
 			Token: v.Token, Next: "review", Filter: project,
 		}
+		a.decorateGardenRow(l, pa, k, &row)
 		if row.CanApprove {
 			v.ApproveIDs = append(v.ApproveIDs, row.ID)
 		}
@@ -100,7 +121,7 @@ func (a *app) gardenBlock(r *http.Request, pa *store.ProjectAccess, project stri
 		if n == 1 {
 			key = "review.garden.checked_one"
 		}
-		v.Source = l.msg(key, n, shortAgo(l, now, newest))
+		v.Source = l.msg(key, n, longAge(l, now, newest))
 	}
 	return v
 }
@@ -133,12 +154,35 @@ func (a *app) gardenChecked(pa *store.ProjectAccess, project string) (int, time.
 	return n, newest
 }
 
-// parseGardenTitle splits "[Gärtner] Veraltet? #12: Titel" into the verdict
+// gardenMarks are the ways a title of the gardener names what it is about: an entry
+// as " KN-12" and a request as " REQ-12" now, as " #12" in the titles written
+// before; a stored title is never rewritten, so all three are read.
+var gardenMarks = []string{" KN-", " REQ-", " #"}
+
+// cutGardenMark cuts a title at the first mark of gardenMarks: the label before it
+// and what follows it.
+func cutGardenMark(rest string) (label, after string, ok bool) {
+	at, width := -1, 0
+	for _, m := range gardenMarks {
+		if i := strings.Index(rest, m); i >= 0 && (at < 0 || i < at) {
+			at, width = i, len(m)
+		}
+	}
+	if at < 0 {
+		return "", "", false
+	}
+	return rest[:at], rest[at+width:], true
+}
+
+// parseGardenTitle splits "[Gärtner] Veraltet? KN-12: Titel" into the verdict
 // (in the language of the page) and the title of the entry it is about. A title
 // in another shape is shown whole.
 func parseGardenTitle(l lang, title string) (verdict, subject string) {
 	rest := strings.TrimSpace(strings.TrimPrefix(title, "[Gärtner]"))
-	label, after, ok := strings.Cut(rest, " #")
+	if path, ok := strings.CutPrefix(rest, "Beschreibung? "); ok {
+		return l.msg("review.garden.ghost"), path
+	}
+	label, after, ok := cutGardenMark(rest)
 	if !ok {
 		return l.msg("review.garden.verdict"), rest
 	}
@@ -151,8 +195,40 @@ func parseGardenTitle(l lang, title string) (verdict, subject string) {
 		return l.msg("review.garden.stale"), subject
 	case "Korrektur?":
 		return l.msg("review.garden.correction"), subject
+	case "Duplikat?":
+		return l.msg("review.garden.duplicate"), subject
+	case "Widerspruch?":
+		return l.msg("review.garden.contradiction"), subject
+	case "Test vorhanden?":
+		return l.msg("review.garden.cover_existing"), subject
+	case "Test fehlt?":
+		return l.msg("review.garden.cover_sketch"), subject
+	case "Nicht testbar?":
+		return l.msg("review.garden.cover_untestable"), subject
+	case "Erfüllt?":
+		return l.msg("review.garden.proof"), subject
 	}
 	return strings.TrimSpace(label), subject
+}
+
+// gardenTone is the colour class of a verdict label in the review list.
+func gardenTone(title string) string {
+	rest := strings.TrimSpace(strings.TrimPrefix(title, "[Gärtner]"))
+	if strings.HasPrefix(rest, "Beschreibung? ") {
+		return "don"
+	}
+	label, _, _ := cutGardenMark(rest)
+	switch strings.TrimSpace(label) {
+	case "Veraltet?", "Korrektur?":
+		return "warn"
+	case "Duplikat?":
+		return "acc"
+	case "Widerspruch?":
+		return "dan"
+	case "Erfüllt?":
+		return "ok"
+	}
+	return "neu"
 }
 
 // gardenReason is the gardener's reason: the text after "Begründung:" up to the

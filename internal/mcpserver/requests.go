@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/knref"
+	"github.com/Deadweight-Labs/ghosttree/internal/links"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -55,6 +57,11 @@ type RequestListItem struct {
 	// Sightings counts the independent sessions that voiced this wish. Absent
 	// for anything a person wrote by hand, where the description is the source.
 	Sightings int `json:"sightings,omitempty"`
+	// Match is "semantic" for a request that a search found by its meaning alone:
+	// its words do not match the query. Absent for a hit of the words.
+	Match string `json:"match,omitempty"`
+	// URL is the web address of the issue: a hit carries nothing but the link.
+	URL string `json:"url,omitempty"`
 }
 
 // maxListChars bounds the whole answer. It is enforced while building the list
@@ -62,17 +69,20 @@ type RequestListItem struct {
 // has already produced the thing it was meant to prevent.
 const maxListChars = 6000
 
-func listFromPage(page requestdomain.SearchPage) RequestSearchOutput {
-	out := RequestSearchOutput{Results: []RequestListItem{}, NextCursor: page.NextCursor}
+func listFromPage(page requestdomain.SearchPage, b links.Builder) RequestSearchOutput {
+	// A ranked search that was cut at its depth says so on its last page: more
+	// requests match than any cursor reaches.
+	out := RequestSearchOutput{Results: []RequestListItem{}, NextCursor: page.NextCursor, Truncated: page.Truncated}
 	size := 0
 	for _, hit := range page.Results {
 		item := RequestListItem{
 			ID: hit.Request.ID, Type: hit.Request.Type, Title: hit.Request.Title,
 			State: hit.Request.State, Priority: hit.Request.Priority,
 			OpenCriteria: hit.OpenCriteria, Handoff: firstLine(hit.LatestHandoff, 160),
-			Sightings: hit.Sightings,
+			Sightings: hit.Sightings, Match: hit.Match,
+			URL: b.WithProject(hit.Request.Scope.Project).Issue(hit.Request.ID),
 		}
-		size += len(item.Title) + len(item.Handoff) + 64
+		size += len(item.Title) + len(item.Handoff) + len(item.URL) + 64
 		if size > maxListChars && len(out.Results) > 0 {
 			out.Truncated = true
 			break
@@ -148,7 +158,9 @@ type RequestCreateInput struct {
 	Criteria       []string `json:"criteria" jsonschema:"observable acceptance criteria"`
 	IdempotencyKey string   `json:"idempotency_key,omitempty" jsonschema:"stable retry key for this creation attempt"`
 	Project        string   `json:"project,omitempty" jsonschema:"the project this request belongs to when it is not the session's own: a remote like github.com/owner/repo or a short name that is unique among the projects you can write to"`
-	Explanation    string   `json:"explanation,omitempty" jsonschema:"optional \"Kurz erklärt\" for the humans who will read this: two to four plain sentences, in the language the people of the project use. Say what it is about in everyday words (the mechanism, not the jargon), why it matters (who it affects, when), what has to be done or decided, and your recommendation. No markdown, no links, never a secret. You know the context the server does not; without it the server generates one later from the text alone"`
+	Explanation    string   `json:"explanation,omitempty" jsonschema:"optional \"Kurz erklärt\" for the people who review it: two to four plain sentences in their language, in everyday words: what it is about, why it matters, what has to be done or decided, your recommendation. No markdown or links, never a secret; without it the server writes one later from the text alone"`
+	Parent         string   `json:"parent,omitempty" jsonschema:"optional parent issue, REQ-n of the same project, that you can read. This request becomes its child"`
+	DerivedFrom    []string `json:"derived_from,omitempty" jsonschema:"optional sources this request came out of, in the same project and readable by you: IDEA-n, PAIN-n, REQ-n or thread:n. Set at creation, in one step. An idea you may edit is accepted by it; a pain is linked as motivating this request"`
 }
 
 type RequestStartWorkInput struct {
@@ -160,6 +172,10 @@ type RequestStartWorkInput struct {
 type RequestWorkOutput struct {
 	Work     requestdomain.Work `json:"work"`
 	Warnings []string           `json:"warnings,omitempty"`
+	// IdeaBriefing is set when the request came out of an idea: the summary of
+	// its concept, the decisions already made and the open questions. Ask what is
+	// unclear as an open decision on the idea instead of in the chat.
+	IdeaBriefing string `json:"idea_briefing,omitempty"`
 }
 
 type RequestFinishWorkInput struct {
@@ -170,17 +186,17 @@ type RequestFinishWorkInput struct {
 
 type RequestProgressInput struct {
 	RequestID      int64  `json:"request_id" jsonschema:"request being updated"`
-	Action         string `json:"action" jsonschema:"criterion_add, criterion_met, criterion_waive, complete, drop, relation_add, relation_remove, or correct"`
-	CriterionID    int64  `json:"criterion_id,omitempty" jsonschema:"criterion for met or waive"`
+	Action         string `json:"action" jsonschema:"criterion_add, criterion_met, criterion_waive, criterion_reopen, complete, drop, relation_add, relation_remove, or correct"`
+	CriterionID    int64  `json:"criterion_id,omitempty" jsonschema:"criterion for met, waive or reopen"`
 	Description    string `json:"description,omitempty" jsonschema:"new criterion description for criterion_add; the replacement description for correct"`
 	EvidenceKind   string `json:"evidence_kind,omitempty" jsonschema:"commit, test, file, decision, session, or url"`
 	EvidenceRef    string `json:"evidence_ref,omitempty" jsonschema:"concrete evidence reference"`
-	Reason         string `json:"reason,omitempty" jsonschema:"why: required for drop, for correct, and for relation_remove"`
+	Reason         string `json:"reason,omitempty" jsonschema:"why: required for drop, for correct, for criterion_reopen and for relation_remove"`
 	Title          string `json:"title,omitempty" jsonschema:"replacement title for correct"`
 	Type           string `json:"type,omitempty" jsonschema:"replacement type for correct: feature, change, bug, or investigation"`
 	Priority       string `json:"priority,omitempty" jsonschema:"replacement priority for correct"`
-	RelationID     int64  `json:"relation_id,omitempty" jsonschema:"relation to remove; request_get lists every relation with its id. Pass request_id alongside it — that is the request the edge hangs off"`
-	RelationKind   string `json:"relation_kind,omitempty" jsonschema:"parent, related, blocks, duplicates, supersedes, knowledge, or external. The edge is read subject first: request_id <kind> other_request_id. \"blocks\" therefore means request_id blocks other_request_id — the one named in request_id is the one that has to be finished first. Same for parent: request_id is the child, other_request_id is the parent."`
+	RelationID     int64  `json:"relation_id,omitempty" jsonschema:"relation to remove; request action=get lists every relation with its id. Pass request_id alongside it — that is the request the edge hangs off"`
+	RelationKind   string `json:"relation_kind,omitempty" jsonschema:"parent, related, blocks, duplicates, supersedes, derived, knowledge, or external. The edge is read subject first: request_id <kind> other_request_id. \"blocks\" therefore means request_id blocks other_request_id — the one named in request_id is the one that has to be finished first. Same for parent: request_id is the child, other_request_id is the parent. derived: request_id came out of other_request_id."`
 	OtherRequestID int64  `json:"other_request_id,omitempty" jsonschema:"the object of the relation, read after the kind: request_id <kind> other_request_id"`
 	KnowledgeID    int64  `json:"knowledge_id,omitempty"`
 	ExternalRef    string `json:"external_ref,omitempty"`
@@ -211,6 +227,80 @@ func requestDetailResult(detail requestdomain.Detail, concise bool) *mcp.CallToo
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: renderRequestDetail(detail, concise)}}}
 }
 
+// maxRequestSessionLines: so viele Sessions nennt request_get mit Adresse; der
+// Rest steht als Zahl da. Der Agent liest gezielt nach, er braucht keine Liste von
+// hundert.
+const maxRequestSessionLines = 5
+
+// renderRequestSessions beschreibt die Sessions, die über die PRs im Paket und über
+// Commit-Nachweise zu einem Request gehören (IDEA-31 P4). Eine Adresse steht nur
+// da, wo der Server sie dem Aufrufer gegeben hat (Transkriptrecht); mit ihr liest
+// der Agent mit context_search action=sessions session_ref=… nach.
+func renderRequestSessions(links store.GitSessionLinks) string {
+	if len(links.Items) == 0 && links.Hidden == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\nSessions behind the work (from the pull requests in the package and from commit evidence; read one with context_search action=sessions session_ref=<ref>)\n")
+	shown := 0
+	for _, it := range links.Items {
+		if shown == maxRequestSessionLines {
+			break
+		}
+		shown++
+		if it.SessionRef != "" {
+			fmt.Fprintf(&b, "- @%s", it.SessionRef)
+			if it.Title != "" {
+				fmt.Fprintf(&b, " %q", firstLine(it.Title, 80))
+			}
+		} else {
+			fmt.Fprintf(&b, "- session of %s", firstNonEmptyText(it.Person, "someone"))
+			if it.Date != "" {
+				fmt.Fprintf(&b, " on %s", it.Date)
+			}
+			b.WriteString(" (transcript not shared with you)")
+		}
+		var how []string
+		for _, o := range it.Origins {
+			switch o {
+			case store.RequestOriginPR:
+				if it.PR > 0 {
+					how = append(how, fmt.Sprintf("PR #%d", it.PR))
+				} else {
+					how = append(how, "PR")
+				}
+			case store.RequestOriginEvidence:
+				how = append(how, "commit evidence")
+			}
+		}
+		if it.Commits > 0 {
+			how = append(how, fmt.Sprintf("%d commits", it.Commits))
+		}
+		how = append(how, it.Sources...)
+		if len(how) > 0 {
+			fmt.Fprintf(&b, " — %s", strings.Join(how, ", "))
+		}
+		if it.Weak {
+			b.WriteString(" [weak: the author could not be checked, a candidate and no proof]")
+		}
+		b.WriteByte('\n')
+	}
+	if more := len(links.Items) - shown + links.More; more > 0 {
+		fmt.Fprintf(&b, "- %d more sessions you may see\n", more)
+	}
+	if links.Hidden > 0 {
+		fmt.Fprintf(&b, "- %d more sessions not shared with you\n", links.Hidden)
+	}
+	return b.String()
+}
+
+func firstNonEmptyText(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
 // countSessions zählt die unabhängigen Sitzungen, nicht die Zitate: zwei Sätze
 // aus derselben Sitzung sind ein Mal geäussert, nicht zwei.
 func countSessions(sightings []requestdomain.Sighting) int {
@@ -238,6 +328,11 @@ func pluralSessions(n int) string {
 }
 
 func renderRequestDetail(detail requestdomain.Detail, concise bool) string {
+	return renderRequestDetailWith(detail, concise, "")
+}
+
+// renderRequestDetailWith setzt dazu den Abschnitt der Sessions (leer lässt ihn weg).
+func renderRequestDetailWith(detail requestdomain.Detail, concise bool, sessions string) string {
 	var b strings.Builder
 	r := detail.Request
 	fmt.Fprintf(&b, "# %s — %s\n", r.HumanID(), r.Title)
@@ -264,7 +359,7 @@ func renderRequestDetail(detail requestdomain.Detail, concise bool) string {
 	}
 	b.WriteString("\nCriteria\n")
 	for _, criterion := range detail.Criteria {
-		fmt.Fprintf(&b, "- %s [%s] %s\n", criterion.HumanID(), criterion.State, criterion.Description)
+		fmt.Fprintf(&b, "- %s (criterion_id %d) [%s] %s\n", criterion.HumanID(), criterion.ID, criterion.State, criterion.Description)
 		if concise {
 			continue
 		}
@@ -280,7 +375,7 @@ func renderRequestDetail(detail requestdomain.Detail, concise bool) string {
 				fmt.Fprintf(&b, " REQ-%d", relation.OtherRequestID)
 			}
 			if relation.KnowledgeID != 0 {
-				fmt.Fprintf(&b, " knowledge #%d", relation.KnowledgeID)
+				fmt.Fprintf(&b, " knowledge %s", knref.Format(relation.KnowledgeID))
 			}
 			if relation.ExternalRef != "" {
 				fmt.Fprintf(&b, " %s", relation.ExternalRef)
@@ -318,6 +413,7 @@ func renderRequestDetail(detail requestdomain.Detail, concise bool) string {
 			b.WriteByte('\n')
 		}
 	}
+	b.WriteString(sessions)
 	if concise {
 		b.WriteString("\nconcise omits activity, older work, and criterion evidence; use response_format=detailed for the full history.\n")
 		return b.String()
@@ -347,7 +443,7 @@ func (s *Server) handleRequestSearch(_ context.Context, _ *mcp.CallToolRequest, 
 		for _, thread := range threads {
 			out.Results = append(out.Results, RequestListItem{ID: thread.RequestID, Type: thread.Type,
 				Title: thread.Title, State: "open", Priority: thread.Priority,
-				OpenCriteria: thread.OpenCriteria, Handoff: firstLine(thread.Handoff, 160)})
+				OpenCriteria: thread.OpenCriteria, Handoff: firstLine(thread.Handoff, 160), URL: s.builder().Issue(thread.RequestID)})
 		}
 		return requestResult(out), out, err
 	}
@@ -358,7 +454,7 @@ func (s *Server) handleRequestSearch(_ context.Context, _ *mcp.CallToolRequest, 
 		interpretation = "open_request_inventory"
 	}
 	page, err := s.client.SearchRequests(requestdomain.SearchFilter{Scope: scope.Axes{Project: s.ctxAxes.Project}, Query: query, State: state, Type: in.Type, Cursor: in.Cursor, Limit: in.Limit})
-	out := listFromPage(page)
+	out := listFromPage(page, s.builder())
 	out.Interpretation = interpretation
 	return requestResult(out), out, err
 }
@@ -376,7 +472,16 @@ func (s *Server) handleRequestGet(_ context.Context, _ *mcp.CallToolRequest, in 
 		}
 	}
 	out := RequestDetailOutput{Detail: detail}
-	return requestDetailResult(detail, concise), out, err
+	res := requestDetailResult(detail, concise)
+	if err == nil {
+		// Eine Lücke hier ist keine Fehlermeldung wert: ein älterer Server kennt die
+		// Route nicht, und der Auftrag selbst ist vollständig.
+		if links, lerr := s.client.SessionsForRequest(in.RequestID); lerr == nil {
+			res = &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: renderRequestDetailWith(detail, concise, renderRequestSessions(links))}}}
+		}
+		res = s.withCard(res, s.builder().RequestCard(detail))
+	}
+	return res, out, err
 }
 
 func (s *Server) handleRequestCreate(_ context.Context, _ *mcp.CallToolRequest, in RequestCreateInput) (*mcp.CallToolResult, RequestChangeOutput, error) {
@@ -395,7 +500,7 @@ func (s *Server) handleRequestCreate(_ context.Context, _ *mcp.CallToolRequest, 
 	}
 	detail, err := s.client.CreateRequest(requestdomain.CreateInput{Request: requestdomain.Request{
 		Type: in.Type, Title: in.Title, Description: in.Description, Priority: in.Priority, Scope: ax, Origin: "agent", SessionRef: ref,
-	}, Criteria: in.Criteria, IdempotencyKey: in.IdempotencyKey, Explanation: in.Explanation})
+	}, Criteria: in.Criteria, IdempotencyKey: in.IdempotencyKey, Explanation: in.Explanation, Parent: in.Parent, DerivedFrom: in.DerivedFrom})
 	out := changeOutput(detail, "created", 0)
 	// Creation is the one mutation that has to list its criteria: their ids
 	// exist nowhere else yet, and without them the next step is a request_get
@@ -403,7 +508,11 @@ func (s *Server) handleRequestCreate(_ context.Context, _ *mcp.CallToolRequest, 
 	for _, c := range detail.Criteria {
 		out.Criteria = append(out.Criteria, CriterionRef{ID: c.ID, Number: c.Number, State: c.State})
 	}
-	return requestResult(out), out, err
+	res := requestResult(out)
+	if err == nil {
+		res = s.withCard(res, s.builder().RequestCard(detail))
+	}
+	return res, out, err
 }
 
 func (s *Server) handleRequestStartWork(_ context.Context, _ *mcp.CallToolRequest, in RequestStartWorkInput) (*mcp.CallToolResult, RequestWorkOutput, error) {
@@ -412,47 +521,46 @@ func (s *Server) handleRequestStartWork(_ context.Context, _ *mcp.CallToolReques
 		role = "primary"
 	}
 	sessionID := in.SessionID
+	var ownNote string
 	if sessionID == 0 {
-		sessions, err := s.client.Sessions(scope.Axes{Project: s.ctxAxes.Project}, 20)
+		found, note, err := s.ownSession()
 		if err != nil {
 			return nil, RequestWorkOutput{}, err
 		}
-		cutoff := time.Now().Add(-30 * time.Minute)
-		for _, candidate := range sessions {
-			seen, err := time.Parse(time.RFC3339Nano, candidate.LastSeenAt)
-			if err == nil && seen.After(cutoff) && (s.ctxAxes.Branch == "" || candidate.Scope.Branch == s.ctxAxes.Branch) && (s.ctxAxes.Machine == "" || candidate.Scope.Machine == s.ctxAxes.Machine) {
-				sessionID = candidate.ID
-				break
-			}
-		}
-		if sessionID == 0 {
-			return nil, RequestWorkOutput{}, fmt.Errorf("no recently active session matches this project, branch, and machine; sync the collector or provide session_id")
-		}
+		sessionID, ownNote = found, note
 	}
-	work, warnings, err := s.client.StartRequestWork(in.RequestID, sessionID, role)
-	out := RequestWorkOutput{Work: work, Warnings: warnings}
-	return requestResult(out), out, err
+	work, warnings, briefing, err := s.client.StartRequestWorkBriefing(in.RequestID, sessionID, role)
+	if ownNote != "" {
+		warnings = append(warnings, ownNote)
+	}
+	out := RequestWorkOutput{Work: work, Warnings: warnings, IdeaBriefing: briefing}
+	return s.withRequestLink(requestResult(out), work.RequestID, err), out, err
 }
 
 func (s *Server) handleRequestFinishWork(_ context.Context, _ *mcp.CallToolRequest, in RequestFinishWorkInput) (*mcp.CallToolResult, RequestWorkOutput, error) {
 	work, err := s.client.FinishRequestWork(in.WorkID, in.State, in.Summary)
 	out := RequestWorkOutput{Work: work}
-	return requestResult(out), out, err
+	return s.withRequestLink(requestResult(out), work.RequestID, err), out, err
 }
 
 func (s *Server) handleRequestProgress(_ context.Context, _ *mcp.CallToolRequest, in RequestProgressInput) (*mcp.CallToolResult, RequestChangeOutput, error) {
 	evidence := requestdomain.Evidence{Kind: in.EvidenceKind, Ref: in.EvidenceRef}
 	if in.Action == "relation_remove" && in.RelationID == 0 {
-		return nil, RequestChangeOutput{}, fmt.Errorf("relation_remove needs relation_id; request_get lists each relation with its id")
+		return nil, RequestChangeOutput{}, fmt.Errorf("relation_remove needs relation_id; request action=get lists each relation with its id")
 	}
 	var err error
+	var retried bool
 	switch in.Action {
 	case "criterion_add":
 		_, err = s.client.AddRequestCriterion(in.RequestID, in.Description)
 	case "criterion_met":
-		err = s.client.SetRequestCriterion(in.CriterionID, "met", evidence)
+		retried, err = s.setCriterion(in.RequestID, in.CriterionID, "met", evidence)
 	case "criterion_waive":
-		err = s.client.SetRequestCriterion(in.CriterionID, "waived", evidence)
+		retried, err = s.setCriterion(in.RequestID, in.CriterionID, "waived", evidence)
+	case "criterion_reopen":
+		// Der Rückweg des Prüfmodus: das Kriterium war erfüllt oder verzichtet,
+		// der Nachweis hält gegen den Code nicht. Die Begründung prüft der Server.
+		err = s.client.ReopenCriterion(in.CriterionID, in.Reason)
 	case "complete":
 		err = s.client.CompleteRequest(in.RequestID, evidence)
 	case "drop":
@@ -478,12 +586,149 @@ func (s *Server) handleRequestProgress(_ context.Context, _ *mcp.CallToolRequest
 			err = s.client.CorrectRequest(in.RequestID, patch, in.Reason)
 		}
 	default:
-		err = fmt.Errorf("unknown request progress action %q; use criterion_add, criterion_met, criterion_waive, complete, drop, relation_add, relation_remove, or correct", in.Action)
+		err = fmt.Errorf("unknown request progress action %q; use criterion_add, criterion_met, criterion_waive, criterion_reopen, complete, drop, relation_add, relation_remove, or correct", in.Action)
 	}
 	if err != nil {
 		return nil, RequestChangeOutput{}, err
 	}
 	detail, err := s.client.GetRequest(in.RequestID)
 	out := changeOutput(detail, in.Action, in.CriterionID)
-	return requestResult(out), out, err
+	res := requestResult(out)
+	if retried {
+		res.Content = append(res.Content, &mcp.TextContent{Text: "The server answered slowly; the change was repeated or checked and is saved."})
+	}
+	if err == nil {
+		res = s.withCard(res, s.builder().RequestCard(detail))
+	}
+	return res, out, err
+}
+
+// ownSessionScan is how many of the newest sessions of the project ownSession
+// looks through.
+const ownSessionScan = 200
+
+// ownSessionRecent: so jung muss eine Session sein, damit ownSession sie ohne
+// Harness-Kennung für die eigene hält.
+const ownSessionRecent = 30 * time.Minute
+
+// ownSession findet die Session dieses MCP-Prozesses, wenn der Agent ihre Nummer
+// nicht nennt (PAIN-57). Die zweite Rückgabe ist ein Hinweis, wenn die Wahl nicht
+// sicher war und der Agent sie prüfen soll.
+//
+// Der Branch der Session-Zeile ist der vom Sessionstart: der Sammler liest ihn
+// einmal aus den ersten Zeilen des Transkripts. Der Agent legt mitten in der
+// Arbeit einen Branch an (der Ablauf aus REQ-601), und dann stimmt der Branch
+// weder der Zeile noch dem MCP-Prozess, der ihn beim Start gelesen hat, mit dem
+// des Arbeitsverzeichnisses überein. Wer nach dem Branch sucht, findet die
+// eigene Session genau dann nicht mehr, wenn er sie braucht. Deshalb, in dieser
+// Reihenfolge: die Harness-Session-ID dieses Prozesses (sicher, wo gesetzt),
+// dann das Arbeitsverzeichnis (ein Branchwechsel ändert es nicht), dann der
+// Branch von früher, zuletzt die neueste Session dieser Maschine.
+//
+// Nach dem Alter geordnet liegen die Sessions eines Projekts, in dem viele
+// Agenten zugleich arbeiten (ein Orchestrator mit Workern in Worktrees),
+// schnell weiter hinten als die ersten zwanzig: die eigene wurde dann nicht
+// mehr gefunden, obwohl sie passte (REQ-436 AC-5). Deshalb wird bis
+// ownSessionScan Zeilen weit gesucht.
+//
+// Die Harness-Kennung ist bei einem frisch gestarteten claude -p früher da als die
+// Session auf dem Server: der Sammler lädt sie erst beim nächsten Durchlauf hoch
+// (alle 30 Sekunden), und der Agent ruft start_work meist in den ersten Sekunden
+// auf (REQ-690). Kennt der Server die Session noch nicht, legt ownSession sie an;
+// der Sammler füllt dieselbe Zeile später (gleicher Harness, gleiche Adresse).
+func (s *Server) ownSession() (int64, string, error) {
+	sessions, err := s.client.Sessions(scope.Axes{Project: s.ctxAxes.Project}, ownSessionScan)
+	if err != nil {
+		return 0, "", err
+	}
+	if s.sessionRef != "" {
+		for _, candidate := range sessions {
+			if candidate.ExternalID == s.sessionRef {
+				return candidate.ID, "", nil
+			}
+		}
+	}
+	cutoff := time.Now().Add(-ownSessionRecent)
+	var cwd, liveBranch string
+	branches := map[string]bool{}
+	if s.ctxAxes.Branch != "" {
+		branches[s.ctxAxes.Branch] = true
+	}
+	if s.live != nil {
+		l := s.live()
+		cwd, liveBranch = l.CWD, l.Branch
+		if l.Branch != "" {
+			branches[l.Branch] = true
+		}
+	}
+	// Nur für Claude Code: dort ist die Kennung des Prozesses nachweislich die
+	// Adresse, unter der der Sammler die Session führt. Bei Codex und OpenCode ist
+	// das nicht gesichert, eine zweite Zeile derselben Session wäre schlimmer als
+	// der Rückfall unten.
+	if s.sessionRef != "" && (s.sessionHarness == "" || s.sessionHarness == "claude-code") {
+		id, err := s.announceOwnSession(cwd, liveBranch)
+		return id, "", err
+	}
+	recent := func(candidate store.Session) bool {
+		seen, err := time.Parse(time.RFC3339Nano, candidate.LastSeenAt)
+		return err == nil && seen.After(cutoff) && (s.ctxAxes.Machine == "" || candidate.Scope.Machine == s.ctxAxes.Machine)
+	}
+	if cwd != "" {
+		for _, candidate := range sessions {
+			if recent(candidate) && candidate.CWD == cwd {
+				return candidate.ID, "", nil
+			}
+		}
+	}
+	for _, candidate := range sessions {
+		if recent(candidate) && (len(branches) == 0 || branches[candidate.Scope.Branch]) {
+			return candidate.ID, "", nil
+		}
+	}
+	// Zuletzt die neueste Session dieser Maschine, gleich in welchem Projekt: der
+	// Agent weiß seine Nummer nicht, und ohne diese Bindung bliebe die Arbeit ohne
+	// Session. Wer mehrere Agenten auf einer Maschine hat, prüft sie am Hinweis.
+	if s.ctxAxes.Machine != "" {
+		all, err := s.client.Sessions(scope.Axes{Machine: s.ctxAxes.Machine}, ownSessionScan)
+		if err != nil {
+			return 0, "", err
+		}
+		for _, candidate := range all {
+			if recent(candidate) {
+				title := candidate.Title
+				if title == "" {
+					title = candidate.ExternalID
+				}
+				return candidate.ID, fmt.Sprintf("this process does not know its harness session, so the work is attached to the newest session of machine %s: %q (session %d). If that is not yours, finish the work and start it again with session_id.", s.ctxAxes.Machine, title, candidate.ID), nil
+			}
+		}
+	}
+	return 0, "", fmt.Errorf("start_work does not know which session you are: this process has no harness session id and no session of machine %q was active in the last %d minutes. Start it again with session_id (context_search action=sessions lists the sessions), or make sure the collector runs (ctx watch, ctx status) and try again in half a minute", s.ctxAxes.Machine, int(ownSessionRecent/time.Minute))
+}
+
+// announceOwnSession legt die Session dieses Prozesses auf dem Server an, bevor
+// der Sammler sie hochgeladen hat. Der Upsert ist derselbe wie der des Sammlers
+// (Harness plus Adresse); Konto und Maschine prüft der Server.
+func (s *Server) announceOwnSession(cwd, branch string) (int64, error) {
+	if !store.ValidExternalID(s.sessionRef) {
+		return 0, fmt.Errorf("start_work cannot use the harness session id %q; pass session_id", s.sessionRef)
+	}
+	harness := s.sessionHarness
+	if harness == "" {
+		harness = "claude-code"
+	}
+	if branch == "" {
+		branch = s.ctxAxes.Branch
+	}
+	ref, err := s.client.UpsertSessionRef(store.Session{
+		Harness: harness, ExternalID: s.sessionRef, CWD: cwd,
+		Scope: scope.Axes{Project: s.ctxAxes.Project, Branch: branch, Machine: s.ctxAxes.Machine},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("start_work could not register session %s on the server: %w; pass session_id or start it again once the collector has uploaded the session (ctx status)", s.sessionRef, err)
+	}
+	if ref.ID == 0 {
+		return 0, fmt.Errorf("start_work: this token may not attach work to a session; use a member token")
+	}
+	return ref.ID, nil
 }

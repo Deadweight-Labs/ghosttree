@@ -13,7 +13,8 @@ const (
 	MaxThreadQuestion = 16 << 10
 )
 
-// ValidateThreadText refuses a title or question over the limits.
+// ValidateThreadText refuses a title or question over the limits, or one that
+// carries a secret.
 func ValidateThreadText(t Thread) error {
 	if len(t.Title) > MaxThreadTitle {
 		return fmt.Errorf("%w: a thread title is at most %d bytes", ErrInvalidInput, MaxThreadTitle)
@@ -21,7 +22,7 @@ func ValidateThreadText(t Thread) error {
 	if len(t.Question) > MaxThreadQuestion {
 		return fmt.Errorf("%w: a thread question is at most %d bytes", ErrInvalidInput, MaxThreadQuestion)
 	}
-	return nil
+	return refuseSecrets("title", t.Title, "question", t.Question)
 }
 
 // CreateThreadByRole opens a thread in a project the caller has a role in
@@ -71,6 +72,9 @@ func (s *Store) CreateThreadByRole(p Principal, t Thread) (int64, error) {
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
+		return 0, err
+	}
+	if err := insertThreadEventTx(tx, id, ThreadEventOpened, p.Label, t.Title, t.GitAnchor); err != nil {
 		return 0, err
 	}
 	if _, err := tx.Exec(`INSERT INTO thread_homes(thread_id,room_key,anchor_message_id,created_at) VALUES(?,?,NULL,?)`, id, room, ts); err != nil {

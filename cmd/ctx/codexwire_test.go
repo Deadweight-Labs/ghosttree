@@ -96,7 +96,10 @@ func TestSessionStartAnswersACodexPayload(t *testing.T) {
 
 func TestUserPromptSubmitAnswersACodexPayload(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.URL.Query().Get("q"); got != "welches modell in ollama" {
+		if r.URL.Path == "/api/runbooks/triggered" {
+			return // die Abläufe fragen daneben; hier ohne Treffer
+		}
+		if got := promptOfBody(t, r); got != "welches modell in ollama" || r.URL.Query().Get("q") != "" {
 			t.Errorf("prompt forwarded as %q", got)
 		}
 		// Codex names its session in the same field as Claude Code.

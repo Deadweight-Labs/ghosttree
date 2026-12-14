@@ -1,9 +1,9 @@
 package web
 
 import (
+	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,16 +26,21 @@ func TestInvitingIsOneStepIntoTheOrgAndSurvivesAReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := getOrgs(t, alice, base, "?org=alpha")
-	for _, want := range []string{`action="/ui/orgs/invite"`, `type="email"`, `id="invitations"`} {
+	// This instance sends no mail, so the form offers no address binding and says why (REQ-676).
+	for _, want := range []string{`action="/ui/orgs/invite"`, `cannot confirm email addresses`, `id="invitations"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("invite form lacks %q", want)
 		}
 	}
-	// Inviting means inviting into the org: no project and no role to pick.
-	for _, gone := range []string{`name="project"`, `name="project_role"`, `name="role"`} {
+	// Inviting means inviting into the org: the role is chosen (here only member,
+	// as guests need enforced visibility), a project is not asked for.
+	for _, gone := range []string{`name="project"`, `name="project_role"`} {
 		if strings.Contains(page, gone) {
 			t.Errorf("the invite form still asks for %q", gone)
 		}
+	}
+	if !strings.Contains(page, `name="role" value="member"`) {
+		t.Errorf("the invite form names no role")
 	}
 	resp := postOrg(t, alice, base, "/ui/orgs/invite", url.Values{"org": {"alpha"}})
 	loc := resp.Header.Get("Location")
@@ -174,13 +179,27 @@ func TestTheLastOwnerIsOfferedNeitherDemotionNorLeaving(t *testing.T) {
 	}
 }
 
-func TestTheDefaultOrganisationIsMarkedByWhatItDoes(t *testing.T) {
+// REQ-623: there is no "organization for new projects" any more, and founding
+// an organization is not a tab in the settings of another one.
+func TestOrgSettingsHaveNoDefaultAndNoNewOrganizationTab(t *testing.T) {
 	base, _, alice, _, _ := orgWeb(t)
 	page := getOrgs(t, alice, base, "?org=alpha")
-	if !regexp.MustCompile(`<span class="adm-pill is-soft">For new projects</span>`).MatchString(page) {
-		t.Fatalf("the default badge is not explained: %s", page)
+	for _, gone := range []string{"For new projects", `href="#neworg"`, `action="/ui/orgs/create"`, `action="/ui/orgs/default"`} {
+		if strings.Contains(page, gone) {
+			t.Errorf("settings still contain %q", gone)
+		}
 	}
-	if regexp.MustCompile(`adm-pill is-soft">Default<`).MatchString(page) {
-		t.Fatal("a bare \"Default\" badge is back")
+	resp, err := alice.Get(base + "/ui/orgs/new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	page = string(raw)
+	if !strings.Contains(page, `action="/ui/orgs/create"`) {
+		t.Errorf("the page for a new organization lacks its form")
+	}
+	if strings.Contains(page, `href="#members"`) {
+		t.Errorf("the page for a new organization shows the settings of another one")
 	}
 }

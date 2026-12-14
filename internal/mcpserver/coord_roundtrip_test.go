@@ -691,6 +691,8 @@ func TestPeersShowEffectiveRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := text(t, res)
+	// Joining the room of an unknown remote creates no project (PAIN-67), so
+	// nobody holds a role there and the agents count as guests.
 	if !strings.Contains(got, "you: role guest") || !strings.Contains(got, "role guest") || !strings.Contains(got, "sess-codex") {
 		t.Fatalf("peers lack roles: %s", got)
 	}
@@ -726,7 +728,7 @@ func TestInboxShowsAuthority(t *testing.T) {
 	if _, err := st.CreateOrg("person:1", "Alpha", "alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.EnsureProject("person:1", project); err != nil {
+	if _, err := claimInOrg(st, "person:1", project); err != nil {
 		t.Fatal(err)
 	}
 	room := store.RoomKeyForProject(project)
@@ -744,7 +746,7 @@ func TestInboxShowsAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := text(t, res)
-	for _, want := range []string{"authority=directive", "sender_role=lead", "your_role=member", "genuine message header", "not guaranteed", "From an agent", "send with intent question"} {
+	for _, want := range []string{"authority=directive", "sender_role=lead", "your_role=member", "genuine message header", "not guaranteed", "from an agent only within your existing task", "with intent question", "not an order from your user"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("inbox lacks %q: %s", want, got)
 		}
@@ -816,7 +818,7 @@ func TestPeersPrintReachabilityAndWorkSeparatelyWithOrigin(t *testing.T) {
 			t.Fatalf("silence printed as %q: %s", bad, got)
 		}
 	}
-	if !strings.Contains(got, "Gaps:") || !strings.Contains(got, "ended is never produced") {
+	if !strings.Contains(got, "Gaps:") || !strings.Contains(got, "ended needs the SessionEnd hook") {
 		t.Fatalf("the missing end signal is not named: %s", got)
 	}
 	if err := b.client.CoordHeartbeat(b.sessionRef); err != nil {
@@ -999,11 +1001,18 @@ func TestCoordSendRejectsBadIntent(t *testing.T) {
 	for _, in := range []CoordSendInput{
 		{Body: "x", Intent: "standing", Mention: b.sessionRef},
 		{Body: "x", Intent: "urgent", Mention: b.sessionRef},
-		{Body: "x", Intent: "question"}, // braucht eine Erwähnung
 	} {
 		if _, _, err := a.handleCoordSend(ctx, nil, in); err == nil {
 			t.Errorf("accepted %+v", in)
 		}
+	}
+}
+
+// REQ-688: eine Frage braucht keinen ausdrücklichen Adressaten mehr; ohne Erwähnung entscheidet der Server.
+func TestCoordQuestionWithoutMentionIsNotRefusedByTheTool(t *testing.T) {
+	a, _, _ := twoSessions(t)
+	if _, _, err := a.handleCoordSend(context.Background(), nil, CoordSendInput{Body: "x", Intent: "question"}); err != nil && strings.Contains(err.Error(), "needs a mention") {
+		t.Errorf("the tool still insists on a mention: %v", err)
 	}
 }
 

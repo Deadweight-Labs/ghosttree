@@ -44,40 +44,6 @@ var (
 	ErrNoProjectRole = errors.New("account holds no role in that project")
 )
 
-// RoleRank ordnet eine Rolle ein: owner 4, lead 3, member 2, guest 1, alles
-// andere (keine Rolle) 0.
-func RoleRank(role string) int {
-	switch role {
-	case RoleOwner:
-		return 4
-	case RoleLead:
-		return 3
-	case RoleMember:
-		return 2
-	case RoleGuest:
-		return 1
-	}
-	return 0
-}
-
-func roleOfRank(rank int) string {
-	switch {
-	case rank >= 4:
-		return RoleOwner
-	case rank == 3:
-		return RoleLead
-	case rank == 2:
-		return RoleMember
-	}
-	return RoleGuest
-}
-
-// ValidAgentRole sagt, ob eine Rolle für einen Agenten angefordert werden darf.
-// Leer heißt: nicht angegeben. Agenten sind nie owner.
-func ValidAgentRole(role string) bool {
-	return role == "" || role == RoleLead || role == RoleMember || role == RoleGuest
-}
-
 // RoleInfo ist die Rolle eines Kontos in einem Projekt.
 type RoleInfo struct {
 	// Role ist leer ohne jede Rolle.
@@ -123,21 +89,6 @@ func projectRoleTx(q rowQuerier, remote string, account int64) RoleInfo {
 	return deriveRole(orgRole, role, review == 1, projectShareDefaultTx(q, pid, orgID, account))
 }
 
-// deriveRole ist die Ableitung selbst: Org-Owner sind implizit Owner, sonst
-// zählt die gespeicherte Zeile. Einzel- und Sammelabfrage (AccountRoles) teilen
-// sie, damit es nur eine Regel gibt.
-func deriveRole(orgRole, memberRole string, review, shareDefault bool) RoleInfo {
-	info := RoleInfo{Role: memberRole, CanReview: review}
-	if memberRole == "" && shareDefault {
-		info.Role, info.Inherited = DefaultSharedRole, true
-	}
-	if orgRole == OrgOwner {
-		info.Implicit = memberRole != RoleOwner
-		info.Role = RoleOwner
-	}
-	return info
-}
-
 // AccountRoles lädt in einer Abfrage die Rollen eines Kontos in allen Projekten
 // seiner Organisationen (Remote -> Rolle) und ob es Instanz-Admin ist. Das ist
 // die Sammelform von ProjectRole für Listen, Suche und Bootstrap; ein Test hält
@@ -152,10 +103,11 @@ func (s *Store) AccountRoles(accountPrincipal string) (map[string]RoleInfo, bool
 		return out, false
 	}
 	var admin int
-	_ = s.db.QueryRow(`SELECT is_admin FROM persons WHERE id=?`, id).Scan(&admin)
-	rows, err := s.db.Query(`SELECT p.remote, om.role, COALESCE(pm.role,''), COALESCE(pm.can_review,0),
+	_ = s.db.QueryRowContext(s.ctx(), `SELECT is_admin FROM persons WHERE id=?`, id).Scan(&admin)
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT p.remote, om.role, COALESCE(pm.role,''), COALESCE(pm.can_review,0),
 			EXISTS(SELECT 1 FROM shared_projects sp WHERE sp.project_id=p.id)
 			AND NOT EXISTS(SELECT 1 FROM org_guests og WHERE og.org_id=p.org_id AND og.account_id=om.account_id)
+			AND NOT EXISTS(SELECT 1 FROM persons ps WHERE ps.id=om.account_id AND ps.kind='service')
 		FROM projects p
 		JOIN org_members om ON om.org_id=p.org_id AND om.account_id=?
 		LEFT JOIN project_members pm ON pm.project_id=p.id AND pm.account_id=?`, id, id)
@@ -182,7 +134,7 @@ func (s *Store) machineOwners() (map[string]int64, int64) {
 	}
 	owner := instanceOwnerID(s.db)
 	out := map[string]int64{}
-	rows, err := s.db.Query(`SELECT hostname, account_id FROM machines`)
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT hostname, account_id FROM machines`)
 	if err != nil {
 		return out, owner
 	}
@@ -214,24 +166,7 @@ func (s *Store) ProjectRole(remote, accountPrincipal string) RoleInfo {
 // unter guest. Der Deckel ist der Rang des Kontos, höchstens lead; ein Konto
 // ohne Rolle ist guest. Eine unbekannte oder leere Anforderung zählt als member.
 func CapAgentRole(requested, account string) string {
-	req := RoleRank(requested)
-	if req == 0 || req > RoleRank(RoleLead) {
-		req = RoleRank(RoleMember)
-		if requested == RoleOwner {
-			req = RoleRank(RoleLead)
-		}
-	}
-	ceiling := RoleRank(account)
-	if ceiling > RoleRank(RoleLead) {
-		ceiling = RoleRank(RoleLead)
-	}
-	if ceiling < 1 {
-		ceiling = 1
-	}
-	if req > ceiling {
-		req = ceiling
-	}
-	return roleOfRank(req)
+	return capAgentRole(requested, account)
 }
 
 // agentAccountTx liefert die angeforderte Rolle und das Konto eines Agenten.
@@ -256,7 +191,7 @@ func effectiveAgentRoleTx(q rowQuerier, remote, externalID string) RoleInfo {
 	role := CapAgentRole(requested, acct.Role)
 	// can_review gehört dem Konto und gilt für den Agenten nur, wenn er
 	// mindestens member ist.
-	return RoleInfo{Role: role, CanReview: acct.CanReview && RoleRank(role) >= RoleRank(RoleMember)}
+	return agentRoleInfo(role, acct)
 }
 
 // EffectiveAgentRole berechnet live die Rolle eines Agenten in einem Projekt:
@@ -302,7 +237,7 @@ func (s *Store) changeProjectRole(actorPrincipal, remote, targetPrincipal, newRo
 	if err != nil {
 		return err
 	}
-	if newRole != "" && RoleRank(newRole) == 0 {
+	if newRole != "" && !ValidProjectRole(newRole) {
 		return fmt.Errorf("%w: role must be owner, lead, member or guest", ErrInvalidInput)
 	}
 	actor, err := parsePersonPrincipalID(actorPrincipal)
@@ -326,14 +261,14 @@ func (s *Store) changeProjectRole(actorPrincipal, remote, targetPrincipal, newRo
 	if orgRoleTx(tx, orgID, actor) == "" {
 		return ErrProjectNotFound
 	}
-	actorRank := RoleRank(projectRoleTx(tx, remote, actor).Role)
-	if actorRank < RoleRank(RoleLead) {
+	actorRole := projectRoleTx(tx, remote, actor)
+	if !actorRole.Has(RightRolesGrant) {
 		return ErrNotGrantor
 	}
 	if orgRoleTx(tx, orgID, target) == "" {
 		return ErrNotOrgMember
 	}
-	if orgRoleTx(tx, orgID, target) == OrgOwner {
+	if IsOrgOwnerRole(orgRoleTx(tx, orgID, target)) {
 		return ErrImplicitOwner
 	}
 	var curRole string
@@ -345,21 +280,10 @@ func (s *Store) changeProjectRole(actorPrincipal, remote, targetPrincipal, newRo
 	if newRole != "" && hasRow && curRole == newRole && (curReview == 1) == canReview {
 		return nil
 	}
-	curRank, newRank := RoleRank(curRole), RoleRank(newRole)
-	switch {
-	case actor == target:
-		// Die eigene Rolle darf nur sinken. Gleicher Rang ist nur erlaubt, wenn
-		// dabei das Flag nicht gesetzt, sondern höchstens abgelegt wird.
-		if newRank > actorRank || (newRank == actorRank && (curRole != newRole || (canReview && curReview == 0))) {
-			return ErrSelfPromotion
-		}
-	case actorRank == RoleRank(RoleOwner):
-	default: // lead
-		if newRank > RoleRank(RoleMember) || curRank >= RoleRank(RoleLead) {
-			return ErrRoleForbidden
-		}
+	if err := mayChangeRole(actorRole, actor == target, curRole, newRole, curReview == 1, canReview); err != nil {
+		return err
 	}
-	if curRole == RoleOwner && newRank < RoleRank(RoleOwner) && projectOwnerCountTx(tx, pid, orgID) <= 1 {
+	if lastOwnerAffected(curRole, newRole) && projectOwnerCountTx(tx, pid, orgID) <= 1 {
 		return ErrLastProjectOwner
 	}
 	old := ""
@@ -436,36 +360,14 @@ func (s *Store) GrantableRoles(actorPrincipal, remote, targetPrincipal string) [
 		return nil
 	}
 	var orgID int64
-	if s.db.QueryRow(`SELECT org_id FROM projects WHERE remote=?`, remote).Scan(&orgID) != nil {
+	if s.db.QueryRowContext(s.ctx(), `SELECT org_id FROM projects WHERE remote=?`, remote).Scan(&orgID) != nil {
 		return nil
 	}
-	if orgRoleTx(s.db, orgID, target) == "" || orgRoleTx(s.db, orgID, target) == OrgOwner {
-		return nil
-	}
-	actorRank := RoleRank(projectRoleTx(s.db, remote, actor).Role)
-	if actorRank < RoleRank(RoleLead) {
+	if orgRoleTx(s.db, orgID, target) == "" || IsOrgOwnerRole(orgRoleTx(s.db, orgID, target)) {
 		return nil
 	}
 	cur := projectRoleTx(s.db, remote, target).Role
-	curRank := RoleRank(cur)
-	var out []string
-	for _, r := range []string{RoleOwner, RoleLead, RoleMember, RoleGuest} {
-		rank := RoleRank(r)
-		switch {
-		case actor == target:
-			// Die eigene Stufe bleibt wählbar, damit sich allein das
-			// Reviewer-Flag ändern lässt; höher geht nicht.
-			if rank > actorRank || (rank == actorRank && r != cur) {
-				continue
-			}
-		case actorRank == RoleRank(RoleLead):
-			if rank > RoleRank(RoleMember) || curRank >= RoleRank(RoleLead) {
-				continue
-			}
-		}
-		out = append(out, r)
-	}
-	return out
+	return grantableRoles(projectRoleTx(s.db, remote, actor), actor == target, cur)
 }
 
 // ListProjectMembers liefert alle Konten mit einer Rolle im Projekt, absteigend
@@ -476,16 +378,17 @@ func (s *Store) ListProjectMembers(remote string) ([]ProjectMember, error) {
 	}
 	remote = strings.TrimSpace(remote)
 	var pid, orgID int64
-	if err := s.db.QueryRow(`SELECT id, org_id FROM projects WHERE remote=?`, remote).Scan(&pid, &orgID); err != nil {
+	if err := s.db.QueryRowContext(s.ctx(), `SELECT id, org_id FROM projects WHERE remote=?`, remote).Scan(&pid, &orgID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrProjectNotFound
 		}
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT o.account_id, p.name, o.role, COALESCE(m.role,''), COALESCE(m.can_review,0), COALESCE(m.granted_by,0), COALESCE(m.granted_at,'')
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT o.account_id, p.name, o.role, COALESCE(m.role,''), COALESCE(m.can_review,0), COALESCE(m.granted_by,0), COALESCE(m.granted_at,'')
 		FROM org_members o JOIN persons p ON p.id=o.account_id
 		LEFT JOIN project_members m ON m.project_id=? AND m.account_id=o.account_id
-		WHERE o.org_id=? AND (o.role='owner' OR m.role IS NOT NULL OR (?=1 AND NOT EXISTS(SELECT 1 FROM org_guests og WHERE og.org_id=o.org_id AND og.account_id=o.account_id)))
+		WHERE o.org_id=? AND (o.role='owner' OR m.role IS NOT NULL OR (?=1 AND p.kind<>'service'
+			AND NOT EXISTS(SELECT 1 FROM org_guests og WHERE og.org_id=o.org_id AND og.account_id=o.account_id)))
 		ORDER BY p.name LIMIT ?`, pid, orgID, boolInt(projectSharedTx(s.db, pid)), maxListRows)
 	if err != nil {
 		return nil, err
@@ -500,14 +403,10 @@ func (s *Store) ListProjectMembers(remote string) ([]ProjectMember, error) {
 		if err := rows.Scan(&id, &m.Account, &orgRole, &stored, &review, &by, &m.GrantedAt); err != nil {
 			return nil, err
 		}
-		m.AccountID, m.CanReview, m.Role = principalOfID(id), review == 1, stored
+		info := deriveRole(orgRole, stored, review == 1, !IsOrgOwnerRole(orgRole))
+		m.AccountID, m.CanReview, m.Role, m.Implicit, m.Inherited = principalOfID(id), review == 1, info.Role, info.Implicit, info.Inherited
 		if by > 0 {
 			m.GrantedBy = principalOfID(by)
-		}
-		if orgRole == OrgOwner {
-			m.Implicit, m.Role = stored != RoleOwner, RoleOwner
-		} else if stored == "" {
-			m.Role, m.Inherited = DefaultSharedRole, true
 		}
 		out = append(out, m)
 	}
@@ -519,11 +418,7 @@ func (s *Store) ListProjectMembers(remote string) ([]ProjectMember, error) {
 }
 
 func sortProjectMembers(m []ProjectMember) {
-	for i := 1; i < len(m); i++ {
-		for j := i; j > 0 && RoleRank(m[j].Role) > RoleRank(m[j-1].Role); j-- {
-			m[j], m[j-1] = m[j-1], m[j]
-		}
-	}
+	SortByRole(m, func(p ProjectMember) string { return p.Role })
 }
 
 // dropProjectRolesTx löscht gespeicherte Rollen und protokolliert sie. where
@@ -595,7 +490,7 @@ func (s *Store) ProjectByID(id int64) (Project, bool) {
 		return s.reader.ProjectByID(id)
 	}
 	var remote string
-	if s.db.QueryRow(`SELECT remote FROM projects WHERE id=?`, id).Scan(&remote) != nil {
+	if s.db.QueryRowContext(s.ctx(), `SELECT remote FROM projects WHERE id=?`, id).Scan(&remote) != nil {
 		return Project{}, false
 	}
 	return projectTx(s.db, remote)
@@ -609,7 +504,7 @@ func (s *Store) OrgOwnerPrincipal(orgID int64) (string, bool) {
 		return s.reader.OrgOwnerPrincipal(orgID)
 	}
 	var id int64
-	if s.db.QueryRow(`SELECT account_id FROM org_members WHERE org_id=? AND role='owner' ORDER BY joined_at, account_id LIMIT 1`, orgID).Scan(&id) != nil {
+	if s.db.QueryRowContext(s.ctx(), `SELECT account_id FROM org_members WHERE org_id=? AND role='owner' ORDER BY joined_at, account_id LIMIT 1`, orgID).Scan(&id) != nil {
 		return "", false
 	}
 	return principalOfID(id), true
@@ -623,13 +518,14 @@ func (s *Store) ProjectWriters(remote string) map[string]bool {
 		return s.reader.ProjectWriters(remote)
 	}
 	out := map[string]bool{}
-	rows, err := s.db.Query(`SELECT p.name FROM projects pr
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT p.name FROM projects pr
 		JOIN org_members om ON om.org_id=pr.org_id
 		JOIN persons p ON p.id=om.account_id
 		LEFT JOIN project_members pm ON pm.project_id=pr.id AND pm.account_id=p.id
 		WHERE pr.remote=? AND (om.role=? OR pm.role IN (?,?,?)
 			OR (pm.role IS NULL AND EXISTS(SELECT 1 FROM shared_projects sp WHERE sp.project_id=pr.id)
-				AND NOT EXISTS(SELECT 1 FROM org_guests og WHERE og.org_id=pr.org_id AND og.account_id=p.id)))`, remote, OrgOwner, RoleOwner, RoleLead, RoleMember)
+				AND NOT EXISTS(SELECT 1 FROM org_guests og WHERE og.org_id=pr.org_id AND og.account_id=p.id)
+				AND p.kind<>'service'))`, remote, OrgOwner, RoleOwner, RoleLead, RoleMember)
 	if err != nil {
 		return out
 	}

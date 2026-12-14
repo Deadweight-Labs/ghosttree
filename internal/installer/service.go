@@ -74,10 +74,44 @@ func systemdQuote(w string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(w) + `"`
 }
 
+// Restart=always (launchd: KeepAlive true): ctx watch endet auf SIGTERM sauber mit
+// 0. Beendet ihn jemand anderes als systemd, etwa ein pkill, blieb er mit
+// on-failure aus, und keine Session kam mehr beim Server an. Ein bewusstes
+// systemctl stop startet systemd trotzdem nicht neu.
 func watchUnitText(ctx string) string {
+	return unhardenedWatchUnitText(ctx, "always", watchHardening)
+}
+
+// watchHardening ist, was eine Benutzer-Unit ohne Mount-Namespace einschränken
+// kann (die Sandbox mit ProtectSystem und PrivateTmp setzt unprivilegierte User-
+// Namespaces voraus, die nicht überall laufen und die Unit dann ganz scheitern
+// ließen): keine Rechteerweiterung, keine Namespaces, kein Echtzeit, kein
+// beschreibbarer ausführbarer Speicher, nur Netz und Unix-Sockets.
+const watchHardening = "NoNewPrivileges=yes\nRestrictSUIDSGID=yes\nRestrictNamespaces=yes\nRestrictRealtime=yes\n" +
+	"LockPersonality=yes\nMemoryDenyWriteExecute=yes\nSystemCallArchitectures=native\n" +
+	"RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n"
+
+func unhardenedWatchUnitText(ctx, restart, hardening string) string {
 	return "[Unit]\nDescription=ghosttree session collector\nAfter=network-online.target\n\n" +
-		"[Service]\nExecStart=" + systemdQuote(ctx) + " watch\nRestart=on-failure\nRestartSec=30\n\n" +
+		"[Service]\nExecStart=" + systemdQuote(ctx) + " watch\nRestart=" + restart + "\nRestartSec=30\n" + hardening + "\n" +
 		"[Install]\nWantedBy=default.target\n"
+}
+
+// legacyWatchUnitText und legacyWatchPlistText sind die Fassungen vor Restart=always
+// bzw. KeepAlive true. Der Installer erkennt sie als seine eigenen und ersetzt
+// sie, statt sie für fremd zu halten. Das gilt auch für die Unit ohne die
+// Einschränkungen davor.
+func legacyWatchUnitText(ctx string) string {
+	return unhardenedWatchUnitText(ctx, "on-failure", "")
+}
+
+func beforeHardeningWatchUnitText(ctx string) string {
+	return unhardenedWatchUnitText(ctx, "always", "")
+}
+
+func legacyWatchPlistText(ctx, logPath string) string {
+	return strings.Replace(watchPlistText(ctx, logPath), "<key>KeepAlive</key>\n\t<true/>",
+		"<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>", 1)
 }
 
 func xmlEscape(s string) string {
@@ -101,10 +135,7 @@ func watchPlistText(ctx, logPath string) string {
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
-	<dict>
-		<key>SuccessfulExit</key>
-		<false/>
-	</dict>
+	<true/>
 	<key>ThrottleInterval</key>
 	<integer>30</integer>
 	<key>StandardOutPath</key>
@@ -207,7 +238,8 @@ func isOurWatchDefinition(old, home string) bool {
 		if xml.Unmarshal([]byte("<s>"+escaped+"</s>"), &v) != nil {
 			return false
 		}
-		return old == watchPlistText(v.S, filepath.Join(home, "Library", "Logs", "ghosttree-watch.log"))
+		log := filepath.Join(home, "Library", "Logs", "ghosttree-watch.log")
+		return old == watchPlistText(v.S, log) || old == legacyWatchPlistText(v.S, log)
 	}
 	for _, line := range strings.Split(old, "\n") {
 		value, ok := strings.CutPrefix(line, "ExecStart=")
@@ -219,7 +251,7 @@ func isOurWatchDefinition(old, home string) bool {
 			return false
 		}
 		ctx := strings.NewReplacer("%%", "%", "$$", "$").Replace(words[0])
-		return old == watchUnitText(ctx)
+		return old == watchUnitText(ctx) || old == legacyWatchUnitText(ctx) || old == beforeHardeningWatchUnitText(ctx)
 	}
 	return false
 }
@@ -353,4 +385,25 @@ func SetServiceBackend(goos string, ctl func(name string, args ...string) error,
 	prevOS, prevCtl, prevUID := serviceGOOS, serviceControl, serviceUID
 	serviceGOOS, serviceControl, serviceUID = goos, ctl, func() int { return uid }
 	return func() { serviceGOOS, serviceControl, serviceUID = prevOS, prevCtl, prevUID }
+}
+
+// RestartWatchService installs the collector service where needed and then
+// restarts it, so a running collector picks up a new ctx binary or config.
+// Without a reachable service manager it behaves like InstallWatchService.
+func RestartWatchService(home string) ([]Change, error) {
+	changes, started, err := InstallWatchServiceStarted(home)
+	if err != nil || !started {
+		return changes, err
+	}
+	path := WatchServicePath(home)
+	switch serviceGOOS {
+	case "darwin":
+		err = serviceControl("launchctl", "kickstart", "-k", "gui/"+strconv.Itoa(serviceUID())+"/"+WatchLaunchdLabel)
+	default:
+		err = serviceControl("systemctl", "--user", "restart", WatchUnit)
+	}
+	if err != nil {
+		return append(changes, Change{Path: path, Action: "collector not restarted (" + err.Error() + ")"}), err
+	}
+	return append(changes, Change{Path: path, Action: "collector restarted"}), nil
 }

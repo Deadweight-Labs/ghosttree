@@ -20,6 +20,10 @@ func must(err error) {
 }
 
 func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: seedshots <new-database-path> [pain-tasks|rebuild]")
+		os.Exit(2)
+	}
 	if len(os.Args) > 2 && os.Args[2] == "rebuild" {
 		json.NewEncoder(os.Stdout).Encode(seedRebuild(os.Args[1]))
 		return
@@ -27,6 +31,10 @@ func main() {
 	st, err := store.Open(os.Args[1])
 	must(err)
 	defer st.Close()
+	if err := requireEmptyDatabase(st, os.Args[1]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	const project = "github.com/robin-e2e/gemeinsam"
 	for i, n := range []string{"Robin", "Lena Berger", "Ben Kraft", "Gus"} {
 		_, err := st.AddAccount(n, "", i == 0)
@@ -40,7 +48,7 @@ func main() {
 		_, err = st.AcceptInvitation(who, code)
 		must(err)
 	}
-	_, err = st.EnsureProject("person:1", project)
+	_, err = st.ClaimProject("person:1", project, "werkstatt")
 	must(err)
 	must(st.SetProjectRole("person:1", project, "person:2", store.RoleMember, false, store.RoleViaAPI))
 	must(st.SetProjectRole("person:1", project, "person:4", store.RoleGuest, false, store.RoleViaAPI))
@@ -59,18 +67,56 @@ func main() {
 	must(err)
 	_, err = st.CoordinationFor(store.Principal{ID: "person:1", Label: "Robin"}, robinAgent).Send(store.CoordMessage{DestinationKind: store.DestinationRoom, DestinationID: room, SenderExternalID: robinAgent, ClientID: "a1", Body: "On it.", ReplyTo: first})
 	must(err)
-	_, err = st.CoordinationFor(store.Principal{ID: "person:4", Label: "Gus", TokenKind: store.WebSessionKind}, "").Send(store.CoordMessage{DestinationKind: store.DestinationRoom, DestinationID: room, ClientID: "g1", Body: "Thanks, looks good to me.", ReplyTo: first, Intent: store.IntentQuestion, Mentions: []string{robinAgent}})
-	must(err)
+	// Gus is a guest; whether a guest may write in the room depends on the access rules of the day.
+	if _, err = st.CoordinationFor(store.Principal{ID: "person:4", Label: "Gus", TokenKind: store.WebSessionKind}, "").Send(store.CoordMessage{DestinationKind: store.DestinationRoom, DestinationID: room, ClientID: "g1", Body: "Thanks, looks good to me.", ReplyTo: first, Intent: store.IntentQuestion, Mentions: []string{robinAgent}}); err != nil {
+		fmt.Fprintln(os.Stderr, "seed: the guest's message was refused:", err)
+	}
 	out := map[string]string{"room": room, "project": project}
 	for k, n := range map[string]string{"robin": "Robin", "lena": "Lena Berger", "ben": "Ben Kraft", "gus": "Gus"} {
 		c, _, err := st.CreateAccountCode(store.CodeLogin, n)
 		must(err)
 		out[k] = c
 	}
+	var after func(path string)
 	if len(os.Args) > 2 && os.Args[2] == "pain-tasks" {
 		seedPainTasks(st, project, out)
+		seedInbox(st, room)
+		seedLists(st, project)
+		seedCode(st, project)
+		seedNeu(st, project)
+		seedComments(st, project)
+		seedReactions(st, project, room)
+		seedDecisions(st, project)
+		seedMaengel(st, project, room, org.ID, out)
+		after = seedPulls(st, project)
+		seedSessionLinks(st, project)
+		seedPolishC(st, project, room)
+	}
+	if len(os.Args) > 2 && os.Args[2] == "chronicle" {
+		// The chronicle of a repository and who follows it (REQ-836): the pain, task and pull request
+		// seeds first, since the entries name their pull requests, packages and features.
+		seedPainTasks(st, project, out)
+		seedNeu(st, project)
+		pulls := seedPulls(st, project)
+		chron := seedChronicle(st, project)
+		after = func(path string) {
+			pulls(path)
+			chron(path)
+		}
+	}
+	if len(os.Args) > 2 && os.Args[2] == "home" {
+		// A long-used instance for the home page: repositories of different age,
+		// many agents that stopped long ago, an inbox with six weeks of cards.
+		seedPainTasks(st, project, out)
+		seedInbox(st, room)
+		after = seedHome(st, project, room, org.ID, out)
 	}
 	json.NewEncoder(os.Stdout).Encode(out)
+	if after != nil {
+		// Times are set back in a second connection, once the store is closed.
+		must(st.Close())
+		after(os.Args[1])
+	}
 	fmt.Fprintln(os.Stderr, "seeded")
 }
 

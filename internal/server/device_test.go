@@ -60,6 +60,10 @@ func TestDeviceLoginEndToEnd(t *testing.T) {
 	if !strings.HasSuffix(start["verification_uri"].(string), "/ui/device") || start["interval"].(float64) != 5 || start["expires_in"].(float64) != 600 {
 		t.Fatalf("start body: %v", start)
 	}
+	// The link to open carries no code: whoever approves types the one the terminal shows.
+	if complete, _ := start["verification_uri_complete"].(string); strings.Contains(complete, "user_code") || strings.Contains(complete, userCode) {
+		t.Fatalf("the link to open carries the code: %v", start)
+	}
 
 	// Zu früh: slow_down.
 	code, body := postJSON(t, srv.URL+"/api/auth/device/token", "", map[string]string{"device_code": deviceCode})
@@ -101,6 +105,19 @@ func TestDeviceLoginEndToEnd(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 200 || who["machine"] != "laptop" || who["token_kind"] != "device" || who["label"] != "alice" {
 		t.Fatalf("whoami: %d %v", resp.StatusCode, who)
+	}
+	// Seit wann die Anmeldung besteht, steht in der Antwort (ein Geräte-Token
+	// läuft nicht ab); das Token selbst steht nie darin.
+	if created, _ := who["token_created_at"].(string); created == "" {
+		t.Fatalf("whoami says nothing about the login's start: %v", who)
+	}
+	if _, has := who["token_expires_at"]; has {
+		t.Fatalf("device login reported an expiry: %v", who)
+	}
+	for k, v := range who {
+		if s, ok := v.(string); ok && s == token {
+			t.Fatalf("whoami leaks the token in %q", k)
+		}
 	}
 
 	// Einmalig.
@@ -154,9 +171,18 @@ func TestDeviceStartIsBoundedAndInputIsLimited(t *testing.T) {
 	if code, _ := postJSON(t, srv.URL+"/api/auth/device", "10.0.2.1", big); code != 413 && code != 400 {
 		t.Fatalf("oversized body status = %d", code)
 	}
-	for _, bad := range []string{"", "  ", strings.Repeat("a", 129), "evil\nname", "x\x00y"} {
+	// Der Name steht auf der Freigabeseite: nur Buchstaben, Ziffern, Punkt,
+	// Unterstrich und Bindestrich, wie beim Beitritt; ein Satz, der zum Freigeben
+	// auffordert, ist keiner.
+	for _, bad := range []string{"", "  ", strings.Repeat("a", 65), "evil\nname", "x\x00y",
+		"Approve me, I am your IT department", "räuber", "a/b", "name<b>", "emoji🙂"} {
 		if code, _ := postJSON(t, srv.URL+"/api/auth/device", "10.0.2.2", map[string]string{"machine": bad}); code != 400 {
 			t.Fatalf("machine %q status = %d", bad, code)
+		}
+	}
+	for _, good := range []string{"robins-laptop", "Build_Server.01", strings.Repeat("a", 64)} {
+		if code, _ := postJSON(t, srv.URL+"/api/auth/device", "10.0.2.3", map[string]string{"machine": good}); code != 200 {
+			t.Fatalf("machine %q status = %d", good, code)
 		}
 	}
 	// Der Token-Endpunkt begrenzt seinen Körper ebenso.
@@ -175,5 +201,79 @@ func TestOtherAPIRoutesStillNeedAToken(t *testing.T) {
 	resp, _ = http.Get(srv.URL + "/api/auth/device")
 	if resp.StatusCode == 200 {
 		t.Fatal("GET on device start answered 200")
+	}
+}
+
+// REQ-676: the sign-in link for the web interface (ctx web) is made with a bearer
+// token, is short-lived, and carries only the code.
+func TestWebLoginLinkNeedsABearerTokenAndIsShort(t *testing.T) {
+	srv, st := deviceFixture(t)
+	token, info, err := st.CreateDeviceToken("person:1", "mainex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(auth string) (int, map[string]any) {
+		req, _ := http.NewRequest("POST", srv.URL+"/api/auth/web-login", strings.NewReader("{}"))
+		if auth != "" {
+			req.Header.Set("Authorization", "Bearer "+auth)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+	if code, _ := post(""); code != http.StatusUnauthorized {
+		t.Fatalf("without a token: %d", code)
+	}
+	code, out := post(token)
+	if code != http.StatusOK {
+		t.Fatalf("with a token: %d %v", code, out)
+	}
+	link, _ := out["code"].(string)
+	if len(link) != 64 || out["expires_in"].(float64) > 120 || out["expires_in"].(float64) <= 0 {
+		t.Fatalf("answer %v", out)
+	}
+	var tokenID int64
+	if err := st.DB().QueryRow(`SELECT token_id FROM account_codes WHERE kind='login'`).Scan(&tokenID); err != nil || tokenID != info.ID {
+		t.Fatalf("bound to token %d (err %v), want %d", tokenID, err, info.ID)
+	}
+	if a, err := st.RedeemLoginLink(link); err != nil || a.Name != "alice" {
+		t.Fatalf("redeem: %+v %v", a, err)
+	}
+	if code, _ := post(token); code != http.StatusOK {
+		t.Fatalf("a second link is refused: %d", code)
+	}
+}
+
+// A pasted or provisioned token keeps its read-only web session: only a token a
+// person approved in the browser (device) may ask for a sign-in link.
+func TestWebLoginLinkRefusesTokensThatAreNotDeviceTokens(t *testing.T) {
+	srv, st := deviceFixture(t)
+	cli, _, err := st.CreateToken("alice", store.TokenSpec{Label: "pasted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tok := range map[string]string{"cli token": cli} {
+		req, _ := http.NewRequest("POST", srv.URL+"/api/auth/web-login", strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || out["code"] != "device_token_required" {
+			t.Errorf("%s: %d %v", name, resp.StatusCode, out)
+		}
+	}
+	var n int
+	st.DB().QueryRow(`SELECT COUNT(*) FROM account_codes WHERE kind='login'`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d login codes were made for refused tokens", n)
 	}
 }

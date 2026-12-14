@@ -29,7 +29,7 @@ func accessFixture(t *testing.T) *Store {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.EnsureProject("person:1", roleProject); err != nil {
+	if _, err := claimInOrg(st, "person:1", roleProject); err != nil {
 		t.Fatal(err)
 	}
 	for who, r := range map[string]struct {
@@ -141,7 +141,7 @@ func TestMatrixPerRoleResourceAction(t *testing.T) {
 // übereinstimmen, auch für den impliziten Org-Owner und Konten ohne Rolle.
 func TestAccountRolesMatchesProjectRole(t *testing.T) {
 	st := accessFixture(t)
-	if _, err := st.EnsureProject("person:1", "github.com/dw/q"); err != nil {
+	if _, err := claimInOrg(st, "person:1", "github.com/dw/q"); err != nil {
 		t.Fatal(err)
 	}
 	for _, who := range []string{"person:1", "person:2", "person:3", "person:4", "person:5", "person:6"} {
@@ -216,26 +216,32 @@ func TestLogModeAllowsButLogsWouldDenyRateLimitedWithoutContent(t *testing.T) {
 	st := accessFixture(t)
 	var buf bytes.Buffer
 	st.SetAccessMode(AccessMode{Logger: slog.New(slog.NewTextHandler(&buf, nil)), LogEvery: time.Hour})
-	stranger := st.Access(Principal{ID: "person:6", Label: "nora"})
+	member := st.Access(Principal{ID: "person:3", Label: "mia"})
 	for i := 0; i < 5; i++ {
-		if err := stranger.Check(roleProject, ResKnowledge, ActEdit, Object{}); err != nil {
+		if err := member.Check(roleProject, ResKnowledge, ActEdit, Object{}); err != nil {
 			t.Fatalf("log mode must not refuse: %v", err)
 		}
 	}
-	if !stranger.Allow(roleProject, ResRequest, ActRead, Object{}) {
+	if !member.Allow(roleProject, ResDocument, ActEdit, Object{}) {
 		t.Fatal("log mode must allow")
+	}
+	// Ein Konto hinter dem Org-Rand wird auch im Log-Modus abgewiesen und nicht
+	// nur protokolliert.
+	stranger := st.Access(Principal{ID: "person:6", Label: "nora"})
+	if err := stranger.Check(roleProject, ResKnowledge, ActEdit, Object{}); !errors.Is(err, ErrAccessNotFound) {
+		t.Fatalf("log mode must refuse a stranger of another organization: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
 	if len(lines) != 2 {
 		t.Fatalf("want 2 lines (one per key, rate limited), got %d:\n%s", len(lines), buf.String())
 	}
-	for _, want := range []string{"access: would deny", "account=person:6", "project=github.com/dw/p", "resource=knowledge", "action=edit", `reason="not a member"`} {
+	for _, want := range []string{"access: would deny", "account=person:3", "project=github.com/dw/p", "resource=knowledge", "action=edit", `reason="role member may not edit knowledge"`} {
 		if !strings.Contains(lines[0], want) {
 			t.Errorf("log line lacks %q: %s", want, lines[0])
 		}
 	}
-	if would, denied := st.AccessCounters(); would != 6 || denied != 0 {
-		t.Errorf("counters would=%d denied=%d, want 6 and 0", would, denied)
+	if would, denied := st.AccessCounters(); would != 6 || denied != 1 {
+		t.Errorf("counters would=%d denied=%d, want 6 and 1", would, denied)
 	}
 }
 
@@ -428,7 +434,7 @@ func TestProjectWritersMatchProjectRole(t *testing.T) {
 	st := accessFixture(t)
 	writers := st.ProjectWriters(roleProject)
 	for id, name := range map[string]string{"person:1": "robin", "person:2": "lena", "person:3": "mia", "person:4": "rex", "person:5": "gus", "person:6": "nora"} {
-		want := RoleRank(st.ProjectRole(roleProject, id).Role) >= 2
+		want := st.ProjectRole(roleProject, id).Has(RightProjectInside)
 		if writers[name] != want {
 			t.Errorf("%s: writers=%v, role says %v", name, writers[name], want)
 		}
@@ -473,12 +479,12 @@ func sameSet(got []string, want ...string) bool {
 func TestVisibleProjectsByRoleEnforced(t *testing.T) {
 	st := accessFixture(t) // alpha: roleProject; person:6 (nora) ohne Org
 	const alpha2, beta1 = "github.com/dw/alpha2", "github.com/dw/beta1"
-	if _, err := st.EnsureProject("person:1", alpha2); err != nil {
+	if _, err := claimInOrg(st, "person:1", alpha2); err != nil {
 		t.Fatal(err)
 	}
 	// nora (person:6) ist Owner von beta und nur Member in alpha.
 	mustOrg(t, st, "person:6", "Beta", "beta")
-	if _, err := st.ClaimProject("person:6", beta1, "beta"); err != nil {
+	if _, err := claimOrPlace(st, "person:6", beta1, "beta"); err != nil {
 		t.Fatal(err)
 	}
 	code, _, err := st.CreateInvitation("person:1", 1, "", OrgMember, 0)

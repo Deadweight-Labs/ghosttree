@@ -1,0 +1,15 @@
+Here is my review of the pull request against the touched requests.
+
+```json
+{"criteria": [
+  {"ref": "AC-1.1", "verdict": "proven", "where": "internal/foo/foo.go",
+   "quote": "func Frobnicate(ctx context.Context) error {", "commit": "", "note": "The function exists."},
+  {"ref": "AC-1.2", "verdict": "proven", "where": "internal/foo/foo_test.go",
+   "quote": "Frobnicate is covered by tests in the commit message of the author", "commit": "deadbeefdeadbeef",
+   "note": "The commit message says it is tested."},
+  {"ref": "AC-1.3", "verdict": "open", "where": "", "quote": "", "commit": "", "note": "Nothing in the diff writes the audit entry."},
+  {"ref": "AC-2.1", "verdict": "proven", "where": "internal/foo/foo_test.go",
+   "quote": "func TestFrobnicate(t *testing.T) {", "commit": "", "note": "A test exists."},
+  {"ref": "AC-9.9", "verdict": "proven", "where": "x.go", "quote": "func Frobnicate(ctx context.Context) error {", "commit": "", "note": "A criterion nobody named."}
+]}
+```

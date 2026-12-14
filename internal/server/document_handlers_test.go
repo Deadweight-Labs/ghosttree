@@ -2,11 +2,15 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/actor"
+	docwork "github.com/Deadweight-Labs/ghosttree/internal/doc"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -133,6 +137,30 @@ func TestCreateAndPatchDocumentRejectUnsafeSlugs(t *testing.T) {
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusBadRequest {
 		t.Fatalf("patch status = %d, want 400", res.StatusCode)
+	}
+}
+
+// The refusal uses the same detection as the redaction of transcripts, so a
+// password behind a label is refused too, and prose and code that merely use the
+// word are not. The values are made up.
+func TestDocumentWritesRefuseLabeledPasswordsButNotProse(t *testing.T) {
+	srv, token, _ := newDocumentServer(t)
+	for i, c := range []struct {
+		body string
+		want int
+	}{
+		{"Setup\n\nPasswort: Hx7!kQ2pz\n", http.StatusBadRequest},
+		{"export DB_PASSWORD=\"s3cr3t-value\"", http.StatusBadRequest},
+		{"clone https://deploy:Hx7!kQ2pz@git.example.com/org/repo.git", http.StatusBadRequest},
+		{"Passwort zurücksetzen: password := r.FormValue(\"password\"); db: ${DB_PASSWORD}", http.StatusOK},
+	} {
+		res := req(t, "POST", srv.URL+"/api/documents", token, map[string]any{
+			"project": "p", "slug": "labeled-" + strconv.Itoa(i), "kind": "spec", "title": "T", "body": c.body,
+		})
+		res.Body.Close()
+		if res.StatusCode != c.want {
+			t.Errorf("body %q: status %d, want %d", c.body, res.StatusCode, c.want)
+		}
 	}
 }
 
@@ -281,5 +309,134 @@ func TestGetDocumentNotFound(t *testing.T) {
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusNotFound {
 		t.Fatalf("status %d, erwartet 404", res.StatusCode)
+	}
+}
+
+// Every revision has its own writer (REQ-620): creating, importing and pushing
+// stamp the revision row with the caller, an agent with its session.
+func TestDocumentRevisionsCarryTheirWriter(t *testing.T) {
+	f, _ := guestRoomFixture(t, true)
+	codexSession(t, f)
+	created := decode[store.Document](t, actorCall(t, f, "mia", "codex-mia", 200, "POST", "/api/documents",
+		map[string]any{"project": accProject, "slug": "stamped", "kind": "report", "title": "T", "body": "eins\n", "message": "m"}))
+	pushed := decode[store.Document](t, actorCall(t, f, "lena", "", 200, "PUT", idPath("/api/documents/%d/revisions", created.ID),
+		map[string]any{"base_revision": 1, "body": "zwei\n", "message": "m2"}))
+	r1, err := f.st.DocumentRevision(created.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ea := stampOf(t, f.st, actor.DocRevision, r1.ID); !ea.IsAgent() || ea.Harness != "codex" {
+		t.Errorf("revision 1: %+v", ea)
+	}
+	r2, err := f.st.DocumentRevision(created.ID, pushed.HeadRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ea := stampOf(t, f.st, actor.DocRevision, r2.ID); ea.AccountID != 2 {
+		t.Errorf("revision 2 is not lena's: %+v", ea)
+	}
+}
+
+// Reading a document's revisions and finding it follows the project roles:
+// owner, members and the guest read, whoever has no role gets 404 or nothing.
+func TestDocumentRevisionsAndSearchByRole(t *testing.T) {
+	f := accessAPI(t, true)
+	doc := f.id["d-mia"]
+	for _, who := range []string{"robin", "lena", "mia", "rex", "gus"} {
+		f.expect(t, who, 200, "GET", idPath("/api/documents/%d/revisions", doc), nil)
+		f.expect(t, who, 200, "GET", idPath("/api/documents/%d/revisions/1", doc), nil)
+		if out := f.expect(t, who, 200, "GET", "/api/documents?q=text&project="+accProject, nil); !strings.Contains(out, `"slug":"d-mia"`) {
+			t.Errorf("%s does not find the document: %s", who, out)
+		}
+	}
+	f.expect(t, "nora", 404, "GET", idPath("/api/documents/%d/revisions", doc), nil)
+	f.expect(t, "nora", 404, "GET", idPath("/api/documents/%d/revisions/1", doc), nil)
+	if out := f.expect(t, "nora", 200, "GET", "/api/documents?q=text", nil); strings.Contains(out, "d-mia") {
+		t.Errorf("stranger finds the document: %s", out)
+	}
+}
+
+// A repeated import writes nothing, so it stamps nothing: revision 1 keeps the
+// writer of the first import, whoever repeats it.
+func TestRepeatedDocumentImportKeepsTheFirstWriter(t *testing.T) {
+	f, _ := guestRoomFixture(t, true)
+	codexSession(t, f)
+	body := "imported\n"
+	run := decode[struct{ ID int64 }](t, actorCall(t, f, "mia", "codex-mia", 200, "POST", "/api/migrations",
+		map[string]any{"project": accProject, "artifacts": map[string]string{"docs/a.md": store.Digest(body)}}))
+	in := store.MigratedDocument{Document: store.Document{Project: accProject, Slug: "imported", Kind: "spec", Title: "I"},
+		Source: "docs/a.md", Digest: store.Digest(body), Body: body, Message: "import"}
+	path := idPath("/api/migrations/%d/documents/import", run.ID)
+	first := decode[store.Document](t, actorCall(t, f, "mia", "codex-mia", 200, "POST", path, in))
+	// Someone else moves the head without a stamp (the store directly, as an
+	// older server would have).
+	if _, err := f.st.PushRevision(first.ID, 1, "edited\n", "edit", "robin"); err != nil {
+		t.Fatal(err)
+	}
+	again := decode[store.Document](t, actorCall(t, f, "lena", "", 200, "POST", path, in))
+	if again.ID != first.ID {
+		t.Fatalf("repeat created another document: %d vs %d", again.ID, first.ID)
+	}
+	r1, err := f.st.DocumentRevision(first.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ea := stampOf(t, f.st, actor.DocRevision, r1.ID); ea.AccountID != 3 || ea.Harness != "codex" {
+		t.Errorf("revision 1 changed its writer on the repeat: %+v", ea)
+	}
+	r2, err := f.st.DocumentRevision(first.ID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ea, ok, _ := f.st.ActorOf(actor.DocRevision, r2.ID); ok {
+		t.Errorf("the repeated import stamped robin's revision 2: %+v", ea)
+	}
+}
+
+// Create and push refuse a text over the limit with 413 and the size, before
+// anything is stored.
+func TestDocumentWritesRefuseTooLargeTexts(t *testing.T) {
+	srv, token, st := newDocumentServer(t)
+	big := strings.Repeat("a", docwork.MaxBodyBytes+1)
+	res := req(t, "POST", srv.URL+"/api/documents", token, map[string]any{"project": "github.com/x/y", "slug": "big", "kind": "spec", "title": "B", "body": big})
+	out, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(string(out), "document_too_large") || !strings.Contains(string(out), "at most 5 MB") {
+		t.Fatalf("create: %d %s", res.StatusCode, out)
+	}
+	d, err := st.CreateDocument(store.Document{Project: "github.com/x/y", Slug: "small", Kind: "spec", Title: "S", Person: "test"}, "s\n", "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Escapes make the request larger than the text: the reader stops it.
+	huge := strings.Repeat("<", docwork.MaxBodyBytes)
+	res = req(t, "PUT", srv.URL+"/api/documents/"+strconv.FormatInt(d.ID, 10)+"/revisions", token, map[string]any{"base_revision": 1, "body": huge, "message": "m"})
+	out, _ = io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(string(out), "document_too_large") {
+		t.Fatalf("push: %d %s", res.StatusCode, out)
+	}
+	if got, _ := st.DocumentByID(d.ID); got.HeadRevision != 1 {
+		t.Fatalf("head moved to %d", got.HeadRevision)
+	}
+}
+
+// PAIN-22: the refusal names line, column and the label, and never the value;
+// a command name in Markdown code is no secret.
+func TestDocumentBodyRefusalNamesLineColumnAndLabel(t *testing.T) {
+	err := validateDocumentBody("# Spec\n\nSet it up.\n  pw: Xy7#abcQ9 is the login\n")
+	if err == nil {
+		t.Fatal("a labeled password was accepted")
+	}
+	for _, want := range []string{"line 4", "column 3", `"pw"`, "nothing was stored"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal lacks %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "Xy7") {
+		t.Errorf("the refusal holds the value: %v", err)
+	}
+	if err := validateDocumentBody("Apart from `pw export`/`pw deploy` and then `pw live`.\n"); err != nil {
+		t.Errorf("a command name was refused: %v", err)
 	}
 }

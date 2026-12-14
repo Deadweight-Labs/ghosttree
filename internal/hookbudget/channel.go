@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/profile"
 )
 
 // Kanäle des automatischen Kontexts. Sie haben getrennte Budgets, und das ist
@@ -43,6 +45,16 @@ func ChannelLimit(channel string) int {
 	return Limit
 }
 
+// LimitFor nennt das Budget eines Kanals für eine Sitzung dieses Profils. Nur
+// der Gedächtniskanal folgt dem Profil: eine lean-Sitzung bekommt weniger
+// Wissen ungefragt, aber die Nachrichten anderer Agenten kommen an wie sonst.
+func LimitFor(channel string, p profile.Profile) int {
+	if channel == ChannelCoord {
+		return CoordLimit
+	}
+	return p.HookBudget()
+}
+
 // ChannelWindow nennt das Fenster, nach dem sich ein Kanal erholt. Der
 // Gedächtniskanal hat keins: sein Budget gilt für die Lebensdauer der
 // Session, weil Bootstrap-Wissen einmal ausgeliefert wird und nicht in
@@ -63,7 +75,7 @@ func ChannelWindow(channel string) time.Duration {
 // "gelöscht": verzögert, mit dem Weg zum Rest. Spec §7 verlangt genau diese
 // drei Unterscheidungen.
 const coordNotice = "\n\n[ghosttree: coordination delivery is rate-limited right now. " +
-	"Nothing was dropped — read the rest with `coord_inbox`.]\n"
+	"Nothing was dropped — read the rest with `coord action=inbox`.]\n"
 
 // ChannelUsage liest den Kontostand eines Kanals. Ohne diesen Weg wäre die
 // Trennung der Budgets behauptet statt belegt: man sähe nur, dass etwas

@@ -2,27 +2,28 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"strconv"
 	"testing"
 )
 
 func TestAuthorityForRule(t *testing.T) {
 	cases := []struct {
-		sender, recipient int
+		sender, recipient string
 		verified          bool
 		want              string
 	}{
-		{4, 2, true, AuthorityDirective},
-		{2, 4, true, AuthorityRequest},
-		{2, 2, true, AuthorityRequest},
-		{3, 2, true, AuthorityDirective},
-		{3, 2, false, AuthorityRequest}, // nicht verifiziert
-		{0, 0, true, AuthorityRequest},  // ohne Rolle
-		{1, 0, true, AuthorityDirective},
+		{RoleOwner, RoleMember, true, AuthorityDirective},
+		{RoleMember, RoleOwner, true, AuthorityRequest},
+		{RoleMember, RoleMember, true, AuthorityRequest},
+		{RoleLead, RoleMember, true, AuthorityDirective},
+		{RoleLead, RoleMember, false, AuthorityRequest}, // nicht verifiziert
+		{"", "", true, AuthorityRequest},                // ohne Rolle
+		{RoleGuest, "", true, AuthorityDirective},
 	}
 	for _, c := range cases {
 		if got := AuthorityFor(c.sender, c.recipient, c.verified); got != c.want {
-			t.Errorf("AuthorityFor(%d,%d,%v) = %q, want %q", c.sender, c.recipient, c.verified, got, c.want)
+			t.Errorf("AuthorityFor(%q,%q,%v) = %q, want %q", c.sender, c.recipient, c.verified, got, c.want)
 		}
 	}
 }
@@ -427,10 +428,10 @@ func TestEndStandingNeedsTheAuthorOrAtLeastTheirRank(t *testing.T) {
 		t.Fatalf("author lead ends own directive: %v", err)
 	}
 
-	// A guest ends their own.
-	id = standing(guest, "guest rule")
-	if err := guest.EndStanding(e.room, id); err != nil {
-		t.Fatalf("guest ends own directive: %v", err)
+	// A guest writes nothing in the project room (room.post is member and up), so
+	// there is no directive of their own to end.
+	if _, err := guest.CreateStanding(StandingInput{RoomKey: e.room, ClientID: "sb-guest", Body: "guest rule"}); !errors.Is(err, ErrCoordForbidden) {
+		t.Fatalf("guest creates a directive = %v, want forbidden", err)
 	}
 }
 
@@ -485,7 +486,10 @@ func TestGuestViewEndStandingIsNoRankOracle(t *testing.T) {
 		e.st.SetAccessMode(AccessMode{Enforce: enforce})
 		e.addGuest(t)
 		guest := e.human("person:5")
-		own := e.standingBy(t, guest, e.room, "guest own")
+		// A guest writes nothing in the project room: no directive of their own.
+		if _, err := guest.CreateStanding(StandingInput{RoomKey: e.room, ClientID: "sb-guest-own", Body: "guest own"}); !errors.Is(err, ErrCoordForbidden) {
+			t.Fatalf("enforce=%v: guest creates a directive = %v, want forbidden", enforce, err)
+		}
 		byAgent := e.standingBy(t, e.agent("a-anna"), e.room, "anna agent rule")
 		byOwner := e.standingBy(t, e.human("person:1"), e.room, "owner rule")
 
@@ -524,9 +528,6 @@ func TestGuestViewEndStandingIsNoRankOracle(t *testing.T) {
 		if enforce {
 			// Ohne Durchsetzung gibt es keine Gastsicht, dort gilt der Rang.
 			check("after demoting anna")
-		}
-		if !guest.CanEndStanding(e.room, own) {
-			t.Fatal("a guest may end their own directive")
 		}
 	}
 }
@@ -608,7 +609,12 @@ func TestEndStandingRoleChangesAdminsAndUnclaimedRooms(t *testing.T) {
 		t.Fatal("machine rooms know no ranks")
 	}
 
-	// Unbeanspruchtes Projekt: wie ein Raum ohne Rollen.
+	// Unbeanspruchtes Projekt: wie ein Raum ohne Rollen. Offen ist er nur, wer
+	// dort selbst gearbeitet hat (Prüfpunkt 4); ben hat einen Eintrag darunter.
+	if _, err := e.st.db.Exec(`INSERT INTO knowledge(type, title, body, project, person, created_at, updated_at)
+		SELECT 'note','t','b','github.com/dw/unclaimed', name, ?, ? FROM persons WHERE id=3`, now(), now()); err != nil {
+		t.Fatal(err)
+	}
 	open := RoomKeyForProject("github.com/dw/unclaimed")
 	registerRoleAgent(t, e.st, "u-one", "person:1", open, "lead")
 	registerRoleAgent(t, e.st, "u-two", "person:3", open, "member")

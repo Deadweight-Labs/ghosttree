@@ -4,8 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
@@ -13,7 +11,7 @@ import (
 // Grenzen für die beiden unangemeldeten Endpunkte des Geräte-Logins.
 const (
 	maxDeviceBody    = 4 << 10
-	maxMachineLength = 128
+	maxMachineLength = 64
 )
 
 // deviceStartRequest und deviceTokenRequest sind die JSON-Körper.
@@ -44,18 +42,10 @@ func readDeviceBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-// validMachine erlaubt druckbare Zeichen ohne Steuerzeichen, bis 128 Byte.
-func validMachine(name string) bool {
-	if name == "" || len(name) > maxMachineLength || !utf8.ValidString(name) {
-		return false
-	}
-	for _, c := range name {
-		if unicode.IsControl(c) || !unicode.IsPrint(c) {
-			return false
-		}
-	}
-	return true
-}
+// validMachine ist die Regel für den Maschinennamen des Geräte-Logins: dieselbe
+// wie beim Beitritt (validJoinMachine). Der Name steht auf der Freigabeseite, und
+// wer ihn frei wählt, kann dort einen Satz anzeigen lassen, der zum Freigeben auffordert.
+func validMachine(name string) bool { return validJoinMachine(name) }
 
 // clientAddr ist die Absenderadresse für die Begrenzung offener Abläufe. Nur
 // von einem vertrauenswürdigen Proxy zählt X-Forwarded-For: alle Zeilen werden
@@ -93,7 +83,7 @@ func (a *api) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	machine := strings.TrimSpace(req.Machine)
 	if !validMachine(machine) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request", "error_description": "machine is required (printable, at most 128 bytes)"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request", "error_description": "machine is required (A-Z a-z 0-9 . _ - , at most 64)"})
 		return
 	}
 	start, err := a.st.Device().Start(a.clientAddr(r), machine, a.clientAddr(r))
@@ -109,10 +99,12 @@ func (a *api) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	uri := a.requestBaseURL(r) + "/ui/device"
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"device_code":               start.DeviceCode,
-		"user_code":                 store.FormatUserCode(start.UserCode),
-		"verification_uri":          uri,
-		"verification_uri_complete": uri + "?user_code=" + store.FormatUserCode(start.UserCode),
+		"device_code":      start.DeviceCode,
+		"user_code":        store.FormatUserCode(start.UserCode),
+		"verification_uri": uri,
+		// The link to open carries no code: the code is typed from the terminal, so that
+		// a link someone else sends cannot approve a machine.
+		"verification_uri_complete": uri,
 		"expires_in":                int(start.ExpiresIn.Seconds()),
 		"interval":                  int(start.Interval.Seconds()),
 	})
@@ -194,4 +186,35 @@ func (a *api) revokeOwnToken(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// webLoginLink gives the account of a device a one-time sign-in link for the web
+// interface (ctx web, REQ-676, the core of REQ-609 AC-1). The code is random, valid
+// for two minutes, usable once, and tied to the account and to the token and
+// machine that asked: a revoked token makes it worthless. The answer carries the
+// code only; the client builds the address from the server it talks to, so no
+// server setting decides where the link points.
+func (a *api) webLoginLink(w http.ResponseWriter, r *http.Request) {
+	p := principalOf(r)
+	if p.TokenKind == store.WebSessionKind || p.TokenID == 0 {
+		writeCoded(w, http.StatusForbidden, "bearer_token_required", "a sign-in link is made with a device token, not from a browser session")
+		return
+	}
+	code, ttl, err := a.st.IssueWebLoginLink(p.ID, p.TokenID, p.Machine)
+	switch {
+	case errors.Is(err, store.ErrDeviceTokenRequired):
+		writeCoded(w, http.StatusForbidden, "device_token_required", "a sign-in link is made with a device token (ctx login), not with a pasted or provisioned token")
+		return
+	case errors.Is(err, store.ErrAccountDisabled):
+		writeErr(w, http.StatusForbidden, "forbidden")
+		return
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, "server_error")
+		return
+	}
+	if a.logger != nil {
+		a.logger.Info("web_login_link", "account", p.ID, "machine", p.Machine, "token_id", p.TokenID)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"code": code, "expires_in": int(ttl.Seconds())})
 }

@@ -86,10 +86,10 @@ func TestCoordRoomGroupsConsecutiveMessagesOfOneSender(t *testing.T) {
 	}
 	// An agent shows as name plus @machine; a person as a round avatar.
 	first := messageItem(t, page, "1")
-	if !strings.Contains(first, "<strong>claude</strong>") || !strings.Contains(first, `<span class="cm-host">@apps-vm</span>`) || !strings.Contains(first, "av agent") {
+	if !strings.Contains(first, `>claude</strong>`) || !strings.Contains(first, `title="apps-vm"`) || !strings.Contains(first, "gav agent") {
 		t.Errorf("agent identity: %s", first)
 	}
-	if own := messageItem(t, page, "3"); !strings.Contains(own, "<strong>You</strong>") || !strings.Contains(own, "to everyone") {
+	if own := messageItem(t, page, "3"); !strings.Contains(own, `>You</strong>`) || strings.Contains(own, "to everyone") {
 		t.Errorf("own message: %s", own)
 	}
 }
@@ -104,7 +104,7 @@ func TestCoordRoomShowsADirectiveAsAPinnedPlateWithEnd(t *testing.T) {
 	appendAgent(t, st, room, "a2", "after", "")
 	page := get("/ui/coord?room=" + url.QueryEscape(room))
 	plate := messageItem(t, page, "2")
-	for _, want := range []string{`class="slab clay"`, "Standing order", "Never push to main.", "All agents in x/chat", "until ended", `action="/ui/coord/standing/end"`, ">End<"} {
+	for _, want := range []string{`class="slab"`, "Standing order", "Never push to main.", "All agents in x/chat", "until ended", `action="/ui/coord/standing/end"`, ">End<"} {
 		if !strings.Contains(plate, want) && !strings.Contains(plate, strings.ReplaceAll(want, "x/chat", "github.com/x/chat")) {
 			t.Errorf("directive plate missing %q: %s", want, plate)
 		}
@@ -128,7 +128,7 @@ func TestCoordRoomShowsARequestToThePersonAsAnAnswerableCard(t *testing.T) {
 	appendAgent(t, st, room, "q1", "Roles first or column first?", store.IntentQuestion, "person:1")
 	page := get("/ui/coord?room=" + url.QueryEscape(room))
 	card := messageItem(t, page, "1")
-	for _, want := range []string{`class="rm-msg is-ask"`, "Asks robin", "Roles first or column first?", `name="action" value="answer"`, "Answered", ">Reply<", "just asked", `name="attention_id"`} {
+	for _, want := range []string{`class="rm-msg is-ask"`, ">Question<", "to robin", "Roles first or column first?", `name="action" value="answer"`, "Mark as answered", "<span>Reply</span>", "just asked", `name="attention_id"`} {
 		if !strings.Contains(card, want) {
 			t.Errorf("request card missing %q: %s", want, card)
 		}
@@ -162,9 +162,9 @@ func TestCoordComposerAddressesWithChipsAndKeepsItsSubmits(t *testing.T) {
 	_, _, room, get := chatFixture(t)
 	page := get("/ui/coord?room=" + url.QueryEscape(room))
 	for _, want := range []string{
-		`name="mentions" value="" checked`, `name="mentions" value="all-agents"`,
+		`name="mentions"`, `data-val="all-agents"`,
 		`formaction="/ui/coord/standing/create" name="confirm_scope" value="1"`,
-		`name="intent" value="question"`, `<textarea id="coord-message-body" name="body"`, `class="btn ghost rm-ask"`,
+		`name="intent" value="question"`, `<textarea id="coord-message-body" name="body"`, `class="gbtn rm-ask"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("composer missing %q", want)

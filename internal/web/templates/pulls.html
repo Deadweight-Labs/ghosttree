@@ -1,0 +1,100 @@
+{{/* Pull requests and commits of a repository (REQ-599): lists "pulls" and "commits", pages "pull" and "commit". Styles: ui-pulls.css; the copy button is the shared one (uicopy). Mock: git-native-v2 pulls.html, pr.html, commits.html, commit.html. */}}
+{{define "ghbtn"}}{{if .GitHub}}<a class="gbtn ghb" href="{{.GitHub}}" rel="noopener noreferrer" title="{{.GitHubTip}}" aria-label="{{.GitHubTip}}">{{mi "ext"}}<span>{{t "repo.on_github"}}</span></a>{{end}}{{end}}
+
+{{define "pulls"}}{{template "head" .}}{{template "nav" .}}<main class="g2 is pl"><div class="wrap">
+{{with .PullsV}}<div class="sbarrow"><form class="sbar" method="get" action="{{.Base}}" role="search"><label class="gfield mono-in">{{mi "search"}}<input type="search" name="q" value="{{.Q}}" placeholder="{{t "pulls.search_hint"}}" aria-label="{{t "pulls.search_label"}}" autocomplete="off" spellcheck="false" data-suggest="/ui/search/suggest" data-suggest-project="{{$.Project}}" data-suggest-list="pulls"></label><button class="sr">{{t "issues.search_go"}}</button></form>
+{{template "ghbtn" .}}{{if .NewHref}}<a class="gbtn pri" href="{{.NewHref}}" rel="noopener noreferrer">{{mi "plus"}}{{t "pulls.new"}}</a>{{end}}</div>
+{{template "uiproblems" .Unsupported}}
+<div class="box"><div class="box-h lh">{{template "uistates" .Tabs}}<span class="sp"></span>{{template "uifilters" .Menus}}</div>
+{{if .Rows}}{{range .Rows}}{{template "uirow" .}}
+{{end}}{{else if .NoMatch}}<div class="empty"><span>{{t "pulls.no_matches"}}</span><a class="gbtn sm" href="{{.ClearHref}}">{{t "requests.clear"}}</a></div>
+{{else}}<div class="empty"><span>{{t .EmptyKey}}</span>{{if and .NewHref (eq .EmptyKey "pulls.empty_none")}}<a class="gbtn sm" href="{{.NewHref}}" rel="noopener noreferrer">{{t "pulls.new"}}</a>{{end}}</div>{{end}}
+{{if .Older}}<a class="morelink" href="{{.Older}}">{{t "requests.older"}}</a>{{end}}</div>
+{{end}}</div>{{template "foot" .}}{{end}}
+
+{{define "pull"}}{{template "head" .}}{{template "nav" .}}<main class="g2 pr"{{with .PullV}}{{if and .LiveIDs (eq .Tab "checklist")}} data-live-ids="{{.LiveIDs}}"{{end}}{{end}}><div class="wrap">
+{{with .PullV}}<div class="dhead"><div class="dtitle"><h1>{{titleRefs .Title}}<span class="n">#{{.N}}</span></h1></div>
+<div class="dmeta"><span class="state {{.Pill}}">{{mi .PillIcon}}{{.StateLabel}}</span>{{if .Author}}<span class="person">{{avatarOf .Author}}{{.Author}}</span>{{end}}<span>{{.Verb}}</span>{{.HeadChip}}{{if .BaseChip}}<span>{{.Into}}</span>{{.BaseChip}}{{end}}<span class="sp"></span>{{with .DoneHref}}<a class="gbtn" href="{{.}}">{{mi "check"}}<span>{{t "search.done_here"}}</span></a>{{end}}{{template "ghbtn" .}}</div>
+<div class="subnav" id="tabs"><nav class="utabs-nav" data-fit aria-label="{{t "pulls.tabs"}}"><ul class="utabs">{{range .Tabs}}<li data-tab="{{.Key}}"{{if .Current}} class="sel"{{end}}><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{mi .Icon}}<span>{{t .Label}}</span>{{if .Count}}<span class="counter">{{.Count}}</span>{{end}}</a></li>{{end}}</ul></nav></div></div>
+<div class="dgrid"><div class="dmain">
+{{if eq .Tab "talk"}}{{with .Status}}{{template "pullstatus" .}}{{end}}{{if .Blocks}}<div class="tlx tl0">{{template "firstopen" .First}}
+<div class="cb prose">{{template "knbody" .Blocks}}</div>{{template "firstclose"}}
+{{template "uitlitems" .Items}}</div>{{else}}{{template "uitimeline" .Items}}{{end}}
+{{if .Checks}}<div class="box merge">{{range .Checks}}<div class="mrow"><span class="{{.Tone}}">{{mi .Icon}}</span><span><b>{{.Label}}</b> <span class="soft">{{.Text}}</span></span><a href="{{.LinkHref}}">{{.LinkLabel}}</a></div>
+{{end}}</div>{{end}}
+{{else if eq .Tab "checklist"}}{{if .Members}}<div class="box">{{range .Members}}<details class="rq"{{if .Open}} open{{end}}><summary><span class="car">{{mi "chevr"}}</span><span class="nn">{{ref "request" .N .Href}}</span><span class="ell rqt">{{.Title}}</span><span class="rqs"><span class="rt-live" data-live-row="{{.N}}">{{liveDot .Live}}</span>{{if .Optional}}<span class="lb out">{{t "pulls.optional"}}</span>{{end}}<span class="prog{{if .Warn}} amber{{end}}" title="{{.Progress.Title}}"><span class="bar" aria-hidden="true"><i data-pct="{{.Progress.Percent}}"></i></span>{{.Progress.Text}}</span></span></summary>
+<div class="inner">{{range .Criteria}}<div class="crit{{if .Done}} done{{end}}"><span class="cbx{{if .Done}} on{{else if .Waived}} waived{{end}}" role="img" aria-label="{{if .Done}}{{t "pulls.crit.met"}}{{else if .Waived}}{{t "pulls.crit.waived"}}{{else}}{{t "pulls.crit.open"}}{{end}}">{{if .Done}}{{mi "check"}}{{end}}</span><div><div class="tx">{{md .Text}}</div>{{if or .Evidence .NoProof .Waived}}<div class="pf">{{proofs .Evidence}}{{if .NoProof}}<span class="chip noproof">{{mi "tri"}}{{t "issue.no_proof"}}</span>{{end}}{{if .Waived}}<span class="lb neu">{{t "pulls.crit.waived"}}</span>{{end}}</div>{{end}}</div></div>
+{{end}}{{range .Tasks}}<div class="crit rqtask"><span class="rqti">{{mi "pin"}}</span><div><div class="tx">{{.Title}}</div><div class="pf"><span>{{t "pulls.waits_for_task"}}</span>{{refPill "task" .N ""}}</div></div></div>
+{{end}}</div></details>
+{{end}}</div>{{end}}
+{{if .Features}}<div class="sec"><h2>{{t "pulls.features"}}</h2><span class="counter">{{len .Features}}</span></div><div class="box">{{range .Features}}<div class="crit{{if .Done}} done{{end}}"><span class="cbx{{if .Done}} on{{end}}" role="img" aria-label="{{if .Done}}{{t "pulls.crit.met"}}{{else}}{{t "pulls.crit.open"}}{{end}}">{{if .Done}}{{mi "check"}}{{end}}</span><div><div class="tx"><a href="{{.Href}}">{{.Name}}</a> <span class="muted">{{t "pulls.feature.q"}}</span></div><div class="pf"><span class="lb {{.Tone}}">{{t .StateKey}}</span><span class="muted">{{t "features.rev" .Revision}}</span>{{if .Note}}<span>{{.Note}}</span>{{end}}</div></div></div>
+{{end}}</div>{{end}}
+{{if .Uncovered}}<div class="sec"><h2>{{t "pulls.uncovered"}}</h2><span class="counter">{{len .Uncovered}}</span></div><div class="box">{{range .Uncovered}}<div class="crit"><span class="cbx" role="img" aria-label="{{t "pulls.crit.open"}}"></span><div><div class="tx">{{md .Text}}</div><div class="pf">{{refPill "idea" .Idea .Href}}<span>{{.Title}}</span><span class="lb warn">{{if .Open}}{{t "pulls.uncovered.open"}}{{else}}{{t "pulls.uncovered.none"}}{{end}}</span></div></div></div>
+{{end}}</div>{{end}}
+{{if not (or .Members .Features .Uncovered)}}<div class="box"><div class="box-empty"><span>{{t "pulls.checklist_empty"}}</span></div></div>{{end}}
+{{else if eq .Tab "checks"}}{{template "pullchecks" .}}
+{{else if eq .Tab "knowledge"}}<div class="box">{{range .Know}}<div class="row k-row"><span class="lb {{.Class}}">{{t .TypeKey}}</span><div><div class="tt"><a href="{{.Href}}">{{.Title}}</a></div>{{if .Person}}<small>{{.Person}}</small>{{end}}</div></div>
+{{else}}<div class="box-empty"><span>{{t .KnowEmptyKey}}</span></div>{{end}}{{if .KnowMore}}<div class="row k-more muted">{{t "pulls.know_more" .KnowMore}}</div>{{end}}</div>
+{{template "sessbox" .Sess}}
+{{if .Ghosts}}<div class="sec"><h2>{{t "pulls.ghosts"}}</h2><span class="counter">{{len .Ghosts}}</span></div><div class="box">{{range .Ghosts}}<div class="row grow"><span class="mono ell"><a href="{{.Href}}">{{.Path}}</a></span></div>
+{{end}}</div>{{end}}
+{{else}}<div class="box">{{if .Commits}}<div class="box-h"><span class="t">{{if eq .CommitsTotal 1}}{{t "pulls.n_commit_one"}}{{else}}{{t "pulls.n_commits" .CommitsTotal}}{{end}}</span></div>{{end}}
+{{range .Commits}}<div class="row crow">{{if .Who}}{{avatarOf .Who}}{{else}}<span></span>{{end}}<span class="t ell"><a class="rl" href="{{.Href}}">{{if .Title}}{{titleRefs .Title}}{{else}}{{t "commit.untitled" .Short}}{{end}}</a></span>{{pillx "commit" .Short .Href .Short ""}}<span class="muted nw cwhen">{{ago .At}}</span></div>
+{{else}}<div class="box-empty"><span>{{t "pulls.commits_empty"}}</span></div>{{end}}</div>{{end}}
+</div>
+<aside class="side" aria-label="{{t "pulls.side"}}">
+{{template "uisidebar" .Bar}}
+{{template "pullruns" .Runs}}
+{{if ne .Tab "knowledge"}}{{template "sessblock" .Sess}}{{end}}
+</aside></div>
+{{end}}</div>{{template "foot" .}}{{end}}
+
+{{/* The author line of a commit with the co-authors its message names ("Robin mit claude haben vor 2 Std. committet"), the state of its checks and the way to its code on GitHub. */}}
+{{define "cwho"}}<span class="stack">{{avatarOf .Who}}{{range .Co}}{{avatarOf .}}{{end}}</span><span><b>{{.Who}}</b>{{if .Co}} {{t "commit.with"}}{{range .Co}} <b class="co">{{.}}</b>{{end}} {{agot "commit.committed_pl" .At}}{{else}} {{agot "commit.committed_at" .At}}{{end}}</span>{{end}}
+{{define "ci"}}{{if .CI}}<span class="ci {{.CI}}" role="img" title="{{.CITitle}}" aria-label="{{.CITitle}}">{{mi .CIIcon}}</span>{{end}}{{end}}
+{{define "codebtn"}}{{if .CodeHref}}<a class="gbtn sm icon quiet" href="{{.CodeHref}}" rel="noopener noreferrer" title="{{.CodeTip}}" aria-label="{{.CodeTip}}">{{mi "code"}}</a>{{end}}{{end}}
+
+{{define "commits"}}{{template "head" .}}{{template "nav" .}}<main class="g2 cm"><div class="wrap">
+{{with .CommitsV}}<div class="toolbar"><details class="dd top-menu"><summary class="gbtn branchbtn" aria-label="{{t "code.branch_switch"}}">{{mi "branch"}}<span class="mono">{{.BranchLabel}}</span>{{mi "chev"}}</summary><div class="pop"><div class="ph">{{t "code.branch_switch"}}</div>{{range .Branches}}<a class="opt{{if .Current}} cur{{end}}" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}><span class="chk{{if not .Current}} off{{end}}">{{mi "check"}}</span><span class="mono">{{.Name}}</span>{{if .Default}}<small>{{t "code.branch_default"}}</small>{{end}}</a>{{end}}</div></details><span class="sp"></span>{{template "ghbtn" .}}</div>
+{{if .Empty}}<div class="box"><div class="box-empty"><span>{{t .EmptyKey}}</span>{{if .EmptyHref}}<a class="gbtn sm" href="{{.EmptyHref}}">{{t .EmptyAction}}</a>{{end}}</div></div>{{else}}<div class="ctl4">{{range .Days}}<div class="cgrp"><div class="cgh">{{mi "commit"}}<span>{{.Label}}</span></div><div class="box">{{range .Rows}}<div class="row cmrow"><div class="cm"><div class="ct"><a class="title rl" href="{{.Href}}">{{if .Title}}{{titleRefs .Title}}{{else}}{{t "commit.untitled" .Short}}{{end}}</a>{{range .PRs}}{{pillx "pr" .Text .Href .Title ""}}{{end}}</div>
+<div class="meta">{{if .Who}}{{template "cwho" .}}{{else}}<span>{{agot "commits.committed_plain" .At}}</span>{{end}}{{template "ci" .}}{{range .Branches}}{{branchPill .Name .Href}}{{end}}</div></div>
+<div class="cr">{{if .Entries}}<a class="said" href="{{.Href}}#said" title="{{t "commits.said_title" .Entries}}" aria-label="{{t "commits.said_title" .Entries}}"><span>{{mi "book"}}{{.Entries}}</span></a>{{end}}<span class="shag">{{pillx "commit" .Short .Href .SHA ""}}{{template "uicopy" (copySHA .SHA)}}</span>{{template "codebtn" .}}</div></div>
+{{end}}</div></div>{{end}}</div>
+<div class="pager">{{if .Newer}}<a class="gbtn" href="{{.Newer}}">{{t "commits.newer"}}</a>{{else}}<button class="gbtn" disabled>{{t "commits.newer"}}</button>{{end}}{{if .Older}}<a class="gbtn" href="{{.Older}}">{{t "commits.older"}}</a>{{else}}<button class="gbtn" disabled>{{t "commits.older"}}</button>{{end}}</div>{{end}}
+{{end}}</div>{{template "foot" .}}{{end}}
+
+{{define "commit"}}{{template "head" .}}{{template "nav" .}}<main class="g2 cd"><div class="wrap">
+{{with .CommitV}}<div class="dhead"><div class="dtitle"><h1>{{titleRefs .Title}}</h1></div>
+{{if .Body}}<div class="cbody">{{.Body}}</div>{{end}}
+<div class="dmeta chead">{{if .Who}}<span class="person"><span class="stack">{{avatarOf .Who}}{{range .Co}}{{avatarOf .}}{{end}}</span>{{.Who}}{{if .Co}} <span class="muted">{{t "commit.with"}}</span>{{range .Co}} <b class="co">{{.}}</b>{{end}}{{end}}</span>{{end}}<span{{if .AtTitle}} title="{{.AtTitle}}"{{end}}>{{if .At}}{{if .Co}}{{t "commit.committed_pl" .At}}{{else}}{{t "commit.committed_at" .At}}{{end}}{{else}}{{t "commit.committed"}}{{end}}</span><span class="shag">{{pillx "commit" .Short "" .SHA ""}}{{template "uicopy" (copySHA .SHA)}}</span>{{if .Parents}}<span class="parents"><span class="muted">{{t "commit.parents"}}</span>{{range .Parents}}{{pillx "commit" .Short .Href .SHA ""}}{{end}}</span>{{end}}{{range .Branches}}{{branchPill .Name .Href}}{{end}}{{range .PRs}}{{pillx "pr" .Text .Href .Title ""}}{{end}}{{if .CI}}<span class="ci {{.CI}}">{{mi .CIIcon}}<span>{{.CITitle}}</span></span>{{end}}<span class="dacts">{{template "codebtn" .}}{{with .DoneHref}}<a class="gbtn" href="{{.}}">{{mi "check"}}<span>{{t "search.done_here"}}</span></a>{{end}}{{template "ghbtn" .}}</span></div></div>
+<div class="dgrid"><div class="dmain">
+<div class="sec" id="said"><h2>{{t "commit.said"}}</h2>{{if .Entries}}<span class="counter">{{.Entries}}</span>{{end}}</div>
+{{if .Items}}{{template "uitimeline" .Items}}{{else if not .Files}}<div class="box"><div class="box-empty"><span>{{t "commit.said_empty"}}</span></div></div>{{end}}
+{{if .Changed}}<div class="sec"><h2>{{t "commit.changed"}}</h2><span class="counter">{{.ChangedTotal}}</span><span class="sp"></span><span class="dstat"><span class="add">{{.Additions}}</span><span class="del">{{.Deletions}}</span></span></div><div class="box">{{range .Changed}}<div class="row frow chrow"><span class="p mono ell">{{if .Href}}<a href="{{.Href}}">{{.Path}}</a>{{else}}{{.Path}}{{end}}</span><span class="dsc ell">{{.Desc}}</span><span class="diff nw"><span class="add">{{.Add}}</span><span class="del">{{.Del}}</span><span class="dbar" aria-hidden="true">{{range .Bar}}<i class="{{.}}"></i>{{end}}</span></span></div>
+{{end}}{{if .ChangedMore}}<div class="row muted">{{t "commit.changed_more" .ChangedMore}}</div>{{end}}</div>{{end}}
+{{if .Files}}<div class="sec"><h2>{{t "commit.files"}}</h2><span class="counter">{{.FilesTotal}}</span></div><div class="box">{{range .Files}}<div class="row frow"><span class="p mono ell"><a href="{{.Href}}">{{.Path}}</a></span><span class="dsc ell">{{.Desc}}</span><span class="muted nw">{{.Who}}</span></div>
+{{end}}</div>{{end}}
+</div>
+<aside class="side" aria-label="{{t "commit.side"}}">
+{{if .Side.Requests}}<div class="sblk"><h3>{{t "commit.side.requests"}}</h3><div class="v">{{range .Side.Requests}}<span>{{refPill "request" .N .Href}}</span>{{end}}</div></div>{{end}}
+{{template "sessblock" .Sess}}
+</aside></div>
+{{end}}</div>{{template "foot" .}}{{end}}
+
+{{/* The line above the conversation: checks, open required criteria, the way to the merge on GitHub. */}}
+{{define "pullstatus"}}<div class="pstat" role="status">{{with .Checks}}<span class="ps {{.Tone}}">{{if .Icon}}{{mi .Icon}}{{end}}<span>{{.Text}}</span></span>{{end}}{{with .Criteria}}{{if .Text}}<span class="ps {{.Tone}}">{{if .Icon}}{{mi .Icon}}{{end}}<span>{{.Text}}</span></span>{{end}}{{end}}{{with .Gate}}<span class="ps {{.Tone}}">{{if .Icon}}{{mi .Icon}}{{end}}<span>{{.Text}}</span></span>{{end}}<span class="sp"></span>{{if .MergeHref}}<a class="gbtn" href="{{.MergeHref}}" rel="noopener noreferrer">{{mi "ext"}}<span>{{.MergeText}}</span></a>{{else if .Done.Text}}<span class="ps {{.Done.Tone}}">{{mi .Done.Icon}}<span>{{.Done.Text}}</span></span>{{end}}</div>{{with .Gate}}{{template "pullgate" .}}{{end}}{{end}}
+
+{{/* What holds the merge: the criteria the review of ghosttree could not prove, an owner's override, and the form for it. */}}
+{{define "pullgate"}}{{if or .Items .Override .Note .Form}}<div class="box pgate">{{range .Items}}<div class="mrow"><span class="bad">{{mi "drop"}}</span><span><a href="{{.Href}}"><b>{{.Ref}}</b></a>{{if .Verdict}} <span class="soft">{{.Verdict}}</span>{{end}} {{.Text}}</span></div>
+{{end}}{{if .Override}}<div class="mrow"><span class="warn">{{mi "tri"}}</span><span>{{.Override}}</span></div>
+{{end}}{{if .Note}}<div class="mrow"><span class="soft">{{mi "clock"}}</span><span class="soft">{{.Note}}</span></div>
+{{end}}{{with .Form}}<form class="mrow" method="post" action="/ui/pulls/override"><input type="hidden" name="csrf_token" value="{{.Token}}"><input type="hidden" name="project" value="{{.Project}}"><input type="hidden" name="pr" value="{{.PR}}"><input type="hidden" name="head" value="{{.Head}}"><input type="hidden" name="review" value="{{.Review}}"><input type="text" name="reason" required minlength="8" maxlength="1000" size="48" placeholder="{{t "pulls.gate.reason"}}" aria-label="{{t "pulls.gate.reason"}}"><button class="gbtn" type="submit">{{t "pulls.gate.override"}}</button></form>
+{{end}}</div>{{end}}{{end}}
+
+{{/* The tab Checks: the state GitHub reported for the latest commit, and what ghosttree knows from the package. */}}
+{{define "pullchecks"}}{{with .ChecksTab}}<div class="box pchk"><div class="box-h"><span class="t">{{t "pulls.checks.ci"}}</span></div>
+{{if .Commit}}<div class="mrow"><span class="{{.CI.Tone}}">{{if .CI.Icon}}{{mi .CI.Icon}}{{end}}</span><span><b>{{.CI.Text}}</b></span><span class="soft">{{t "pulls.checks.head"}} {{.Commit}}</span></div>
+{{if not .Known}}<div class="box-empty"><span>{{t "pulls.checks.empty"}}</span></div>{{end}}
+{{else}}<div class="box-empty"><span>{{t "pulls.checks.no_commit"}}</span></div>{{end}}</div>{{end}}
+{{if .Checks}}<div class="sec"><h2>{{t "pulls.checks.ghosttree"}}</h2></div><div class="box merge">{{range .Checks}}<div class="mrow"><span class="{{.Tone}}">{{mi .Icon}}</span><span><b>{{.Label}}</b> <span class="soft">{{.Text}}</span></span><a href="{{.LinkHref}}">{{.LinkLabel}}</a></div>
+{{end}}</div>{{end}}{{end}}

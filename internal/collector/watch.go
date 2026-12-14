@@ -15,9 +15,11 @@ import (
 	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/blobstrip"
+	"github.com/Deadweight-Labs/ghosttree/internal/chunktext"
 	"github.com/Deadweight-Labs/ghosttree/internal/projectlink"
 	"github.com/Deadweight-Labs/ghosttree/internal/redact"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
+	"github.com/Deadweight-Labs/ghosttree/internal/slim"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 	"github.com/fsnotify/fsnotify"
 )
@@ -58,13 +60,6 @@ var uploadBatchBytes = 24 << 20
 // metaScanLines is how far into a file we look for the session metadata line.
 const metaScanLines = 200
 
-func parserFor(harness string) func([]byte) ParsedLine {
-	if harness == "codex" {
-		return ParseCodexLine
-	}
-	return ParseClaudeLine
-}
-
 // SyncFile uploads everything appended to path since the last confirmed run.
 // The offset only advances after the server accepted a batch.
 func SyncFile(path, harness string, up Uploader, st *State, machine string) error {
@@ -75,14 +70,15 @@ func SyncFile(path, harness string, up Uploader, st *State, machine string) erro
 		// Adressen nichts: neu anlegen statt nach /0 zu laden.
 		ref = store.SessionRef{}
 	}
-	if ref.Zero() || fs.MetadataVersion < 1 {
+	if ref.Zero() || fs.MetadataVersion < 1 || lateMetadata(path, harness, fs.MetadataVersion) {
 		if wait := st.backoffLeft(path); wait > 0 {
 			return fmt.Errorf("%w: %s for another %s", errRegistrationPaused, path, wait.Round(time.Second))
 		}
 		var err error
-		ref, err = registerSession(path, harness, up, machine)
+		var complete bool
+		ref, complete, err = registerSession(path, harness, up, machine)
 		if err != nil {
-			if errors.Is(err, errNoSessionRef) {
+			if errors.Is(err, errNoSessionRef) || isConflict(err) {
 				// Der Aufrufer loggt den Fehler; hier nur der Backoff.
 				st.backoffFail(path)
 			}
@@ -90,7 +86,10 @@ func SyncFile(path, harness string, up Uploader, st *State, machine string) erro
 		}
 		st.backoffClear(path)
 		fs.SessionID, fs.PublicID = ref.ID, ref.PublicID
-		fs.MetadataVersion = 1
+		fs.MetadataVersion = metadataPartial
+		if complete {
+			fs.MetadataVersion = metadataComplete
+		}
 		if err := st.Save(); err != nil {
 			return err
 		}
@@ -100,24 +99,37 @@ func SyncFile(path, harness string, up Uploader, st *State, machine string) erro
 		return err
 	}
 	defer f.Close()
+	// Der Durchlauf alle 30 Sekunden besucht jedes Transkript. Ohne neue Bytes
+	// bleibt es bei diesem Stat: kein Lesen der Kopfzeilen, kein git.
+	if fi, err := f.Stat(); err == nil && fi.Size() <= fs.Offset {
+		return nil
+	}
 	if _, err := f.Seek(fs.Offset, io.SeekStart); err != nil {
 		return err
 	}
-	parse := parserFor(harness)
+	parse := chunktext.Parse(harness)
 	r := bufio.NewReaderSize(f, 1<<20)
 	offset := fs.Offset
 	var batch []store.Chunk
 	batchBytes := 0
 	var touches []store.PathActivity
 	var proofs []ControlProof
-	ident := sessionIdentity(path, harness, machine)
+	ident := st.identity(path, func() touchIdentity { return sessionIdentity(path, harness, machine) })
+	var gits *gitScan
+	if _, ok := up.(GitEventRecorder); ok && !gitEventsUnsupported.Load() {
+		gits = st.gitScanner(path, harness, ident.externalID, ident.checkout)
+	}
 	seq := fs.Seq
 	flush := func() error {
-		if len(batch) == 0 {
+		if len(batch) == 0 && offset == fs.Offset && len(touches) == 0 && len(proofs) == 0 && (gits == nil || len(gits.queue) == 0) {
 			return nil
 		}
-		if err := uploadSplit(up, ref, batch); err != nil {
-			return err
+		// Ohne Stapel (nur weggelassene oder leere Zeilen) wandert der
+		// Offset trotzdem weiter, sonst läse jeder Durchlauf sie neu.
+		if len(batch) > 0 {
+			if err := uploadSplit(up, ref, batch); err != nil {
+				return err
+			}
 		}
 		// Ein Pausenbeleg geht vor dem Offset-Fortschritt raus; scheitert er,
 		// wird der Stapel wiederholt (der Server hält jeden Beleg nur einmal).
@@ -142,11 +154,17 @@ func SyncFile(path, harness string, up Uploader, st *State, machine string) erro
 			}
 		}
 		touches = touches[:0]
+		// Git-Vorgänge gehen nach dem bestätigten Upload der Zeilen hinaus: der
+		// Server kennt die Session dann. Wie die Aktivität halten sie das
+		// Archivieren nicht auf.
+		if gits != nil {
+			gits.send(up)
+		}
 		fs.Offset = offset
 		fs.Seq = seq
 		batch = batch[:0]
 		batchBytes = 0
-		return st.Save()
+		return st.SaveSoon()
 	}
 	for {
 		line, err := r.ReadBytes('\n')
@@ -160,23 +178,35 @@ func SyncFile(path, harness string, up Uploader, st *State, machine string) erro
 			// Blank lines still advance the offset once a batch is confirmed.
 			continue
 		}
-		p := parse([]byte(trimmed))
-		// Bilder zuerst heraus: sie sind der größte Teil einer Zeile, der
-		// Server ersetzt sie ohnehin, und die Redaktion muss sie nicht
-		// durchsuchen. Aktivität und Kontrollbeweis unten lesen die Originalzeile.
-		stored, _ := blobstrip.Strip(trimmed)
-		batch = append(batch, store.Chunk{
-			Seq:  seq,
-			Role: p.Role,
-			Text: redact.Redact(p.Text),
-			Raw:  redact.Redact(stored),
-		})
+		// Aktivität und Kontrollbeweis lesen die Originalzeile, vor dem
+		// Schlanken.
 		touches = append(touches, activityFrom(ident, trimmed)...)
+		if gits != nil {
+			gits.line(seq, trimmed)
+		}
 		if harness != "codex" {
 			if p, ok := ControlProofFrom([]byte(trimmed)); ok {
 				proofs = append(proofs, p)
 			}
 		}
+		// Erst die Bilder, dann die Schwärzung, zuletzt Kopien und Ballast:
+		// das Kürzen langer Ausgaben darf weder base64 anschneiden noch ein
+		// Geheimnis, das die Schwärzung nur vollständig erkennt (ein privater
+		// Schlüssel zwischen BEGIN und END). Eine weggelassene Zeile behält
+		// ihre Nummer; die Folge hat dort eine Lücke.
+		stored, _ := blobstrip.Strip(trimmed)
+		stored, keep := slim.Line(redact.RedactJSON(stored))
+		if !keep {
+			seq++
+			continue
+		}
+		p := parse([]byte(trimmed))
+		batch = append(batch, store.Chunk{
+			Seq:  seq,
+			Role: p.Role,
+			Text: redact.Redact(p.Text),
+			Raw:  stored,
+		})
 		seq++
 		batchBytes += wireSize(batch[len(batch)-1])
 		if len(batch) >= uploadBatch || batchBytes >= uploadBatchBytes {
@@ -288,17 +318,56 @@ func projectOfSession(cwd, project, branch string) (string, string) {
 	return project, branch
 }
 
-func registerSession(path, harness string, up Uploader, machine string) (store.SessionRef, error) {
+// metadataPartial: registriert, aber ohne Arbeitsverzeichnis, also ohne Projekt
+// und Branch. Manche Harnesse (T3) schreiben zuerst Zeilen ohne cwd; wer die
+// Datei in diesem Moment registriert, hätte sonst für immer kein Projekt.
+// metadataComplete: registriert mit Arbeitsverzeichnis.
+const (
+	metadataPartial  = 1
+	metadataComplete = 2
+)
+
+// lateMetadataWindow begrenzt das Nachholen auf Dateien, die gerade wachsen. Eine
+// erneute Registrierung setzt last_seen_at; eine ruhende Session soll dadurch
+// nicht als aktiv erscheinen.
+const lateMetadataWindow = 24 * time.Hour
+
+// lateMetadata sagt, ob eine ohne Arbeitsverzeichnis registrierte Session jetzt
+// eines kennt und neu registriert werden soll. Nur für kürzlich geänderte
+// Dateien; ältere Zustände (Version 1 vor dieser Unterscheidung) fallen darunter.
+func lateMetadata(path, harness string, version int) bool {
+	if version != metadataPartial {
+		return false
+	}
+	fi, err := os.Stat(path)
+	if err != nil || time.Since(fi.ModTime()) > lateMetadataWindow {
+		return false
+	}
 	head, err := firstLines(path, metaScanLines)
 	if err != nil {
-		return store.SessionRef{}, err
+		return false
 	}
-	var externalID, cwd, project, branch string
+	_, cwd, _, _ := sessionMeta(path, harness, head)
+	return cwd != ""
+}
+
+func sessionMeta(path, harness string, head [][]byte) (externalID, cwd, project, branch string) {
 	if harness == "codex" {
-		externalID, cwd, project, branch = CodexSessionMeta(head)
-	} else {
-		externalID, cwd, branch = ClaudeSessionMeta(path, head)
+		return CodexSessionMeta(head)
 	}
+	externalID, cwd, branch = ClaudeSessionMeta(path, head)
+	return externalID, cwd, "", branch
+}
+
+// registerSession meldet die Session an. complete sagt, ob ihr
+// Arbeitsverzeichnis bekannt war (siehe metadataComplete).
+func registerSession(path, harness string, up Uploader, machine string) (ref store.SessionRef, complete bool, err error) {
+	head, err := firstLines(path, metaScanLines)
+	if err != nil {
+		return store.SessionRef{}, false, err
+	}
+	externalID, cwd, project, branch := sessionMeta(path, harness, head)
+	complete = cwd != ""
 	if externalID == "" {
 		externalID = strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	}
@@ -319,13 +388,22 @@ func registerSession(path, harness string, up Uploader, machine string) (store.S
 		if err == nil && ref.Zero() {
 			err = errNoSessionRef
 		}
-		return ref, err
+		return ref, complete, err
 	}
 	id, err := up.UpsertSession(sess)
 	if err == nil && id == 0 {
 		err = errNoSessionRef
 	}
-	return store.SessionRef{ID: id}, err
+	return store.SessionRef{ID: id}, complete, err
+}
+
+// isConflict reports whether the server refused a registration with 409
+// (session_id_collision, collector_too_old). Retrying on every sweep cannot
+// change that answer, so the file waits for its backoff like any other
+// registration the server refused.
+func isConflict(err error) bool {
+	var se interface{ HTTPStatus() int }
+	return errors.As(err, &se) && se.HTTPStatus() == http.StatusConflict
 }
 
 // errRegistrationPaused: die Registrierung wartet auf ihren Backoff. Kein Fehler,
@@ -361,26 +439,48 @@ func firstLines(path string, n int) ([][]byte, error) {
 	return out, nil
 }
 
+// isTranscript reports whether p is a session transcript. Claude Code's
+// Workflow tool writes subagents/workflows/<run>/journal.jsonl, an
+// orchestration log without a session id; syncing it would register every
+// run under the session id "journal".
+func isTranscript(p string) bool {
+	if !strings.HasSuffix(p, ".jsonl") {
+		return false
+	}
+	return !(filepath.Base(p) == "journal.jsonl" &&
+		strings.Contains(filepath.ToSlash(p), "/subagents/workflows/"))
+}
+
 // Sweep syncs every transcript under the roots once.
 func Sweep(roots map[string]string, up Uploader, st *State, machine string) error {
+	// Hat der Server einen Upload auch nach den Wiederholungen nicht genommen,
+	// wiederholt dieser Durchlauf für die übrigen Transkripte nicht mehr: sonst
+	// wartete er bei jedem von fünfzig Transkripten, während der Server steht.
+	retries := syncRetries
 	for root, harness := range roots {
 		err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".jsonl") {
+			if err != nil || d.IsDir() || !isTranscript(p) {
 				return nil
 			}
-			logSyncError(p, SyncFile(p, harness, up, st, machine))
+			if syncOne(p, harness, up, st, machine, retries) {
+				retries = 0
+			}
 			return nil
 		})
 		if err != nil && !os.IsNotExist(err) {
 			log.Printf("walk %s: %v", root, err)
 		}
 	}
+	if err := st.WriteHealth(); err != nil {
+		log.Printf("health report: %v", err)
+	}
 	return st.Save()
 }
 
 // Watch reacts to filesystem events and additionally sweeps every interval,
 // because fsnotify alone misses whatever changed while the daemon was down.
-func Watch(roots map[string]string, up Uploader, st *State, machine string, interval time.Duration) error {
+// It returns after writing the state once stop is closed.
+func Watch(roots map[string]string, up Uploader, st *State, machine string, interval time.Duration, stop <-chan struct{}) error {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
 		return err
@@ -410,8 +510,16 @@ func Watch(roots map[string]string, up Uploader, st *State, machine string, inte
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	saveTicker := time.NewTicker(saveEvery)
+	defer saveTicker.Stop()
 	for {
 		select {
+		case <-stop:
+			return st.Save()
+		case <-saveTicker.C:
+			if err := st.SaveIfDirty(); err != nil {
+				log.Printf("save state: %v", err)
+			}
 		case ev, ok := <-w.Events:
 			if !ok {
 				return nil
@@ -420,13 +528,15 @@ func Watch(roots map[string]string, up Uploader, st *State, machine string, inte
 				addTree(ev.Name)
 				continue
 			}
-			if !strings.HasSuffix(ev.Name, ".jsonl") {
+			if !isTranscript(ev.Name) {
 				continue
 			}
 			if ev.Op&(fsnotify.Write|fsnotify.Create) == 0 {
 				continue
 			}
-			logSyncError(ev.Name, SyncFile(ev.Name, harnessOf(ev.Name), up, st, machine))
+			// Ein Ereignis wiederholt nicht: der nächste Durchlauf holt es nach, und
+			// die Schleife darf nicht warten, während Dateien weiter schreiben.
+			syncOne(ev.Name, harnessOf(ev.Name), up, st, machine, 0)
 		case err, ok := <-w.Errors:
 			if !ok {
 				return nil

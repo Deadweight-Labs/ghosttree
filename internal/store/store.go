@@ -2,6 +2,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
@@ -30,6 +31,15 @@ type Store struct {
 	closeErr      error
 	acfg          *accessConfig
 	accessOnce    sync.Once
+	esh           *embedShared
+	embedOnce     sync.Once
+	chunkMap      *chunkMapState
+	chunkMapOnce  sync.Once
+	// textDerived: der Server schreibt session_chunks.text nicht
+	// (-session-text=derived, chunktext.go).
+	textDerived bool
+	// qctx ends the reads of a view made by WithContext; nil elsewhere.
+	qctx context.Context
 }
 
 type OpenOptions struct {
@@ -53,6 +63,9 @@ CREATE TABLE IF NOT EXISTS account_identities(
   account_id INTEGER NOT NULL REFERENCES persons(id) ON DELETE RESTRICT,
   issuer TEXT NOT NULL, subject TEXT NOT NULL, created_at TEXT NOT NULL,
   PRIMARY KEY(issuer, subject));
+CREATE TABLE IF NOT EXISTS account_github(
+  account_id INTEGER PRIMARY KEY REFERENCES persons(id) ON DELETE RESTRICT,
+  login TEXT NOT NULL, github_id INTEGER NOT NULL DEFAULT 0, linked_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS account_codes(
   code_hash TEXT PRIMARY KEY,
   kind TEXT NOT NULL CHECK(kind IN ('bootstrap','claim','login')),
@@ -66,6 +79,8 @@ CREATE TABLE IF NOT EXISTS api_tokens(
   machine TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL, last_used_at TEXT NOT NULL DEFAULT '',
   expires_at TEXT NOT NULL DEFAULT '', revoked_at TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS api_token_scopes(
+  token_id INTEGER PRIMARY KEY, project TEXT NOT NULL, read_only INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS account_migrations(
   version INTEGER PRIMARY KEY, migrated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS orgs(
@@ -95,6 +110,10 @@ CREATE TABLE IF NOT EXISTS org_events(
   id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL, action TEXT NOT NULL,
   actor TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '',
   detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS org_events_no_update BEFORE UPDATE ON org_events
+  BEGIN SELECT RAISE(ABORT, 'org_events is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS org_events_no_delete BEFORE DELETE ON org_events
+  BEGIN SELECT RAISE(ABORT, 'org_events is append-only'); END;
 CREATE TABLE IF NOT EXISTS org_state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS project_members(
   project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
@@ -187,7 +206,7 @@ CREATE TABLE IF NOT EXISTS request_relations(
   request_id INTEGER NOT NULL REFERENCES requests(id) ON DELETE RESTRICT,
   other_request_id INTEGER REFERENCES requests(id) ON DELETE RESTRICT,
   knowledge_id INTEGER REFERENCES knowledge(id) ON DELETE RESTRICT,
-  kind TEXT NOT NULL CHECK(kind IN ('parent','related','blocks','duplicates','supersedes','knowledge','external')),
+  kind TEXT NOT NULL CHECK(kind IN ('parent','related','blocks','duplicates','supersedes','knowledge','external','derived')),
   external_ref TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS request_work(
   id INTEGER PRIMARY KEY,
@@ -305,7 +324,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(title, body, content
 CREATE TRIGGER IF NOT EXISTS knowledge_ai AFTER INSERT ON knowledge BEGIN
   INSERT INTO knowledge_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
 END;
-CREATE TRIGGER IF NOT EXISTS knowledge_au AFTER UPDATE ON knowledge BEGIN
+CREATE TRIGGER IF NOT EXISTS knowledge_au AFTER UPDATE OF title, body ON knowledge BEGIN
   INSERT INTO knowledge_fts(knowledge_fts, rowid, title, body) VALUES('delete', old.id, old.title, old.body);
   INSERT INTO knowledge_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
 END;
@@ -359,10 +378,10 @@ CREATE TABLE IF NOT EXISTS session_chunks(
   seq INTEGER NOT NULL, role TEXT NOT NULL DEFAULT '',
   text TEXT NOT NULL DEFAULT '', raw TEXT NOT NULL,
   UNIQUE(session_id, seq));
+-- chunks_fts was the first search path over sessions; chunk_fts replaced it
+-- (REQ-622). A database that still has the trigger chunks_ai keeps it up to
+-- date until ctx db slim-search drops the trigger and empties the table.
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text, content='session_chunks', content_rowid='id');
-CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON session_chunks BEGIN
-  INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
-END;
 -- prompt_version is part of the identity, not a note beside it. Keyed on the
 -- transcript alone, a session was retired against whichever prompt happened to
 -- reach it first, and no later improvement could ever touch it again.
@@ -526,6 +545,78 @@ CREATE TABLE IF NOT EXISTS ghost_reviews(
   person TEXT NOT NULL DEFAULT '',
   at TEXT NOT NULL,
   PRIMARY KEY(project, path));
+-- Abdeckung der Beschreibungen (REQ-433). Eigene Tabellen aus demselben Grund wie
+-- ghost_reviews. ghost_inventory ist die Dateiliste des letzten Checkouts, der
+-- gemeldet hat; der Server hat kein Repo, aus dem er sie lesen könnte. Der
+-- Zustand eines Pfades wird aus Inventar, Beschreibungen und Ausnahmen
+-- abgeleitet, nicht gespeichert. Eine zurückgenommene Ausnahme bleibt als Zeile
+-- stehen: der nächste Agent soll die alte Begründung sehen.
+CREATE TABLE IF NOT EXISTS ghost_inventory(
+  project TEXT NOT NULL, path TEXT NOT NULL,
+  git_blob TEXT NOT NULL DEFAULT '', lines INTEGER NOT NULL DEFAULT 0,
+  drift INTEGER NOT NULL DEFAULT -1,
+  PRIMARY KEY(project, path));
+CREATE TABLE IF NOT EXISTS ghost_inventory_meta(
+  project TEXT PRIMARY KEY, branch TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ghost_exemptions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project TEXT NOT NULL, pattern TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('permanent','temporary')),
+  reason TEXT NOT NULL, person TEXT NOT NULL DEFAULT '', at TEXT NOT NULL,
+  git_blob TEXT NOT NULL DEFAULT '', expires_at TEXT NOT NULL DEFAULT '',
+  request_id INTEGER NOT NULL DEFAULT 0,
+  revoked_at TEXT NOT NULL DEFAULT '',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  -- by_lead: a lead set it; what members set is checked again whenever the file
+  -- list is replaced, and paused (not deleted) when it has become too wide.
+  by_lead INTEGER NOT NULL DEFAULT 0,
+  paused INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS ghost_exemptions_project ON ghost_exemptions(project, revoked_at);
+CREATE TABLE IF NOT EXISTS ghost_exemption_seeded(
+  project TEXT PRIMARY KEY, at TEXT NOT NULL);
+-- Vektoren für die hybride Suche (REQ-535). Eigene Tabelle und keine Spalte auf
+-- knowledge: eine neue Pflichtspalte entsteht auf einer bestehenden Datenbank
+-- nicht von selbst (#432), eine neue Tabelle bei jedem Open(). Ohne
+-- konfigurierten Embedding-Dienst bleibt sie leer und wird nie gelesen.
+--
+-- model und prefix_version gehören zu jedem Vektor, nicht zur Konfiguration: ein
+-- Wechsel des Modells oder der Textformate macht jeden vorhandenen Vektor
+-- unvergleichbar, und die Tabelle selbst sagt, was davon noch gilt. text_hash
+-- ist der SHA-256 des Dokumenttextes, der gesendet wurde; ein geänderter Titel
+-- oder Body ändert ihn. vec sind dim int8-Werte (symmetrisch quantisiert, vorher
+-- L2-normiert), scale der Faktor zurück. Kein Fremdschlüssel auf knowledge: die
+-- Zeile darf einen archivierten Eintrag überleben, gelesen wird sie nur über
+-- einen aktiven.
+--
+-- read_at ist der Zeitpunkt, zu dem der Job den Text aus dem Eintrag genommen
+-- hat (nicht der des Schreibens): ein Eintrag, der danach oder im selben
+-- Augenblick geändert wurde (knowledge.updated_at >= read_at), wird erneut
+-- angesehen, und nur der. So braucht der Job im Leerlauf nicht den Text aller
+-- Einträge, und eine Änderung während der Berechnung geht nicht verloren.
+CREATE TABLE IF NOT EXISTS knowledge_embeddings(
+  knowledge_id INTEGER PRIMARY KEY,
+  model TEXT NOT NULL, prefix_version TEXT NOT NULL, dim INTEGER NOT NULL,
+  text_hash TEXT NOT NULL, scale REAL NOT NULL, vec BLOB NOT NULL,
+  read_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+-- Ein Eintrag, den der Embedding-Dienst nicht annimmt: für eine Weile (der Dienst
+-- scheitert an genau diesem Text) oder für immer (er lehnt ihn ab). Gilt nur für
+-- diesen Text, dieses Modell und dieses Textformat; eine Änderung, ein neues
+-- Modell oder ein erfolgreicher Vektor heben es auf. Ohne das bliebe ein einziger
+-- Text, an dem der Dienst scheitert, in jedem Batch hängen und hielte den ganzen
+-- Nachlauf im Rückweichen fest.
+CREATE TABLE IF NOT EXISTS knowledge_embedding_failures(
+  knowledge_id INTEGER PRIMARY KEY,
+  model TEXT NOT NULL, prefix_version TEXT NOT NULL, text_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL, permanent INTEGER NOT NULL DEFAULT 0,
+  retry_at TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', failed_at TEXT NOT NULL);
+-- Eine Zeile: wie es dem Nachrechnen zuletzt ging, damit "ctx embed status" auch
+-- bei gestopptem Server sagt, warum es hängt.
+CREATE TABLE IF NOT EXISTS knowledge_embedding_state(
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  last_ok_at TEXT NOT NULL DEFAULT '',
+  last_error TEXT NOT NULL DEFAULT '', last_error_at TEXT NOT NULL DEFAULT '',
+  failures INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS knowledge_versions(
   id INTEGER PRIMARY KEY,
   knowledge_id INTEGER NOT NULL,
@@ -580,6 +671,12 @@ CREATE TABLE IF NOT EXISTS document_revisions(
   person TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   UNIQUE(document_id,revision));
+CREATE TABLE IF NOT EXISTS document_slugs(
+  project TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  moved_at TEXT NOT NULL,
+  PRIMARY KEY(project,slug)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS coord_agents(
   id INTEGER PRIMARY KEY,
   external_id TEXT NOT NULL UNIQUE,
@@ -694,6 +791,14 @@ CREATE TABLE IF NOT EXISTS thread_outcomes(
   created_at TEXT NOT NULL,
   decided_at TEXT,
   PRIMARY KEY(thread_id,kind,ref_id));
+CREATE TABLE IF NOT EXISTS thread_events(
+  id INTEGER PRIMARY KEY,
+  thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  person TEXT NOT NULL DEFAULT '',
+  data TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS thread_events_thread ON thread_events(thread_id,id);
 CREATE TABLE IF NOT EXISTS path_activity(
   id INTEGER PRIMARY KEY,
   project TEXT NOT NULL DEFAULT '',
@@ -920,7 +1025,7 @@ CREATE TABLE IF NOT EXISTS context_deliveries(
   delivered_at TEXT NOT NULL,
   PRIMARY KEY(account_id, session_key, knowledge_id, term));
 CREATE INDEX IF NOT EXISTS context_deliveries_age ON context_deliveries(delivered_at);
-`
+` + webSessionSchema
 
 func Open(path string) (*Store, error) {
 	if sqliteFilePath(path) == "" {
@@ -966,6 +1071,12 @@ func OpenReadOnly(path string, maxOpenConns int) (*Store, error) {
 }
 
 func OpenWithOptions(path string, options OpenOptions) (*Store, error) {
+	return openWithOptions(path, options, true)
+}
+
+// openWithOptions is OpenWithOptions; seed says whether a test binary may start
+// a new database file from the migrated template (see testtemplate.go).
+func openWithOptions(path string, options OpenOptions, seed bool) (*Store, error) {
 	if options.MaxOpenConns <= 0 {
 		return nil, fmt.Errorf("max open connections must be positive")
 	}
@@ -974,6 +1085,9 @@ func OpenWithOptions(path string, options OpenOptions) (*Store, error) {
 		options.MaxOpenConns = 1
 	}
 	if dbPath != "" {
+		if seed {
+			seedFromTestTemplate(dbPath)
+		}
 		if err := prepareDatabaseFiles(dbPath); err != nil {
 			return nil, err
 		}
@@ -984,6 +1098,9 @@ func OpenWithOptions(path string, options OpenOptions) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
+	if seed && path == ":memory:" {
+		seedMemoryFromTestTemplate(db)
+	}
 	if dbPath != "" {
 		var journal string
 		if err := db.QueryRow(`PRAGMA journal_mode=WAL`).Scan(&journal); err != nil {
@@ -1000,6 +1117,28 @@ func OpenWithOptions(path string, options OpenOptions) (*Store, error) {
 		return nil, err
 	}
 	if err := migrateAccounts(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureTokenEvents(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureEmailAuth(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureTokenIdle(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	// Right after the accounts: every later step may read accounts, orgs and
+	// projects through the shared column lists, which name the new columns.
+	if err := ensureOwnerNamespaces(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureGardenSettings(db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -1051,6 +1190,14 @@ func OpenWithOptions(path string, options OpenOptions) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := ensureTaskSteps(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureEmbeddings(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if err := ensureExplanations(db); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -1063,7 +1210,15 @@ func OpenWithOptions(path string, options OpenOptions) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := ensureMachineSharing(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if err := migrateOrgs(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := migrateSourceInstallation(db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -1076,6 +1231,18 @@ func OpenWithOptions(path string, options OpenOptions) (*Store, error) {
 		return nil, err
 	}
 	if err := ensureSessionIndex(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureRawCodec(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureChunkText(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureRequestClosure(db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -1111,6 +1278,142 @@ func OpenWithOptions(path string, options OpenOptions) (*Store, error) {
 		return nil, err
 	}
 	if err := EnsureContextSnapshotSchema(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureLabelsAndIdeas(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureRetirementUndo(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureIdeaEdits(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureIdeaWorkshop(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureComments(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureTextMentions(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureReactions(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureAnswerOptions(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureGitAnchors(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureGhostBranches(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensurePullRequests(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureSessionGit(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(notifySchema); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(chronicleSchema); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(sessionShareSchema + orgSessionShareSchema); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureWorkPackages(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureHumanTaskHidden(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := allowDerivedRelation(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureOriginContexts(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureActors(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureToolCounts(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureDeliveryLog(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureProjectAffinity(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureUsageJudge(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureKnowledgeRelease(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureGardenerCheck(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureRunbooks(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureFeatures(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureWorkflows(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureWorkflowDefs(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureWorkflowResults(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureAIConnections(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureKnowledgeFTSTrigger(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureCommitQueryIndexes(db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -1314,6 +1617,11 @@ func (s *Store) Close() error {
 		}
 		if s.reader != nil {
 			s.closeErr = s.reader.Close()
+		}
+		// Statements go before the connections they are prepared on. Views never
+		// close; the cache belongs to the store they were made from.
+		if s.qctx == nil {
+			s.embedShared().stmts.close()
 		}
 		if err := s.db.Close(); s.closeErr == nil {
 			s.closeErr = err

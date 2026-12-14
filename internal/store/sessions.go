@@ -5,10 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
+	"unicode/utf8"
 
-	"github.com/Deadweight-Labs/ghosttree/internal/blobstrip"
+	"github.com/Deadweight-Labs/ghosttree/internal/rawcodec"
+	"github.com/Deadweight-Labs/ghosttree/internal/redact"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
+	"github.com/Deadweight-Labs/ghosttree/internal/slim"
 )
 
 type Session struct {
@@ -67,8 +71,19 @@ const (
 type Chunk struct {
 	Seq  int    `json:"seq"`
 	Role string `json:"role"` // user|assistant|other
-	Text string `json:"text"` // extracted, redacted text ('' if not understood)
-	Raw  string `json:"raw"`  // full redacted JSONL line
+	Text string `json:"text"` // extracted text ('' if not understood); redacted again on arrival
+	Raw  string `json:"raw"`  // full JSONL line; redacted again on arrival, images replaced
+
+	// Stored ist Raw, wie es in die Datenbank geht (rawcodec: string oder
+	// gepackter Rahmen). AppendChunks setzt es außerhalb des Schreibers; was ein
+	// Aufrufer hineinschreibt, wird überschrieben. Nie auf dem Draht.
+	Stored any `json:"-"`
+
+	// TextChars ist die Länge von Text in Zeichen, wie AppendChunks sie nach dem
+	// Schwärzen und Kürzen sieht. Sie geht in session_chunks.text_chars; bei
+	// -session-text=derived ersetzt AppendChunks sie durch die Länge des
+	// abgeleiteten Textes, den die Leser sehen. Nie auf dem Draht.
+	TextChars int `json:"-"`
 }
 
 type ChunkBatch struct {
@@ -80,6 +95,10 @@ type SessionHit struct {
 	Session Session `json:"session"`
 	Seq     int     `json:"seq"`
 	Snippet string  `json:"snippet"`
+	// Match is MatchSemantic for a session that only the embedding found: the
+	// words of the query are not in it, its meaning is. Seq and Snippet are then
+	// the text that came closest. Empty for a hit the words found.
+	Match string `json:"match,omitempty"`
 }
 
 const sessionCols = `id, harness, external_id, project, branch, machine, cwd, started_at, last_seen_at, account_id, shared, visibility, public_id, title, msg_count`
@@ -87,6 +106,10 @@ const sessionCols = `id, harness, external_id, project, branch, machine, cwd, st
 func (s *Store) UpsertSession(sess Session) (int64, error) {
 	if s.writer != nil {
 		return queueValue(s, []any{sess}, func(d *Store, p []any) (int64, error) { return d.UpsertSession(p[0].(Session)) })
+	}
+	if ReservedForWorkflowRun(sess.ExternalID) {
+		// A session named like a run would let its owner write as that run.
+		return 0, fmt.Errorf("%w: session ids starting with %q are reserved for workflow runs", ErrInvalidInput, WorkflowRunRefPrefix)
 	}
 	if sess.StartedAt == "" {
 		sess.StartedAt = now()
@@ -100,6 +123,10 @@ func (s *Store) UpsertSession(sess Session) (int64, error) {
 	// dasselbe Konto und dieselbe Maschine (eine leere gespeicherte Maschine
 	// darf gesetzt werden). Sonst liefert RETURNING keine Zeile.
 	var id int64
+	// Ob die Session neu ist oder zum ersten Mal diesem Projekt zugeordnet wird,
+	// entscheidet, ob die Einstellung "Sessions teilen" greift (REQ-833).
+	var prevProject sql.NullString
+	_ = s.db.QueryRow(`SELECT project FROM sessions WHERE harness=? AND external_id=?`, sess.Harness, sess.ExternalID).Scan(&prevProject)
 	publicID, err := newPublicID()
 	if err != nil {
 		return 0, err
@@ -117,33 +144,68 @@ func (s *Store) UpsertSession(sess Session) (int64, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrSessionCollision
 	}
-	return id, err
+	if err != nil {
+		return 0, err
+	}
+	// Stempel, die vor dem ersten Upload geschrieben wurden (REQ-620), bekommen
+	// jetzt ihre Session. Ein Fehler hier lässt sie offen, der Upload gilt.
+	_ = bindPendingActorsTx(s.db, id, account, sess.ExternalID, sess.Harness, sess.Scope.Machine)
+	if sess.Scope.Project != "" && (!prevProject.Valid || prevProject.String != sess.Scope.Project) {
+		_ = applyShareDefault(s.db, id, account, sess.Scope.Project)
+	}
+	return id, nil
 }
 
-// stripChunks ersetzt base64-Nutzlasten in Raw durch Platzhalter (blobstrip).
+// sanitizeChunks ersetzt base64-Nutzlasten in Raw durch Platzhalter
+// (blobstrip), schwärzt Geheimnisse in Text und Raw (redact) und lässt dann
+// Kopien und Ballast weg (slim). Gepackt wird danach (packChunks). Raw ist eine JSON-Zeile und wird als solche geschwärzt, sie bleibt
+// gültiges JSON. Das geschieht hier und nicht nur im Sammler, damit auch ältere
+// Clients nichts Ungeschwärztes ablegen. Die Bilder gehen zuerst, damit die
+// Schwärzung sie nicht durchsuchen muss.
+//
+// Geschlankt wird nach dem Schwärzen: das Kürzen langer Ausgaben darf weder
+// base64 anschneiden (sonst erkennt blobstrip das Bild nicht) noch ein
+// Geheimnis, das die Schwärzung nur vollständig erkennt (ein privater Schlüssel
+// zwischen BEGIN und END). Neue Clients haben die Regel schon angewandt, dann
+// ändert sich nichts; für ältere geschieht es hier. Eine weggelassene Zeile
+// behält ihre Nummer, die Folge hat dort eine Lücke.
+//
 // Es läuft im Aufrufer, vor der Warteschlange des Schreibers: der Schreiber ist
-// ein einzelner Goroutine, und das Parsen eines mehrere MB großen Chunks gehört
-// nicht auf seine Zeit. Der übergebene Schnitt bleibt unverändert.
-func stripChunks(in []Chunk) []Chunk {
-	var out []Chunk
+// ein einzelner Goroutine, und das Parsen und Durchsuchen eines mehrere MB
+// großen Chunks gehört nicht auf seine Zeit. Der übergebene Schnitt bleibt
+// unverändert; zurück kommt immer ein neuer.
+func sanitizeChunks(in []Chunk) []Chunk {
+	out := make([]Chunk, 0, len(in))
 	for i := range in {
-		raw, saved := blobstrip.Strip(in[i].Raw)
-		if saved == 0 {
+		raw, keep := sanitizeRaw(in[i].Raw)
+		if !keep {
 			continue
 		}
-		if out == nil {
-			out = append([]Chunk(nil), in...)
-		}
-		out[i].Raw = raw
-	}
-	if out == nil {
-		return in
+		c := in[i]
+		// text wird wie lange Ausgaben in raw gekürzt: die Suche über
+		// chunk_index sieht ohnehin nur 8 KB je Feld, und der Destiller zitiert
+		// aus dem, was er bekommt (REQ-622).
+		text, _ := slim.Cap(redact.Redact(in[i].Text))
+		c.Raw, c.Text, c.Stored = raw, text, nil
+		c.TextChars = utf8.RuneCountInString(text)
+		out = append(out, c)
 	}
 	return out
 }
 
+// packChunks setzt Stored: Raw, wie es gespeichert wird. Beim Server läuft es
+// in admitChunks auf dem Aufrufer (chunkPack), sonst vor der Transaktion in
+// appendChunkBatches.
+func packChunks(chunks []Chunk, enc *rawcodec.Encoder) {
+	for i := range chunks {
+		if chunks[i].Stored == nil {
+			chunks[i].Stored = enc.Encode(chunks[i].Raw)
+		}
+	}
+}
+
 func (s *Store) AppendChunks(sessionID int64, chunks []Chunk) error {
-	chunks = stripChunks(chunks)
+	chunks = sanitizeChunks(chunks)
 	if s.writer != nil {
 		r, err := s.writer.admitChunks(context.Background(), ChunkBatch{SessionID: sessionID, Chunks: chunks})
 		if err != nil {
@@ -155,20 +217,21 @@ func (s *Store) AppendChunks(sessionID int64, chunks []Chunk) error {
 }
 
 // AppendChunkBatches schreibt Chunks mehrerer Sessions in einer Transaktion.
-// Jeder Weg in session_chunks.raw geht durch AppendChunks oder diese Methode und
-// ersetzt dabei die Bilder; appendChunkBatches schreibt nur noch.
+// Jeder Weg in session_chunks geht durch AppendChunks oder diese Methode und
+// ersetzt dabei die Bilder und schwärzt Geheimnisse; appendChunkBatches
+// schreibt nur noch.
 func (s *Store) AppendChunkBatches(batches []ChunkBatch) error {
-	batches = stripBatches(batches)
+	batches = sanitizeBatches(batches)
 	if s.writer != nil {
 		return queueWrite(s, []any{batches}, func(d *Store, p []any) error { return d.appendChunkBatches(p[0].([]ChunkBatch)) })
 	}
 	return s.appendChunkBatches(batches)
 }
 
-func stripBatches(in []ChunkBatch) []ChunkBatch {
+func sanitizeBatches(in []ChunkBatch) []ChunkBatch {
 	out := make([]ChunkBatch, len(in))
 	for i, b := range in {
-		out[i] = ChunkBatch{SessionID: b.SessionID, Chunks: stripChunks(b.Chunks)}
+		out[i] = ChunkBatch{SessionID: b.SessionID, Chunks: sanitizeChunks(b.Chunks)}
 	}
 	return out
 }
@@ -176,6 +239,16 @@ func stripBatches(in []ChunkBatch) []ChunkBatch {
 func (s *Store) appendChunkBatches(batches []ChunkBatch) error {
 	if len(batches) == 0 {
 		return nil
+	}
+	// Vor der Transaktion: der Encoder sieht nach einem neuen Wörterbuch über
+	// s.db, und beim Schreiber ist das dieselbe einzige Verbindung.
+	var enc *rawcodec.Encoder
+	for _, b := range batches {
+		for _, c := range b.Chunks {
+			if c.Stored == nil && enc == nil {
+				enc = s.rawEncoder()
+			}
+		}
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -201,7 +274,7 @@ func (s *Store) appendChunkBatches(batches []ChunkBatch) error {
 		}
 		sessions[batch.SessionID] = struct{}{}
 	}
-	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO session_chunks(session_id, seq, role, text, raw) VALUES(?,?,?,?,?)`)
+	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO session_chunks(session_id, seq, role, text, raw, slim_version, text_chars) VALUES(?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -217,7 +290,22 @@ func (s *Store) appendChunkBatches(batches []ChunkBatch) error {
 			harness[batch.SessionID] = h
 		}
 		for _, c := range batch.Chunks {
-			res, err := stmt.Exec(batch.SessionID, c.Seq, c.Role, c.Text, c.Raw)
+			stored := c.Stored
+			if stored == nil {
+				stored = enc.Encode(c.Raw)
+			}
+			text, chars := c.Text, c.TextChars
+			if s.textDerived {
+				// -session-text=derived: readers derive the text from raw, so
+				// text_chars is the length of that text (what readers see and what
+				// ctx cost sums), not of the one the client sent. If nothing can be
+				// derived from the line, the client's text is the only copy and is
+				// stored as in the other mode.
+				if derived := chunkTextOf(h, "", c.Raw); derived != "" {
+					text, chars = "", utf8.RuneCountInString(derived)
+				}
+			}
+			res, err := stmt.Exec(batch.SessionID, c.Seq, c.Role, text, stored, slim.Version, chars)
 			if err != nil {
 				return err
 			}
@@ -232,6 +320,9 @@ func (s *Store) appendChunkBatches(batches []ChunkBatch) error {
 		}
 	}
 	if err := indexChunks(tx, fresh); err != nil {
+		return err
+	}
+	if err := recordChunkModelsTx(tx, fresh); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -338,7 +429,7 @@ func idsJSONOf(ids []int64) string {
 // während fn läuft.
 func (s *Store) eachSession(where string, args []any, fn func(Session) (bool, error)) error {
 	const page = 500
-	rows, err := s.db.Query(`SELECT id FROM sessions WHERE `+where+` ORDER BY last_seen_at DESC, id DESC`, args...)
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT id FROM sessions WHERE `+where+` ORDER BY last_seen_at DESC, id DESC`, args...)
 	if err != nil {
 		return err
 	}
@@ -359,7 +450,7 @@ func (s *Store) eachSession(where string, args []any, fn func(Session) (bool, er
 	for start := 0; start < len(order); start += page {
 		end := min(start+page, len(order))
 		ids := order[start:end]
-		rows, err := s.db.Query(`SELECT `+sessionCols+` FROM sessions WHERE id IN (SELECT value FROM json_each(?))`, idsJSONOf(ids))
+		rows, err := s.db.QueryContext(s.ctx(), `SELECT `+sessionCols+` FROM sessions WHERE id IN (SELECT value FROM json_each(?))`, idsJSONOf(ids))
 		if err != nil {
 			return err
 		}
@@ -415,6 +506,7 @@ func (s *Store) SessionsPendingDistillation(filter scope.Axes, idleBefore, promp
 	// candidates skipped 98 and submitted 2.
 	rows, err := s.db.Query(`SELECT `+sessionCols+` FROM sessions
 		WHERE `+where+` AND last_seen_at < ? AND project != ''
+		  AND `+externalModelsOKSQL("sessions.project")+`
 		  AND NOT EXISTS (SELECT 1 FROM session_distillations d
 		                  WHERE d.session_id = sessions.id AND d.prompt_version = ?)
 		  AND NOT EXISTS (SELECT 1 FROM distill_batch_items i
@@ -460,6 +552,7 @@ func (s *Store) ReadSession(id int64, fromSeq, limit int) ([]Chunk, error) {
 	if limit <= 0 {
 		limit = 200
 	}
+	harness := s.sessionHarness(id)
 	rows, err := s.db.Query(`SELECT seq, role, text, raw FROM session_chunks
 		WHERE session_id = ? AND seq >= ? ORDER BY seq LIMIT ?`, id, fromSeq, limit)
 	if err != nil {
@@ -469,9 +562,14 @@ func (s *Store) ReadSession(id int64, fromSeq, limit int) ([]Chunk, error) {
 	out := []Chunk{}
 	for rows.Next() {
 		var c Chunk
-		if err := rows.Scan(&c.Seq, &c.Role, &c.Text, &c.Raw); err != nil {
+		var raw rawcodec.Value
+		if err := rows.Scan(&c.Seq, &c.Role, &c.Text, &raw); err != nil {
 			return nil, err
 		}
+		if c.Raw, err = s.rawLine(raw); err != nil {
+			return nil, fmt.Errorf("session %d chunk %d: %w", id, c.Seq, err)
+		}
+		c.Text = chunkTextOf(harness, c.Text, c.Raw)
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -492,9 +590,13 @@ func (s *Store) SessionRaw(id int64) ([]string, error) {
 	defer rows.Close()
 	out := []string{}
 	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
+		var v rawcodec.Value
+		if err := rows.Scan(&v); err != nil {
 			return nil, err
+		}
+		raw, err := s.rawLine(v)
+		if err != nil {
+			return nil, fmt.Errorf("session %d: %w", id, err)
 		}
 		out = append(out, raw)
 	}
@@ -520,39 +622,111 @@ func (s *Store) SearchSessionsVisible(q string, filter scope.Axes, excludeSessio
 	if limit <= 0 {
 		limit = 20
 	}
+	r, err := s.readableSessions(filter, keep, pre)
+	if err != nil {
+		return nil, err
+	}
+	if r.none {
+		return []SessionHit{}, nil
+	}
+	out, cids, err := s.ftsSessionHits(q, excludeSession, r, pre, limit)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.sessionSnippets(q, out, cids); err != nil {
+		return nil, err
+	}
+	if err := s.fillHitOwners(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// readableSessions is the set of sessions a search looks at, as a condition on
+// the table sessions (alias se) with its arguments: the filter, and when a row
+// rule or a prefilter restricts the viewer, the numbers of the sessions that
+// pass them. none says that the filter leaves no session to look at.
+type readableSessions struct {
+	where      string
+	args       []any
+	restricted bool
+	none       bool
+}
+
+// readableSessions bildet die lesbare Menge. Sie steht vor jeder Rangbildung
+// fest (#2447); eine Suche, die Texttreffer und Vektoren verbindet, nimmt sie für
+// beide Ranglisten.
+func (s *Store) readableSessions(filter scope.Axes, keep func(Session) bool, pre SessionPrefilter) (readableSessions, error) {
 	where, args := filter.FilterWhere()
-	args = append([]any{ftsQuery(q), excludeSession, excludeSession}, args...)
+	r := readableSessions{where: where, args: args}
 	if keep != nil || pre.Where != "" {
 		ids, err := s.visibleSessionIDs(filter, keep, pre)
 		if err != nil {
-			return nil, err
+			return r, err
 		}
 		if len(ids) == 0 {
-			return []SessionHit{}, nil
+			r.none = true
+			return r, nil
 		}
-		where += ` AND se.id IN (SELECT value FROM json_each(?))`
-		args = append(args, idsJSONOf(ids))
+		r.where += ` AND se.id IN (SELECT value FROM json_each(?))`
+		r.args = append(r.args, idsJSONOf(ids))
+		r.restricted = true
 	}
+	return r, nil
+}
+
+// ftsSessionHits sind die Chunk-Treffer des Volltexts in der lesbaren Menge, beste
+// zuerst, ohne Ausschnitt und ohne Besitzer; cids sind die Chunk-Nummern dazu.
+func (s *Store) ftsSessionHits(q, excludeSession string, r readableSessions, pre SessionPrefilter, limit int) ([]SessionHit, []int64, error) {
+	type chunkHit struct {
+		hit SessionHit
+		cid int64
+	}
+	// Mehrere Wörter: zuerst alle zusammen (UND), ODER nur, wenn das zu wenig ist.
+	found, err := andThenOr(q, min(limit, sessionAndEnough), limit, func(h chunkHit) int64 { return h.cid },
+		func(expr string) ([]chunkHit, error) {
+			hits, cids, err := s.ftsSessionHitsFor(expr, excludeSession, r, pre, limit)
+			out := make([]chunkHit, len(hits))
+			for i := range hits {
+				out[i] = chunkHit{hits[i], cids[i]}
+			}
+			return out, err
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make([]SessionHit, len(found))
+	cids := make([]int64, len(found))
+	for i, f := range found {
+		out[i], cids[i] = f.hit, f.cid
+	}
+	return out, cids, nil
+}
+
+// ftsSessionHitsFor sind die Treffer eines FTS5-Ausdrucks (ftsSessionHits).
+func (s *Store) ftsSessionHitsFor(expr, excludeSession string, r readableSessions, pre SessionPrefilter, limit int) ([]SessionHit, []int64, error) {
+	args := append(wordArgs(expr), excludeSession, excludeSession)
+	args = append(args, r.args...)
 	args = append(args, limit)
 	// bm25 (f.rank) hängt vom ganzen Index ab, auch von verborgenen Sessions:
 	// wer nur eine Teilmenge lesen darf, bekommt die Reihenfolge allein aus
 	// der lesbaren Menge.
 	order := "h.r"
-	if !pre.Unrestricted && (keep != nil || pre.Where != "") {
-		order = "COUNT(*) OVER (PARTITION BY se.id) DESC, se.last_seen_at DESC, se.id DESC, c.seq"
+	if !pre.Unrestricted && r.restricted {
+		order = "COUNT(*) OVER (PARTITION BY se.id) DESC, se.last_seen_at DESC, se.id DESC, ci.seq"
 	}
 	// snippet() liest den Text jeder Zeile, die es liefert: in der CTE liefe es
 	// für jeden Treffer des ganzen Index. Sie führt nur Zeile und Rang; den
 	// Ausschnitt gibt es danach für die höchstens limit Ergebniszeilen.
-	rows, err := s.db.Query(`WITH h AS MATERIALIZED (SELECT rowid AS cid, rank AS r FROM chunks_fts WHERE chunks_fts MATCH ?)
-		SELECT `+prefix(sessionCols, "se.")+`, c.seq, h.cid
+	rows, err := s.db.QueryContext(s.ctx(), `WITH h AS MATERIALIZED (`+wordHits("rank")+`)
+		SELECT `+prefix(sessionCols, "se.")+`, ci.seq, h.rid
 		FROM h
-		JOIN session_chunks c ON c.id = h.cid
-		JOIN sessions se ON se.id = c.session_id
-		WHERE (? = '' OR se.external_id != ?) AND `+where+`
+		JOIN chunk_index ci ON ci.chunk_id = h.rid
+		JOIN sessions se ON se.id = ci.session_id
+		WHERE (? = '' OR se.external_id != ?) AND `+r.where+`
 		ORDER BY `+order+` LIMIT ?`, args...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	out := []SessionHit{}
@@ -561,46 +735,46 @@ func (s *Store) SearchSessionsVisible(q string, filter scope.Axes, excludeSessio
 		var h SessionHit
 		var cid int64
 		if err := scanSession(rows, &h.Session, &h.Seq, &cid); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, h)
 		cids = append(cids, cid)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	rows.Close()
-	if len(cids) > 0 {
-		snips := map[int64]string{}
-		// Je Treffer ein Punktzugriff über rowid; ein IN über json_each nutzte
-		// den FTS5-Index nicht und führte MATCH noch einmal über alles aus.
-		for _, cid := range cids {
-			if _, done := snips[cid]; done {
-				continue
-			}
-			var snip string
-			err := s.db.QueryRow(`SELECT snippet(chunks_fts, 0, '', '', '…', 12) FROM chunks_fts
-				WHERE rowid=? AND chunks_fts MATCH ?`, cid, ftsQuery(q)).Scan(&snip)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return nil, err
-			}
-			snips[cid] = snip
-		}
-		for i := range out {
-			out[i].Snippet = snips[cids[i]]
-		}
+	return out, cids, nil
+}
+
+// sessionSnippets setzt den Ausschnitt jedes Treffers; cids[i] ist der Chunk von
+// out[i].
+func (s *Store) sessionSnippets(q string, out []SessionHit, cids []int64) error {
+	if len(cids) == 0 {
+		return nil
 	}
+	snips, err := s.chunkSnippets(s.ctx(), ftsQuery(q), cids, "\x02", "\x03", 12)
+	if err != nil {
+		return err
+	}
+	for i := range out {
+		out[i].Snippet = plainSnippet(snips[cids[i]])
+	}
+	return nil
+}
+
+// fillHitOwners trägt die Besitzer der Sessions in den Treffern nach.
+func (s *Store) fillHitOwners(out []SessionHit) error {
 	one := make([]Session, len(out))
 	for i := range out {
 		one[i] = out[i].Session
 	}
 	if err := s.fillSessionOwners(one); err != nil {
-		return nil, err
+		return err
 	}
 	for i := range out {
 		out[i].Session = one[i]
 	}
-	return out, nil
+	return nil
 }
 
 // scanSession liest die Spalten von sessionCols und danach extra.

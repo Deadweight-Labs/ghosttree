@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/gitanchor"
 )
 
 var (
@@ -149,6 +151,11 @@ func (a CoordAccess) roomAccess(roomKey string, via Action) (CoordRoom, error) {
 			return CoordRoom{}, err
 		}
 		if a.publicOnly {
+			// public_only gibt es nur für Projekträume (und dort mit Projektrolle,
+			// siehe projectRoomGate); jeder andere Raum verlangt Mitgliedschaft.
+			if room.Kind != RoomProject {
+				return CoordRoom{}, noMembershipError(room.Kind)
+			}
 			return room, nil
 		}
 		if a.AgentExternalID != "" {
@@ -218,8 +225,24 @@ func (a CoordAccess) roleOpensProjectRoom(roomKey string, tx rowQuerier, via Act
 	if via == ActPost {
 		return matrixAllows(role, ResRoom, ActPost, Object{})
 	}
-	// Reading needs rank member and up, not the guest's room read (ResRoom).
+	return roleReadsProjectRoom(role)
+}
+
+// roleReadsProjectRoom says whether a project role may read the project room: rank
+// member and up (ResAgents), not the guest's room read (ResRoom). The room page and
+// everything that shows what was said in the room (the questions in the ghosttree
+// view of a session) ask this, so that they cannot differ.
+func roleReadsProjectRoom(role RoleInfo) bool {
 	return matrixAllows(role, ResAgents, ActRead, Object{})
+}
+
+// CanReadProjectRoom says whether the account behind principalID may read the room
+// of the project without an agent of their own in it (see roleOpensProjectRoom).
+func (s *Store) CanReadProjectRoom(project, principalID string) bool {
+	if s.reader != nil {
+		return s.reader.CanReadProjectRoom(project, principalID)
+	}
+	return roleReadsProjectRoom(s.ProjectRole(project, principalID))
 }
 
 func (a CoordAccess) principalOwnsPublicMembership(roomKey string) (bool, error) {
@@ -247,6 +270,14 @@ func (a CoordAccess) rawRoom(roomKey string) (CoordRoom, error) {
 	err := reader.db.QueryRow(`SELECT room_key,kind,label,created_at FROM coord_rooms WHERE room_key=?`, roomKey).
 		Scan(&room.Key, &room.Kind, &room.Label, &room.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
+		// The room of a project exists with the project: the row appears when somebody
+		// first writes (roomAccessTx), and a project nobody has written in is an empty
+		// room, not "does not exist". Every project page links to it.
+		if project, ok := strings.CutPrefix(roomKey, "project:"); ok {
+			if _, known := projectTx(reader.db, project); known {
+				return CoordRoom{Key: roomKey, Kind: RoomProject}, nil
+			}
+		}
 		return CoordRoom{}, ErrCoordNotFound
 	}
 	if err != nil {
@@ -413,6 +444,7 @@ func (a CoordAccess) roleReadableProjectRooms(have []CoordRoom) ([]CoordRoom, er
 			om.role, COALESCE(pm.role,''), COALESCE(pm.can_review,0),
 			EXISTS(SELECT 1 FROM shared_projects sp WHERE sp.project_id=p.id)
 			AND NOT EXISTS(SELECT 1 FROM org_guests og WHERE og.org_id=p.org_id AND og.account_id=om.account_id)
+			AND NOT EXISTS(SELECT 1 FROM persons ps WHERE ps.id=om.account_id AND ps.kind='service')
 		FROM coord_rooms r
 		JOIN projects p ON r.room_key='project:'||p.remote
 		JOIN org_members om ON om.org_id=p.org_id AND om.account_id=?
@@ -435,7 +467,7 @@ func (a CoordAccess) roleReadableProjectRooms(have []CoordRoom) ([]CoordRoom, er
 		if err := rows.Scan(&room.Key, &room.Kind, &room.Label, &room.CreatedAt, &orgRole, &role, &review, &share); err != nil {
 			return nil, err
 		}
-		if seen[room.Key] || !matrixAllows(deriveRole(orgRole, role, review == 1, share), ResAgents, ActRead, Object{}) {
+		if seen[room.Key] || !roleReadsProjectRoom(deriveRole(orgRole, role, review == 1, share)) {
 			continue
 		}
 		out = append(out, room)
@@ -823,7 +855,27 @@ func (a CoordAccess) requireRoomAccessTx(tx *sql.Tx, actor, roomKey string) erro
 func (a CoordAccess) roomAccessTx(tx *sql.Tx, actor, roomKey string, via Action) error {
 	var kind string
 	if err := tx.QueryRow(`SELECT kind FROM coord_rooms WHERE room_key=?`, roomKey).Scan(&kind); errors.Is(err, sql.ErrNoRows) {
-		return ErrCoordNotFound
+		// The first write into the room of a project nobody has used yet makes the row
+		// (see rawRoom); the gate below still decides whether the writer may.
+		project, ok := strings.CutPrefix(roomKey, "project:")
+		if _, known := projectTx(tx, project); !ok || !known {
+			return ErrCoordNotFound
+		}
+		kind = RoomProject
+		if err := a.projectRoomGate(kind, roomKey, ResRoom, tx); err != nil {
+			return err
+		}
+		if !a.roleOpensProjectRoom(roomKey, tx, via) {
+			return noMembershipError(kind)
+		}
+		if via != ActPost {
+			// A read runs on a read-only handle and finds an empty room.
+			return nil
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO coord_rooms(room_key,kind,label,created_at) VALUES(?,?,?,?)`, roomKey, RoomProject, "", now()); err != nil {
+			return err
+		}
+		return nil
 	} else if err != nil {
 		return err
 	}
@@ -843,6 +895,9 @@ func (a CoordAccess) roomAccessTx(tx *sql.Tx, actor, roomKey string, via Action)
 			return err
 		}
 		if a.publicOnly {
+			if kind != RoomProject {
+				return noMembershipError(kind)
+			}
 			return nil
 		}
 		var member int
@@ -861,6 +916,9 @@ func (a CoordAccess) roomAccessTx(tx *sql.Tx, actor, roomKey string, via Action)
 		}
 		if member == 0 && !(kind == RoomProject && a.roleOpensProjectRoom(roomKey, tx, via)) {
 			return noMembershipError(kind)
+		}
+		if kind == RoomProject && via == ActPost {
+			return a.projectRoomPostGate(roomKey, tx)
 		}
 		return nil
 	default:
@@ -916,72 +974,107 @@ func (a CoordAccess) RoomSummaries() ([]CoordRoomSummary, error) {
 }
 
 func (a CoordAccess) Send(message CoordMessage) (int64, error) {
+	id, _, err := a.SendNew(message)
+	return id, err
+}
+
+// CoordSent ist das Ergebnis von SendNew.
+type CoordSent struct {
+	ID      int64
+	Created bool
+}
+
+// SendNew sendet wie Send und meldet, ob die Nachricht neu angelegt wurde.
+// Bei einer Wiederholung (gleiche Client-Id oder gleiche origin_event_id
+// desselben Absenders) ist created false und die Id die der ersten Nachricht.
+func (a CoordAccess) SendNew(message CoordMessage) (int64, bool, error) {
+	if len(message.Body) > CoordMaxBody {
+		return 0, false, ErrCoordBodyTooLong
+	}
+	if err := refuseSecrets("body", message.Body); err != nil {
+		return 0, false, err
+	}
 	if a.Store != nil && a.Store.writer != nil {
-		return queueValue(a.Store, []any{a.Principal, a.AgentExternalID, a.publicOnly, message}, func(d *Store, p []any) (int64, error) {
-			return queuedCoordAccess(d, p).Send(p[3].(CoordMessage))
+		r, err := queueValue(a.Store, []any{a.Principal, a.AgentExternalID, a.publicOnly, message}, func(d *Store, p []any) (CoordSent, error) {
+			id, created, err := queuedCoordAccess(d, p).SendNew(p[3].(CoordMessage))
+			return CoordSent{ID: id, Created: created}, err
 		})
+		return r.ID, r.Created, err
 	}
 	if a.Store == nil || a.publicOnly {
-		return 0, ErrCoordForbidden
+		return 0, false, ErrCoordForbidden
 	}
 	tx, err := a.Store.db.Begin()
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer tx.Rollback()
 	actor, err := a.actorTx(tx)
 	if err != nil || actor == "" {
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
-		return 0, ErrCoordForbidden
+		return 0, false, ErrCoordForbidden
 	}
 	if ReservedExternalID(actor) {
-		return 0, ErrCoordForbidden // der Präfix system: gehört dem Store
+		return 0, false, ErrCoordForbidden // der Präfix system: gehört dem Store
 	}
 	if err := a.canWriteTx(tx, actor, message.DestinationKind, message.DestinationID); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	explicitMentions := message.Mentions
 	textRoom := mentionRoomKeyTx(tx, message.DestinationKind, message.DestinationID)
 	guestRoom := textRoom != "" && a.projectRoomGate(roomKindOf(textRoom), textRoom, ResAgents, tx) != nil
 	textIDs, typedMentions, err := a.textMentionsTx(tx, actor, textRoom, message.Body, guestRoom)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	message.Mentions = append(append([]string(nil), message.Mentions...), textIDs...)
 	message.IsBroadcast = textRoom != "" && !guestRoom && BodyHasBroadcast(message.Body)
+	// Nobody addresses themselves: an agent that names its own id, or an @name that
+	// resolves to the sender, reaches the others only (REQ-688). A guest keeps the
+	// item for their own question: it is how they find it again without seeing
+	// who else is in the room.
+	if !guestRoom {
+		message.Mentions = withoutSender(message.Mentions, actor)
+	}
 	if _, actionable := attentionReasonForIntent(message.Intent); actionable && len(normalizeMembers(message.Mentions)) == 0 && len(typedMentions) == 0 {
 		if message.DestinationKind == DestinationRoom {
 			var roomKind string
 			if err := tx.QueryRow(`SELECT kind FROM coord_rooms WHERE room_key=?`, message.DestinationID).Scan(&roomKind); err != nil {
-				return 0, ErrCoordNotFound
+				return 0, false, ErrCoordNotFound
 			}
 			if roomKind == RoomDirect {
 				rows, err := tx.Query(`SELECT principal_id FROM coord_room_memberships
 					WHERE room_key=? AND left_at='' AND principal_id<>? ORDER BY principal_id`, message.DestinationID, actor)
 				if err != nil {
-					return 0, err
+					return 0, false, err
 				}
 				for rows.Next() {
 					var recipient string
 					if err := rows.Scan(&recipient); err != nil {
 						rows.Close()
-						return 0, err
+						return 0, false, err
 					}
 					message.Mentions = append(message.Mentions, recipient)
 				}
 				if err := rows.Err(); err != nil {
 					rows.Close()
-					return 0, err
+					return 0, false, err
 				}
 				if err := rows.Close(); err != nil {
-					return 0, err
+					return 0, false, err
 				}
 			}
 		}
 		if len(normalizeMembers(message.Mentions)) == 0 {
-			return 0, ErrAttentionRecipientRequired
+			// A question from an agent that names nobody goes to the person it works for.
+			if owner, ok := a.defaultAgentRecipient(actor); ok {
+				message.Mentions = append(message.Mentions, owner)
+			}
+		}
+		if len(normalizeMembers(message.Mentions)) == 0 {
+			return 0, false, ErrAttentionRecipientRequired
 		}
 	}
 	var rawMentions []string
@@ -991,10 +1084,10 @@ func (a CoordAccess) Send(message CoordMessage) (int64, error) {
 		if message.DestinationKind == DestinationDiscussion {
 			threadID, parseErr := strconv.ParseInt(message.DestinationID, 10, 64)
 			if parseErr != nil || threadID <= 0 {
-				return 0, ErrCoordNotFound
+				return 0, false, ErrCoordNotFound
 			}
 			if home, found, homeErr := threadHomeTx(tx, threadID); homeErr != nil {
-				return 0, homeErr
+				return 0, false, homeErr
 			} else if found {
 				mentions, raw, mentionErr = a.resolveMentionsTx(tx, actor, home.RoomKey, message.Mentions)
 			} else {
@@ -1004,7 +1097,7 @@ func (a CoordAccess) Send(message CoordMessage) (int64, error) {
 			mentions, raw, mentionErr = a.resolveMentionsTx(tx, actor, message.DestinationID, message.Mentions)
 		}
 		if mentionErr != nil {
-			return 0, mentionErr
+			return 0, false, mentionErr
 		}
 		message.Mentions, rawMentions = mentions, raw
 		if guestRoom {
@@ -1018,15 +1111,18 @@ func (a CoordAccess) Send(message CoordMessage) (int64, error) {
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM coord_messages
 			WHERE id=? AND destination_kind=? AND destination_id=?`, message.ReplyTo,
 			message.DestinationKind, message.DestinationID).Scan(&count); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		if count == 0 {
-			return 0, ErrCoordNotFound
+			return 0, false, ErrCoordNotFound
 		}
 	}
 	message.SenderExternalID = actor
 	message.AuthorPrincipalID = a.Principal.ID
 	message.AuthorKind = a.authorKind()
+	// Die Zeit einer Nachricht setzt der Server. Ein vom Client zurückdatierter
+	// Wert ließe die Nachricht aus dem Fenster der Quote fallen.
+	message.CreatedAt = ""
 	message.SenderRole, message.RecipientRole, message.Authority, message.SenderDisplayName = "", "", "", ""
 	message.SenderLabel, message.SenderWorkNote = "", ""
 	// Ein Wartekreis wird vor dem Senden abgeglichen, damit einer, der
@@ -1036,34 +1132,47 @@ func (a CoordAccess) Send(message CoordMessage) (int64, error) {
 	if reason, ok := attentionReasonForIntent(message.Intent); ok && reason != AttentionHandoff {
 		waitRoom = messageRoomKeyTx(tx, message.DestinationKind, message.DestinationID)
 		if err := reconcileWaitCyclesSafeTx(tx, waitRoom, time.Now().UTC()); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
-	id, err := appendCoordMessageTx(tx, message)
+	// Eine Wiederholung einer schon gespeicherten Nachricht zählt nicht.
+	if _, found, err := existingCoordMessage(tx, message.withDefaults()); err != nil {
+		return 0, false, err
+	} else if !found {
+		if err := checkMessageRateTx(tx, message.AuthorPrincipalID, message.SenderExternalID); err != nil {
+			return 0, false, err
+		}
+	}
+	id, created, err := appendCoordMessageNewTx(tx, message)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if waitRoom != "" {
 		if err := reconcileWaitCyclesSafeTx(tx, waitRoom, time.Now().UTC()); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
 	if err := insertRawMentionsTx(tx, id, rawMentions); err != nil {
-		return 0, err
+		return 0, false, err
+	}
+	if created {
+		if err := answerOpenQuestionsTx(tx, actor, message, id); err != nil {
+			return 0, false, err
+		}
 	}
 	if err := recordSenderRoleTx(tx, message, id); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if message.DestinationKind == DestinationDiscussion {
 		threadID, _ := strconv.ParseInt(message.DestinationID, 10, 64)
 		if _, err := tx.Exec(`UPDATE threads SET updated_at=? WHERE id=?`, now(), threadID); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return id, nil
+	return id, created, nil
 }
 
 func (a CoordAccess) resolveLegacyThreadMentionsTx(tx *sql.Tx, actor string, threadID int64, principals []string) (kept, raw []string, err error) {
@@ -1204,7 +1313,7 @@ func (a CoordAccess) ProjectAgents(project string) ([]CoordAgent, error) {
 	if a.Store == nil || a.AgentExternalID != "" || a.publicOnly {
 		return a.Peers(roomKey, "")
 	}
-	if _, ok := accountNumericID(a.Principal.ID); !ok || !matrixAllows(a.Store.ProjectRole(project, a.Principal.ID), ResAgents, ActRead, Object{}) {
+	if _, ok := accountNumericID(a.Principal.ID); !ok || !a.Store.CanReadProjectRoom(project, a.Principal.ID) {
 		return a.Peers(roomKey, "")
 	}
 	if _, err := a.rawRoom(roomKey); err != nil {
@@ -1501,6 +1610,9 @@ func (a CoordAccess) CreateThread(thread Thread) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if err := insertThreadEventTx(tx, id, ThreadEventOpened, a.Principal.Label, thread.Title, thread.GitAnchor); err != nil {
+		return 0, err
+	}
 	// A thread opened through the API (the MCP thread_open tool) lives in its
 	// project's room like one opened in the browser; without this row the room
 	// never listed it.
@@ -1536,6 +1648,9 @@ func (a CoordAccess) PromoteMessagesToThread(roomKey string, messageIDs []int64,
 	}
 	if len(messageIDs) == 0 || strings.TrimSpace(thread.Title) == "" {
 		return PromoteResult{}, fmt.Errorf("promoting needs messages and a title")
+	}
+	if err := refuseSecrets("title", thread.Title, "question", thread.Question); err != nil {
+		return PromoteResult{}, err
 	}
 	tx, err := a.Store.db.Begin()
 	if err != nil {
@@ -1621,6 +1736,9 @@ func (a CoordAccess) createTaskThread(roomKey string, anchorMessageID int64, tit
 	requestID = strings.TrimSpace(requestID)
 	if title == "" || (anchorMessageID <= 0 && roomKey == "") {
 		return 0, fmt.Errorf("home room and title are required")
+	}
+	if err := refuseSecrets("title", title, "question", question); err != nil {
+		return 0, err
 	}
 	tx, err := a.Store.db.Begin()
 	if err != nil {
@@ -1773,7 +1891,7 @@ func (a CoordAccess) RoomThreads(roomKey string) ([]RoomThread, error) {
 	if err := a.roomAccessTx(tx, actor, roomKey, ActRead); err != nil {
 		return nil, err
 	}
-	viewer := SessionViewer{Enforced: a.Store.AccessEnforced(), Owner: instanceOwnerID(tx)}
+	viewer := SessionViewer{Enforced: true, Owner: instanceOwnerID(tx)}
 	viewer.Account, _ = accountNumericID(a.Principal.ID)
 	all, err := roomThreadsTx(tx, roomKey, viewer)
 	if err != nil {
@@ -1814,7 +1932,7 @@ func (a CoordAccess) requireThreadMutation(threadID int64) (Thread, error) {
 	if err != nil {
 		return Thread{}, err
 	}
-	thread, err := a.requireThreadStateTx(tx, actor, threadID)
+	thread, err := a.requireThreadSettleTx(tx, actor, threadID)
 	if err != nil {
 		return Thread{}, err
 	}
@@ -1828,11 +1946,11 @@ func (a CoordAccess) requireThreadMutation(threadID int64) (Thread, error) {
 // role lead or owner may set the state of, and archive, any thread of the
 // project room.
 func (a CoordAccess) leadByRoleTx(tx rowQuerier, project string) bool {
-	if a.AgentExternalID != "" || a.publicOnly || a.Principal.TokenKind != WebSessionKind {
+	if a.AgentExternalID != "" || a.publicOnly {
 		return false
 	}
 	acct, ok := accountNumericID(a.Principal.ID)
-	return ok && RoleRank(projectRoleTx(tx, project, acct).Role) >= RoleRank(RoleLead)
+	return ok && canPrincipalTx(tx, project, a.Principal, acct, RightRoomManage)
 }
 
 // CanSetThreadState says whether the viewer may change the state of the thread
@@ -1847,17 +1965,24 @@ func (a CoordAccess) CanSetThreadState(threadID int64) bool {
 }
 
 func (a CoordAccess) requireThreadMutationTx(tx *sql.Tx, actor string, threadID int64) (Thread, error) {
-	return a.requireThreadChangeTx(tx, actor, threadID, false)
+	return a.requireThreadChangeTx(tx, actor, threadID, false, false)
 }
 
 // requireThreadStateTx is requireThreadMutationTx plus the project lead and up:
 // only changing the state and archiving open to them, never links, summaries,
 // outcomes or touching.
 func (a CoordAccess) requireThreadStateTx(tx *sql.Tx, actor string, threadID int64) (Thread, error) {
-	return a.requireThreadChangeTx(tx, actor, threadID, true)
+	return a.requireThreadChangeTx(tx, actor, threadID, true, false)
 }
 
-func (a CoordAccess) requireThreadChangeTx(tx *sql.Tx, actor string, threadID int64, leadMay bool) (Thread, error) {
+// requireThreadSettleTx is requireThreadStateTx plus whoever answered in the
+// thread: the rule for changing the state alone (resolve, defer, open again),
+// not for archiving.
+func (a CoordAccess) requireThreadSettleTx(tx *sql.Tx, actor string, threadID int64) (Thread, error) {
+	return a.requireThreadChangeTx(tx, actor, threadID, true, true)
+}
+
+func (a CoordAccess) requireThreadChangeTx(tx *sql.Tx, actor string, threadID int64, leadMay, participantMay bool) (Thread, error) {
 	if a.publicOnly {
 		return Thread{}, ErrCoordForbidden
 	}
@@ -1889,6 +2014,20 @@ func (a CoordAccess) requireThreadChangeTx(tx *sql.Tx, actor string, threadID in
 			return Thread{}, err
 		}
 		if manager > 0 {
+			return thread, nil
+		}
+	}
+	// Whoever took part in the thread may say it is settled, put it aside or
+	// open it again: a person who answered in it is no stranger to it. Only the
+	// state opens to them, never links, summaries, outcomes or the archive.
+	if participantMay && a.AgentExternalID == "" && a.Principal.TokenKind == WebSessionKind && a.Principal.ID != "" {
+		var wrote int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM coord_messages
+			WHERE destination_kind='discussion' AND destination_id=? AND author_kind='human' AND author_principal_id=?`,
+			ThreadDestinationID(threadID), a.Principal.ID).Scan(&wrote); err != nil {
+			return Thread{}, err
+		}
+		if wrote > 0 {
 			return thread, nil
 		}
 	}
@@ -1982,17 +2121,27 @@ func (a CoordAccess) LinkThread(link ThreadLink) error {
 			}
 		}
 	}
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO thread_links(thread_id,object_kind,object_id,object_revision,created_at)
-		VALUES(?,?,?,?,?)`, link.ThreadID, link.Kind, link.ID, link.Revision, now()); err != nil {
+	res, err := tx.Exec(`INSERT OR IGNORE INTO thread_links(thread_id,object_kind,object_id,object_revision,created_at)
+		VALUES(?,?,?,?,?)`, link.ThreadID, link.Kind, link.ID, link.Revision, now())
+	if err != nil {
 		return err
+	}
+	// Eine Verknüpfung, die es schon gab, hält kein Ereignis fest.
+	if n, _ := res.RowsAffected(); n > 0 {
+		if err := insertThreadEventTx(tx, link.ThreadID, ThreadEventLinked, a.Principal.Label, outcomeEventData(link.Kind, link.ID, "linked"), link.GitAnchor); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
 
-func (a CoordAccess) SetThreadState(threadID int64, state string) error {
+// SetThreadState ändert den Zustand. Der optionale Anker (REQ-597) ist der
+// Git-Stand des Schreibers, bei der Weboberfläche gitanchor.Web(); ein Aufruf, der
+// den Zustand nicht ändert, hält kein Ereignis fest.
+func (a CoordAccess) SetThreadState(threadID int64, state string, anchor ...*gitanchor.Anchor) error {
 	if a.Store != nil && a.Store.writer != nil {
-		return queueWrite(a.Store, []any{a.Principal, a.AgentExternalID, a.publicOnly, threadID, state}, func(d *Store, p []any) error {
-			return queuedCoordAccess(d, p).SetThreadState(p[3].(int64), p[4].(string))
+		return queueWrite(a.Store, []any{a.Principal, a.AgentExternalID, a.publicOnly, threadID, state, firstAnchor(anchor)}, func(d *Store, p []any) error {
+			return queuedCoordAccess(d, p).SetThreadState(p[3].(int64), p[4].(string), p[5].(*gitanchor.Anchor))
 		})
 	}
 	if state != ThreadOpen && state != ThreadResolved && state != ThreadDeferred {
@@ -2007,7 +2156,7 @@ func (a CoordAccess) SetThreadState(threadID int64, state string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := a.requireThreadStateTx(tx, actor, threadID); err != nil {
+	if _, err := a.requireThreadSettleTx(tx, actor, threadID); err != nil {
 		return err
 	}
 	ts := now()
@@ -2015,8 +2164,14 @@ func (a CoordAccess) SetThreadState(threadID int64, state string) error {
 	if state == ThreadResolved {
 		resolved = ts
 	}
-	if _, err := tx.Exec(`UPDATE threads SET state=?,resolved_at=?,updated_at=? WHERE id=? AND state<>?`, state, resolved, ts, threadID, state); err != nil {
+	res, err := tx.Exec(`UPDATE threads SET state=?,resolved_at=?,updated_at=? WHERE id=? AND state<>?`, state, resolved, ts, threadID, state)
+	if err != nil {
 		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		if err := insertThreadEventTx(tx, threadID, ThreadEventState, a.Principal.Label, state, firstAnchor(anchor)); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -2114,6 +2269,9 @@ func (a CoordAccess) ThreadSummary(threadID int64) (ThreadSummary, bool, error) 
 }
 
 func (a CoordAccess) PutThreadSummary(summary ThreadSummary) (int, error) {
+	if err := refuseSecrets("body", summary.Body, "open_questions", summary.OpenQuestions); err != nil {
+		return 0, err
+	}
 	if a.Store != nil && a.Store.writer != nil {
 		return queueValue(a.Store, []any{a.Principal, a.AgentExternalID, a.publicOnly, summary}, func(d *Store, p []any) (int, error) {
 			return queuedCoordAccess(d, p).PutThreadSummary(p[3].(ThreadSummary))
@@ -2141,6 +2299,9 @@ func (a CoordAccess) PutThreadSummary(summary ThreadSummary) (int, error) {
 	}
 	if _, err := tx.Exec(`INSERT INTO thread_summaries(thread_id,revision,body,open_questions,covers_through_sequence,person,created_at)
 		VALUES(?,?,?,?,?,?,?)`, summary.ThreadID, next, summary.Body, summary.OpenQuestions, summary.CoversThrough, a.Principal.Label, at); err != nil {
+		return 0, err
+	}
+	if err := insertThreadEventTx(tx, summary.ThreadID, ThreadEventSummary, a.Principal.Label, "revision "+strconv.Itoa(next), summary.GitAnchor); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -2193,6 +2354,9 @@ func (a CoordAccess) ThreadOutcomes(threadID int64) ([]ThreadOutcome, error) {
 }
 
 func (a CoordAccess) PutThreadOutcome(outcome ThreadOutcome) error {
+	if err := refuseSecrets("note", outcome.Note, "ref_id", outcome.RefID); err != nil {
+		return err
+	}
 	if a.Store != nil && a.Store.writer != nil {
 		return queueWrite(a.Store, []any{a.Principal, a.AgentExternalID, a.publicOnly, outcome}, func(d *Store, p []any) error {
 			return queuedCoordAccess(d, p).PutThreadOutcome(p[3].(ThreadOutcome))
@@ -2228,10 +2392,16 @@ func (a CoordAccess) PutThreadOutcome(outcome ThreadOutcome) error {
 		outcome.ThreadID, outcome.Kind, outcome.RefID, state, outcome.Note, ts, decided); err != nil {
 		return err
 	}
+	if err := insertThreadEventTx(tx, outcome.ThreadID, ThreadEventOutcome, a.Principal.Label, outcomeEventData(outcome.Kind, outcome.RefID, state), outcome.GitAnchor); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
 func (a CoordAccess) CreateGroup(in GroupInput) (CoordRoom, error) {
+	if err := refuseSecrets("label", in.Label); err != nil {
+		return CoordRoom{}, err
+	}
 	if a.Store != nil && a.Store.writer != nil {
 		return queueValue(a.Store, []any{a.Principal, a.AgentExternalID, a.publicOnly, in}, func(d *Store, p []any) (CoordRoom, error) {
 			return queuedCoordAccess(d, p).CreateGroup(p[3].(GroupInput))
@@ -2334,7 +2504,14 @@ func (a CoordAccess) Recipients() ([]CoordRecipient, error) {
 	if actor == "" {
 		return nil, ErrCoordForbidden
 	}
-	roomRows, err := tx.Query(`SELECT room_key FROM coord_rooms ORDER BY room_key`)
+	// Nur Räume, in denen der Akteur selbst Mitglied ist: die Prüfung je Raum
+	// unten entscheidet weiter, aber die Arbeit wächst nicht mit den Räumen der
+	// ganzen Instanz, die ein Konto durch viele Gruppen aufblähen könnte.
+	roomRows, err := tx.Query(`SELECT room_key FROM coord_rooms WHERE room_key IN (
+		SELECT m.room_key FROM coord_room_memberships m
+		LEFT JOIN coord_agents agent ON agent.external_id=m.principal_id
+		WHERE m.left_at='' AND (m.principal_id IN (?,?) OR agent.principal_id=?)) ORDER BY room_key`,
+		actor, a.Principal.ID, a.Principal.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -2733,6 +2910,9 @@ func (a CoordAccess) Standing(roomKey string) ([]StandingInstruction, error) {
 }
 
 func (a CoordAccess) CreateStanding(in StandingInput) (int64, error) {
+	if err := refuseSecrets("body", in.Body); err != nil {
+		return 0, err
+	}
 	if a.Store != nil && a.Store.writer != nil {
 		return queueValue(a.Store, []any{a.Principal, a.AgentExternalID, a.publicOnly, in}, func(d *Store, p []any) (int64, error) {
 			return queuedCoordAccess(d, p).CreateStanding(p[3].(StandingInput))
@@ -2869,12 +3049,16 @@ func (a CoordAccess) validatePrivateRecipients(actor string, principals []string
 // projectRoomGate legt die Projektrolle über die Mitgliedschaft im Projektraum
 // (Spec 8.1, Koordination): ohne Rolle im Projekt gibt es den Raum nicht, der
 // Gast liest und schreibt (seine Beiträge gelten als Bitten), Agenten und Peers
-// zeigt der Raum erst ab member. DMs, Gruppen und Maschinenräume bleiben bei der
-// reinen Mitgliedschaft; ein Projekt-Owner liest keine fremden DMs. Mit tx wird
-// die Rolle in derselben Transaktion gelesen, sonst über den Store.
+// zeigt der Raum erst ab member. Ein Gast-Agent kommt aber nur noch über eine
+// frühere Anmeldung in den Raum (registerCoordAgent nimmt keine neuen auf). DMs,
+// Gruppen und Maschinenräume bleiben bei der reinen Mitgliedschaft; ein
+// Projekt-Owner liest keine fremden DMs. Mit tx wird die Rolle in derselben
+// Transaktion gelesen, sonst über den Store.
 //
-// Eine Remote ohne Projektzeile ist unbeansprucht; ihr Raum bleibt wie bisher
-// offen für Mitglieder des Raums, bis ein Owner sie beansprucht.
+// Eine Remote ohne Projektzeile ist unbeansprucht. Ihr Raum öffnet sich nur
+// Konten, die unter der Remote selbst gearbeitet haben (eigene Sessions oder
+// Einträge), und dem Instanz-Admin; sonst könnte jeder die Gespräche über ein
+// fremdes Repo mitlesen, bevor es jemand beansprucht.
 func (a CoordAccess) projectRoomGate(kind, roomKey string, res Resource, tx rowQuerier) error {
 	if kind != RoomProject || a.Store == nil {
 		return nil
@@ -2892,14 +3076,58 @@ func (a CoordAccess) projectRoomGate(kind, roomKey string, res Resource, tx rowQ
 	d := Decision{Allowed: matrixAllows(role, res, ActRead, Object{})}
 	if !d.Allowed {
 		d.Hidden, d.Reason = true, "no access to the project room"
-		if RoleRank(role.Role) == 0 && !a.projectClaimed(tx, project) {
-			d = Decision{Allowed: true, Reason: "unclaimed project"}
+		if !role.Any() && !a.projectClaimed(tx, project) && ok && a.workedUnder(tx, project, acct) {
+			d = Decision{Allowed: true, Reason: "unclaimed project, own work there"}
 		}
 	}
 	if a.Store.accessCfg().apply(a.Principal.ID, project, res, ActRead, d) {
 		return nil
 	}
 	return ErrCoordNotFound
+}
+
+// projectRoomPostGate is the one rule for writing in a project room, for the
+// browser, the API and every agent alike: the project role must hold room.post
+// (member and up). A guest reads the room (room.read, projectRoomGate) and
+// writes nothing, also through an agent that joined while a guest could still
+// register one; such a membership stays, and from the next write on it is held
+// to this rule. A guest's refusal counts in every access mode, like every other
+// write of a guest (strictDenial).
+func (a CoordAccess) projectRoomPostGate(roomKey string, tx rowQuerier) error {
+	acct, ok := accountNumericID(a.Principal.ID)
+	if !ok || a.Store == nil {
+		return ErrCoordForbidden
+	}
+	project := strings.TrimPrefix(roomKey, "project:")
+	var role RoleInfo
+	if tx != nil {
+		role = projectRoleTx(tx, project, acct)
+	} else {
+		role = a.Store.ProjectRole(project, a.Principal.ID)
+	}
+	d := Decision{Allowed: matrixAllows(role, ResRoom, ActPost, Object{})}
+	if !d.Allowed {
+		d.Reason, d.Strict = "role may not post in the project room", strictDenial(role, ResRoom, ActPost)
+		// A remote nobody claimed has no roles: its room is open to whoever worked
+		// under it (the same exception as in projectRoomGate).
+		if !role.Any() && !a.projectClaimed(tx, project) && a.workedUnder(tx, project, acct) {
+			d = Decision{Allowed: true, Reason: "unclaimed project, own work there"}
+		}
+	}
+	if a.Store.accessCfg().apply(a.Principal.ID, project, ResRoom, ActPost, d) {
+		return nil
+	}
+	return ErrCoordForbidden
+}
+
+// workedUnder: the account has sessions or entries of its own under the
+// remote, or is the instance admin.
+func (a CoordAccess) workedUnder(tx rowQuerier, project string, acct int64) bool {
+	q := tx
+	if q == nil {
+		q = a.Store.db
+	}
+	return ownWorkUnderTx(q, project, acct)
 }
 
 func (a CoordAccess) projectClaimed(tx rowQuerier, project string) bool {
@@ -2948,3 +3176,29 @@ func validateRequestLinkTx(tx *sql.Tx, roomKey, linkID string) error {
 // that belongs to another project, so a link cannot probe which request ids
 // exist elsewhere.
 var errLinkedRequestNotFound = errors.New("linked request not found")
+
+// withoutSender drops the sender from a list of addressees: asking yourself is
+// no question, and an attention item for the asker would only pile up in their
+// own inbox.
+func withoutSender(members []string, sender string) []string {
+	var out []string
+	for _, m := range members {
+		if strings.TrimSpace(m) != sender {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// defaultAgentRecipient is whom a question of an agent reaches when it names
+// nobody: the person the agent works for. A human sender gets none, there the
+// composer asks who it is for.
+func (a CoordAccess) defaultAgentRecipient(actor string) (string, bool) {
+	if a.authorKind() != AuthorAgent || a.Principal.ID == actor {
+		return "", false
+	}
+	if _, err := parsePersonPrincipalID(a.Principal.ID); err != nil {
+		return "", false
+	}
+	return a.Principal.ID, true
+}

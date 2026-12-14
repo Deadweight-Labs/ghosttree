@@ -7,12 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/knref"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 const usageCmdUsage = `usage: ctx usage --db <path> [--days 30] [--limit 50]
        ctx usage --db <path> --tools [--prefix mcp__ghosttree__]
        ctx usage --db <path> --relevance [--sample 200]
+       ctx usage tools|deliveries|signals [--since YYYY-MM-DD] [--project P] [--json]   (reports from the server; see ctx usage tools -h)
 
 List active knowledge that has not been delivered or hit within the given
 window, least used first. This is the basis for deciding whether the bootstrap
@@ -28,6 +30,9 @@ as the first of its session and by the account that typed it, because the
 language gate counts the session text of that account only.`
 
 func cmdUsage(args []string, stdout io.Writer) int {
+	if code, handled := cmdUsageReport(args, stdout); handled {
+		return code
+	}
 	fs := flag.NewFlagSet("usage", flag.ContinueOnError)
 	fs.SetOutput(stdout)
 	dbPath := fs.String("db", "", "path to the ghosttree database")
@@ -114,14 +119,14 @@ func cmdUsage(args []string, stdout io.Writer) int {
 		}
 		hits, lastUsed, err := st.KnowledgeUsage(k.ID)
 		if err != nil {
-			fmt.Fprintf(stdout, "usage for %d: %v\n", k.ID, err)
+			fmt.Fprintf(stdout, "usage for %s: %v\n", knref.Format(k.ID), err)
 			return 1
 		}
 		if lastUsed == "" {
 			lastUsed = "never"
 		}
-		fmt.Fprintf(stdout, "  #%d [%s|%s] %s — %d hits, last %s\n",
-			k.ID, k.Type, k.Confidence, k.Title, hits, lastUsed)
+		fmt.Fprintf(stdout, "  %s [%s|%s] %s — %d hits, last %s\n",
+			knref.Format(k.ID), k.Type, k.Confidence, k.Title, hits, lastUsed)
 	}
 	return 0
 }

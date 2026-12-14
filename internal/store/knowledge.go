@@ -10,29 +10,44 @@ import (
 	"unicode"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/activation"
+	"github.com/Deadweight-Labs/ghosttree/internal/gitanchor"
+	"github.com/Deadweight-Labs/ghosttree/internal/originctx"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 )
 
 type Knowledge struct {
-	ID             int64           `json:"id"`
-	Type           string          `json:"type"` // pitfall|decision|note|plan
-	Title          string          `json:"title"`
-	Body           string          `json:"body"`
-	Scope          scope.Axes      `json:"scope"`
-	Activation     activation.Rule `json:"activation,omitempty"`
-	Confidence     string          `json:"confidence"`              // quarantined|staged|trusted|verified
-	Status         string          `json:"status"`                  // active|stale|deprecated|superseded
-	Origin         string          `json:"origin"`                  // agent|distilled|human
-	SupersededBy   int64           `json:"superseded_by,omitempty"` // 0 = not superseded
-	Person         string          `json:"person"`
-	ConfirmedBy    string          `json:"confirmed_by,omitempty"`
-	LastModifiedBy string          `json:"last_modified_by,omitempty"`
-	Harness        string          `json:"harness,omitempty"`
-	SessionRef     string          `json:"session_ref,omitempty"`
+	ID           int64           `json:"id"`
+	Type         string          `json:"type"` // pitfall|decision|note|plan
+	Title        string          `json:"title"`
+	Body         string          `json:"body"`
+	Scope        scope.Axes      `json:"scope"`
+	Activation   activation.Rule `json:"activation,omitempty"`
+	Confidence   string          `json:"confidence"`              // quarantined|staged|trusted|verified
+	Status       string          `json:"status"`                  // active|stale|deprecated|superseded
+	Origin       string          `json:"origin"`                  // agent|distilled|human
+	SupersededBy int64           `json:"superseded_by,omitempty"` // 0 = not superseded
+	Person       string          `json:"person"`
+	// Author is the writer with the role they hold in the project today
+	// ("mia, member"). It is derived when an entry is read through the access
+	// view and never stored; a client shows it next to the text so that a reader
+	// can tell who wrote it and with what standing.
+	Author         string `json:"author,omitempty"`
+	ConfirmedBy    string `json:"confirmed_by,omitempty"`
+	LastModifiedBy string `json:"last_modified_by,omitempty"`
+	Harness        string `json:"harness,omitempty"`
+	SessionRef     string `json:"session_ref,omitempty"`
 	// AuthorID is the writing account, set by the server from the token and never
 	// read from a request. It is stored in knowledge_authors; zero means legacy
 	// or distilled.
 	AuthorID int64 `json:"-"`
+	// ShareOrgIDs sind beim Anlegen die Orgs, an die der Eintrag mit
+	// Maschinen-Scope gleich freigegeben werden soll. Der Server setzt sie aus
+	// der Anfrage; sie werden nicht gespeichert (die Freigabe steht in
+	// machine_entry_shares).
+	ShareOrgIDs []int64 `json:"-"`
+	// SharedWith nennt auf der Detailansicht eines Eintrags mit Maschinen-Scope
+	// die Orgs, an die er freigegeben ist (soweit der Betrachter sie kennen darf).
+	SharedWith []string `json:"shared_with,omitempty"`
 	// ObservedAt is when the entry was seen; CreatedAt is when it was written
 	// down. For anything a person or an agent typed the two coincide. For a
 	// distilled entry they do not, and the difference is what tells a reader
@@ -53,6 +68,20 @@ type Knowledge struct {
 	// Explanation is the agent's "Kurz erklärt" text, sent when an entry is
 	// written. The server stores it beside the entry; reads never fill it.
 	Explanation string `json:"explanation,omitempty"`
+	// Match is set by a search and only when the embedding found the entry
+	// alone, as MatchSemantic. A hit of the full-text index leaves it empty,
+	// which is also how every other read leaves it.
+	Match string `json:"match,omitempty"`
+	// GitAnchor ist der Git-Stand, an dem diese Fassung geschrieben wurde
+	// (REQ-597). Beim Schreiben setzt ihn der Server aus dem Header des Clients,
+	// nie aus dem Body; beim Lesen füllt ihn scanKnowledge. nil heißt: ohne
+	// Anker geschrieben.
+	GitAnchor *gitanchor.Anchor `json:"git_anchor,omitempty"`
+	// OriginContext ist der Entstehungskontext dieser Fassung (REQ-600): Zeit,
+	// Session und die Bereiche, in denen sie bis dahin gearbeitet hat. Beim
+	// Schreiben setzt ihn der Server aus der Session des Clients, nie aus dem
+	// Body; beim Lesen füllt ihn scanKnowledge. nil heißt: nicht ermittelbar.
+	OriginContext *originctx.Context `json:"origin_context,omitempty"`
 }
 
 // KnowledgeProvenance is the compact attribution shared by every read view.
@@ -108,7 +137,11 @@ func ftsQuery(q string) string {
 	return strings.Join(terms, " OR ")
 }
 
-// searchTerms keeps the words of a query that carry intent.
+// maxSearchTerms is how many words of a query count. A query of hundreds of
+// words is an OR over the whole index; the first words carry the intent.
+const maxSearchTerms = 20
+
+// searchTerms keeps the words of a query that carry intent, at most maxSearchTerms.
 func searchTerms(q string) []string {
 	var terms []string
 	for f := range strings.FieldsSeq(strings.ToLower(q)) {
@@ -117,6 +150,9 @@ func searchTerms(q string) []string {
 			continue
 		}
 		terms = append(terms, f)
+		if len(terms) == maxSearchTerms {
+			break
+		}
 	}
 	return terms
 }
@@ -235,18 +271,28 @@ func withKnowledgeDefaults(k Knowledge) Knowledge {
 }
 
 func insertKnowledgeTx(tx *sql.Tx, k Knowledge) (int64, error) {
+	if err := refuseSecrets("title", k.Title, "body", k.Body); err != nil {
+		return 0, err
+	}
+	if k.Scope.Project != "" && len(k.ShareOrgIDs) > 0 {
+		return 0, fmt.Errorf("%w: an entry with a project is seen through the project; machine sharing is only for entries without one", ErrInvalidInput)
+	}
 	ts := now()
 	if k.ObservedAt == "" {
 		// Nobody is reporting an older sighting here: the writer is looking at
 		// the thing as they write it.
 		k.ObservedAt = ts
 	}
+	anchorID, originID, err := insertWriteMetaTx(tx, k.GitAnchor, k.OriginContext)
+	if err != nil {
+		return 0, err
+	}
 	res, err := tx.Exec(`INSERT INTO knowledge(type, title, body, project, branch, machine,
-		confidence, status, origin, superseded_by, person, confirmed_by, last_modified_by, harness, session_ref, observed_at, created_at, updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		confidence, status, origin, superseded_by, person, confirmed_by, last_modified_by, harness, session_ref, observed_at, created_at, updated_at, anchor_id, origin_id)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		k.Type, k.Title, k.Body, k.Scope.Project, k.Scope.Branch, k.Scope.Machine,
 		k.Confidence, k.Status, k.Origin, k.SupersededBy,
-		k.Person, k.ConfirmedBy, k.Person, k.Harness, k.SessionRef, k.ObservedAt, ts, ts)
+		k.Person, k.ConfirmedBy, k.Person, k.Harness, k.SessionRef, k.ObservedAt, ts, ts, anchorID, originID)
 	if err != nil {
 		return 0, err
 	}
@@ -257,8 +303,14 @@ func insertKnowledgeTx(tx *sql.Tx, k Knowledge) (int64, error) {
 	if _, err := tx.Exec(`INSERT INTO search_documents(kind,domain_id,title,body,project,branch,machine) VALUES('knowledge',?,?,?,?,?,?)`, id, k.Title, k.Body, k.Scope.Project, k.Scope.Branch, k.Scope.Machine); err != nil {
 		return 0, err
 	}
-	if err := recordAuthorTx(tx, id, authorForWriteTx(tx, k.AuthorID, k.Person, k.Origin, k.SessionRef)); err != nil {
+	author := authorForWriteTx(tx, k.AuthorID, k.Person, k.Origin, k.SessionRef)
+	if err := recordAuthorTx(tx, id, author); err != nil {
 		return 0, err
+	}
+	if k.Scope.Machine != "" && len(k.ShareOrgIDs) > 0 {
+		if err := insertEntryShareTx(tx, EntryKnowledge, id, k.Scope.Machine, k.ShareOrgIDs, author); err != nil {
+			return 0, err
+		}
 	}
 	for _, pattern := range k.Activation.Paths {
 		if _, err := tx.Exec(`INSERT INTO instruction_activation_path(knowledge_id,pattern) VALUES(?,?)`, id, pattern); err != nil {
@@ -340,10 +392,50 @@ func (s *Store) UpdateKnowledge(id int64, patch map[string]string) error {
 // The author remains on the live entry, while the authenticated editor is
 // recorded both on the new head and on the archived version it replaced.
 func (s *Store) UpdateKnowledgeBy(id int64, patch map[string]string, editor string) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{id, patch, editor}, func(d *Store, p []any) error {
+			return d.updateKnowledge(p[0].(int64), p[1].(map[string]string), p[2].(string), false)
+		})
+	}
+	return s.updateKnowledge(id, patch, editor, false)
+}
+
+// UpdateKnowledgeFromWeb is UpdateKnowledgeBy for an edit in the web interface
+// (REQ-597). A new wording written there has no anchor, and it is marked as Web
+// instead: the origin of the new revision says where it came from, and the
+// absence of a commit is then a fact and not a gap.
+func (s *Store) UpdateKnowledgeFromWeb(id int64, patch map[string]string, editor string) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{id, patch, editor}, func(d *Store, p []any) error {
+			return d.updateKnowledge(p[0].(int64), p[1].(map[string]string), p[2].(string), true)
+		})
+	}
+	return s.updateKnowledge(id, patch, editor, true)
+}
+
+// refuseChangedKnowledgeText checks the title and the body of an edit, and only
+// the one that differs from what is stored: an entry written before the check
+// existed stays editable in its other parts.
+func (s *Store) refuseChangedKnowledgeText(id int64, patch map[string]string) error {
+	title, hasTitle := patch["title"]
+	body, hasBody := patch["body"]
+	if !hasTitle && !hasBody {
+		return nil
+	}
+	var stored struct{ title, body string }
+	// A missing row is the update's own error to report.
+	_ = s.db.QueryRow(`SELECT title, body FROM knowledge WHERE id=?`, id).Scan(&stored.title, &stored.body)
+	return refuseSecretsChanged(map[string]string{"title": stored.title, "body": stored.body}, "title", title, "body", body)
+}
+
+func (s *Store) updateKnowledge(id int64, patch map[string]string, editor string, web bool) error {
 	for col := range patch {
 		if !patchable[col] {
 			return fmt.Errorf("field %q is not patchable", col)
 		}
+	}
+	if err := s.refuseChangedKnowledgeText(id, patch); err != nil {
+		return err
 	}
 	var sets []string
 	var args []any
@@ -356,16 +448,22 @@ func (s *Store) UpdateKnowledgeBy(id int64, patch map[string]string, editor stri
 	if len(sets) == 0 && patch["superseded_by"] == "" {
 		return nil
 	}
-	if s.writer != nil {
-		return queueWrite(s, []any{id, patch, editor}, func(d *Store, p []any) error {
-			return d.UpdateKnowledgeBy(p[0].(int64), p[1].(map[string]string), p[2].(string))
-		})
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := updateKnowledgeTx(tx, id, patch, sets, args, editor, web); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// updateKnowledgeTx is the body of updateKnowledge inside a transaction of the
+// caller's, so that a change of an entry can be one step with others (the
+// release record of REQ-95). sets and args are the column assignments the
+// caller built from the patch.
+func updateKnowledgeTx(tx *sql.Tx, id int64, patch map[string]string, sets []string, args []any, editor string, web bool) error {
 	ts := now()
 	if err := archiveKnowledgeTx(tx, id, editor, ts); err != nil {
 		return err
@@ -390,6 +488,39 @@ func (s *Store) UpdateKnowledgeBy(id int64, patch map[string]string, editor stri
 	}
 	sets = append(sets, "updated_at = ?")
 	args = append(args, ts)
+	// Eine inhaltlich neue Fassung ohne eigenen Anker (Web-Bearbeitung) behält
+	// den alten nicht: der Anker beschriebe sonst einen Code-Stand, auf dem
+	// dieser Text nie geschrieben wurde. Der alte steht in der Historie.
+	_, newTitle := patch["title"]
+	_, newBody := patch["body"]
+	_, newType := patch["type"]
+	if newTitle || newBody || newType {
+		// A text nobody has reviewed does not carry the review of the one it
+		// replaces: verified goes back to staged, unless the editor is the one who
+		// confirmed it or the patch sets the judgement itself.
+		if _, judges := patch["confidence"]; !judges {
+			var cur struct{ title, body, typ, confidence, confirmedBy string }
+			if err := tx.QueryRow(`SELECT title, body, type, confidence, confirmed_by FROM knowledge WHERE id=?`, id).
+				Scan(&cur.title, &cur.body, &cur.typ, &cur.confidence, &cur.confirmedBy); err != nil {
+				return err
+			}
+			changed := (newTitle && patch["title"] != cur.title) || (newBody && patch["body"] != cur.body) || (newType && patch["type"] != cur.typ)
+			if changed && cur.confidence == "verified" && (editor == "" || editor != cur.confirmedBy) {
+				sets = append(sets, "confidence = ?", "confirmed_by = ''")
+				args = append(args, "staged")
+			}
+		}
+		if web {
+			originID, err := insertOriginTx(tx, &originctx.Context{Via: originctx.ViaWeb})
+			if err != nil {
+				return err
+			}
+			sets = append(sets, "anchor_id = NULL", "origin_id = ?")
+			args = append(args, originID)
+		} else {
+			sets = append(sets, "anchor_id = NULL", "origin_id = NULL")
+		}
+	}
 	if editor != "" {
 		sets = append(sets, "last_modified_by = ?")
 		args = append(args, editor)
@@ -402,7 +533,18 @@ func (s *Store) UpdateKnowledgeBy(id int64, patch map[string]string, editor stri
 		FROM knowledge k WHERE search_documents.kind='knowledge' AND search_documents.domain_id=k.id AND k.id=?`, id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
+}
+
+// patchColumns turns a patch into the assignments of an update.
+func patchColumns(patch map[string]string) (sets []string, args []any) {
+	for _, col := range []string{"type", "title", "body", "confidence", "status", "origin", "observed_at", "confirmed_by"} {
+		if v, ok := patch[col]; ok {
+			sets = append(sets, col+" = ?")
+			args = append(args, v)
+		}
+	}
+	return sets, args
 }
 
 // markSupersededTx sets an entry and everything it had superseded before to
@@ -440,12 +582,16 @@ type KnowledgeVersion struct {
 	Person      string `json:"person"`
 	ChangedBy   string `json:"changed_by"`
 	ChangedAt   string `json:"changed_at"`
+	// GitAnchor ist der Anker, den diese Fassung hatte, als sie galt.
+	GitAnchor *gitanchor.Anchor `json:"git_anchor,omitempty"`
 }
 
 func archiveKnowledgeTx(tx *sql.Tx, id int64, editor, changedAt string) error {
+	// Der Anker wandert mit der Fassung in die Historie (anchor_id wird kopiert,
+	// die Anker-Zeile bleibt unberührt).
 	_, err := tx.Exec(`INSERT INTO knowledge_versions
-		(knowledge_id,type,title,body,person,changed_by,changed_at)
-		SELECT id,type,title,body,person,?,? FROM knowledge WHERE id=?`,
+		(knowledge_id,type,title,body,person,changed_by,changed_at,anchor_id,origin_id)
+		SELECT id,type,title,body,person,?,?,anchor_id,origin_id FROM knowledge WHERE id=?`,
 		editor, changedAt, id)
 	return err
 }
@@ -454,8 +600,9 @@ func (s *Store) KnowledgeHistory(id int64) ([]KnowledgeVersion, error) {
 	if s.reader != nil {
 		return s.reader.KnowledgeHistory(id)
 	}
-	rows, err := s.db.Query(`SELECT id,knowledge_id,type,title,body,person,changed_by,changed_at
-		FROM knowledge_versions WHERE knowledge_id=? ORDER BY changed_at DESC, id DESC`, id)
+	rows, err := s.db.Query(`SELECT v.id,v.knowledge_id,v.type,v.title,v.body,v.person,v.changed_by,v.changed_at,`+anchorRowCols+`
+		FROM knowledge_versions v LEFT JOIN git_anchors a ON a.id=v.anchor_id
+		WHERE v.knowledge_id=? ORDER BY v.changed_at DESC, v.id DESC`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -463,10 +610,13 @@ func (s *Store) KnowledgeHistory(id int64) ([]KnowledgeVersion, error) {
 	var out []KnowledgeVersion
 	for rows.Next() {
 		var v KnowledgeVersion
+		var commit, branch, mb, at sql.NullString
+		var dirty, pr sql.NullInt64
 		if err := rows.Scan(&v.ID, &v.KnowledgeID, &v.Type, &v.Title, &v.Body,
-			&v.Person, &v.ChangedBy, &v.ChangedAt); err != nil {
+			&v.Person, &v.ChangedBy, &v.ChangedAt, &commit, &branch, &mb, &dirty, &pr, &at); err != nil {
 			return nil, err
 		}
+		v.GitAnchor = scanAnchor(commit, branch, mb, dirty, pr, at)
 		out = append(out, v)
 	}
 	return out, rows.Err()
@@ -616,14 +766,14 @@ func (s *Store) KnowledgeForProject(project string) ([]Knowledge, error) {
 	return s.scanKnowledge(rows)
 }
 
-// SearchKnowledge matches only the axes the caller set.
+// SearchKnowledge matches only the axes the caller set. With an embedding
+// server configured it is a hybrid search (see SearchKnowledgeWith); without
+// one it is the full-text search alone.
 func (s *Store) SearchKnowledge(q string, filter scope.Axes, limit int, viewer ...SessionViewer) ([]Knowledge, error) {
 	if s.reader != nil {
 		return s.reader.SearchKnowledge(q, filter, limit, viewer...)
 	}
-	where, args := filter.FilterWhere()
-	where, args = withGlobalScope(where, args, "k", viewer)
-	return s.searchKnowledge(q, where, args, limit)
+	return s.searchKnowledgeWith(q, KnowledgeSearch{Axes: filter, Limit: limit, Viewer: firstViewer(viewer)})
 }
 
 // SearchAllKnowledge is the operator view, including entries hidden from
@@ -632,20 +782,7 @@ func (s *Store) SearchAllKnowledge(q string, filter scope.Axes, limit int, viewe
 	if s.reader != nil {
 		return s.reader.SearchAllKnowledge(q, filter, limit, viewer...)
 	}
-	where, args := filter.FilterWhere()
-	where, args = withGlobalScope(where, args, "k", viewer)
-	if limit <= 0 {
-		limit = 50
-	}
-	args = append([]any{ftsQuery(q)}, args...)
-	args = append(args, limit)
-	rows, err := s.db.Query(`SELECT `+prefix(knowledgeCols, "k.")+`
-		FROM knowledge_fts f JOIN knowledge k ON k.id=f.rowid
-		WHERE knowledge_fts MATCH ? AND `+where+` ORDER BY f.rank LIMIT ?`, args...)
-	if err != nil {
-		return nil, err
-	}
-	return s.scanKnowledge(rows)
+	return s.searchKnowledgeWith(q, KnowledgeSearch{Axes: filter, Operator: true, Limit: limit, Viewer: firstViewer(viewer)})
 }
 
 // SearchKnowledgeForContext searches the same union a session reads: global,
@@ -655,31 +792,7 @@ func (s *Store) SearchKnowledgeForContext(q string, ax scope.Axes, limit int, vi
 	if s.reader != nil {
 		return s.reader.SearchKnowledgeForContext(q, ax, limit, viewer...)
 	}
-	where, args := ax.UnionWhere()
-	where, args = withGlobalScope(where, args, "k", viewer)
-	return s.searchKnowledge(q, where, args, limit)
-}
-
-func (s *Store) searchKnowledge(q, where string, args []any, limit int) ([]Knowledge, error) {
-	if limit <= 0 {
-		limit = 20
-	}
-	args = append([]any{ftsQuery(q)}, args...)
-	args = append(args, limit)
-	rows, err := s.db.Query(`SELECT `+prefix(knowledgeCols, "k.")+`
-		FROM knowledge_fts f JOIN knowledge k ON k.id = f.rowid
-		WHERE knowledge_fts MATCH ? AND `+where+`
-		  AND k.status = 'active' AND k.confidence != 'quarantined'
-		ORDER BY f.rank LIMIT ?`, args...)
-	if err != nil {
-		return nil, err
-	}
-	ks, err := s.scanKnowledge(rows)
-	if err != nil {
-		return nil, err
-	}
-	s.recordKnowledgeSearchHit(ks)
-	return ks, nil
+	return s.searchKnowledgeWith(q, KnowledgeSearch{Axes: ax, Union: true, Limit: limit, Viewer: firstViewer(viewer)})
 }
 
 // prefix qualifies a column list with a table alias.
@@ -728,6 +841,12 @@ func (s *Store) scanKnowledge(rows *sql.Rows) ([]Knowledge, error) {
 			return nil, err
 		}
 		sort.Strings(out[i].Activation.Paths)
+	}
+	if err := s.attachKnowledgeOrigins(out); err != nil {
+		return nil, err
+	}
+	if err := s.attachKnowledgeAnchors(out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

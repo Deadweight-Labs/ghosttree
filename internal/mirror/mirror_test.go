@@ -99,6 +99,17 @@ func TestEveryFileSaysItIsAProjection(t *testing.T) {
 	}
 }
 
+// INDEX.md nennt beide beschreibbaren Verzeichnisse und wie man sie
+// veröffentlicht: der Spiegel schreibt dort nie.
+func TestIndexNamesTheWritableWorktrees(t *testing.T) {
+	index := docsByPath(Build(sampleInput()))["INDEX.md"]
+	for _, want := range []string{"`edit/`", "ctx doc push", "`workflows/`", "ctx workflow pull", "ctx workflow push"} {
+		if !strings.Contains(index, want) {
+			t.Errorf("INDEX.md lacks %q", want)
+		}
+	}
+}
+
 // Die Scope-Vereinigung ist die Antwort auf "was weiss ein Agent hier". Jede
 // Achse muss darin vorkommen, sonst ist der Spiegel ein Ausschnitt, der sich
 // wie das Ganze liest.
@@ -145,7 +156,7 @@ func TestIndexIsAnInventoryThatDoesNotPretendToBeComplete(t *testing.T) {
 		}
 	}
 	// Wo mehr liegt, muss dastehen — sonst liest sich der Auszug wie das Ganze.
-	for _, want := range []string{"context_sessions", "context_search", "request_get", "sees more"} {
+	for _, want := range []string{"context_search action=sessions", "context_search", "request action=get", "sees more"} {
 		if !strings.Contains(index, want) {
 			t.Errorf("INDEX.md does not say where more is to be had (%q):\n%s", want, index)
 		}
@@ -243,7 +254,7 @@ func TestIndexShowsTheWayThatWorksWithoutTheTool(t *testing.T) {
 func TestBacklinksAreDerivedFromMentionsAndSaySo(t *testing.T) {
 	got := docsByPath(Build(sampleInput()))
 	mentioned := got["knowledge/decision/43-ausloeser-sind-der-hauptkanal.md"]
-	if !strings.Contains(mentioned, "#42") {
+	if !strings.Contains(mentioned, "KN-42") {
 		t.Errorf("entry 43 is mentioned by 42 and must say so:\n%s", mentioned)
 	}
 	if !strings.Contains(mentioned, "derived from mentions") {
@@ -294,7 +305,7 @@ func TestPainsAreMirroredByStateWithEdgesAndEvidenceButNoNotesOrSessions(t *test
 	if !ok {
 		t.Fatalf("no pain file: %v", got)
 	}
-	for _, want := range []string{"# PAIN-7 Reading only works whole", "Remaining: search still reads whole", "Every read returns all text.", "- REQ-177 Ein offener Faden", "- #42 Null Treffer", "https://example.test/issue/1", "commit: abc123"} {
+	for _, want := range []string{"# PAIN-7 Reading only works whole", "Remaining: search still reads whole", "Every read returns all text.", "- REQ-177 Ein offener Faden", "- KN-42 Null Treffer", "https://example.test/issue/1", "commit: abc123"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("pain file lacks %q:\n%s", want, body)
 		}
@@ -323,5 +334,55 @@ func TestTheMirrorHasNoPainsDirectoryWithoutPains(t *testing.T) {
 	}
 	if strings.Contains(docsByPath(Build(sampleInput()))["INDEX.md"], "pains/") {
 		t.Error("index names pains although there are none")
+	}
+}
+
+// Knowledge is written KN-42 now; a bare #42 is a pull request on a code host. Both
+// still count as a mention, and a longer number does not.
+func TestBacklinksReadKNAndTheOldHash(t *testing.T) {
+	in := sampleInput()
+	in.Knowledge = append(in.Knowledge,
+		store.Knowledge{ID: 50, Type: "note", Title: "Neu", Body: "siehe KN-43 und KN-4300.", Confidence: "trusted", Status: "active", Scope: scope.Axes{Project: "github.com/x/y"}},
+		store.Knowledge{ID: 51, Type: "note", Title: "Alt", Body: "siehe #43.", Confidence: "trusted", Status: "active", Scope: scope.Axes{Project: "github.com/x/y"}},
+		store.Knowledge{ID: 52, Type: "note", Title: "Fern", Body: "siehe KN-430 und #4300.", Confidence: "trusted", Status: "active", Scope: scope.Axes{Project: "github.com/x/y"}})
+	got := Build(in)
+	var body string
+	for _, d := range got {
+		if strings.HasPrefix(d.Path, "knowledge/decision/43-") {
+			body = d.Body
+		}
+	}
+	if body == "" {
+		t.Fatal("entry 43 is not mirrored")
+	}
+	for _, want := range []string{"- KN-50 Neu", "- KN-51 Alt"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("entry 43 lacks the backlink %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "KN-52") {
+		t.Errorf("KN-430 and #4300 are not mentions of 43:\n%s", body)
+	}
+}
+
+func TestPathPartsFromTheServerCannotLeaveTheMirror(t *testing.T) {
+	in := sampleInput()
+	in.Knowledge = append(in.Knowledge, store.Knowledge{ID: 900, Type: "../../../.claude/commands", Title: "x", Confidence: "trusted", Status: "active"})
+	in.Pains = append(in.Pains, PainView{Pain: pain.Pain{ID: 901, State: "../../../../.claude/agents", Title: "y", Project: "github.com/x/y"}},
+		PainView{Pain: pain.Pain{ID: 902, State: "a/b", Title: "z"}}, PainView{Pain: pain.Pain{ID: 903, State: "", Title: "z"}})
+	for _, d := range Build(in) {
+		if strings.Contains(d.Path, "..") || strings.HasPrefix(d.Path, "/") || strings.Count(d.Path, "/") > 2 {
+			t.Fatalf("path leaves its place: %q", d.Path)
+		}
+	}
+	docs := docsByPath(Build(in))
+	for _, want := range []string{"knowledge/other/900-x.md", "pains/other/PAIN-901-y.md", "pains/other/PAIN-902-z.md", "pains/other/PAIN-903-z.md"} {
+		if _, ok := docs[want]; !ok {
+			t.Fatalf("missing %s in %v", want, docs)
+		}
+	}
+	// Ehrliche Werte bleiben, wie sie sind.
+	if _, ok := docs["knowledge/pitfall/42-null-treffer-sehen-aus-wie-gibt-es-nicht.md"]; !ok {
+		t.Fatalf("an honest type was changed: %v", docs)
 	}
 }

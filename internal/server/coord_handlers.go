@@ -2,6 +2,8 @@ package server
 
 import (
 	"errors"
+	"fmt"
+	"github.com/Deadweight-Labs/ghosttree/internal/actor"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,14 +31,21 @@ func writeCoordAccessError(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusNotFound, "coordination target not found")
 	case errors.Is(err, store.ErrCoordForbidden):
 		writeErr(w, http.StatusForbidden, "coordination target forbidden")
+	case errors.Is(err, store.ErrCoordOriginConflict):
+		writeErr(w, http.StatusConflict, "origin_event_id is already used by another message")
 	case errors.Is(err, store.ErrCoordUnknownRecipient):
 		// Fester Text: die Antwort darf die geprüfte Id nicht zurückgeben.
 		writeErr(w, http.StatusBadRequest, "coordination recipient is not available")
+	case errors.Is(err, store.ErrCoordBodyTooLong):
+		writeCoded(w, http.StatusRequestEntityTooLarge, "body_too_long", fmt.Sprintf("the message body is too long: at most %d bytes", store.CoordMaxBody))
 	case errors.Is(err, store.ErrCoordAmbiguousMention):
 		// Only members reach this: a guest never gets an error for a name.
 		writeErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, store.ErrBroadcastLimited):
 		writeErr(w, http.StatusTooManyRequests, err.Error())
+	case errors.Is(err, store.ErrCoordRateLimited):
+		w.Header().Set("Retry-After", "60")
+		writeCoded(w, http.StatusTooManyRequests, "rate_limited", err.Error())
 	case errors.Is(err, store.ErrInvalidAttentionAction), errors.Is(err, store.ErrAttentionRecipientRequired):
 		writeErr(w, http.StatusBadRequest, "invalid coordination attention action")
 	case errors.Is(err, store.ErrAttentionClosed):
@@ -164,12 +173,40 @@ func (a *api) sendCoordMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Explanation = ""
-	id, err := a.coordAccess(r, in.SenderExternalID).Send(in)
+	// Antwortvorschläge gehören zu einer Frage an Menschen. Sie werden vor dem
+	// Senden geprüft: eine ungültige Liste lässt die Frage nicht halb entstehen.
+	options, err := store.CleanAnswerOptions(in.Options)
+	if err != nil {
+		writeRequestError(w, err)
+		return
+	}
+	if len(options) > 0 && in.Intent != store.IntentQuestion {
+		writeCoded(w, http.StatusBadRequest, "options_not_allowed", "answer options go with a question: set intent to question, or drop the options")
+		return
+	}
+	in.Options = nil
+	// Nie aus dem Body: nur der Header trägt einen gemessenen Stand.
+	in.GitAnchor = anchorFromRequest(r)
+	in.OriginContext = a.originFor(r, "")
+	id, created, err := a.coordAccess(r, in.SenderExternalID).SendNew(in)
 	if err != nil {
 		writeCoordAccessError(w, err)
 		return
 	}
+	if !created {
+		// Eine Wiederholung gehört dem, der sie zuerst gesendet hat: weder
+		// Erklärung noch Optionen noch Zustellstatus werden nachträglich
+		// an die vorhandene Nachricht gehängt.
+		writeJSON(w, 200, map[string]int64{"id": id})
+		return
+	}
 	a.saveExplanation(explain.KindQuestion, id, explanation)
+	a.stampActor(r, actor.Message, id, 0)
+	if len(options) > 0 {
+		if err := a.st.SaveAnswerOptions(store.AnswerOnMessage, id, options); err != nil {
+			a.logger.Warn("answer_options_not_stored", "message", id, "error", err.Error())
+		}
+	}
 	// Gespeichert ist der einzige Zustand, den dieser Aufruf belegen kann.
 	// Alles Weitere setzt der Adapter, wenn er es beobachtet.
 	if err := a.coordAccess(r, in.SenderExternalID).MarkDelivery(id, store.DeliveryStored); err != nil {
@@ -208,7 +245,7 @@ func (a *api) coordInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	after, _ := strconv.ParseInt(q.Get("after"), 10, 64)
-	limit, _ := strconv.Atoi(q.Get("limit"))
+	limit := intParam(r, "limit", 0)
 	access := a.coordAccess(r, asker)
 	if publicOnly {
 		access = a.st.CoordinationPublicFor(principalOf(r))
@@ -245,16 +282,25 @@ func (a *api) registerCoordAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Ein Projektraum gehört zu einem Projekt: eine fremde Remote gibt es für
-	// diesen Aufrufer nicht, eine unbekannte wird wie bei jedem Schreiben
-	// zugeordnet.
+	// diesen Aufrufer nicht. Eine unbekannte wird hier NICHT angelegt: dem Raum
+	// beizutreten (auch vor dem Lesen, ctx coord inbox) ist keine Arbeit am
+	// Projekt. Ein Projekt entsteht durch ausdrückliches Anlegen oder durch
+	// eine Session oder geschriebenen Inhalt (REQ-623, PAIN-67).
 	if project, ok := strings.CutPrefix(in.RoomKey, "project:"); ok {
-		if !a.gateProject(w, r, project) {
+		if !a.gateKnownProject(w, r, project) {
 			return
 		}
 		// Org-Mitgliedschaft allein genügt nicht: in den Projektraum kommt nur,
 		// wer im Projekt eine Rolle hat (Gast aufwärts). Eine noch
 		// unbeanspruchte Remote bleibt offen (Matrix und Decide).
 		if denyAccess(w, a.access(r).Check(strings.TrimSpace(project), store.ResRoom, store.ActCreate, store.Object{})) {
+			return
+		}
+		// Posten im Projektraum gibt die Matrix erst ab member (ResRoom Post), und
+		// die Weboberfläche zeigt dem Gast den Raum nicht: ein Gast meldet dort
+		// keinen Agenten an, in keinem Modus.
+		if a.access(r).Role(strings.TrimSpace(project)).GuestOnly() {
+			writeCoded(w, http.StatusForbidden, "guest_cannot_join_room", "a guest does not join the project room; the room starts at the member role")
 			return
 		}
 	}
@@ -285,6 +331,12 @@ func (a *api) registerCoordAgent(w http.ResponseWriter, r *http.Request) {
 	if !a.gateMachine(w, r, machine, true) {
 		return
 	}
+	// An id that names a machine (claude:<machine>:<session>) is not free for
+	// anyone: the machine of another account cannot be named to take messages
+	// meant for an agent there. Nothing is claimed by it.
+	if idMachine := agentIDMachine(in.ExternalID); idMachine != "" && idMachine != machine && !a.gateMachineNote(w, r, idMachine) {
+		return
+	}
 	in.Person = personOf(r)
 	in.PrincipalID = principalOf(r).ID
 	id, err := a.st.RegisterCoordAgent(in)
@@ -301,6 +353,16 @@ func (a *api) registerCoordAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]int64{"id": id})
+}
+
+// agentIDMachine is the machine an agent id names: harnesses build their ids as
+// <harness>:<machine>:<session>. Other ids name none.
+func agentIDMachine(id string) string {
+	parts := strings.Split(id, ":")
+	if len(parts) >= 3 && (parts[0] == "claude" || parts[0] == "codex") {
+		return parts[1]
+	}
+	return ""
 }
 
 // setCoordStatus setzt "woran ich arbeite" für eine Session des Aufrufers. Eine
@@ -614,7 +676,7 @@ func (a *api) shapePathActivity(r *http.Request, project, exclude string, in []s
 			skip[sid] = true
 		}
 	}
-	lead := store.RoleRank(a.st.ProjectRole(project, me.ID).Role) >= store.RoleRank(store.RoleLead)
+	lead := a.access(r).Can(project, store.RightSessionIDs)
 	enforced := a.st.AccessEnforced()
 	owner := a.st.OwnerAccountID()
 	out := make([]store.PathActivity, 0, len(in))
@@ -655,7 +717,7 @@ func (a *api) sessionActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	minutes, _ := strconv.Atoi(q.Get("minutes"))
-	limit, _ := strconv.Atoi(q.Get("limit"))
+	limit := intParam(r, "limit", 0)
 	out, err := a.st.SessionPathActivity(q.Get("session"), store.AccountIDOf(principalOf(r).ID), store.ActivityWindow(minutes), limit)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)

@@ -2,11 +2,11 @@ package ghost
 
 import (
 	"fmt"
-	"os/exec"
 	"path"
 	"sort"
 	"strings"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/gitsafe"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -24,7 +24,7 @@ const summaryChars = 110
 // Verzeichnis darüber. `git ls-files` statt eines eigenen Durchlaufs, weil git
 // die Ignoriermuster schon kennt und wir sie nicht nachbauen wollen.
 func RepoEntries(repoRoot string) ([]Entry, error) {
-	out, err := exec.Command("git", "-C", repoRoot, "ls-files").Output()
+	out, err := gitsafe.Command("-C", repoRoot, "ls-files").Output()
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +215,7 @@ func renderDoc(e Entry, g store.GhostFile, described bool, f Freshness, reviewed
 			return b.String()
 		}
 		b.WriteString("(keine Beschreibung)\n\n")
-		b.WriteString("No description for this path yet. Whoever touches it next can write one with `context_describe_file`.\n\n")
+		b.WriteString("No description for this path yet. The gardener writes one after the next merge that touches it; add with `context_remember action=describe_file` only what the code does not show.\n\n")
 		return b.String()
 	}
 	date := g.DescribedAt
@@ -223,7 +223,18 @@ func renderDoc(e Entry, g store.GhostFile, described bool, f Freshness, reviewed
 		date = date[:10]
 	}
 	fmt.Fprintf(&b, "beschrieben %s", date)
-	if g.Person != "" {
+	switch {
+	case g.Harness == "gardener" && strings.HasPrefix(g.SessionRef, GardenerMergeRef):
+		fmt.Fprintf(&b, " vom Gärtner nach Merge %s", shortRef(strings.TrimPrefix(g.SessionRef, GardenerMergeRef)))
+	case g.Harness == "gardener" && strings.HasPrefix(g.SessionRef, GardenerRunRef):
+		b.WriteString(" vom Gärtner")
+	case g.Harness == "gardener" && g.Person != "":
+		// The server sets this mark only when a person adopted a proposal of the
+		// gardener on the review page, so it says who confirmed it.
+		fmt.Fprintf(&b, " vom Gärtner vorgeschlagen, bestätigt von %s", g.Person)
+	case g.Harness == "gardener":
+		b.WriteString(" vom Gärtner vorgeschlagen, bestätigt")
+	case g.Person != "":
 		fmt.Fprintf(&b, " von %s", g.Person)
 	}
 	// Die Frische steht hier und nicht nur im Hook: der Hook verwies für die

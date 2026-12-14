@@ -9,9 +9,19 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its older run. Pushes to dev, main,
+# release and hotfix branches always run to the end: with a merge every few
+# minutes, cancelling the previous run meant no race run ever finished.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The race detector makes the suite about eight times slower. Pull requests run
+# every test without it plus the concurrency tests with it; pushes to dev, main,
+# release and hotfix branches run everything under the race detector.
+env:
+  RACE: ${{ github.event_name == 'push' && '-race' || '' }}
+  RACE_SUBSET: Concurren|Race|Racing|Parallel|Simultan|Contend|SSE|Stream|Revoked|Drain|Shutdown|SIGTERM|Cursor|Writer|Pool|Queue|Crash|Watch|Lease|Lock
 
 jobs:
   policy:
@@ -41,10 +51,10 @@ jobs:
           test "$(printf '%s\n' "$PR_BODY" | grep -Ec "^- \[[xX]\] \`(major|minor|patch|none)\`")" -eq 1
           printf '%s\n' "$PR_BODY" | grep -Eq '^- \[[xX]\] I have read and agree to the .*Contributor License Agreement'
 
-  quality:
-    name: Go quality
+  go-checks:
+    name: Go checks
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -61,25 +71,169 @@ jobs:
           git diff --exit-code -- go.mod go.sum
       - name: Check planned version
         run: grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$' VERSION
-      - name: Test with race detector (all packages except store)
-        run: go test -race -count=1 -timeout 55m $(go list ./... | grep -v '/internal/store$')
-      - name: Test store
-        run: go test -count=1 -timeout 15m ./internal/store/
-      - name: Test store concurrency with race detector
-        run: go test -race -count=1 -timeout 30m -run 'Concurren|Race|Racing|Contend|Admission|Writer|Pool|Runtime|Crash|Drain|Queue|AtomicAndStable' ./internal/store/
+      # The scripts of the web interface run against a small DOM of their own
+      # (internal/web/jstest), without a package. The run takes well under a
+      # second; the limits stop a script that loops before it can eat the runner.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Test interface scripts
+        run: timeout 60 node --max-old-space-size=300 --test --test-timeout=20000 internal/web/jstest/*.test.mjs
       - name: Cross-build supported targets
         run: |
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -trimpath -o /tmp/ctx-${target%/*}-${target#*/} ./cmd/ctx
           done
 
+  # The web package has about a thousand tests. Under the race detector one job
+  # needed about 13 minutes on a quiet developer machine, so it runs in three
+  # slices; scripts/test-shard.sh gives every test to exactly one of them.
+  go-test-web:
+    name: Go tests (web ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    # Test databases live in RAM: on the runner's disk every migration commit
+    # waits for fsync, which made opening one fresh store take seconds.
+    env:
+      TMPDIR: /dev/shm
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test web
+        run: scripts/test-shard.sh ${{ matrix.shard }} 3 ./internal/web/ ${{ env.RACE }} -count=1 -timeout 30m
+      - name: Test web concurrency with race detector
+        if: github.event_name == 'pull_request' && matrix.shard == 1
+        run: go test -race -count=1 -timeout 20m -run "$RACE_SUBSET" ./internal/web/
+
+  go-test-rest:
+    name: Go tests (rest)
+    runs-on: ubuntu-latest
+    # Test databases live in RAM: on the runner's disk every migration commit
+    # waits for fsync, which made opening one fresh store take seconds.
+    env:
+      TMPDIR: /dev/shm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test all packages except store and web
+        run: go test ${{ env.RACE }} -count=1 -timeout 30m $(go list ./... | grep -v -e '/internal/store$' -e '/internal/web$')
+      - name: Test concurrency with race detector (all packages except store and web)
+        if: github.event_name == 'pull_request'
+        run: go test -race -count=1 -timeout 20m -run "$RACE_SUBSET" $(go list ./... | grep -v -e '/internal/store$' -e '/internal/web$')
+
+  go-test-store:
+    name: Go tests (store)
+    runs-on: ubuntu-latest
+    # Test databases live in RAM: on the runner's disk every migration commit
+    # waits for fsync, which made opening one fresh store take seconds.
+    env:
+      TMPDIR: /dev/shm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test store
+        run: go test -count=1 -timeout 20m ./internal/store/
+      - name: Test store concurrency with race detector
+        run: go test -race -count=1 -timeout 30m -run 'Concurren|Race|Racing|Contend|Admission|Writer|Pool|Runtime|Crash|Drain|Queue|AtomicAndStable' ./internal/store/
+
+  # The public installer in fresh containers (REQ-723): the real minisign and
+  # OpenSSL of each distribution, a throwaway key, no terminal. The same tests
+  # run on this runner in "Go tests (rest)" with OpenSSL only.
+  installer:
+    name: Installer (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "ubuntu:24.04", "fedora:42"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test the installer in ${{ matrix.image }}
+        run: scripts/e2e/installer-containers.sh "${{ matrix.image }}"
+
+  # The server installation with real systemd (REQ-723): the one-line installer
+  # sets a server up, the login link signs in, ctx server update moves it to a
+  # newer release and goes back from one that does not come up. Privileged
+  # containers, because systemd needs the cgroup tree.
+  server-install:
+    name: Server install (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "ubuntu:24.04", "fedora:42"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install and update a server in ${{ matrix.image }}
+        run: scripts/e2e/server-containers.sh "${{ matrix.image }}"
+
+  # The Docker installation (REQ-723): images built from the Dockerfile, the
+  # one-line installer in a fresh container that talks to this runner's Docker,
+  # login, update, and a rollback from an image that does not come up.
+  docker-install:
+    name: Docker install (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "ubuntu:24.04", "fedora:42"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install and update a Docker server from ${{ matrix.image }}
+        run: scripts/e2e/docker-containers.sh "${{ matrix.image }}"
+
+  # Required status check of dev and main; it only summarises the parallel Go jobs.
+  quality:
+    name: Go quality
+    if: always()
+    needs: [go-checks, go-test-web, go-test-rest, go-test-store, installer, server-install, docker-install]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All Go jobs passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
+
   markdown:
     name: Markdown
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: DavidAnson/markdownlint-cli2-action@21c1be1b93ad9ed58fa840aacc3f279cde2a72ff # v24.2.0
+      - uses: DavidAnson/markdownlint-cli2-action@696eb3f2509270d7b882d2aa68347bc676e7af34 # v25.0.0
       - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          args: --no-progress README.md CONTRIBUTING.md SECURITY.md RELEASING.md CLA.md COMMUNITY-GRANT.md COMMERCIAL.md
+          args: --no-progress README.md CONTRIBUTING.md SECURITY.md RELEASING.md CLA.md COMMUNITY-GRANT.md COMMERCIAL.md docs/*.md
           fail: true

@@ -11,11 +11,9 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
-const maxDeviceForm = 4 << 10
-
 // limitBody begrenzt Formularkörper angemeldeter Seiten. requireCSRF liest den
 // Körper mit ParseForm, das ohne Grenze bis zu 10 MB annimmt.
-func limitBody(next http.Handler) http.Handler { return limitBodyN(maxDeviceForm, next) }
+func limitBody(next http.Handler) http.Handler { return limitBodyN(maxFormBody, next) }
 
 // limitBodyN ist limitBody mit eigener Grenze, für Formulare mit langem Text.
 func limitBodyN(limit int64, next http.Handler) http.Handler {
@@ -25,17 +23,13 @@ func limitBodyN(limit int64, next http.Handler) http.Handler {
 	})
 }
 
-// devicePage zeigt das Eingabefeld für den User-Code. Ein Aufruf mit
-// ?user_code= füllt es vor, bestätigt aber nichts: erst ein POST mit
-// CSRF-Token entscheidet.
+// devicePage zeigt das Eingabefeld für den User-Code. Der Code kommt nie aus der
+// Adresse: wer freigibt, tippt den Code ab, den sein eigenes Terminal zeigt. Ein
+// Link, den ein Fremder schickt, gibt so keinen Rechner frei.
 func (a *app) devicePage(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	w.Header().Set("Cache-Control", "no-store")
-	code := r.URL.Query().Get("user_code")
-	if len(code) > 32 {
-		code = ""
-	}
-	a.renderBrowser(w, r, "device", pageData{Title: l.msg("adm.device.title"), Code: code})
+	a.renderBrowser(w, r, "device", pageData{Title: l.msg("adm.device.title"), OIDC: a.oidc != nil})
 }
 
 // deviceLookup prüft den eingegebenen Code und zeigt, wer ihn angefordert hat.
@@ -78,6 +72,11 @@ func (a *app) deviceDecide(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// The answer names the device it is about (S23); the request is read before it is decided.
+	machine := ""
+	if req, err := a.store.Device().Lookup(code, browserPrincipal(r).ID); err == nil {
+		machine = req.Machine
+	}
 	if err := a.store.Device().Decide(code, browserPrincipal(r).ID, approve); err != nil {
 		a.deviceError(w, r, err, code)
 		return
@@ -86,7 +85,7 @@ func (a *app) deviceDecide(w http.ResponseWriter, r *http.Request) {
 	if approve {
 		title = l.msg("adm.device.approved")
 	}
-	a.renderBrowser(w, r, "devicedone", pageData{Title: title, Approved: approve})
+	a.renderBrowser(w, r, "devicedone", pageData{Title: title, Approved: approve, DeviceMachine: machine})
 }
 
 func (a *app) deviceError(w http.ResponseWriter, r *http.Request, err error, code string) {
@@ -96,17 +95,19 @@ func (a *app) deviceError(w http.ResponseWriter, r *http.Request, err error, cod
 		status, text = http.StatusConflict, l.msg("adm.device.err_machine")
 	}
 	if errors.Is(err, store.ErrDeviceLocked) {
-		status, text = http.StatusTooManyRequests, l.msg("adm.device.err_locked")
+		// Bei einer Sperre bleibt das Feld leer; sonst steht der getippte Code noch
+		// da, ein Tippfehler im achtstelligen Code muss nicht ganz neu getippt werden.
+		status, text, code = http.StatusTooManyRequests, l.msg("adm.device.err_locked"), ""
 	}
 	w.WriteHeader(status)
-	a.renderBrowser(w, r, "device", pageData{Title: l.msg("adm.device.title"), Error: text, Code: ""})
+	a.renderBrowser(w, r, "device", pageData{Title: l.msg("adm.device.title"), Error: text, Code: code, OIDC: a.oidc != nil})
 }
 
 type tokenRow struct {
-	ID                                    int64
-	Account, Label, Kind, Machine, Status string
-	Created, LastUsed, Expires, Revoked   string
-	Revocable                             bool
+	ID                                                 int64
+	Account, Label, Kind, Machine, MachineHref, Status string
+	Created, LastUsed, Expires, Revoked                string
+	Revocable                                          bool
 	// Unused: never used, and old enough that it is not simply waiting for its
 	// first call. These are what "Revoke unused" revokes.
 	Unused bool
@@ -166,19 +167,14 @@ func tokenKindLabel(kind string) string {
 	return kind
 }
 
-// tokensPage listet die Tokens des Kontos; Administratoren sehen alle.
+// tokensPage listet die Tokens des Kontos. Auch ein Administrator sieht nur
+// seine eigenen: die Tokens fremder Maschinen gehen ihn im Browser nichts an
+// (14 A, #4376); wer den Server-Host hat, sieht sie mit ctx account tokens --db.
 func (a *app) tokensPage(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	w.Header().Set("Cache-Control", "no-store")
 	principal := browserPrincipal(r)
-	admin := a.isAdmin(principal)
-	var tokens []store.TokenInfo
-	var err error
-	if admin {
-		tokens, err = a.store.ListAllTokens()
-	} else {
-		tokens, err = a.store.ListTokens(principal.Label)
-	}
+	tokens, err := a.store.ListTokens(principal.Label)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -199,12 +195,20 @@ func (a *app) tokensPage(w http.ResponseWriter, r *http.Request) {
 		if account == "" {
 			account = principal.Label
 		}
-		rows = append(rows, tokenRow{ID: t.ID, Account: account, Label: t.Label, Kind: tokenKindLabel(t.Kind), Machine: t.Machine,
-			Status: status, Created: t.CreatedAt, LastUsed: t.LastUsedAt, Expires: t.ExpiresAt, Revoked: t.RevokedAt,
+		expires := t.ExpiresAt
+		if expires == "" {
+			// A device token has no date of its own; it ends when it is not used for long.
+			expires = a.store.TokenIdleEnd(t)
+			if status == "active" && expires != "" && expires <= nowText {
+				status = "expired"
+			}
+		}
+		rows = append(rows, tokenRow{ID: t.ID, Account: account, Label: t.Label, Kind: tokenKindLabel(t.Kind), Machine: t.Machine, MachineHref: machineHrefOf(strings.TrimSpace(t.Machine)),
+			Status: status, Created: t.CreatedAt, LastUsed: t.LastUsedAt, Expires: expires, Revoked: t.RevokedAt,
 			Revocable: status == "active", Tracked: tokenTracked(t, now, since), Unused: tokenIsUnused(t, now, principal.TokenID, since)})
 	}
 	sortTokenRows(rows)
-	data := pageData{Title: l.msg("adm.tokens.title"), Tokens: rows, Admin: admin}
+	data := pageData{Title: l.msg("adm.tokens.title"), Tokens: rows}
 	for _, row := range rows {
 		if row.Unused {
 			data.UnusedTokens++
@@ -248,14 +252,7 @@ func sortTokenRows(rows []tokenRow) {
 // other accounts only from an interactive session, like a single revoke.
 func (a *app) tokensRevokeUnused(w http.ResponseWriter, r *http.Request) {
 	principal := browserPrincipal(r)
-	admin := a.isAdmin(principal)
-	var tokens []store.TokenInfo
-	var err error
-	if admin {
-		tokens, err = a.store.ListAllTokens()
-	} else {
-		tokens, err = a.store.ListTokens(principal.Label)
-	}
+	tokens, err := a.store.ListTokens(principal.Label)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -273,7 +270,7 @@ func (a *app) tokensRevokeUnused(w http.ResponseWriter, r *http.Request) {
 		}
 		ids = append(ids, t.ID)
 	}
-	if foreign && !interactive(r) {
+	if foreign && !browserPrincipal(r).May(store.RightAccountSecurity) {
 		a.notInteractive(w, r)
 		return
 	}
@@ -308,7 +305,7 @@ func (a *app) tokenRevoke(w http.ResponseWriter, r *http.Request) {
 	}
 	// Fremde Tokens widerruft ein Administrator nur aus einer interaktiven
 	// Sitzung; eigene darf jede Sitzung widerrufen, das nimmt nur Macht.
-	if info.AccountID != principal.ID && !interactive(r) {
+	if info.AccountID != principal.ID && !principal.May(store.RightAccountSecurity) {
 		a.notInteractive(w, r)
 		return
 	}

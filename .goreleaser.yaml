@@ -30,6 +30,11 @@ archives:
 
 checksum:
   name_template: checksums.txt
+  # The digest of the release's Docker image (the workflow pushes the image first
+  # and writes this file): listed here, it is covered by the signature, and
+  # ctx server install --docker and update pull exactly that digest.
+  extra_files:
+    - glob: "{{ .Env.IMAGE_DIGEST_FILE }}"
 
 source:
   enabled: true
@@ -51,6 +56,27 @@ signs:
       - "${artifact}"
       - --yes
     output: true
+  # The second signature, the one install.sh checks (REQ-723, DEC-56): minisign,
+  # key in the release workflow's secrets. The key has no password; the
+  # "trusted comment" names the tag, so a genuine list of another release does
+  # not pass for this one.
+  - id: minisign
+    cmd: minisign
+    artifacts: checksum
+    signature: "${artifact}.minisig"
+    args:
+      - -S
+      - -s
+      - "{{ .Env.MINISIGN_KEY_FILE }}"
+      - -m
+      - "${artifact}"
+      - -x
+      - "${signature}"
+      - -t
+      - "ghosttree {{ .Tag }}"
+    # The key has a password (RELEASING.md); minisign reads it from stdin.
+    stdin: "{{ .Env.MINISIGN_PASSWORD }}"
+    output: true
 
 changelog:
   use: git
@@ -61,4 +87,14 @@ changelog:
       - "^test"
 
 release:
+  # A draft: the workflow publishes it only after the signature of the uploaded
+  # files has been checked (the last steps of release.yml).
+  draft: true
   prerelease: auto
+  # The installer, the key it checks with and the compose file of the Docker
+  # setup, next to the archives, so a release can be installed from its own files.
+  extra_files:
+    - glob: deploy/downloads/ghosttree/install.sh
+    - glob: deploy/downloads/ghosttree/minisign.pub
+    - glob: deploy/downloads/ghosttree/compose.yaml
+    - glob: "{{ .Env.IMAGE_DIGEST_FILE }}"

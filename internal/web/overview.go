@@ -36,9 +36,8 @@ const (
 	// Agent in einem Projekt erscheint.
 	connectedShownFor = 15 * time.Minute
 
-	overviewMaxNext = 6
 	// overviewMaxProposals: how far the count of proposals waiting for review
-	// is taken; beyond it the row says "100+".
+	// is taken; beyond it the row says "many", without a number.
 	overviewMaxProposals = 100
 	overviewMaxAgents    = 10
 	overviewMaxRequests  = 6
@@ -85,7 +84,7 @@ type agentRow struct {
 	ProjectTitle string
 	// Owner is the account name of whoever runs the agent, as far as the viewer
 	// may know it. Presence is the one state the row shows, text and dot alike:
-	// work, wait_you, wait_other, stuck, idle or off. PresenceText is its words.
+	// work, wait_you, wait_other, wait_reply, stuck, idle, ended or off. PresenceText is its words.
 	Owner, Presence, PresenceText string
 	// RequestID and RequestRef name the request the agent works on, only where
 	// the viewer may read it (AgentWorkFor).
@@ -140,23 +139,6 @@ func agentState(now, signal time.Time) string {
 	return "idle"
 }
 
-// shortAge schreibt ein Alter knapp: now, 5m, 3h, 2d.
-func shortAge(l lang, now, t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	d := now.Sub(t)
-	switch {
-	case d < time.Minute:
-		return l.msg("age.now")
-	case d < time.Hour:
-		return l.msg("age.short.min", int(d/time.Minute))
-	case d < 48*time.Hour:
-		return l.msg("age.short.hours", int(d/time.Hour))
-	}
-	return l.msg("age.short.days", int(d/(24*time.Hour)))
-}
-
 func parseTime(s string) time.Time {
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {
@@ -178,78 +160,65 @@ func selectedProject(sh shellView) string {
 	return ""
 }
 
+// overviewPage is /ui/overview. For an owner whose instance has nothing in it
+// yet, or who asked to connect a machine (?connect=1), it is the setup page with
+// the command to run; otherwise the inbox is home and the address leads there.
 func (a *app) overviewPage(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	w.Header().Set("Cache-Control", "no-store")
 	now := overviewNow().UTC()
 	pa := a.access(r)
 	who := a.shellBaseFor(r).who
-	shell := a.shellFor(r, "overview")
-	project := selectedProject(shell)
-	view := overviewView{Guest: who.kind == viewerGuest, CSRFToken: csrfOf(r)}
-	data := pageData{Title: l.msg("overview.title")}
+	if who.kind == viewerGuest || (who.kind != viewerOwner && r.URL.Query().Get("connect") == "") {
+		http.Redirect(w, r, "/ui/inbox", http.StatusFound)
+		return
+	}
+	project := selectedProject(a.shellFor(r, "overview"))
+	hasContent := false
+	if r.URL.Query().Get("connect") == "" {
+		var err error
+		if hasContent, err = a.hasAnyContent(r, pa, project, now); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	setup, err := a.setupFor(r, who, hasContent, now)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if setup == nil {
+		http.Redirect(w, r, "/ui/inbox", http.StatusFound)
+		return
+	}
+	data := pageData{Title: l.msg("overview.title"), Welcome: a.welcomeCards(r, l)}
+	if r.URL.Query().Get("connect") == "" {
+		data.Refresh = setupRefreshSeconds
+	}
+	a.renderBrowser(w, r, "setup", data.withOverview(overviewView{Setup: setup, CSRFToken: csrfOf(r)}))
+}
 
-	var agents []agentRow
-	var err error
-	if !view.Guest {
-		if agents, err = a.overviewAgents(r, pa, project, now); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+// hasAnyContent says whether the instance has anything the viewer can see: an
+// agent, an issue, something learned or knowledge. Nothing at all is the case
+// the setup page is for.
+func (a *app) hasAnyContent(r *http.Request, pa *store.ProjectAccess, project string, now time.Time) (bool, error) {
+	l := a.langFor(r)
+	agents, err := a.overviewAgents(r, pa, project, now)
+	if err != nil {
+		return false, err
 	}
-	if view.Requests, err = a.overviewRequests(pa, project); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	requests, err := a.overviewRequests(pa, project)
+	if err != nil {
+		return false, err
 	}
-	if view.Learned, err = a.overviewLearned(l, pa, project, now); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	learned, err := a.overviewLearned(l, pa, project, now)
+	if err != nil {
+		return false, err
 	}
-	if !view.Guest {
-		hasContent := len(agents) > 0 || len(view.Requests) > 0 || len(view.Learned) > 0
-		if !hasContent && r.URL.Query().Get("connect") == "" {
-			if hasContent, err = a.overviewHasKnowledge(pa, project); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-		}
-		setup, err := a.setupFor(r, who, hasContent, now)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if setup != nil {
-			view.Setup = setup
-			if r.URL.Query().Get("connect") == "" {
-				data.Refresh = setupRefreshSeconds
-			}
-			a.renderBrowser(w, r, "overview", data.withOverview(overviewView{Setup: setup, CSRFToken: view.CSRFToken}))
-			return
-		}
+	if len(agents) > 0 || len(requests) > 0 || len(learned) > 0 {
+		return true, nil
 	}
-	if view.ForYou, err = a.homeForYou(r, pa, who, project, now); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if view.Guest {
-		view.NoContent = len(view.Requests) == 0 && len(view.Learned) == 0
-		a.renderBrowser(w, r, "overview", data.withOverview(view))
-		return
-	}
-	if view.Run, err = a.homeRunning(r, pa, project, now); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if view.Week, err = a.homeWeek(l, pa, project, now, view.Requests); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if tokens, terr := a.deviceTokens(r); terr == nil {
-		view.Machines = ownMachines(l, tokens, now)
-		view.Example = l.msg("setup.example")
-	}
-	view.Connect = "/ui/overview?connect=1"
-	a.renderBrowser(w, r, "overview", data.withOverview(view))
+	return a.overviewHasKnowledge(pa, project)
 }
 
 func (d pageData) withOverview(v overviewView) pageData {
@@ -324,15 +293,18 @@ func (a *app) listAgents(r *http.Request, pa *store.ProjectAccess, project strin
 		var life time.Time
 		activity, flag, neutral := "", "", ""
 		workState, workAt := "", time.Time{}
+		reach := ""
 		if p := peer.Presence; p != nil {
 			workState, workAt = p.WorkState.Value, parseTime(p.WorkState.At)
+			reach = p.Reachability.Value
 			// Only evidence that the agent itself is there counts as a sign of
 			// life: a poll, or tool calls seen in its transcript. A message
-			// sent to or from it, or a wait derived from one, does not.
+			// sent to or from it, or a wait derived from one, does not. A turn
+			// that ended a moment ago counts too: the agent is there and waits.
 			if p.Reachability.Value == store.ReachConnected {
 				life = parseTime(p.Reachability.At)
 			}
-			if p.WorkState.Value == store.WorkWorking || p.WorkState.Value == store.WorkPaused {
+			if p.WorkState.Value == store.WorkWorking || p.WorkState.Value == store.WorkPaused || p.WorkState.Value == store.WorkAwaitingReply {
 				if t := parseTime(p.WorkState.At); t.After(life) {
 					life = t
 				}
@@ -359,6 +331,11 @@ func (a *app) listAgents(r *http.Request, pa *store.ProjectAccess, project strin
 				state = "idle"
 			}
 		}
+		if state == "offline" {
+			// No sign of life for a day: whatever the agent last said it waited for
+			// is history. It is not running, and it asks nobody for anything.
+			flag, neutral, activity = "", "", ""
+		}
 		if neutral != "" {
 			activity = neutral
 		}
@@ -371,10 +348,10 @@ func (a *app) listAgents(r *http.Request, pa *store.ProjectAccess, project strin
 		if life.After(signal) {
 			signal = life
 		}
-		presence := agentPresence(state, flag, workState)
+		presence := agentPresence(state, flag, workState, reach)
 		out = append(out, ranked{agentRow{Owner: store.NormalizeAccountName(peer.Owner), Presence: presence, PresenceText: agentStateText(l, presence, workState, now, workAt), Name: peerName(l, peer), BareName: peerName(l, peer), Flag: flag, Project: coordShortRoomName(store.RoomProject, remote), ProjectTitle: remote,
 			Activity: activity, State: state, StateText: stateLabel(l, state), Age: shortAge(l, now, signal),
-			ExternalID: peer.ExternalID, RoomKey: store.RoomKeyForProject(remote), Machine: hostUnlessNamed(peerName(l, peer), agentMachine(peer.ExternalID)), Branch: peer.Branch, Provider: peer.Provider, WorkNote: peer.WorkNote}, signal})
+			ExternalID: peer.ExternalID, RoomKey: store.RoomKeyForProject(remote), Machine: peerMachine(peer), Branch: peer.Branch, Provider: peer.Provider, WorkNote: peer.WorkNote}, signal})
 	}
 	access := a.browserCoord(r)
 	remotes := slices.Sorted(slices.Values(pa.Projects()))
@@ -477,23 +454,44 @@ func agentShortTag(externalID string) string {
 	return b.String()
 }
 
-// hostUnlessNamed drops the host when the name already carries it.
-func hostUnlessNamed(name, host string) string {
-	if strings.Contains(name, host) {
-		return ""
+// peerMachine is the machine an agent runs on: the name it reported when it
+// signed in (the one of ctx login --machine), else the host in its id. The name
+// of the agent carrying the machine too is no reason to leave it out, or a
+// profile files the agent under "unknown machine".
+func peerMachine(peer store.CoordAgent) string {
+	if m := store.CleanMachine(peer.Machine); m != "" {
+		return m
 	}
-	return host
+	return agentMachine(peer.ExternalID)
 }
 
 // peerName is how a person reads an agent: "Claude · Robin · mainex" (tool,
 // owner, machine). A name the person chose stays; an ID or the bare tool name
 // is replaced. The raw ID goes to the title of the row.
 func peerName(l lang, peer store.CoordAgent) string {
-	// A peer that reported its machine has a unique name: Person · Machine · Branch.
+	// A peer that reported its machine has a unique name: Person · Machine ·
+	// Branch. The tool (or its own name) goes first, so the agent is never
+	// called by its owner alone.
 	if peer.Label != "" && peer.Machine != "" {
-		return peer.Label
+		return agentTitle(l, peer) + agentLabelSep + peer.Label
 	}
 	return agentLabel(l, peer.DisplayName, peer.Provider, peer.ExternalID, peer.Owner)
+}
+
+// agentTitle is what an agent is called: the name it has of its own, unless that
+// is an ID, the tool or its owner, else the tool ("Claude", "Codex").
+func agentTitle(l lang, peer store.CoordAgent) string {
+	tool := providerLabel(l, peer.Provider, peer.ExternalID)
+	name := strings.TrimSpace(peer.DisplayName)
+	if name == "" || looksLikeIdentifier(name, peer.ExternalID) || strings.Contains(name, agentLabelSep) {
+		return tool
+	}
+	for _, same := range []string{peer.Provider, tool, peer.Owner, peer.Person, store.NormalizeAccountName(peer.Owner)} {
+		if same != "" && strings.EqualFold(name, same) {
+			return tool
+		}
+	}
+	return name
 }
 
 // agentLabel builds the readable name of an agent from what is known about it.
@@ -569,8 +567,11 @@ func providerLabel(l lang, provider, externalID string) string {
 // agentPresence is the one state a home row shows. The dot and the words both
 // come from it, so they cannot disagree: a row that says "Waiting on you" never
 // carries the green dot of "working".
-func agentPresence(state, flag, workState string) string {
+func agentPresence(state, flag, workState, reach string) string {
 	switch {
+	case reach == store.ReachEnded:
+		// The session said goodbye: whatever was open before no longer gets an answer.
+		return "ended"
 	case flag == store.WorkWaitingUser:
 		return "wait_you"
 	case flag == store.WorkStuck:
@@ -582,6 +583,8 @@ func agentPresence(state, flag, workState string) string {
 		switch workState {
 		case store.WorkWaitingUser, store.WorkWaitingPeer, store.WorkBlocked:
 			return "wait_other"
+		case store.WorkAwaitingReply:
+			return "wait_reply"
 		}
 		return "work"
 	case state == "idle":
@@ -610,6 +613,10 @@ func agentStateText(l lang, presence, workState string, now, at time.Time) strin
 			return l.msg("ov.work.stuck")
 		}
 		return l.msg("home.state.stuck_since", shortAge(l, now, at))
+	case "wait_reply":
+		return l.msg("ov.work.awaiting_reply")
+	case "ended":
+		return l.msg("ov.state.ended")
 	case "idle":
 		return l.msg("ov.state.idle")
 	}
@@ -650,6 +657,8 @@ func workLabel(l lang, v string) string {
 		return l.msg("ov.work.blocked")
 	case store.WorkPaused:
 		return l.msg("ov.work.paused")
+	case store.WorkAwaitingReply:
+		return l.msg("ov.work.awaiting_reply")
 	case store.WorkStuck:
 		return l.msg("ov.work.stuck")
 	}
@@ -693,7 +702,7 @@ func (a *app) knowledgeWindowFor(pa *store.ProjectAccess, project string) store.
 	switch {
 	case project != "":
 		w.Restrict, w.Projects = true, []string{project}
-	case a.store.AccessEnforced():
+	default:
 		w = pa.RestrictKnowledgeWindow(w)
 	}
 	return w
@@ -795,7 +804,7 @@ func (a *app) setupFor(r *http.Request, who viewer, hasContent bool, now time.Ti
 	if !forced && (hasContent || who.kind != viewerOwner) {
 		return nil, nil
 	}
-	view := &setupView{State: "waiting", Title: l.msg("setup.title_first"), Command: a.loginCommand(r), Code: interactive(r)}
+	view := &setupView{State: "waiting", Title: l.msg("setup.title_first"), Command: a.loginCommand(r), Code: fromSignIn(r)}
 	if forced {
 		view.Title = l.msg("setup.title")
 	}
@@ -806,8 +815,10 @@ func (a *app) setupFor(r *http.Request, who viewer, hasContent bool, now time.Ti
 	view.Example = l.msg("setup.example")
 	a.guideSetup(r, view)
 	if machines := ownMachines(l, tokens, now); len(machines) > 0 {
-		// A machine is there, so the status says so, however long ago it signed in.
-		if _, recent := recentMachine(tokens, now); recent || forced {
+		// "Fertig" only follows a machine that has just connected. "Weiteren Agent
+		// verbinden" (?connect=1) is asked by someone who already has a machine and
+		// wants the command for the next one, so it never shows "Fertig".
+		if _, recent := recentMachine(tokens, now); recent && !forced {
 			view.State, view.Machine = "connected", machines[0].Name
 			return view, nil
 		}
@@ -839,6 +850,8 @@ func (a *app) deviceTokens(r *http.Request) ([]store.TokenInfo, error) {
 // from recently, otherwise the time it was last seen.
 type machineRow struct {
 	Name, State, StateText, Age string
+	// Href is the page of the machine; it is the viewer's own device.
+	Href string
 }
 
 // ownMachines folds the viewer's device tokens to one row per machine, newest
@@ -874,27 +887,13 @@ func ownMachines(l lang, tokens []store.TokenInfo, now time.Time) []machineRow {
 	})
 	rows := make([]machineRow, 0, len(list))
 	for _, m := range list {
-		row := machineRow{Name: m.name, State: "active", StateText: l.msg("machine.connected"), Age: shortAge(l, now, m.at)}
+		row := machineRow{Name: m.name, Href: machineHrefOf(m.name), State: "active", StateText: l.msg("machine.connected"), Age: shortAge(l, now, m.at)}
 		if now.Sub(m.at) > agentActiveWithin {
-			row.State, row.StateText = "idle", l.msg("machine.last_seen", shortAgo(l, now, m.at))
+			row.State, row.StateText = "idle", l.msg("machine.last_seen", longAge(l, now, m.at))
 		}
 		rows = append(rows, row)
 	}
 	return rows
-}
-
-// shortAgo writes a time as "2 min ago" for a sentence.
-func shortAgo(l lang, now, t time.Time) string {
-	d := now.Sub(t)
-	switch {
-	case d < time.Minute:
-		return l.msg("age.just_now")
-	case d < time.Hour:
-		return l.msg("age.min_ago", int(d/time.Minute))
-	case d < 48*time.Hour:
-		return l.msg("age.hours_ago", int(d/time.Hour))
-	}
-	return l.msg("age.days_ago", int(d/(24*time.Hour)))
 }
 
 func recentMachine(tokens []store.TokenInfo, now time.Time) (string, bool) {

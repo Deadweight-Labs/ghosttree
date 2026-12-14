@@ -2,6 +2,9 @@ package web
 
 import (
 	"database/sql"
+	"errors"
+	"html"
+	"html/template"
 	"net/http"
 	"net/url"
 	"path"
@@ -10,9 +13,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/actor"
 	"github.com/Deadweight-Labs/ghosttree/internal/explain"
+	"github.com/Deadweight-Labs/ghosttree/internal/garden"
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
+	"github.com/Deadweight-Labs/ghosttree/internal/workflow"
 )
 
 // Wissen und Prüfung (REQ-435 P5). Jede Zeile stammt aus der für den Betrachter
@@ -36,28 +43,6 @@ var (
 	knowledgeLevel = []string{"verified", "trusted", "staged"}
 )
 
-type bodyBlock struct {
-	Code bool
-	Text string
-	// Parts zerlegt einen Absatz an `Rückwärtsstrichen` in Text und Code.
-	Parts []inlinePart
-}
-
-type inlinePart struct {
-	Code bool
-	Text string
-}
-
-func inlineParts(text string) []inlinePart {
-	var out []inlinePart
-	for i, seg := range strings.Split(text, "`") {
-		if seg != "" {
-			out = append(out, inlinePart{Code: i%2 == 1, Text: seg})
-		}
-	}
-	return out
-}
-
 type KnowledgeRow struct {
 	ID, Href, Title, Project string
 	Type, TypeLabel          string
@@ -69,15 +54,43 @@ type KnowledgeRow struct {
 	Source                   string
 	// Old: the entry has waited a week or more for its decision.
 	Old bool
+	// Num is the number of the entry, Person who wrote it, Area the main area of
+	// its origin, Git the anchor (commit, pull request, branch) it was written at.
+	Num          int64
+	Person, Area string
+	Git          *anchorView
+	// Stamp is the time of the entry as RFC 3339, for the relative time tag.
+	Stamp string
+	// Tone is the colour class of the type label.
+	Tone string
+}
+
+// knowledgeTones colours the type label of an entry in the list and on the page.
+var knowledgeTones = map[string]string{"pitfall": "warn", "decision": "acc", "note": "neu", "plan": "don", "instruction": "ok"}
+
+// knSeg is one entry of the segment "Entries | Review | Agent context".
+type knSeg struct {
+	Kind, Label, Href, Count string
+	Current                  bool
+}
+
+// knTab is one type tab of the list head: "All 48", "Pitfall 12".
+type knTab struct {
+	Label, Href, Count string
+	Current            bool
 }
 
 type knowledgeView struct {
-	Q, Type, Level, Project string
-	Selects                 []filterSelect
-	Rows                    []KnowledgeRow
-	Guest, Reviewer         bool
-	Empty, NoMatch          bool
-	ClearHref               string
+	Q, Project      string
+	Rows            []uiRow
+	Guest, Reviewer bool
+	Empty, NoMatch  bool
+	ClearHref       string
+	Segs            []knSeg
+	Tabs            []issueStateTab
+	Menus           []issueMenu
+	// Unsupported are the words of the search text the list did not understand.
+	Unsupported []string
 }
 
 type evidenceRow struct {
@@ -87,6 +100,8 @@ type evidenceRow struct {
 type historyRow struct {
 	Title, By, ReplacedBy, Age string
 	Blocks                     []bodyBlock
+	// Sha and Branch are the git anchor the version had while it held.
+	Sha, Branch string
 }
 
 // closureRow says how and why an entry left circulation: the label (retired,
@@ -111,6 +126,9 @@ type knowledgeCard struct {
 	Proof      *proofView
 	CanApprove bool
 	CanReject  bool
+	// Need says, beside the missing buttons of an entry that still waits for a
+	// verdict, which role decides and whom to ask (N-C).
+	Need string
 	// Retire: the same action as Reject, on an entry that was already decided.
 	Retire     bool
 	CanRestore bool
@@ -157,10 +175,36 @@ type reviewView struct {
 	// Garden is the gardener's morning report; OnlyGarden narrows the page to it.
 	Garden     *gardenView
 	OnlyGarden bool
+	// Rows are notes and proposals as one list; Tabs and Segs the tabs of its head
+	// and the segment above it; Source is the tab that is open ("", gardener, agents).
+	Rows   []rvRow
+	Tabs   []knTab
+	Segs   []knSeg
+	Source string
+	// Held are the entries held back since their project came into existence,
+	// in the projects where the viewer may release them.
+	Held []heldRow
+}
+
+// heldRow is one held entry with what its kind is called and where it leads
+// back to after a decision.
+type heldRow struct {
+	store.HeldEntry
+	KindLabel string
+	Back      string
+	// Body is the entry's text, only on the preview page of a reviewer.
+	Body string
+}
+
+var heldKindKeys = map[string]string{
+	store.HeldKnowledge: "review.held.knowledge", store.HeldRequest: "review.held.request", store.HeldPain: "review.held.pain",
+	store.HeldIdea: "review.held.idea", store.HeldDocument: "review.held.document",
 }
 
 type knowledgeItemView struct {
-	Card    knowledgeCard
+	Card knowledgeCard
+	// Actor is who wrote the entry (REQ-620).
+	Actor   actorView
 	History []historyRow
 	Result  *resultLine
 	Types   []filterOption
@@ -168,6 +212,8 @@ type knowledgeItemView struct {
 	// EditOpen öffnet das Formular, wenn die Seite über "Bearbeiten" der
 	// Prüfkarte erreicht wurde.
 	EditOpen bool
+	// EditBody is the field of the body in the edit form: write and preview, the toolbar.
+	EditBody composerView
 	// Move ist das Verschieben-Formular (nil ohne Recht zu ändern); Moves das
 	// Protokoll bisheriger Verschiebungen.
 	Move    *moveView
@@ -175,59 +221,30 @@ type knowledgeItemView struct {
 	Closure *closureRow
 	// Pains are the pains this entry motivates, as far as the viewer may read them.
 	Pains []requestPainLine
+	// The page of the new look: revisions, timeline and the side column.
+	Revs     []knRevision
+	Timeline []tlItem
+	Side     knSide
+	// Panel names the form that is open ("move"), from ?panel=.
+	Panel string
+	// Comments, the reactions under the text and the box to write a comment, as on
+	// an issue (fillKnowledgeComments); CommentsN counts the comments not deleted.
+	Comments      []tlItem
+	CommentsN     int
+	Reactions     *reactionsView
+	Composer      *composerView
+	CommentResult *requestResult
 }
 
 // ----------------------------------------------------------------- Textblöcke
 
-// bodyBlocks teilt einen Text in Absätze und Codeblöcke (```). max kürzt auf
-// so viele Zeichen und hängt "…" an (0 = nicht kürzen).
-func bodyBlocks(s string, limit int) []bodyBlock {
-	var out []bodyBlock
-	budget := limit
-	clipped := false
-	add := func(b bodyBlock) {
-		if clipped || strings.TrimSpace(b.Text) == "" {
-			return
-		}
-		if limit > 0 {
-			n := utf8.RuneCountInString(b.Text)
-			if n > budget {
-				b.Text = strings.TrimRight(string([]rune(b.Text)[:max(budget, 0)]), " \n") + "…"
-				clipped = true
-				b.Parts = inlineParts(b.Text)
-				out = append(out, b)
-				return
-			}
-			budget -= n
-		}
-		if !b.Code {
-			b.Parts = inlineParts(b.Text)
-		}
-		out = append(out, b)
-	}
-	for i, seg := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "```") {
-		if i%2 == 1 {
-			// Die erste Zeile eines Blocks ist die Sprache, wenn sie ein einzelnes Wort ist.
-			if head, rest, ok := strings.Cut(seg, "\n"); ok && !strings.ContainsAny(strings.TrimSpace(head), " \t") && len(strings.TrimSpace(head)) <= 16 {
-				seg = rest
-			}
-			add(bodyBlock{Code: true, Text: strings.Trim(seg, "\n")})
-			continue
-		}
-		for _, para := range strings.Split(seg, "\n\n") {
-			add(bodyBlock{Text: strings.TrimSpace(para)})
-		}
-	}
-	return out
-}
-
 // excerpt ist der erste Absatz, gekürzt; fehlt er, die erste Zeile Code.
-func excerpt(s string) string {
+func excerpt(l lang, s string) string {
 	blocks := bodyBlocks(s, 0)
 	text := ""
 	for _, b := range blocks {
-		if !b.Code {
-			text = b.Text
+		if b.Kind == "" || b.Kind == "h" || b.Kind == "list" || b.Kind == "quote" {
+			text = stripMarkdown(l, b.Src, nil)
 			break
 		}
 	}
@@ -256,6 +273,8 @@ var levelKeys = map[string]string{
 var doneKeys = map[string]string{
 	"approved": "knowledge.done.approved", "rejected": "knowledge.done.rejected",
 	"released": "knowledge.done.released", "retired": "knowledge.done.retired", "restored": "knowledge.done.restored", "saved": "knowledge.done.saved",
+	"merged": "knowledge.done.merged", "covered": "knowledge.done.covered", "untestable": "knowledge.done.untestable",
+	"criterion": "knowledge.done.criterion", "described": "knowledge.done.described",
 }
 
 func typeLabel(l lang, typ string) string {
@@ -288,11 +307,16 @@ func levelLabel(l lang, level string) string {
 func (a *app) knowledgeRowFor(l lang, pa *store.ProjectAccess, raw store.Knowledge, withProject bool) KnowledgeRow {
 	k := pa.KnowledgeView(raw)
 	row := KnowledgeRow{
-		ID: strconv.FormatInt(k.ID, 10), Href: "/ui/knowledge/" + strconv.FormatInt(k.ID, 10), Title: k.Title,
+		ID: strconv.FormatInt(k.ID, 10), Href: knowledgeHref(k.Scope.Project, k.ID), Title: k.Title,
 		Type: k.Type, TypeLabel: typeLabel(l, k.Type), Level: k.Confidence, LevelLabel: levelLabel(l, k.Confidence), LevelTitle: levelTitle(l, k.Confidence), TypeTitle: typeLabel(l, k.Type),
-		Stale: k.Status == "stale", Excerpt: excerpt(k.Body), Age: shortAge(l, overviewNow().UTC(), parseTime(firstNonEmpty(k.ObservedAt, k.CreatedAt))),
+		Stale: k.Status == "stale", Excerpt: excerpt(l, k.Body), Age: shortAge(l, overviewNow().UTC(), parseTime(firstNonEmpty(k.ObservedAt, k.CreatedAt))),
 		Old: olderThan(firstNonEmpty(k.ObservedAt, k.CreatedAt), overviewNow().UTC(), reviewOldAfter),
+		Num: k.ID, Person: k.Person, Tone: knowledgeTones[k.Type], Stamp: firstNonEmpty(k.ObservedAt, k.CreatedAt),
 	}
+	if k.OriginContext != nil {
+		row.Area = k.OriginContext.Main()
+	}
+	row.Git = anchorViewOf(pa, k.Scope.Project, k.GitAnchor, originVia(k.OriginContext))
 	if withProject && k.Scope.Project != "" {
 		row.Project = path.Base(k.Scope.Project)
 	}
@@ -358,6 +382,9 @@ func (a *app) cardFor(r *http.Request, pa *store.ProjectAccess, k store.Knowledg
 		Token: csrfOf(r), Next: next, Filter: filter,
 	}
 	capabilities(pa, k, &card)
+	if decisionOpen(k) && !card.CanApprove && !card.CanReject {
+		card.Need = roleNeededShort(l, roleNeededOf(pa.CheckKnowledge(k, store.ActVerify)))
+	}
 	if card.CanEdit {
 		card.RawBody = k.Body
 	}
@@ -386,57 +413,302 @@ func typeOptions(l lang, current string) []filterOption {
 
 // ---------------------------------------------------------------------- Liste
 
+// knowledgeListSpec is what the search field of the knowledge list understands
+// (REQ-842). "Closed" is an entry that left circulation: retired, superseded or
+// archived; is:retired and the other two say which, and imply closed.
+var knowledgeListSpec = listSpec{
+	Keys:   []string{query.KeyType, query.KeyAuthor, query.KeyArea, query.KeyHarness},
+	States: []string{"open", "closed"},
+	Closes: []string{"retired", "superseded", "archived"},
+	Allowed: map[string][]string{
+		query.KeyType: append(slices.Clone(knowledgeTypes), "instruction"),
+		"is":          append(slices.Clone(knowledgeLevel), "stale", "quarantined", "knowledge"),
+	},
+}
+
+// knowledgeStateWord is the word of is: for the status of an entry.
+var knowledgeStateKeys = map[string]string{
+	"retired": "knowledge.state.retired", "superseded": "knowledge.state.superseded", "archived": "knowledge.state.archived",
+}
+
+func knowledgeStateWord(status string) string {
+	if status == "deprecated" {
+		return "retired"
+	}
+	return status
+}
+
+// knowledgeClosedStatus says whether an entry has left circulation.
+func knowledgeClosedStatus(status string) bool {
+	return status == "deprecated" || status == "superseded" || status == "archived"
+}
+
+// isProposal says whether an entry is a suggestion of the gardener or of a
+// workflow that nobody has confirmed yet. Such a suggestion belongs to the review
+// queue ("Prüfen"), not to the list of what the project knows (REQ-842).
+func isProposal(k store.Knowledge) bool {
+	return k.Confidence == "staged" && (k.Harness == garden.Harness || k.Harness == workflow.Harness)
+}
+
+// knowledgeLine is the text of the search field. The old parameters of the
+// filter buttons (type, level, area, author) still work: they are folded into
+// the text, so an old link shows the same list and the field shows why.
+func knowledgeLine(r *http.Request) string {
+	q := r.URL.Query()
+	line := cutRunes(strings.TrimSpace(q.Get("q")), 500)
+	line = foldParam(line, "type", q.Get("type"))
+	line = foldParam(line, "author", q.Get("author"))
+	line = foldParam(line, "area", q.Get("area"))
+	if lv := q.Get("level"); lv != "" && !strings.Contains(" "+line, " is:"+lv) {
+		line = strings.TrimSpace(line + " is:" + lv)
+	}
+	return line
+}
+
+// knowledgeEntry is a row of the list with what the language asks of it.
+type knowledgeEntry struct {
+	row   KnowledgeRow
+	k     store.Knowledge
+	facts query.Facts
+}
+
 func (a *app) knowledgePage(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	typ, level := r.URL.Query().Get("type"), r.URL.Query().Get("level")
-	if !slices.Contains(knowledgeTypes, typ) {
-		typ = ""
-	}
-	if !slices.Contains(knowledgeLevel, level) {
-		level = ""
-	}
+	now := overviewNow().UTC()
+	ll := parseListLine(knowledgeLine(r), knowledgeListSpec, now)
 	project := a.projectParam(r)
+	r = a.repoScopedChosen(r, project, "knowledge")
 	pa := a.access(r)
 	hidden, stop := a.gateList(w, r, pa, project, store.ResKnowledge)
 	if stop {
 		return
 	}
-	var entries []store.Knowledge
-	var err error
-	if hidden {
-		// Wie ein unbekanntes Projekt: keine Abfrage, leere Liste.
-	} else if q != "" {
-		entries, err = a.store.SearchAllKnowledge(q, scope.Axes{Project: project}, a.overfetch(knowledgeShown), pa.Viewer())
-	} else {
-		entries, err = a.store.BrowseKnowledge(project, typ, level, a.overfetch(knowledgeShown), pa.Viewer())
+	needArea := ll.Q.Has(query.KeyArea)
+	// A single type or level goes to the read as it is; every other combination is
+	// settled by the language on the rows that come back.
+	typ, level := "", ""
+	if ts := ll.Values(query.KeyType); len(ts) == 1 {
+		typ = ts[0]
 	}
+	for _, v := range ll.Values(query.KeyIs) {
+		if slices.Contains(knowledgeLevel, v) {
+			level = v
+		}
+	}
+	enrich := func(k store.Knowledge) store.Knowledge {
+		if full, err := a.store.KnowledgeByID(k.ID); err == nil {
+			k.GitAnchor, k.OriginContext = full.GitAnchor, full.OriginContext
+		}
+		return k
+	}
+	factsOf := func(k store.Knowledge) query.Facts {
+		f := query.Facts{Kind: query.KindKnowledge, State: knowledgeStateWord(k.Status), Type: k.Type, Author: k.Person,
+			Created: k.CreatedAt, Updated: firstNonEmpty(k.UpdatedAt, k.CreatedAt)}
+		if k.OriginContext != nil {
+			if main := k.OriginContext.Main(); main != "" {
+				f.Areas = []string{main}
+			}
+		}
+		return f.WithKnowledge(k.Confidence, k.Harness)
+	}
+	// collect reads one half of the list: the entries still in circulation or the
+	// ones that left it, as far as the viewer may see them and the text lets them
+	// through. more says the list was cut at knowledgeShown.
+	collect := func(closed bool) (out []knowledgeEntry, more bool, err error) {
+		if hidden {
+			// Wie ein unbekanntes Projekt: keine Abfrage, leere Liste.
+			return nil, false, nil
+		}
+		keepFn := func(k store.Knowledge) bool {
+			return pa.CanSeeKnowledge(k) && knowledgeClosedStatus(k.Status) == closed && (closed || k.Status == "active" || k.Status == "stale") && !isProposal(k)
+		}
+		var found []store.Knowledge
+		if ll.Q.Text != "" {
+			found, err = a.store.SearchKnowledgeWith(ll.Q.Text, store.KnowledgeSearch{
+				Axes: scope.Axes{Project: project}, Operator: true,
+				Limit: a.overfetch(knowledgeShown), Viewer: pa.Viewer(), Keep: keepFn, Prefilter: pa.KnowledgePrefilter(),
+			})
+		} else {
+			found, err = a.store.BrowseKnowledgeIn(project, typ, level, closed, a.overfetch(knowledgeShown), pa.Viewer())
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		for _, k := range keep(found, 0, keepFn) {
+			if needArea {
+				k = enrich(k)
+			}
+			if !ll.Q.Match(factsOf(k)) {
+				continue
+			}
+			out = append(out, knowledgeEntry{k: k})
+			if len(out) > knowledgeShown {
+				break
+			}
+		}
+		if len(out) > knowledgeShown {
+			out, more = out[:knowledgeShown], true
+		}
+		return out, more, nil
+	}
+	open, openMore, err := collect(false)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	entries = keep(entries, knowledgeShown, func(k store.Knowledge) bool {
-		return pa.CanSeeKnowledge(k) && (k.Status == "active" || k.Status == "stale") &&
-			(typ == "" || k.Type == typ) && (level == "" || k.Confidence == level)
-	})
+	closed, closedMore, err := collect(true)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	shown, shownMore := open, openMore
+	if ll.State == "closed" {
+		shown, shownMore = closed, closedMore
+	}
+	_ = shownMore
+
 	who := a.shellBaseFor(r).who
-	v := &knowledgeView{Q: q, Type: typ, Level: level, Project: project, Guest: who.kind == viewerGuest, Reviewer: who.reviewer}
-	for _, k := range entries {
-		v.Rows = append(v.Rows, a.knowledgeRowFor(l, pa, k, project == ""))
+	base := knowledgeBase(r, project)
+	v := &knowledgeView{Q: ll.Raw, Project: project, Guest: who.kind == viewerGuest, Reviewer: who.reviewer, Unsupported: ll.Problems}
+	var areas, authors []string
+	for _, e := range shown {
+		if !needArea {
+			e.k = enrich(e.k)
+		}
+		row := a.knowledgeRowFor(l, pa, e.k, project == "")
+		v.Rows = append(v.Rows, knowledgeUIRow(l, row, e.k, base, ll))
+		if row.Area != "" && !slices.Contains(areas, row.Area) {
+			areas = append(areas, row.Area)
+		}
+		if row.Person != "" && !slices.Contains(authors, row.Person) && !strings.ContainsAny(row.Person, " \t:") {
+			authors = append(authors, row.Person)
+		}
 	}
-	typeSel := filterSelect{Name: "type", Label: l.msg("knowledge.all_types"), Options: typeOptions(l, typ)}
-	levelSel := filterSelect{Name: "level", Label: l.msg("knowledge.all_levels")}
+	slices.Sort(areas)
+	slices.Sort(authors)
+	v.Tabs = []issueStateTab{
+		{Icon: "book", Label: "issues.tab.open", Count: stateCount(len(open), openMore), Href: ll.stateHref(base, "open"), On: ll.State == "open"},
+		{Icon: "done", Label: "issues.tab.closed", Count: stateCount(len(closed), closedMore), Href: ll.stateHref(base, "closed"), On: ll.State == "closed"},
+	}
+	var typeChoices []listChoice
+	for _, t := range knowledgeTypes {
+		typeChoices = append(typeChoices, listChoice{Value: t, Label: typeLabel(l, t)})
+	}
+	v.Menus = append(v.Menus, ll.keyMenu(base, query.KeyType, l.msg("knowledge.menu.type"), l.msg("knowledge.menu.any_type"), typeChoices))
+	var levelChoices []listChoice
 	for _, lv := range knowledgeLevel {
-		levelSel.Options = append(levelSel.Options, filterOption{Value: lv, Label: levelLabel(l, lv), Selected: lv == level})
+		levelChoices = append(levelChoices, listChoice{Value: lv, Label: levelLabel(l, lv)})
 	}
-	v.Selects = []filterSelect{typeSel, levelSel}
-	filtered := q != "" || typ != "" || level != ""
-	v.Empty, v.NoMatch = len(v.Rows) == 0 && !filtered, len(v.Rows) == 0 && filtered
-	v.ClearHref = "/ui/knowledge"
-	if project != "" {
-		v.ClearHref += "?project=" + url.QueryEscape(project)
+	v.Menus = append(v.Menus, ll.isMenu(base, l.msg("knowledge.menu.level"), l.msg("knowledge.all_levels"), levelChoices))
+	if len(areas) > 0 || ll.Value(query.KeyArea) != "" {
+		var cs []listChoice
+		for _, name := range areas {
+			cs = append(cs, listChoice{Value: name, Label: name})
+		}
+		v.Menus = append(v.Menus, ll.keyMenu(base, query.KeyArea, l.msg("knowledge.menu.area"), l.msg("knowledge.menu.any_area"), cs))
 	}
+	if len(authors) > 0 || ll.Value(query.KeyAuthor) != "" {
+		var cs []listChoice
+		for _, name := range authors {
+			cs = append(cs, listChoice{Value: name, Label: name})
+		}
+		v.Menus = append(v.Menus, ll.keyMenu(base, query.KeyAuthor, l.msg("knowledge.menu.author"), l.msg("knowledge.menu.any_author"), cs))
+	}
+	filtered := ll.Narrowed() || len(ll.Problems) > 0
+	v.Empty = len(open)+len(closed) == 0 && !filtered
+	v.NoMatch = len(v.Rows) == 0 && !v.Empty
+	v.ClearHref = base
+	v.Segs = a.knowledgeSegs(r, pa, l, project, "entries", stateCount(len(open), openMore))
 	a.renderBrowser(w, r, "knowledge", pageData{Title: l.msg("nav.knowledge"), Project: project, KnowledgeV: v})
+}
+
+// knowledgeUIRow is an entry as a row of the list component: the state icon, the
+// number, the title with the type as a pill that filters by it, and in line two
+// the person, the time and what the entry hangs on.
+func knowledgeUIRow(l lang, k KnowledgeRow, raw store.Knowledge, base string, ll listLine) uiRow {
+	closed := knowledgeClosedStatus(raw.Status)
+	row := uiRow{Icon: "book", Tone: "open", StateLabel: l.msg("knowledge.state.open"), Num: "KN-" + k.ID, Title: k.Title, Href: k.Href,
+		Labels:  []rowLabel{{Text: k.TypeLabel, Href: ll.keyHref(base, query.KeyType, k.Type), Class: k.Tone}},
+		Excerpt: k.Excerpt, Person: k.Person, Git: k.Git}
+	// An excerpt that only says the title again ("DEC-2: Who may release?" and
+	// "Question (DEC-2): Who may release?") is left out.
+	if _, tail, ok := strings.Cut(k.Title, ": "); ok && len(tail) > 8 && strings.Contains(k.Excerpt, tail) {
+		row.Excerpt = ""
+	}
+	if closed {
+		word := knowledgeStateWord(raw.Status)
+		row.Icon, row.Tone, row.StateLabel = "drop", "closed", label(l, knowledgeStateKeys, word)
+		row.Pill, row.PillTone = row.StateLabel, "out"
+	}
+	if at := parseTime(k.Stamp); !at.IsZero() {
+		row.setAge(l, overviewNow().UTC(), at)
+	}
+	if k.Project != "" {
+		row.Meta = append(row.Meta, template.HTML("<span>"+html.EscapeString(k.Project)+"</span>"))
+	}
+	if k.Area != "" {
+		row.Meta = append(row.Meta, template.HTML(`<a class="chip ar" href="`+html.EscapeString(ll.keyHref(base, query.KeyArea, k.Area))+`">`+string(mockIcon("folder"))+html.EscapeString(k.Area)+`</a>`))
+	}
+	if k.Level != "trusted" {
+		row.Meta = append(row.Meta, template.HTML(`<span class="lv" title="`+html.EscapeString(k.LevelTitle)+`"><i class="dot lv-`+html.EscapeString(k.Level)+`" aria-hidden="true"></i>`+html.EscapeString(k.LevelLabel)+`</span>`))
+	}
+	if k.Stale {
+		row.Meta = append(row.Meta, template.HTML(`<span class="lb warn">`+html.EscapeString(l.msg("knowledge.stale"))+`</span>`))
+	}
+	if k.Source != "" {
+		row.Meta = append(row.Meta, template.HTML(`<a href="`+html.EscapeString(k.Source)+`">`+html.EscapeString(l.msg("knowledge.in_session"))+`</a>`))
+	}
+	return row
+}
+
+// stateCount is the number beside a state tab: the real number, "0" included,
+// and none when the list was cut there.
+func stateCount(n int, more bool) string {
+	if more {
+		// The list was cut: the real number is not known, so none is shown.
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+// knowledgeBase is the address of the entry list: in the repository path when the
+// page stands in one, else with the project as query.
+func knowledgeBase(r *http.Request, project string) string {
+	return knowledgeSub(r, project, "/ui/knowledge", "/knowledge")
+}
+
+func knowledgeSub(r *http.Request, project, global, sub string) string {
+	if rv := repoFrom(r); rv != nil {
+		return rv.Href + sub
+	}
+	return pathWith(global, "project", project)
+}
+
+// knowledgeSegs is the segment above the three knowledge pages. The count of the
+// entries comes from the caller (it already has them); the number waiting for
+// review is the one the viewer may see.
+func (a *app) knowledgeSegs(r *http.Request, pa *store.ProjectAccess, l lang, project, current, entries string) []knSeg {
+	// Only who may review has the other two pages; for everyone else the list stands alone.
+	if !a.shellBaseFor(r).who.reviewer {
+		return nil
+	}
+	// In a repository the sidebar of the Knowledge tab holds these pages (REQ-841).
+	if rv := repoFrom(r); rv != nil && len(rv.Side) > 0 {
+		return nil
+	}
+	pending := ""
+	if n, ok := a.pendingCount(pa, project); ok {
+		pending = countText(n)
+	}
+	segs := []knSeg{
+		{Kind: "entries", Label: l.msg("knowledge.seg.entries"), Href: knowledgeBase(r, project), Count: entries},
+		{Kind: "review", Label: l.msg("knowledge.seg.review"), Href: knowledgeSub(r, project, "/ui/review", "/review"), Count: pending},
+		{Kind: "context", Label: l.msg("knowledge.seg.context"), Href: knowledgeSub(r, project, "/ui/context", "/context")},
+	}
+	for i := range segs {
+		segs[i].Current = segs[i].Kind == current
+	}
+	return segs
 }
 
 // --------------------------------------------------------------------- Detail
@@ -495,9 +767,16 @@ func (a *app) knowledgeItemPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// The old address leads to the page in the repository of the entry.
+	if r.PathValue("a") == "" && k.Scope.Project != "" && a.canOpenRepo(r, a.access(r), k.Scope.Project) {
+		http.Redirect(w, r, withRawQuery(knowledgeHref(k.Scope.Project, k.ID), r), http.StatusFound)
+		return
+	}
+	r = a.repoScoped(r, k.Scope.Project, "knowledge")
 	pa := a.access(r)
 	card := a.cardFor(r, pa, k, true, 0, "item", "")
 	v := &knowledgeItemView{Card: card, Types: typeOptions(l, k.Type), Back: "/ui/knowledge", EditOpen: card.CanEdit && r.URL.Query().Get("edit") == "1"}
+	v.EditBody = composerView{Name: "body", Value: card.RawBody, Placeholder: l.msg("knowledge.field_body"), NoButtons: true, Required: true, Tall: true}
 	if k.Scope.Project != "" {
 		v.Back += "?project=" + url.QueryEscape(k.Scope.Project)
 	}
@@ -530,10 +809,18 @@ func (a *app) knowledgeItemPage(w http.ResponseWriter, r *http.Request) {
 			if unchanged || len(v.History) >= historyShown {
 				continue
 			}
-			v.History = append(v.History, historyRow{Title: h.Title, By: by, ReplacedBy: h.ChangedBy, Age: shortAge(l, now, parseTime(h.ChangedAt)), Blocks: bodyBlocks(h.Body, 0)})
+			row := historyRow{Title: h.Title, By: by, ReplacedBy: h.ChangedBy, Age: shortAge(l, now, parseTime(h.ChangedAt)), Blocks: bodyBlocks(h.Body, 0)}
+			if h.GitAnchor != nil && !h.GitAnchor.IsZero() {
+				row.Sha, row.Branch = h.GitAnchor.Short(), pa.BranchView(k.Scope.Project, h.GitAnchor.Branch)
+			}
+			v.History = append(v.History, row)
 		}
 	}
 	v.Result = a.resultFor(r, pa, "item", "")
+	v.Panel = r.URL.Query().Get("panel")
+	a.fillKnowledgeItem(l, pa.KnowledgeView(k), v)
+	a.fillKnowledgeComments(r, l, pa, k, v)
+	v.Actor = a.actorViewOf(l, pa, actor.Knowledge, k.ID, v.Card.Person, true)
 	a.renderBrowser(w, r, "knowledgeitem", pageData{Title: k.Title, KnowledgeItemV: v})
 }
 
@@ -549,7 +836,7 @@ func (a *app) closureRowFor(l lang, pa *store.ProjectAccess, k store.Knowledge) 
 			return nil
 		}
 		row.Label = l.msg("knowledge.closure.superseded")
-		row.Href = "/ui/knowledge/" + strconv.FormatInt(next.ID, 10)
+		row.Href = knowledgeHref(next.Scope.Project, next.ID)
 		row.Title = pa.KnowledgeView(next).Title
 	}
 	return row
@@ -601,6 +888,7 @@ func (a *app) reviewPage(w http.ResponseWriter, r *http.Request) {
 	l := a.langFor(r)
 	pa := a.access(r)
 	project := a.projectParam(r)
+	r = a.repoScopedChosen(r, project, "review")
 	hidden, stop := a.gateList(w, r, pa, project, store.ResKnowledge)
 	if stop {
 		return
@@ -630,9 +918,14 @@ func (a *app) reviewPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	entries = rest
-	v.OnlyGarden = r.URL.Query().Get("source") == "gardener"
+	gardenN, agentN := len(notes), len(entries)
+	v.Source = r.URL.Query().Get("source")
+	v.OnlyGarden = v.Source == "gardener"
 	if v.OnlyGarden {
 		entries = nil
+	}
+	if v.Source == "agents" {
+		notes = nil
 	}
 	// Oldest first: what has waited longest is on top of its project.
 	slices.SortStableFunc(entries, func(x, y store.Knowledge) int {
@@ -667,8 +960,83 @@ func (a *app) reviewPage(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.SortStableFunc(v.Groups, func(x, y reviewGroup) int { return strings.Compare(x.Label, y.Label) })
 	v.Titled = len(v.Groups) > 1 || project == ""
+	v.Held = a.heldRows(pa, l, project)
 	v.Empty = len(v.Cards) == 0 && v.Garden == nil
+	v.Rows = reviewRows(l, v.Garden, v.Cards)
+	v.Tabs = reviewTabs(r, l, gardenN, agentN, v.Source)
+	v.Segs = a.knowledgeSegs(r, pa, l, project, "review", a.knowledgeCountText(pa, project))
 	a.renderBrowser(w, r, "review", pageData{Title: l.msg("nav.review"), Project: project, ReviewV: v})
+}
+
+// heldRows lists the held entries of the project (or of every project of the
+// viewer) where the viewer may decide them.
+func (a *app) heldRows(pa *store.ProjectAccess, l lang, project string) []heldRow {
+	projects := []string{project}
+	if project == "" {
+		projects = pa.Projects()
+	}
+	back := "/ui/review"
+	if project != "" {
+		back += "?project=" + url.QueryEscape(project)
+	}
+	var out []heldRow
+	for _, p := range projects {
+		list, err := pa.HeldEntries(p, false)
+		if err != nil {
+			continue
+		}
+		for _, h := range list {
+			out = append(out, heldRow{HeldEntry: h, KindLabel: l.msg(heldKindKeys[h.Kind]), Back: back})
+		}
+		if len(out) >= reviewShown {
+			break
+		}
+	}
+	return out
+}
+
+// reviewHeldPreview shows a held entry to an owner, lead or reviewer of its
+// project, so the decision is not blind. Only here, in the web: no other
+// surface reads held text.
+func (a *app) reviewHeldPreview(w http.ResponseWriter, r *http.Request) {
+	l := a.langFor(r)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	p, err := a.access(r).PreviewHeld(r.PathValue("kind"), id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	v := &heldRow{HeldEntry: p.HeldEntry, KindLabel: l.msg(heldKindKeys[p.Kind]), Back: "/ui/review#held", Body: p.Body}
+	a.renderBrowser(w, r, "heldpreview", pageData{Title: p.Title, Project: p.Project, HeldV: v})
+}
+
+// reviewHeld releases or discards a held entry; the store checks the review
+// right in its project.
+func (a *app) reviewHeld(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	release := r.FormValue("release")
+	if err != nil || (release != "1" && release != "0") {
+		http.NotFound(w, r)
+		return
+	}
+	switch err := a.store.DecideHeldEntry(browserPrincipal(r).ID, r.FormValue("kind"), id, release == "1"); {
+	case errors.Is(err, store.ErrHeldNotFound), errors.Is(err, store.ErrNotReviewer):
+		http.NotFound(w, r)
+		return
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// The way back is one of two fixed addresses, never the form's value.
+	back := "/ui/review"
+	if r.FormValue("back") == "/ui/review#held" {
+		back = "/ui/review#held"
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
 // reviewPlan is what one decision changes: the right it needs, the patch, the
@@ -744,7 +1112,14 @@ func (a *app) reviewDecide(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "nothing to change", http.StatusConflict)
 		return
 	}
-	if err := a.store.UpdateKnowledgeBy(k.ID, plan.patch, personOf(r)); err != nil {
+	if err := a.settleWorkflowProposal(r, k, plan); err != nil {
+		http.Error(w, "could not apply the proposal", http.StatusConflict)
+		return
+	}
+	if err := a.store.UpdateKnowledgeFromWeb(k.ID, plan.patch, personOf(r)); err != nil {
+		if a.secretRefused(w, r, err, "") {
+			return
+		}
 		http.Error(w, "could not save", http.StatusBadRequest)
 		return
 	}
@@ -808,7 +1183,11 @@ func (a *app) reviewBulk(w http.ResponseWriter, r *http.Request) {
 		todo = append(todo, decision{k, plan})
 	}
 	for _, d := range todo {
-		if err := a.store.UpdateKnowledgeBy(d.k.ID, d.plan.patch, person); err != nil {
+		if err := a.settleWorkflowProposal(r, d.k, d.plan); err != nil {
+			http.Error(w, "could not apply the proposal", http.StatusConflict)
+			return
+		}
+		if err := a.store.UpdateKnowledgeFromWeb(d.k.ID, d.plan.patch, person); err != nil {
 			http.Error(w, "could not save", http.StatusBadRequest)
 			return
 		}
@@ -820,6 +1199,10 @@ func (a *app) reviewBulk(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.FormValue("source") == "gardener" {
 		q.Set("source", "gardener")
+	}
+	if back := gardenBack(r, q); back != "" {
+		http.Redirect(w, r, back, http.StatusSeeOther)
+		return
 	}
 	if p := scope.NormalizeRemote(r.FormValue("project")); p != "" {
 		q.Set("project", p)
@@ -845,6 +1228,9 @@ func (a *app) afterDecision(r *http.Request, k store.Knowledge, done string) str
 	}
 	if r.FormValue("next") == "item" {
 		return "/ui/knowledge/" + strconv.FormatInt(k.ID, 10) + "?" + q.Encode()
+	}
+	if back := gardenBack(r, q); back != "" {
+		return back
 	}
 	if p := scope.NormalizeRemote(r.FormValue("project")); p != "" {
 		q.Set("project", p)
@@ -881,7 +1267,10 @@ func (a *app) knowledgeEdit(w http.ResponseWriter, r *http.Request) {
 		patch["type"] = typ
 	}
 	if len(patch) > 0 {
-		if err := a.store.UpdateKnowledgeBy(k.ID, patch, personOf(r)); err != nil {
+		if err := a.store.UpdateKnowledgeFromWeb(k.ID, patch, personOf(r)); err != nil {
+			if a.secretRefused(w, r, err, "") {
+				return
+			}
 			http.Error(w, "could not save", http.StatusBadRequest)
 			return
 		}

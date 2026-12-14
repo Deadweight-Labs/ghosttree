@@ -112,7 +112,25 @@ type Result struct {
 	Sessions  []SessionStat
 	Packages  []Package
 	Relations []Relation
-	Deferred  int
+	// Covers are the answers to the regression question (job 5).
+	Covers   []Cover
+	Deferred int
+	// Job 4, the ledger: the criteria the checkout shows as fulfilled, how many
+	// requests the sessions went through, what the rotation left out, and the
+	// open requests nobody has touched for IdleDays days (read from data alone).
+	Proofs         []Proof
+	LedgerChecked  int
+	LedgerRotation Rotation
+	Idle           []IdleRequest
+	IdleDays       int
+	// Job 1, the ghosts: the descriptions written (or, without --propose, the ones
+	// that would be), the paths whose description the session found right as it
+	// is, and what the selection left out. GhostEstimate is what a dry run
+	// expects the description sessions to cost.
+	GhostDescribed []GhostProposalData
+	GhostKept      []GhostPath
+	GhostRotation  GhostRotation
+	GhostEstimate  GhostEstimate
 }
 
 const systemPrompt = `Du prüfst einen Wissens-Eintrag (Pitfall oder Decision) eines Softwareprojekts gegen den aktuellen Code. Du entscheidest nichts, du machst einen Vorschlag, den ein Mensch prüft.

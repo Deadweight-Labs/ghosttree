@@ -45,6 +45,21 @@ func rLine(id, out string, isErr bool) string {
 	return jl(map[string]any{"type": "user", "timestamp": "2026-10-01T10:00:02Z", "message": map[string]any{"role": "user", "content": []map[string]any{block}}})
 }
 
+// appendLegacy stores chunks as they are, the way a server did before it
+// redacted on arrival: the sessions that still hold a secret are the ones
+// stored by an older version.
+func appendLegacy(t *testing.T, st *store.Store, id int64, cs []store.Chunk) {
+	t.Helper()
+	for _, c := range cs {
+		if _, err := st.DB().Exec(`INSERT INTO session_chunks(session_id, seq, role, text, raw) VALUES(?,?,?,?,?)`, id, c.Seq, c.Role, c.Text, c.Raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.IndexSession(id); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func chunks(lines ...string) []store.Chunk {
 	out := make([]store.Chunk, len(lines))
 	for i, l := range lines {
@@ -129,7 +144,7 @@ func TestSessionListShowsTitlesWithRandomAddressesToTheOwner(t *testing.T) {
 		t.Fatalf("status %d", code)
 	}
 	for _, name := range []string{"alice-private", "anna-project", "anna-guests", "hidden-project"} {
-		if !strings.Contains(page, `href="/ui/sessions/`+e.pid[name]+`"`) {
+		if !strings.Contains(page, `/sessions/`+e.pid[name]+`"`) {
 			t.Errorf("owner list lacks %s", name)
 		}
 	}
@@ -148,14 +163,14 @@ func TestSessionListHidesForeignPrivateSessionsCompletely(t *testing.T) {
 	e := seedSessions(t)
 	_, page := e.get(t, e.Member, "/ui/sessions")
 	for _, name := range []string{"anna-private", "anna-project", "anna-guests"} {
-		if !strings.Contains(page, `href="/ui/sessions/`+e.pid[name]+`"`) {
+		if !strings.Contains(page, `/sessions/`+e.pid[name]+`"`) {
 			t.Errorf("member lacks own/shared %s", name)
 		}
 	}
 	if strings.Contains(page, e.pid["alice-private"]) {
 		t.Error("the foreign private session's address is rendered")
 	}
-	if n := strings.Count(page, `class="srow is-private"`); n != 0 {
+	if n := strings.Count(page, `class="row srow is-private"`); n != 0 {
 		t.Errorf("%d private rows, want none: foreign private sessions leave no row", n)
 	}
 	// Das Hidden-Projekt hat der Member nicht.
@@ -170,7 +185,7 @@ func TestSessionListForAGuestHasOnlyGuestSharedSessionsAndNoHostDetails(t *testi
 	if code != 200 {
 		t.Fatalf("status %d", code)
 	}
-	if !strings.Contains(page, `href="/ui/sessions/`+e.pid["anna-guests"]+`"`) {
+	if !strings.Contains(page, `/sessions/`+e.pid["anna-guests"]+`"`) {
 		t.Error("guest-shared session missing")
 	}
 	for _, name := range []string{"alice-private", "anna-private", "anna-project", "hidden-project"} {
@@ -192,7 +207,7 @@ func TestSessionEmptyStatesAreNeutral(t *testing.T) {
 	env := shellWebAll(t)
 	_, owner := fetchPage(t, env.Owner, env.Base+"/ui/sessions")
 	_, guest := fetchPage(t, env.Guest, env.Base+"/ui/sessions")
-	if !strings.Contains(owner, "No sessions yet.") || !strings.Contains(owner, "Connect an agent") {
+	if !strings.Contains(owner, "Sessions of your agents appear here.") || !strings.Contains(owner, "Connect an agent") {
 		t.Errorf("empty owner page: %s", owner)
 	}
 	if !strings.Contains(guest, "Nothing here yet.") || strings.Contains(guest, "Connect an agent") {
@@ -256,8 +271,8 @@ func TestSessionListPagesWithAnOlderLink(t *testing.T) {
 		_ = e.St.AppendChunks(id, chunks(uLine(fmt.Sprintf("bulk session number %d", i))))
 	}
 	_, page := e.get(t, e.Owner, "/ui/sessions")
-	if strings.Count(page, `class="srow`) != 50 {
-		t.Errorf("first page has %d rows", strings.Count(page, `class="srow`))
+	if strings.Count(page, `class="row srow`) != 50 {
+		t.Errorf("first page has %d rows", strings.Count(page, `class="row srow`))
 	}
 	m := regexp.MustCompile(`href="(/ui/sessions\?[^"]*cursor=[^"]+)"`).FindStringSubmatch(page)
 	if m == nil {
@@ -265,8 +280,8 @@ func TestSessionListPagesWithAnOlderLink(t *testing.T) {
 	}
 	next := strings.ReplaceAll(m[1], "&amp;", "&")
 	_, page2 := e.get(t, e.Owner, next)
-	if strings.Count(page2, `class="srow`) != 14 || strings.Contains(page2, "cursor=") {
-		t.Errorf("second page: rows=%d", strings.Count(page2, `class="srow`))
+	if strings.Count(page2, `class="row srow`) != 14 || strings.Contains(page2, "cursor=") {
+		t.Errorf("second page: rows=%d", strings.Count(page2, `class="row srow`))
 	}
 }
 
@@ -372,16 +387,16 @@ func TestSessionDetailRendersBlocksReadably(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Fix the zebrafish login",                       // Titel
-		`class="blk blk-user clay"`,                     // Nutzerprompt als Block
+		`class="blk blk-user"`,                          // Nutzerprompt als Block
 		"Please look at zebrafish in the login handler", // Text
-		`<details class="think clay"`,                   // Denkblock eingeklappt
+		`<details class="think"`,                        // Denkblock eingeklappt
 		`<details class="tool`,                          // Werkzeugaufruf eingeklappt
 		"Show all 30 lines",                             // Ergebnis gekürzt
-		`class="diff clay"`,                             // Diff
+		`class="diff"`,                                  // Diff
 		`class="dl dl-del"`,
 		`class="dl dl-add"`,
-		`class="tr is-bad">error`, // Fehler fällt im Ergebnis auf
-		`class="tool clay is-failed"`,
+		`class="tr is-bad">failed`, // Fehler fällt im Ergebnis auf
+		`class="tool is-failed"`,
 		"Prompts",
 		"3 tool calls",
 	} {
@@ -389,7 +404,7 @@ func TestSessionDetailRendersBlocksReadably(t *testing.T) {
 			t.Errorf("detail lacks %q", want)
 		}
 	}
-	if strings.Contains(page, `<details class="think clay" open`) || strings.Contains(page, `<details class="tool" open`) {
+	if strings.Contains(page, `<details class="think" open`) || strings.Contains(page, `<details class="tool" open`) {
 		t.Error("blocks are open in the resting state")
 	}
 	// Von den 30 Zeilen stehen 12 offen, der Rest hinter dem Schalter.
@@ -465,7 +480,7 @@ func TestSessionLongTranscriptIsShownInWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess, _ := e.St.SessionByID(id)
-	_, tail := e.get(t, e.Owner, "/ui/sessions/"+sess.PublicID)
+	_, tail := e.get(t, e.Owner, "/ui/sessions/"+sess.PublicID+"?view=raw")
 	if !strings.Contains(tail, "prompt number 699 about") || strings.Contains(tail, "prompt number 100 about") {
 		t.Error("default window is not the latest 200")
 	}
@@ -518,7 +533,7 @@ func TestSessionDetailDegradesToARetryLineWhenTheTranscriptCannotBeLoaded(t *tes
 	if _, err := e.St.DB().Exec(`ALTER TABLE session_chunks RENAME TO session_chunks_gone`); err != nil {
 		t.Skipf("cannot break the table: %v", err)
 	}
-	code, page := e.get(t, e.Owner, "/ui/sessions/"+e.pid["anna-project"])
+	code, page := e.get(t, e.Owner, "/ui/sessions/"+e.pid["anna-project"]+"?view=raw")
 	if code != 200 || !strings.Contains(page, "Retry") || !strings.Contains(page, "Fix the zebrafish login") {
 		t.Errorf("status %d, error state: %.300s", code, page)
 	}
@@ -562,7 +577,7 @@ func TestSessionMissingPageIsTheSameForAbsentAndHidden(t *testing.T) {
 	if codeA != 404 || codeB != 404 {
 		t.Fatalf("codes %d %d", codeA, codeB)
 	}
-	if !strings.Contains(absent, "Session not found.") || !strings.Contains(absent, "All sessions") {
+	if !strings.Contains(absent, msg("err.404.session")) || !strings.Contains(absent, msg("err.back_sessions")) {
 		t.Error("missing page text")
 	}
 	strip := func(s string) string {
@@ -592,7 +607,7 @@ func TestNumericAddressesAreGone(t *testing.T) {
 func postShare(t *testing.T, e sessEnv, c *http.Client, name, level string) *http.Response {
 	t.Helper()
 	token := renderedCSRFToken(t, c, e.Base+"/ui/sessions")
-	form := url.Values{"csrf_token": {token}, "level": {level}}
+	form := url.Values{"csrf_token": {token}, "level": {level}, "confirm": {"1"}}
 	resp := sameOriginPostForm(t, c, e.Base+"/ui/sessions/"+e.pid[name]+"/share", form)
 	return resp
 }
@@ -674,10 +689,15 @@ func TestSharePostNeedsCSRFAndAnInteractiveSession(t *testing.T) {
 		t.Skipf("no token: %v", err)
 	}
 	c := login(t, e.srv, token)
-	form := url.Values{"csrf_token": {renderedCSRFToken(t, c, e.Base+"/ui/sessions")}, "level": {store.VisProject}}
+	form := url.Values{"csrf_token": {renderedCSRFToken(t, c, e.Base+"/ui/sessions")}, "level": {store.VisProject}, "confirm": {"1"}}
+	// A pasted token may do what the token may over the API (DEC-50): its
+	// owner shares the own session.
 	r := sameOriginPostForm(t, c, e.Base+"/ui/sessions/"+e.pid["anna-private"]+"/share", form)
-	if r.StatusCode == http.StatusSeeOther {
-		t.Error("a pasted token (read-only session) changed the level")
+	if r.StatusCode != http.StatusSeeOther {
+		t.Errorf("a pasted token of the owner could not share: %d", r.StatusCode)
+	}
+	if sess, _ := e.St.SessionByID(e.id["anna-private"]); sess.Visibility != store.VisProject {
+		t.Errorf("level after the share: %s", sess.Visibility)
 	}
 }
 

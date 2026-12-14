@@ -1,6 +1,7 @@
 package client
 
 import (
+	"fmt"
 	"net/url"
 	"strconv"
 
@@ -88,8 +89,8 @@ func (c *Client) ClaimProject(remote, org string) (store.Project, error) {
 	return out, err
 }
 
-// CreateProject legt ein benanntes Projekt ohne Git an. org leer heißt: die
-// Standard-Organisation des Kontos.
+// CreateProject legt ein benanntes Projekt ohne Git an. org leer heißt: der
+// eigene Namensraum des Kontos.
 func (c *Client) CreateProject(name, org string) (store.Project, error) {
 	var out store.Project
 	err := c.do("POST", "/api/projects", nil, map[string]string{"name": name, "org": org}, &out)
@@ -158,4 +159,50 @@ func (c *Client) RemoveProjectRole(remote, account string) error {
 		return err
 	}
 	return c.do("DELETE", projectRolePath(id)+"/"+url.PathEscape(account), nil, nil, nil)
+}
+
+// GardenDue lists the namespaces whose gardener is due (gardener's account only).
+func (c *Client) GardenDue() ([]store.GardenJob, error) {
+	var out []store.GardenJob
+	err := c.do("GET", "/api/garden/due", nil, nil, &out)
+	return out, err
+}
+
+// GardenEnabled says whether the gardener's switch is on for a project
+// (gardener's account only).
+func (c *Client) GardenEnabled(project string) (bool, error) {
+	var out struct {
+		Enabled bool `json:"enabled"`
+	}
+	err := c.do("GET", "/api/garden/enabled", url.Values{"project": {project}}, nil, &out)
+	return out.Enabled, err
+}
+
+// StartGardenRun reports the start of a run in one repository; the answer
+// may carry the run's way to its model through the server's model proxy.
+func (c *Client) StartGardenRun(orgID int64, project string) (store.GardenRunStart, error) {
+	var out store.GardenRunStart
+	err := c.do("POST", "/api/garden/runs", nil, map[string]any{"org_id": orgID, "project": project}, &out)
+	return out, err
+}
+
+// GardenSessionToken asks for the token a gardener session reads ghosttree
+// with: the server binds it to the project and to reading. An error (an older
+// server, the gardener switched off) means the session gets no ghosttree tools.
+func (c *Client) GardenSessionToken(project string) (string, error) {
+	var out struct {
+		Token string `json:"token"`
+	}
+	if err := c.do("POST", "/api/garden/session-token", nil, map[string]any{"project": project}, &out); err != nil {
+		return "", err
+	}
+	if out.Token == "" {
+		return "", fmt.Errorf("the server sent no token")
+	}
+	return out.Token, nil
+}
+
+// FinishGardenRun reports how a run ended.
+func (c *Client) FinishGardenRun(id int64, state string, costUSD float64, note string) error {
+	return c.do("POST", "/api/garden/runs/"+strconv.FormatInt(id, 10)+"/finish", nil, map[string]any{"state": state, "cost_usd": costUSD, "note": note}, nil)
 }

@@ -1,0 +1,31 @@
+{{/* The chronicle of a repository (chronicle.go) and the menu "Watch" of the band (REQ-836). */}}
+{{define "uiwatch"}}<details class="dd watch"><summary class="gbtn sm" aria-label="{{t "repo.watch.aria"}}" title="{{.Tip}}">{{mi "bell"}}<span class="watch-t">{{t "repo.watch.button"}}</span><span class="watch-lv">{{.LevelLabel}}</span>{{mi "chev"}}</summary>
+<div class="pop r"><form class="watchm" method="post" action="/ui/watch"><input type="hidden" name="csrf_token" value="{{.Token}}"><input type="hidden" name="project" value="{{.Project}}"><input type="hidden" name="back" value="{{.Back}}">
+<label class="wsel"><span class="sr">{{t "repo.watch.aria"}}</span><select class="gfield" name="level" aria-label="{{t "repo.watch.aria"}}">{{range .Levels}}<option value="{{.Key}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<div class="wbr">{{range .Branches}}<label class="wopt"><input type="checkbox" name="branch" value="{{.Name}}"{{if .On}} checked{{end}}><span class="mono">{{.Name}}</span></label>{{end}}</div>
+<button class="gbtn sm pri">{{t "repo.watch.save"}}</button></form></div></details>{{end}}
+
+{{define "chronicle"}}{{template "head" .}}{{template "nav" .}}<main class="g2 is ft"><div class="wrap">
+{{with .ChronicleV}}<div class="chr">{{if .Err}}<div class="flash err" role="alert">{{mi "tri"}}<div>{{.Err}}</div></div>{{end}}
+<div class="chr-bar"><nav class="box-h lh chr-sw" aria-label="{{t "repo.chron.branches_label"}}">{{range .Branches}}<a class="tab{{if .On}} on{{end}}" href="{{.Href}}"{{if .On}} aria-current="page"{{end}}>{{mi "branch"}}<span class="mono">{{.Name}}</span></a>{{end}}</nav>
+<a class="gbtn sm quiet" href="{{.Feed}}" rel="alternate" type="application/atom+xml">{{mi "ext"}}<span>{{t "repo.chron.feed"}}</span></a></div>
+{{if .Entries}}<ol class="chr-list">{{range .Entries}}<li class="chr-e{{if .Chapter}} chapter{{end}}" id="e{{.ID}}">
+<article class="box chr-b">
+<div class="chr-meta">{{if .Chapter}}<span class="lb neu">{{t "repo.chron.chapter"}}</span>{{end}}{{if .Auto}}<span class="lb warn">{{t "repo.chron.auto"}}</span>{{end}}{{if .Age}}<time class="age" datetime="{{.AgeStamp}}" data-local="title" title="{{.AgeTitle}}">{{.Age}}</time>{{end}}{{range .Refs}}{{if .Href}}<a class="chr-ref" href="{{.Href}}">{{.Text}}</a>{{else}}<span class="chr-ref">{{.Text}}</span>{{end}}{{end}}</div>
+<h2 class="chr-h">{{.Headline}}</h2>
+{{if .Body}}<p class="chr-p">{{.Body}}</p>{{end}}
+{{if .Open}}<div class="chr-open"><b>{{t "repo.chron.open_after"}}</b><ul>{{range .Open}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+<div class="chr-foot">{{if .Run}}{{if .RunHref}}<a href="{{.RunHref}}">{{.Run}}</a>{{else}}<span>{{.Run}}</span>{{end}}{{end}}{{if .EditedBy}}<span>{{t "repo.chron.edited_by" .EditedBy}}</span>{{end}}
+{{if .CanEdit}}{{if .Auto}}<form method="post" action="{{.ConfirmAction}}"><input type="hidden" name="csrf_token" value="{{.Token}}"><button class="gbtn sm">{{mi "check"}}<span>{{t "repo.chron.confirm"}}</span></button></form>{{end}}
+<details class="chr-edit"><summary class="gbtn sm quiet">{{mi "pencil"}}<span>{{t "repo.chron.edit"}}</span></summary>
+<form method="post" action="{{.FormAction}}"><input type="hidden" name="csrf_token" value="{{.Token}}">
+<label class="fl"><span>{{t "repo.chron.headline"}}</span><span class="gfield"><input name="headline" value="{{.Headline}}" maxlength="90" required autocomplete="off"></span></label>
+<label class="fl"><span>{{t "repo.chron.body"}}</span><span class="gfield"><textarea name="body" rows="4" maxlength="900">{{.Body}}</textarea></span></label>
+<label class="fl"><span>{{t "repo.chron.open_field"}}</span><span class="gfield"><textarea name="open_after" rows="3">{{.OpenText}}</textarea></span></label>
+<button class="gbtn sm pri">{{t "repo.chron.save"}}</button></form></details>
+<form method="post" action="{{.WithdrawAction}}"><input type="hidden" name="csrf_token" value="{{.Token}}"><button class="gbtn sm quiet">{{mi "trash"}}<span>{{t "repo.chron.withdraw"}}</span></button></form>{{end}}
+{{if .Versions}}<details class="chr-ver"><summary class="gbtn sm quiet">{{mi "clock"}}<span>{{t "repo.chron.versions"}}</span></summary>
+<ol class="chr-vl">{{range .Versions}}<li{{if .Current}} class="cur"{{end}}><div class="chr-vh"><b>{{.Rev}}</b><span>{{.By}}</span>{{if .Age}}<time class="age" datetime="{{.AgeStamp}}" data-local="title" title="{{.AgeTitle}}">{{.Age}}</time>{{end}}</div><div class="chr-vt">{{.Headline}}</div>{{if .Body}}<div class="chr-vb">{{.Body}}</div>{{end}}</li>{{end}}</ol></details>{{end}}
+</div></article></li>{{end}}</ol>
+{{else}}<div class="box chr-none"><p class="muted">{{t "repo.chron.empty"}}</p></div>{{end}}
+</div>{{end}}</div>{{template "foot" .}}{{end}}

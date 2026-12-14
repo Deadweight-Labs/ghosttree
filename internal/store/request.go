@@ -3,9 +3,9 @@ package store
 import (
 	"database/sql"
 	"fmt"
-	"strconv"
 	"strings"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/gitanchor"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 )
@@ -17,6 +17,13 @@ func (s *Store) CreateRequest(in requestdomain.CreateInput) (requestdomain.Detai
 	}
 	if strings.TrimSpace(r.Title) == "" {
 		return requestdomain.Detail{}, requestdomain.NewRuleError("title_required", "request title is required", "provide a concise outcome-oriented title", nil)
+	}
+	fields := []string{"title", r.Title, "description", r.Description}
+	for i, c := range in.Criteria {
+		fields = append(fields, indexed("criteria", i), c)
+	}
+	if err := refuseSecrets(fields...); err != nil {
+		return requestdomain.Detail{}, err
 	}
 	if r.Origin == "" {
 		r.Origin = "agent"
@@ -74,7 +81,11 @@ func (s *Store) CreateRequest(in requestdomain.CreateInput) (requestdomain.Detai
 			return requestdomain.Detail{}, err
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at) VALUES(?,'request.created',?,?,?)`, id, r.Person, r.Title, ts); err != nil {
+	anchorID, originID, err := insertWriteMetaTx(tx, in.GitAnchor, in.Origin)
+	if err != nil {
+		return requestdomain.Detail{}, err
+	}
+	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,anchor_id,origin_id) VALUES(?,'request.created',?,?,?,?,?)`, id, r.Person, r.Title, ts, anchorID, originID); err != nil {
 		return requestdomain.Detail{}, err
 	}
 	if _, err := tx.Exec(`INSERT INTO search_documents(kind,domain_id,title,body,project,branch,machine) VALUES('request',?,?,?,?,?,?)`, id, r.Title, r.Description, r.Scope.Project, r.Scope.Branch, r.Scope.Machine); err != nil {
@@ -83,8 +94,19 @@ func (s *Store) CreateRequest(in requestdomain.CreateInput) (requestdomain.Detai
 	if err := recordRequestAuthorTx(tx, id, author); err != nil {
 		return requestdomain.Detail{}, err
 	}
+	if !in.Links.Empty() {
+		if err := s.insertRequestLinksTx(tx, id, r.Scope.Project, r.Person, author, in.Links, ts, in.GitAnchor, anchorID, originID, in.Origin); err != nil {
+			return requestdomain.Detail{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return requestdomain.Detail{}, err
+	}
+	// An @name in the description reaches the person in their inbox; the
+	// request exists either way, so a failure here is not the author's.
+	if r.Scope.Project != "" {
+		_, _ = s.recordTextMentions(textMentionSource{Project: r.Scope.Project, SourceKind: MentionInRequest, SourceID: id,
+			ObjectKind: CommentOnRequest, ObjectID: id, AuthorAccount: author, Author: r.Person}, r.Description)
 	}
 	return s.RequestByID(id)
 }
@@ -95,20 +117,20 @@ func (s *Store) RequestByID(id int64) (requestdomain.Detail, error) {
 	}
 	var d requestdomain.Detail
 	r := &d.Request
-	err := s.db.QueryRow(`SELECT id,type,title,description,state,priority,project,branch,machine,origin,person,session_ref,idempotency_key,created_at,updated_at FROM requests WHERE id=?`, id).Scan(
+	err := s.db.QueryRow(`SELECT id,type,title,description,state,priority,project,branch,machine,origin,person,session_ref,idempotency_key,created_at,updated_at,done_at,dropped_at FROM requests WHERE id=?`, id).Scan(
 		&r.ID, &r.Type, &r.Title, &r.Description, &r.State, &r.Priority, &r.Scope.Project, &r.Scope.Branch, &r.Scope.Machine,
-		&r.Origin, &r.Person, &r.SessionRef, &r.IdempotencyKey, &r.CreatedAt, &r.UpdatedAt)
+		&r.Origin, &r.Person, &r.SessionRef, &r.IdempotencyKey, &r.CreatedAt, &r.UpdatedAt, &r.DoneAt, &r.DroppedAt)
 	if err != nil {
 		return d, err
 	}
-	rows, err := s.db.Query(`SELECT id,request_id,number,description,state,created_at,updated_at FROM request_criteria WHERE request_id=? ORDER BY number`, id)
+	rows, err := s.db.Query(`SELECT id,request_id,number,description,state,created_at,updated_at,met_at,waived_at FROM request_criteria WHERE request_id=? ORDER BY number`, id)
 	if err != nil {
 		return d, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var c requestdomain.Criterion
-		if err := rows.Scan(&c.ID, &c.RequestID, &c.Number, &c.Description, &c.State, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.RequestID, &c.Number, &c.Description, &c.State, &c.CreatedAt, &c.UpdatedAt, &c.MetAt, &c.WaivedAt); err != nil {
 			return d, err
 		}
 		d.Criteria = append(d.Criteria, c)
@@ -132,6 +154,9 @@ func (s *Store) RequestByID(id int64) (requestdomain.Detail, error) {
 		if err := evidenceRows.Close(); err != nil {
 			return d, err
 		}
+		if err := s.attachEvidenceAnchors(d.Criteria[i].Evidence); err != nil {
+			return d, err
+		}
 	}
 	activityRows, err := s.db.Query(`SELECT id,request_id,kind,person,data,created_at,session_id FROM request_activity WHERE request_id=? ORDER BY id`, id)
 	if err != nil {
@@ -148,14 +173,17 @@ func (s *Store) RequestByID(id int64) (requestdomain.Detail, error) {
 	if err := activityRows.Err(); err != nil {
 		return d, err
 	}
-	relationRows, err := s.db.Query(`SELECT id,request_id,COALESCE(other_request_id,0),COALESCE(knowledge_id,0),kind,external_ref,created_at FROM request_relations WHERE request_id=? ORDER BY id`, id)
+	if err := s.attachActivityAnchors(d.Activity); err != nil {
+		return d, err
+	}
+	relationRows, err := s.db.Query(`SELECT id,request_id,COALESCE(other_request_id,0),COALESCE(knowledge_id,0),kind,external_ref,COALESCE(package_id,0),created_at FROM request_relations WHERE request_id=? ORDER BY id`, id)
 	if err != nil {
 		return d, err
 	}
 	defer relationRows.Close()
 	for relationRows.Next() {
 		var relation requestdomain.Relation
-		if err := relationRows.Scan(&relation.ID, &relation.RequestID, &relation.OtherRequestID, &relation.KnowledgeID, &relation.Kind, &relation.ExternalRef, &relation.CreatedAt); err != nil {
+		if err := relationRows.Scan(&relation.ID, &relation.RequestID, &relation.OtherRequestID, &relation.KnowledgeID, &relation.Kind, &relation.ExternalRef, &relation.PackageID, &relation.CreatedAt); err != nil {
 			return d, err
 		}
 		d.Relations = append(d.Relations, relation)
@@ -256,6 +284,18 @@ func requestScopeWhere(filter requestdomain.SearchFilter) ([]string, []any) {
 		}
 		where = append(where, `(`+clause+`)`)
 	}
+	if af := (AnchorFilter{Commit: filter.Commit, PR: filter.PR}); af.Active() {
+		cond, cargs := af.Where("ra.anchor_id")
+		where = append(where, `EXISTS (SELECT 1 FROM request_activity ra WHERE ra.request_id=r.id AND `+cond+`)`)
+		args = append(args, cargs...)
+	}
+	if filter.Origin.Active() {
+		// Der Kontext des Requests ist der seines Anlegens.
+		cr := `(SELECT origin_id FROM request_activity WHERE request_id=r.id AND kind='request.created' ORDER BY id LIMIT 1)`
+		cond, cargs := originWhere(filter.Origin, cr, "r.created_at")
+		where = append(where, cond)
+		args = append(args, cargs...)
+	}
 	if filter.HideHeld {
 		where = append(where, `NOT (r.origin='distilled' AND r.person='' AND EXISTS (
 			SELECT 1 FROM sessions hs WHERE 'session:'||hs.id = substr(r.session_ref,1,length('session:'||hs.id))
@@ -264,93 +304,14 @@ func requestScopeWhere(filter requestdomain.SearchFilter) ([]string, []any) {
 			  AND (CASE WHEN hs.account_id=0 THEN ? ELSE hs.account_id END) != ?))`)
 		args = append(args, filter.HeldInstanceOwner, filter.HeldViewer)
 	}
+	if filter.HideHeldEntries {
+		// A viewer without an account (0) is nobody's author, not the author
+		// of entries nobody could be told apart for (author 0).
+		where = append(where, `NOT EXISTS (SELECT 1 FROM held_entries he WHERE he.kind='request' AND he.entry_id=r.id
+			AND he.state<>'released' AND (?=0 OR he.author_id<>?))`)
+		args = append(args, filter.HeldViewer, filter.HeldViewer)
+	}
 	return where, args
-}
-
-func (s *Store) SearchRequests(filter requestdomain.SearchFilter) (requestdomain.SearchPage, error) {
-	if s.reader != nil {
-		return s.reader.SearchRequests(filter)
-	}
-	limit := filter.Limit
-	if limit <= 0 {
-		limit = 10
-	}
-	if limit > 25 {
-		limit = 25
-	}
-	// substr, not the full column: a search page is a list, and a list shows a
-	// snippet. Sending every description in full made twenty-four requests
-	// exceed what a tool result may return, and it is no better for a card or a
-	// terminal row. GetRequest answers with the whole text.
-	description := "substr(r.description,1," + strconv.Itoa(snippetChars) + ")"
-	if filter.FullDescription {
-		description = "r.description"
-	}
-	query := `SELECT r.id,r.type,r.title,` + description + `,r.state,r.priority,r.project,r.branch,r.machine,r.origin,r.person,r.session_ref,r.created_at,r.updated_at,
-		(SELECT COUNT(*) FROM request_criteria c WHERE c.request_id=r.id AND c.state='open'),
-		COALESCE((SELECT w.summary FROM request_work w WHERE w.request_id=r.id AND w.summary!='' ORDER BY w.id DESC LIMIT 1),''),
-		(SELECT COUNT(DISTINCT g.session_id) FROM request_sightings g WHERE g.request_id=r.id)
-		FROM requests r`
-	var where []string
-	var args []any
-	// A query of nothing but ordinary words asks to see the backlog, not to
-	// find one entry in it. Matching it would answer "was ist noch zu tun" with
-	// whichever request happens to contain all five words — measured on
-	// 2026-08-24: one of twenty-four, effectively at random.
-	if ClassifySearch(filter.Query) == SearchFullText {
-		query += ` JOIN search_documents d ON d.kind='request' AND d.domain_id=r.id JOIN search_documents_fts f ON f.rowid=d.id`
-		where = append(where, `search_documents_fts MATCH ?`)
-		args = append(args, ftsQuery(filter.Query))
-	}
-	scopeWhere, scopeArgs := requestScopeWhere(filter)
-	where = append(where, scopeWhere...)
-	args = append(args, scopeArgs...)
-	if filter.State != "" {
-		where = append(where, `r.state=?`)
-		args = append(args, filter.State)
-	}
-	if filter.Type != "" {
-		where = append(where, `r.type=?`)
-		args = append(args, filter.Type)
-	}
-	if filter.Priority != "" {
-		where = append(where, `r.priority=?`)
-		args = append(args, filter.Priority)
-	}
-	if filter.Cursor != "" {
-		where = append(where, `r.id<?`)
-		args = append(args, filter.Cursor)
-	}
-	if len(where) > 0 {
-		query += ` WHERE ` + strings.Join(where, ` AND `)
-	}
-	query += ` ORDER BY r.id DESC LIMIT ?`
-	args = append(args, limit+1)
-	rows, err := s.db.Query(query, args...)
-	if err != nil {
-		return requestdomain.SearchPage{}, err
-	}
-	defer rows.Close()
-	var page requestdomain.SearchPage
-	for rows.Next() {
-		var hit requestdomain.SearchHit
-		r := &hit.Request
-		if err := rows.Scan(&r.ID, &r.Type, &r.Title, &r.Description, &r.State, &r.Priority, &r.Scope.Project, &r.Scope.Branch, &r.Scope.Machine, &r.Origin, &r.Person, &r.SessionRef, &r.CreatedAt, &r.UpdatedAt, &hit.OpenCriteria, &hit.LatestHandoff, &hit.Sightings); err != nil {
-			return page, err
-		}
-		if filter.Query != "" {
-			hit.MatchReason = "full-text match"
-		}
-		page.Results = append(page.Results, hit)
-	}
-	if err := rows.Err(); err != nil {
-		return page, err
-	}
-	if len(page.Results) > limit {
-		page.NextCursor = fmt.Sprintf("%d", page.Results[limit-1].Request.ID)
-		page.Results = page.Results[:limit]
-	}
-	return page, nil
 }
 
 func (s *Store) CountOpenRequests(ax scope.Axes) (int, error) {
@@ -385,13 +346,25 @@ func (s *Store) CountOpenRequestsFor(v SessionViewer, ax scope.Axes) (int, error
 	return count, err
 }
 
-func (s *Store) AddCriterion(requestID int64, description, person string) (requestdomain.Criterion, error) {
+// firstAnchor nimmt den optionalen Git-Anker einer Schreibfunktion: ohne Angabe
+// (Weboberfläche, Verwaltungsbefehle) bleibt der Ledger-Eintrag unverankert.
+func firstAnchor(a []*gitanchor.Anchor) *gitanchor.Anchor {
+	if len(a) == 0 {
+		return nil
+	}
+	return a[0]
+}
+
+func (s *Store) AddCriterion(requestID int64, description, person string, anchor ...*gitanchor.Anchor) (requestdomain.Criterion, error) {
 	if strings.TrimSpace(description) == "" {
 		return requestdomain.Criterion{}, requestdomain.NewRuleError("criterion_required", "acceptance criterion cannot be empty", "describe an observable outcome", nil)
 	}
+	if err := refuseSecrets("description", description); err != nil {
+		return requestdomain.Criterion{}, err
+	}
 	if s.writer != nil {
-		return queueValue(s, []any{requestID, description, person}, func(d *Store, p []any) (requestdomain.Criterion, error) {
-			return d.AddCriterion(p[0].(int64), p[1].(string), p[2].(string))
+		return queueValue(s, []any{requestID, description, person, firstAnchor(anchor)}, func(d *Store, p []any) (requestdomain.Criterion, error) {
+			return d.AddCriterion(p[0].(int64), p[1].(string), p[2].(string), p[3].(*gitanchor.Anchor))
 		})
 	}
 
@@ -420,7 +393,11 @@ func (s *Store) AddCriterion(requestID int64, description, person string) (reque
 	if err != nil {
 		return requestdomain.Criterion{}, err
 	}
-	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at) VALUES(?,'criterion.added',?,?,?)`, requestID, person, description, ts); err != nil {
+	anchorID, originID, err := insertWriteMetaTx(tx, firstAnchor(anchor), nil)
+	if err != nil {
+		return requestdomain.Criterion{}, err
+	}
+	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,anchor_id,origin_id) VALUES(?,'criterion.added',?,?,?,?,?)`, requestID, person, description, ts, anchorID, originID); err != nil {
 		return requestdomain.Criterion{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -434,6 +411,9 @@ func (s *Store) SetCriterionState(id int64, state string, evidence requestdomain
 		return requestdomain.NewRuleError("invalid_criterion_state", "criterion state must be met or waived", "choose met or waived", nil)
 	}
 	if err := requestdomain.ValidateEvidence(evidence); err != nil {
+		return err
+	}
+	if err := refuseSecrets("evidence_ref", evidence.Ref); err != nil {
 		return err
 	}
 	if s.writer != nil {
@@ -456,16 +436,36 @@ func (s *Store) SetCriterionState(id int64, state string, evidence requestdomain
 		return terminalRequestError(requestID, requestState)
 	}
 	if criterionState != "open" {
+		// Derselbe Übergang mit demselben Nachweis ist eine Wiederholung, kein Fehler:
+		// nach einem Timeout weiß der Aufrufer nicht, ob der erste Versuch ankam
+		// (REQ-690). Ein anderer Nachweis oder Zustand bleibt abgelehnt.
+		if criterionState == state {
+			var kind, ref string
+			err := tx.QueryRow(`SELECT kind, ref FROM request_evidence WHERE criterion_id=? ORDER BY id DESC LIMIT 1`, id).Scan(&kind, &ref)
+			if err == nil && kind == evidence.Kind && ref == evidence.Ref {
+				return nil
+			}
+		}
 		return requestdomain.NewRuleError("criterion_terminal", "acceptance criterion is already resolved", "do not record the same transition twice", nil)
 	}
 	ts := now()
-	if _, err := tx.Exec(`UPDATE request_criteria SET state=?,updated_at=? WHERE id=?`, state, ts, id); err != nil {
+	closedColumn := "met_at"
+	if state == "waived" {
+		closedColumn = "waived_at"
+	}
+	if _, err := tx.Exec(`UPDATE request_criteria SET state=?,updated_at=?,`+closedColumn+`=? WHERE id=?`, state, ts, ts, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO request_evidence(request_id,criterion_id,kind,ref,person,created_at) VALUES(?,?,?,?,?,?)`, requestID, id, evidence.Kind, evidence.Ref, evidence.Person, ts); err != nil {
+	// Ein Anker je Vorgang, von Nachweis und Aktivität geteilt: beide halten
+	// dasselbe Ereignis fest.
+	anchorID, originID, err := insertWriteMetaTx(tx, evidence.GitAnchor, evidence.Origin)
+	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at) VALUES(?,?,?,?,?)`, requestID, "criterion."+state, evidence.Person, fmt.Sprintf("AC-%d", id), ts)
+	if _, err := tx.Exec(`INSERT INTO request_evidence(request_id,criterion_id,kind,ref,person,created_at,anchor_id,origin_id) VALUES(?,?,?,?,?,?,?,?)`, requestID, id, evidence.Kind, evidence.Ref, evidence.Person, ts, anchorID, originID); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,anchor_id,origin_id) VALUES(?,?,?,?,?,?,?)`, requestID, "criterion."+state, evidence.Person, fmt.Sprintf("AC-%d", id), ts, anchorID, originID)
 	if err != nil {
 		return err
 	}
@@ -474,6 +474,9 @@ func (s *Store) SetCriterionState(id int64, state string, evidence requestdomain
 
 func (s *Store) CompleteRequest(id int64, evidence requestdomain.Evidence) error {
 	if err := requestdomain.ValidateEvidence(evidence); err != nil {
+		return err
+	}
+	if err := refuseSecrets("evidence_ref", evidence.Ref); err != nil {
 		return err
 	}
 	if s.writer != nil {
@@ -512,28 +515,37 @@ func (s *Store) CompleteRequest(id int64, evidence requestdomain.Evidence) error
 		return requestdomain.NewRuleError("open_criteria", fmt.Sprintf("request REQ-%d cannot be completed", id), "satisfy or waive the remaining criteria", open)
 	}
 	ts := now()
-	res, err := tx.Exec(`UPDATE requests SET state='done',updated_at=? WHERE id=? AND state='open' AND NOT EXISTS (SELECT 1 FROM request_criteria WHERE request_id=? AND state='open')`, ts, id, id)
+	res, err := tx.Exec(`UPDATE requests SET state='done',updated_at=?,done_at=? WHERE id=? AND state='open' AND NOT EXISTS (SELECT 1 FROM request_criteria WHERE request_id=? AND state='open')`, ts, ts, id, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return requestdomain.NewRuleError("request_not_completable", fmt.Sprintf("request REQ-%d changed while completing", id), "reload the request and resolve its current criteria", nil)
 	}
-	if _, err := tx.Exec(`INSERT INTO request_evidence(request_id,kind,ref,person,created_at) VALUES(?,?,?,?,?)`, id, evidence.Kind, evidence.Ref, evidence.Person, ts); err != nil {
+	anchorID, originID, err := insertWriteMetaTx(tx, evidence.GitAnchor, evidence.Origin)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at) VALUES(?,'request.done',?,?,?)`, id, evidence.Person, evidence.Ref, ts); err != nil {
+	if _, err := tx.Exec(`INSERT INTO request_evidence(request_id,kind,ref,person,created_at,anchor_id,origin_id) VALUES(?,?,?,?,?,?,?)`, id, evidence.Kind, evidence.Ref, evidence.Person, ts, anchorID, originID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,anchor_id,origin_id) VALUES(?,'request.done',?,?,?,?,?)`, id, evidence.Person, evidence.Ref, ts, anchorID, originID); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (s *Store) DropRequest(id int64, reason, person string) error {
+func (s *Store) DropRequest(id int64, reason, person string, anchor ...*gitanchor.Anchor) error {
 	if strings.TrimSpace(reason) == "" {
 		return requestdomain.NewRuleError("reason_required", "dropping a request requires a reason", "explain why the requested outcome is no longer wanted", nil)
 	}
+	if err := refuseSecrets("reason", reason); err != nil {
+		return err
+	}
 	if s.writer != nil {
-		return queueWrite(s, []any{id, reason, person}, func(d *Store, p []any) error { return d.DropRequest(p[0].(int64), p[1].(string), p[2].(string)) })
+		return queueWrite(s, []any{id, reason, person, firstAnchor(anchor)}, func(d *Store, p []any) error {
+			return d.DropRequest(p[0].(int64), p[1].(string), p[2].(string), p[3].(*gitanchor.Anchor))
+		})
 	}
 
 	tx, err := s.db.Begin()
@@ -542,7 +554,7 @@ func (s *Store) DropRequest(id int64, reason, person string) error {
 	}
 	defer tx.Rollback()
 	ts := now()
-	res, err := tx.Exec(`UPDATE requests SET state='dropped',updated_at=? WHERE id=? AND state='open'`, ts, id)
+	res, err := tx.Exec(`UPDATE requests SET state='dropped',updated_at=?,dropped_at=? WHERE id=? AND state='open'`, ts, ts, id)
 	if err != nil {
 		return err
 	}
@@ -553,7 +565,11 @@ func (s *Store) DropRequest(id int64, reason, person string) error {
 		}
 		return terminalRequestError(id, state)
 	}
-	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at) VALUES(?,'request.dropped',?,?,?)`, id, person, reason, ts); err != nil {
+	anchorID, originID, err := insertWriteMetaTx(tx, firstAnchor(anchor), nil)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,anchor_id,origin_id) VALUES(?,'request.dropped',?,?,?,?,?)`, id, person, reason, ts, anchorID, originID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -576,10 +592,10 @@ func relationAddedData(r requestdomain.Relation) string {
 	return r.Kind + " ext " + r.ExternalRef
 }
 
-func (s *Store) AddRequestRelation(requestID int64, relation requestdomain.Relation, person string) (requestdomain.Relation, error) {
-	valid := map[string]bool{"parent": true, "related": true, "blocks": true, "duplicates": true, "supersedes": true, "knowledge": true, "external": true}
+func (s *Store) AddRequestRelation(requestID int64, relation requestdomain.Relation, person string, anchor ...*gitanchor.Anchor) (requestdomain.Relation, error) {
+	valid := map[string]bool{"parent": true, "related": true, "blocks": true, "duplicates": true, "supersedes": true, "knowledge": true, "external": true, "derived": true}
 	if !valid[relation.Kind] {
-		return requestdomain.Relation{}, requestdomain.NewRuleError("invalid_relation", "unsupported request relation", "use parent, related, blocks, duplicates, supersedes, knowledge, or external", nil)
+		return requestdomain.Relation{}, requestdomain.NewRuleError("invalid_relation", "unsupported request relation", "use parent, related, blocks, duplicates, supersedes, derived, knowledge, or external", nil)
 	}
 	targets := 0
 	if relation.OtherRequestID != 0 {
@@ -594,6 +610,9 @@ func (s *Store) AddRequestRelation(requestID int64, relation requestdomain.Relat
 	if targets != 1 {
 		return requestdomain.Relation{}, requestdomain.NewRuleError("relation_target_required", "relation requires exactly one target", "provide one request, knowledge, or external reference", nil)
 	}
+	if err := refuseSecrets("external_ref", relation.ExternalRef); err != nil {
+		return requestdomain.Relation{}, err
+	}
 	var other, knowledge any
 	if relation.OtherRequestID != 0 {
 		other = relation.OtherRequestID
@@ -602,8 +621,8 @@ func (s *Store) AddRequestRelation(requestID int64, relation requestdomain.Relat
 		knowledge = relation.KnowledgeID
 	}
 	if s.writer != nil {
-		return queueValue(s, []any{requestID, relation, person}, func(d *Store, p []any) (requestdomain.Relation, error) {
-			return d.AddRequestRelation(p[0].(int64), p[1].(requestdomain.Relation), p[2].(string))
+		return queueValue(s, []any{requestID, relation, person, firstAnchor(anchor)}, func(d *Store, p []any) (requestdomain.Relation, error) {
+			return d.AddRequestRelation(p[0].(int64), p[1].(requestdomain.Relation), p[2].(string), p[3].(*gitanchor.Anchor))
 		})
 	}
 
@@ -621,7 +640,11 @@ func (s *Store) AddRequestRelation(requestID int64, relation requestdomain.Relat
 	if err != nil {
 		return requestdomain.Relation{}, err
 	}
-	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at) VALUES(?,'relation.added',?,?,?)`, requestID, person, relationAddedData(relation), ts); err != nil {
+	anchorID, originID, err := insertWriteMetaTx(tx, firstAnchor(anchor), nil)
+	if err != nil {
+		return requestdomain.Relation{}, err
+	}
+	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,anchor_id,origin_id) VALUES(?,'relation.added',?,?,?,?,?)`, requestID, person, relationAddedData(relation), ts, anchorID, originID); err != nil {
 		return requestdomain.Relation{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -631,7 +654,7 @@ func (s *Store) AddRequestRelation(requestID int64, relation requestdomain.Relat
 	return relation, nil
 }
 
-func (s *Store) StartRequestWork(requestID, sessionID int64, role, person string) (requestdomain.Work, []string, error) {
+func (s *Store) StartRequestWork(requestID, sessionID int64, role, person string, anchor ...*gitanchor.Anchor) (requestdomain.Work, []string, error) {
 	if role != "primary" && role != "related" {
 		return requestdomain.Work{}, nil, requestdomain.NewRuleError("invalid_work_role", "work role must be primary or related", "choose primary or related", nil)
 	}
@@ -640,8 +663,8 @@ func (s *Store) StartRequestWork(requestID, sessionID int64, role, person string
 			work     requestdomain.Work
 			warnings []string
 		}
-		out, err := queueValue(s, []any{requestID, sessionID, role, person}, func(d *Store, p []any) (result, error) {
-			work, warnings, err := d.StartRequestWork(p[0].(int64), p[1].(int64), p[2].(string), p[3].(string))
+		out, err := queueValue(s, []any{requestID, sessionID, role, person, firstAnchor(anchor)}, func(d *Store, p []any) (result, error) {
+			work, warnings, err := d.StartRequestWork(p[0].(int64), p[1].(int64), p[2].(string), p[3].(string), p[4].(*gitanchor.Anchor))
 			return result{work: work, warnings: warnings}, err
 		})
 		return out.work, out.warnings, err
@@ -699,7 +722,11 @@ func (s *Store) StartRequestWork(requestID, sessionID int64, role, person string
 	if err != nil {
 		return requestdomain.Work{}, nil, err
 	}
-	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,session_id) VALUES(?,'work.started',?,?,?,?)`, requestID, person, fmt.Sprintf("session:%d role:%s", sessionID, role), ts, sessionID); err != nil {
+	anchorID, originID, err := insertWriteMetaTx(tx, firstAnchor(anchor), nil)
+	if err != nil {
+		return requestdomain.Work{}, nil, err
+	}
+	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,session_id,anchor_id,origin_id) VALUES(?,'work.started',?,?,?,?,?,?)`, requestID, person, fmt.Sprintf("session:%d role:%s", sessionID, role), ts, sessionID, anchorID, originID); err != nil {
 		return requestdomain.Work{}, nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -749,6 +776,9 @@ func (s *Store) FinishRequestWork(workID int64, state, summary, person string) (
 	}
 	if strings.TrimSpace(summary) == "" {
 		return requestdomain.Work{}, requestdomain.NewRuleError("summary_required", "finishing work requires a handoff summary", "record what changed, what remains, and the next useful step", nil)
+	}
+	if err := refuseSecrets("summary", summary); err != nil {
+		return requestdomain.Work{}, err
 	}
 	if s.writer != nil {
 		return queueValue(s, []any{workID, state, summary, person}, func(d *Store, p []any) (requestdomain.Work, error) {
@@ -803,33 +833,44 @@ func (s *Store) SearchRequestSessions(requestID int64, query string, limit int, 
 			return requestdomain.SessionPage{}, requestdomain.NewRuleError("invalid_cursor", "session search cursor is invalid", "use the opaque cursor returned by the previous page", nil)
 		}
 	}
-	rows, err := s.db.Query(`SELECT se.id,c.seq,se.harness,w.state,w.summary,
-		snippet(chunks_fts,0,'','','…',12)
-		FROM chunks_fts f
-		JOIN session_chunks c ON c.id=f.rowid
-		JOIN sessions se ON se.id=c.session_id
+	expr := ftsQuery(query)
+	rows, err := s.db.Query(`SELECT se.id,ci.seq,se.harness,w.state,w.summary,ci.chunk_id
+		FROM (`+wordHits("")+`) h
+		JOIN chunk_index ci ON ci.chunk_id=h.rid
+		JOIN sessions se ON se.id=ci.session_id
 		JOIN request_work w ON w.session_id=se.id AND w.request_id=?
-		WHERE chunks_fts MATCH ? AND (?=0 OR se.id<? OR (se.id=? AND c.seq<?))
-		ORDER BY se.id DESC,c.seq DESC LIMIT ?`, requestID, ftsQuery(query), cursorSession, cursorSession, cursorSession, cursorSeq, limit+1)
+		WHERE (?=0 OR se.id<? OR (se.id=? AND ci.seq<?))
+		ORDER BY se.id DESC,ci.seq DESC LIMIT ?`, append(wordArgs(expr), requestID, cursorSession, cursorSession, cursorSession, cursorSeq, limit+1)...)
 	if err != nil {
 		return requestdomain.SessionPage{}, err
 	}
 	defer rows.Close()
 	var page requestdomain.SessionPage
+	var cids []int64
 	for rows.Next() {
 		var hit requestdomain.SessionHit
-		if err := rows.Scan(&hit.SessionID, &hit.ChunkSeq, &hit.Harness, &hit.Outcome, &hit.Handoff, &hit.Snippet); err != nil {
+		var cid int64
+		if err := rows.Scan(&hit.SessionID, &hit.ChunkSeq, &hit.Harness, &hit.Outcome, &hit.Handoff, &cid); err != nil {
 			return page, err
 		}
 		page.Results = append(page.Results, hit)
+		cids = append(cids, cid)
 	}
 	if err := rows.Err(); err != nil {
 		return page, err
 	}
+	rows.Close()
 	if len(page.Results) > limit {
 		last := page.Results[limit-1]
 		page.NextCursor = fmt.Sprintf("%d:%d", last.SessionID, last.ChunkSeq)
-		page.Results = page.Results[:limit]
+		page.Results, cids = page.Results[:limit], cids[:limit]
+	}
+	snips, err := s.chunkSnippets(s.ctx(), expr, cids, "\x02", "\x03", 12)
+	if err != nil {
+		return page, err
+	}
+	for i := range page.Results {
+		page.Results[i].Snippet = plainSnippet(snips[cids[i]])
 	}
 	return page, nil
 }

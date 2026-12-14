@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,8 +12,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/knref"
 	"github.com/Deadweight-Labs/ghosttree/internal/llm"
-	"github.com/Deadweight-Labs/ghosttree/internal/llmusage"
 )
 
 // Relation kinds between entries.
@@ -56,6 +55,9 @@ type SessionStat struct {
 type Package struct {
 	Name    string
 	Entries []Entry
+	// Suspects are candidate duplicates a word filter found for entries of the
+	// package (suspects.go); empty when there are none.
+	Suspects []Suspect
 }
 
 const (
@@ -248,6 +250,13 @@ func PackagePrompt(p Package, project string, maxTurns int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Projekt: %s\nPaket: %s (%d Einträge)\n\n", project, p.Name, len(p.Entries))
 	fmt.Fprintf(&b, "Du hast höchstens %d Turns. Beginne spätestens ab Turn %d mit der Antwort; ein Lauf ohne JSON am Ende ist verloren. Viele Einträge lassen sich mit einer Suche entscheiden, gehe nicht jede Datei einzeln durch.\n\n", maxTurns, maxTurns-8)
+	asked := map[int64]bool{}
+	for _, e := range coverAsked(p) {
+		asked[e.ID] = true
+	}
+	if len(asked) > 0 {
+		b.WriteString(regressionQuestion)
+	}
 	for _, e := range p.Entries {
 		body := strings.TrimSpace(e.Body)
 		if len(body) > maxBodyLen {
@@ -257,11 +266,28 @@ func PackagePrompt(p Package, project string, maxTurns int) string {
 			}
 			body = cut + "\n[gekürzt]"
 		}
-		fmt.Fprintf(&b, "=== EINTRAG #%d (%s), beobachtet %s ===\nTitel: %s\n\n%s\n\n", e.ID, e.Type, e.Since(), e.Title, body)
+		tag := ""
+		if asked[e.ID] {
+			tag = " [Regressionsfrage]"
+		}
+		fmt.Fprintf(&b, "=== EINTRAG #%d (%s)%s, beobachtet %s ===\nTitel: %s\n\n%s\n\n", e.ID, e.Type, tag, e.Since(), e.Title, body)
 	}
+	b.WriteString(suspectsText(p.Entries, p.Suspects))
 	b.WriteString("Prüfe diese Einträge jetzt und antworte mit dem JSON-Objekt.")
 	return b.String()
 }
+
+// regressionQuestion is the second question of a package that has open pitfalls
+// (job 5). It sits in the task and not in the standing instruction, so a package
+// without such a pitfall does not pay for it, and the schema of the answer only
+// grows by an optional field.
+const regressionQuestion = `Regressionsfrage: Bei den Einträgen mit [Regressionsfrage] hat noch niemand beurteilt, welcher Test die Wiederkehr des Fehlers bemerken würde. Beantworte sie zusätzlich im Feld "regression", ein Objekt je Eintrag, oder lass den Eintrag aus, wenn du keine klare Antwort hast:
+{"id":123,"kind":"existing","file":"pfad/x_test.go","test":"TestName","reason":"warum er den Fehler fängt"} (ein Test aus dem Checkout, dessen Datei du gelesen oder durchsucht hast)
+{"id":123,"kind":"sketch","file":"pfad/x_test.go","test":"TestName","steps":"3 bis 6 Zeilen: was der Test aufsetzt und prüft"} (es gibt keinen, und es ließe sich einer schreiben)
+{"id":123,"kind":"untestable","reason":"Grund"} (nichts zu testen, etwa eine Eigenschaft eines Werkzeugs)
+Eine Suche je Pitfall genügt. Der Testname ist der Name der Funktion (Go: func TestName); ctx prüft, dass sie in der Datei steht.
+
+`
 
 // The two spots of agentSystemTemplate that depend on whether the session has
 // the ghosttree tools. Without them the prompt must not promise a tool the
@@ -307,6 +333,8 @@ type agentRelation struct {
 type agentAnswer struct {
 	Verdicts  []agentVerdict  `json:"verdicts"`
 	Relations []agentRelation `json:"relations"`
+	// Regression answers the regression question; absent when none was asked.
+	Regression []agentCover `json:"regression"`
 }
 
 // extractAnswer finds the JSON object a session ended with. The model may wrap
@@ -379,6 +407,7 @@ func (r *Repo) lineExists(file, num string) bool {
 type Validated struct {
 	Verdicts  []Verdict
 	Relations []Relation
+	Covers    []Cover
 	Rejected  []string
 }
 
@@ -410,11 +439,11 @@ func validateAnswer(repo *Repo, text string, pkg Package, known map[int64]Entry,
 	for _, a := range ans.Verdicts {
 		e, ok := byID[a.ID]
 		if !ok {
-			reject("Urteil für #%d: nicht im Paket", a.ID)
+			reject("Urteil für %s: nicht im Paket", knref.Format(a.ID))
 			continue
 		}
 		if done[a.ID] {
-			reject("Urteil für #%d: doppelt", a.ID)
+			reject("Urteil für %s: doppelt", knref.Format(a.ID))
 			continue
 		}
 		v := Verdict{Entry: e, Reason: strings.TrimSpace(a.Reason), Correction: strings.TrimSpace(a.Correction)}
@@ -443,7 +472,7 @@ func validateAnswer(repo *Repo, text string, pkg Package, known map[int64]Entry,
 				v.Reason = "Korrektur ohne Text. " + v.Reason
 			}
 		default:
-			reject("Urteil für #%d: unbekanntes Urteil %q", a.ID, a.Verdict)
+			reject("Urteil für %s: unbekanntes Urteil %q", knref.Format(a.ID), a.Verdict)
 			continue
 		}
 		done[a.ID] = true
@@ -462,6 +491,29 @@ func validateAnswer(repo *Repo, text string, pkg Package, known map[int64]Entry,
 		}
 		out.Relations = append(out.Relations, rel)
 	}
+	asked := map[int64]Entry{}
+	for _, e := range coverAsked(pkg) {
+		asked[e.ID] = e
+	}
+	covered := map[int64]bool{}
+	for _, a := range ans.Regression {
+		e, ok := asked[a.ID]
+		switch {
+		case !ok:
+			reject("Absicherung %s: nicht erfragt", knref.Format(a.ID))
+			continue
+		case covered[a.ID]:
+			reject("Absicherung %s: doppelt", knref.Format(a.ID))
+			continue
+		}
+		c, why := validateCover(repo, a, e, looked)
+		if why != "" {
+			reject("Absicherung %s (%s): %s", knref.Format(a.ID), a.Kind, why)
+			continue
+		}
+		covered[a.ID] = true
+		out.Covers = append(out.Covers, c)
+	}
 	return out, nil
 }
 
@@ -473,7 +525,7 @@ func validateRelation(repo *Repo, r agentRelation, known map[int64]Entry, looked
 	var list []int64
 	for _, id := range r.IDs {
 		if _, ok := known[id]; !ok {
-			return Relation{}, fmt.Sprintf("#%d ist kein aktiver Eintrag dieses Projekts", id)
+			return Relation{}, fmt.Sprintf("%s ist kein aktiver Eintrag dieses Projekts", knref.Format(id))
 		}
 		if !ids[id] {
 			ids[id] = true
@@ -502,7 +554,7 @@ func validateRelation(repo *Repo, r agentRelation, known map[int64]Entry, looked
 	}
 	for _, id := range list {
 		if rel.Quotes[id] == "" {
-			return Relation{}, fmt.Sprintf("kein wörtliches Zitat aus #%d gefunden", id)
+			return Relation{}, fmt.Sprintf("kein wörtliches Zitat aus %s gefunden", knref.Format(id))
 		}
 	}
 	for _, ref := range r.Evidence {
@@ -526,189 +578,4 @@ func (r *Repo) Status() (string, error) {
 // stand in for it.
 type SessionRunner interface {
 	RunSession(ctx context.Context, s SessionSpec) (SessionResult, error)
-}
-
-// SessionSpec is one session's task.
-type SessionSpec struct {
-	Name      string
-	Prompt    string
-	MaxTurns  int
-	BudgetUSD float64
-}
-
-// AgentOptions drive an agent run.
-type AgentOptions struct {
-	Runner     SessionRunner
-	Project    string
-	Pricing    Pricing
-	MaxUSD     float64
-	DryRun     bool
-	Sessions   int
-	PerSession int
-	Turns      int
-	// Limit caps the entries of the whole run (0 = sessions times per-session).
-	Limit int
-	// Known is every active entry of the project, which relations may name.
-	Known map[int64]Entry
-	Gate  func() *llmusage.Reached
-	// OnSession sees every session that ran, for metering.
-	OnSession func(s SessionStat, failed bool)
-	OnJudged  func(v Verdict)
-}
-
-// CheckAgent works through the entries (in rotation order) in a few sessions
-// and returns what survived validation. The budget is split over the sessions
-// that are left, so one session cannot spend what the others need.
-func CheckAgent(ctx context.Context, repo *Repo, entries []Entry, opt AgentOptions) Result {
-	res := Result{DryRun: opt.DryRun, MaxUSD: opt.MaxUSD, Agent: true}
-	total := opt.Sessions * opt.PerSession
-	if opt.Limit > 0 && opt.Limit < total {
-		total = opt.Limit
-	}
-	if total > len(entries) {
-		total = len(entries)
-	}
-	res.Deferred = len(entries) - total
-	pkgs := Partition(repo, entries[:total], opt.Sessions, opt.PerSession)
-	for i, p := range pkgs {
-		p.Name = fmt.Sprintf("%d/%d %s", i+1, len(pkgs), p.Name)
-		pkgs[i] = p
-	}
-	res.Packages = pkgs
-	if opt.DryRun {
-		for _, p := range pkgs {
-			prompt := PackagePrompt(p, opt.Project, opt.Turns)
-			res.Sessions = append(res.Sessions, SessionStat{Name: p.Name, Entries: len(p.Entries), Usage: llm.Usage{InputTokens: EstimateTokens(len(prompt) + len(AgentSystemPrompt(true)))}})
-			for _, e := range p.Entries {
-				res.Verdicts = append(res.Verdicts, Verdict{Entry: e, Kind: NotRun})
-			}
-		}
-		res.UpperBoundUSD = opt.MaxUSD
-		return res
-	}
-	rest := func(from int) {
-		for _, p := range pkgs[from:] {
-			for _, e := range p.Entries {
-				res.Verdicts = append(res.Verdicts, Verdict{Entry: e, Kind: NotRun, Reason: "Lauf vorher beendet, nicht geprüft"})
-			}
-		}
-	}
-	fails := 0
-	statusBefore, statusErr := repo.Status()
-	printBefore, printErr := repo.Fingerprint()
-	if printErr != nil || statusErr != nil {
-		// Without a baseline the check after a session would be skipped
-		// silently; better to run nothing than sessions nobody can verify.
-		res.StoppedBy = "baseline"
-		res.LimitHit = "Ausgangszustand des Checkouts nicht lesbar"
-		if printErr != nil {
-			res.LimitHit += ": " + printErr.Error()
-		} else {
-			res.LimitHit += ": " + statusErr.Error()
-		}
-		rest(0)
-		return res
-	}
-	for i, p := range pkgs {
-		if opt.Gate != nil {
-			if hit := opt.Gate(); hit != nil {
-				res.StoppedBy, res.LimitHit = "limit", hit.Error()
-				rest(i)
-				return res
-			}
-		}
-		left := opt.MaxUSD - res.Spent
-		share := left / float64(len(pkgs)-i)
-		if share <= 0.01 {
-			res.StoppedBy = "budget"
-			rest(i)
-			return res
-		}
-		// The cap of a session is twice its share, never more than what is left:
-		// a session cut off by it loses everything it paid for, so it gets room
-		// to finish. Spending is still counted and the later sessions get what
-		// remains.
-		budget := math.Min(2*share, left)
-		spec := SessionSpec{Name: p.Name, Prompt: PackagePrompt(p, opt.Project, opt.Turns), MaxTurns: opt.Turns, BudgetUSD: budget}
-		out, err := opt.Runner.RunSession(ctx, spec)
-		st := SessionStat{Name: p.Name, Entries: len(p.Entries), Turns: out.Turns, Usage: out.Usage, ReportedUSD: out.ReportedUSD, Denials: out.Denials, DeniedCalls: out.DeniedCalls, Tools: out.Tools}
-		st.CostUSD = opt.Pricing.CostUsage(out.Usage)
-		res.Spent += st.CostUSD
-		// The fingerprint of .git/config and .git/hooks is taken first and
-		// without git: a planted hook or config must never get to run.
-		printAfter, perr := repo.Fingerprint()
-		changed := perr != nil || printAfter != printBefore
-		if !changed {
-			after, serr := repo.Status()
-			changed = serr != nil || after != statusBefore
-		}
-		if changed {
-			// Whatever it was, the session changed the checkout it was only
-			// meant to read. Nothing it said is taken, and the run ends.
-			st.Err = "der Checkout wurde während der Session verändert, Ergebnis verworfen, Lauf beendet"
-			res.Sessions = append(res.Sessions, st)
-			if opt.OnSession != nil {
-				opt.OnSession(st, true)
-			}
-			for _, e := range p.Entries {
-				res.Verdicts = append(res.Verdicts, Verdict{Entry: e, Kind: Failed, Reason: "Session verworfen: " + st.Err})
-			}
-			res.StoppedBy = "tamper"
-			rest(i + 1)
-			return res
-		}
-		var val Validated
-		partial := ""
-		if err != nil && out.Text != "" && out.Looked != nil && strings.HasPrefix(err.Error(), "die Session endete mit error_max") {
-			// Cut off by a limit: take what it had written, if that parses.
-			if v, verr := validateAnswer(repo, out.Text, p, opt.Known, out.Looked); verr == nil {
-				val, partial, err = v, err.Error(), nil
-			}
-		}
-		if err == nil && out.Looked != nil && len(out.Tools) == 0 {
-			err = fmt.Errorf("die Session hat kein einziges Werkzeug benutzt, die Urteile sind ungeprüft")
-		}
-		if err == nil && partial == "" {
-			val, err = validateAnswer(repo, out.Text, p, opt.Known, out.Looked)
-		}
-		if err != nil {
-			st.Err = err.Error()
-			res.Sessions = append(res.Sessions, st)
-			if opt.OnSession != nil {
-				opt.OnSession(st, true)
-			}
-			for _, e := range p.Entries {
-				res.Verdicts = append(res.Verdicts, Verdict{Entry: e, Kind: Failed, Reason: "Session fehlgeschlagen: " + err.Error()})
-			}
-			if fails++; fails >= maxFails {
-				res.StoppedBy = "errors"
-				rest(i + 1)
-				return res
-			}
-			continue
-		}
-		fails = 0
-		for j := range val.Relations {
-			val.Relations[j].Session = p.Name
-		}
-		for _, v := range val.Verdicts {
-			if v.Kind != NotRun && v.Kind != Failed {
-				st.Judged++
-				if opt.OnJudged != nil {
-					opt.OnJudged(v)
-				}
-			}
-		}
-		st.Rejected = val.Rejected
-		if partial != "" {
-			st.Err = "Teilergebnis: " + partial
-		}
-		res.Sessions = append(res.Sessions, st)
-		if opt.OnSession != nil {
-			opt.OnSession(st, false)
-		}
-		res.Verdicts = append(res.Verdicts, val.Verdicts...)
-		res.Relations = append(res.Relations, val.Relations...)
-	}
-	return res
 }

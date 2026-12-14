@@ -42,9 +42,11 @@ const (
 
 var accessRoutes = map[string]routeClass{
 	"GET /api/health":                             classPublic,
+	"GET /api/version":                            classPublic,
 	"GET /metrics":                                classPublic,
 	"GET /api/whoami":                             classAccount,
 	"DELETE /api/tokens/self":                     classAccount,
+	"POST /api/auth/web-login":                    classAccount,
 	"POST /api/auth/device":                       classPublic,
 	"POST /api/auth/device/token":                 classPublic,
 	"POST /api/join/claim":                        classPublic,
@@ -61,12 +63,20 @@ var accessRoutes = map[string]routeClass{
 	"DELETE /api/orgs/{org}/invitations/{id}":     classAccount,
 	"POST /api/invitations/accept":                classAccount,
 	"PUT /api/account/default-org":                classAccount,
+	"GET /api/garden/due":                         classAccount,
+	"GET /api/garden/enabled":                     classAccount,
+	"POST /api/garden/session-token":              classAccount,
+	"POST /api/garden/runs":                       classAccount,
+	"POST /api/garden/runs/{id}/finish":           classAccount,
 	"GET /api/projects":                           classProject,
 	"GET /api/projects/writable":                  classProject,
 	"GET /api/projects/{id}/members":              classProject,
 	"PUT /api/projects/{id}/members/{account}":    classAdmin,
 	"DELETE /api/projects/{id}/members/{account}": classAdmin,
 	"POST /api/projects/claim":                    classAccount,
+	"POST /api/projects/reassign":                 classAdmin,
+	"GET /api/projects/held":                      classProject,
+	"POST /api/projects/held":                     classProject,
 	"POST /api/projects":                          classAccount,
 	"POST /api/projects/move":                     classAccount,
 	"POST /api/context-snapshots":                 classProject,
@@ -74,8 +84,17 @@ var accessRoutes = map[string]routeClass{
 	"GET /api/context-snapshots/{name}":           classProject,
 	"GET /api/context-snapshots/{name}/entries":   classProject,
 	"POST /api/sessions":                          classProject,
+	"POST /api/tool-uses":                         classProject,
 	"GET /api/sessions":                           classProject,
 	"GET /api/machines":                           classAccount,
+	"GET /api/machines/{name}":                    classAccount,
+	"PUT /api/machines/{name}/shares/{org}":       classAdmin,
+	"DELETE /api/machines/{name}/shares/{org}":    classAdmin,
+	"PUT /api/machines/{name}/owner":              classAdmin,
+	"PUT /api/knowledge/{id}/shares/{org}":        classProject,
+	"DELETE /api/knowledge/{id}/shares/{org}":     classProject,
+	"PUT /api/runbooks/{id}/shares/{org}":         classProject,
+	"DELETE /api/runbooks/{id}/shares/{org}":      classProject,
 	"POST /api/sessions/{id}/chunks":              classProject,
 	"GET /api/sessions/{id}/raw":                  classProject,
 	"GET /api/sessions/{id}":                      classProject,
@@ -104,6 +123,8 @@ var accessRoutes = map[string]routeClass{
 	"POST /api/knowledge/{id}/supersede":          classProject,
 	"PUT /api/knowledge/{id}/regression":          classProject,
 	"GET /api/knowledge/regression-gaps":          classProject,
+	"PUT /api/knowledge/{id}/everywhere":          classProject,
+	"GET /api/knowledge-triage":                   classProject,
 	"POST /api/migrated-knowledge":                classProject,
 	"GET /api/migrations":                         classProject,
 	"GET /api/migrations/documents":               classProject,
@@ -115,6 +136,7 @@ var accessRoutes = map[string]routeClass{
 	"GET /api/context/bootstrap":                  classProject,
 	"GET /api/context/interrupted":                classProject,
 	"GET /api/context/relevant":                   classProject,
+	"POST /api/context/relevant":                  classProject,
 	"POST /api/ghosts":                            classProject,
 	"GET /api/ghosts":                             classProject,
 	"GET /api/ghosts/tree":                        classProject,
@@ -125,6 +147,11 @@ var accessRoutes = map[string]routeClass{
 	"GET /api/ghosts/search":                      classProject,
 	"POST /api/ghosts/reviews":                    classProject,
 	"GET /api/ghosts/reviews":                     classProject,
+	"POST /api/ghosts/inventory":                  classProject,
+	"GET /api/ghosts/coverage":                    classProject,
+	"POST /api/ghosts/exemptions":                 classProject,
+	"GET /api/ghosts/exemptions":                  classProject,
+	"POST /api/ghosts/exemptions/revoke":          classProject,
 	"POST /api/coord/agents":                      classCoord,
 	"GET /api/coord/agents":                       classCoord,
 	"POST /api/coord/status":                      classCoord,
@@ -173,6 +200,14 @@ var accessRoutes = map[string]routeClass{
 	"POST /api/agent-control/{id}/events":         classAccount,
 	// Neu in Paket 7: Freigabe einer Session durch ihren Besitzer.
 	"PUT /api/sessions/{id}/share": classProject,
+	// REQ-833: Sessions je Konto und Projekt teilen. Kontodaten, bewusst nicht
+	// unter /api/sessions (dort erreicht ein Lese-Token des Projekts GETs).
+	"GET /api/account/session-sharing":           classAccount,
+	"PUT /api/account/session-sharing":           classAccount,
+	"POST /api/account/session-sharing/backfill": classAccount,
+	// REQ-833: dieselbe Einstellung für eine ganze Organisation, nur ihr Owner.
+	"GET /api/account/org-session-sharing": classAccount,
+	"PUT /api/account/org-session-sharing": classAccount,
 }
 
 // AccessRouteClasses gibt die Tabelle zur Ansicht her (Tests, Doku).
@@ -191,6 +226,7 @@ func (a *api) route(mux *http.ServeMux, pattern string, h http.Handler) {
 		panic("server: route " + pattern + " is not classified in accessRoutes")
 	}
 	a.registered = append(a.registered, pattern)
+	h = a.withBodyLimit(pattern, h)
 	if class != classProject {
 		mux.Handle(pattern, h)
 		return
@@ -277,6 +313,13 @@ func (a *api) guardChecked(pattern string, next http.Handler) http.Handler {
 	})
 }
 
+// writeNotFound ist die eine Antwort auf "gibt es nicht" und "darfst du nicht
+// sehen": Byte für Byte dieselbe wie die von denyAccess für ein verborgenes
+// Objekt, damit eine Nummer nichts darüber verrät, ob es sie gibt.
+func writeNotFound(w http.ResponseWriter) {
+	writeCoded(w, http.StatusNotFound, "not_found", "not found")
+}
+
 // denyAccess übersetzt einen Zugriffsfehler in 404 oder 403. Gibt true zurück,
 // wenn geantwortet wurde.
 func denyAccess(w http.ResponseWriter, err error) bool {
@@ -286,6 +329,11 @@ func denyAccess(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, store.ErrAccessNotFound):
 		writeCoded(w, http.StatusNotFound, "not_found", "not found")
 	case errors.Is(err, store.ErrAccessForbidden):
+		var need *store.RoleNeeded
+		if errors.As(err, &need) {
+			writeRoleNeeded(w, need)
+			return true
+		}
 		writeCoded(w, http.StatusForbidden, "forbidden", "your role in this project does not allow that")
 	default:
 		return false
@@ -299,10 +347,7 @@ func (a *api) overfetch(limit int) int {
 	if limit <= 0 {
 		limit = 20
 	}
-	if a.st.AccessEnforced() {
-		return limit * 4
-	}
-	return limit
+	return limit * 4
 }
 
 // filterTo behält die Einträge, die keep zulässt, höchstens limit viele.
@@ -416,7 +461,7 @@ func (a *api) checkKnowledgeRef(w http.ResponseWriter, r *http.Request, id int64
 	k, err := a.st.KnowledgeRef(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		a.access(r).Filtered()
-		writeErr(w, http.StatusNotFound, "no such knowledge entry")
+		writeNotFound(w)
 		return false
 	}
 	if err != nil {
@@ -432,7 +477,7 @@ func (a *api) checkMigration(w http.ResponseWriter, r *http.Request, id int64) b
 	project, err := a.st.MigrationProject(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		a.access(r).Filtered()
-		writeErr(w, http.StatusNotFound, "no such migration run")
+		writeNotFound(w)
 		return false
 	}
 	if err != nil {
@@ -492,12 +537,17 @@ func (a *api) noteRequestHits(r *http.Request, hits []requestdomain.SearchHit) {
 func (a *api) checkDocument(w http.ResponseWriter, r *http.Request, id int64, act store.Action) bool {
 	pa := a.access(r)
 	d, err := a.st.DocumentByID(id)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		pa.Filtered()
-		writeStoreError(w, http.StatusNotFound, err)
+		writeNotFound(w)
 		return false
 	}
-	return !denyAccess(w, pa.Check(d.Project, store.ResDocument, act, store.Object{Own: pa.IsAuthor(d.Person)}))
+	if err != nil {
+		pa.Filtered()
+		writeStoreError(w, http.StatusInternalServerError, err)
+		return false
+	}
+	return !denyAccess(w, pa.CheckDocument(d, act))
 }
 
 // listGateEntries ist listGate für Handler, die jeden Eintrag danach mit Own

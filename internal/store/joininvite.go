@@ -16,7 +16,7 @@ const (
 
 // ErrGuestLinkNeedsEnforcement: Gast-Links gibt es nur, wenn die
 // Sichtbarkeit durchgesetzt wird (GHOSTTREE_ENFORCE_ACCESS=1).
-var ErrGuestLinkNeedsEnforcement = errors.New("guest links need access enforcement (GHOSTTREE_ENFORCE_ACCESS=1); without it a guest would see more than the page promises")
+var ErrGuestLinkNeedsEnforcement = errors.New("guest links need access enforcement (the server runs with GHOSTTREE_ENFORCE_ACCESS=0); without it a guest would see more than the page promises")
 
 // InvitePreview ist alles, was ein Inhaber des Codes vor der Anmeldung sieht.
 // Bewusst klein: keine Ids, keine Zähler, keine Namen anderer Personen; der Name
@@ -99,12 +99,12 @@ func (s *Store) createProjectInvitation(actorPrincipal string, orgID int64, remo
 	if err != nil {
 		return "", Invitation{}, err
 	}
-	if projectRole != RoleMember && projectRole != RoleGuest {
+	if !linkProjectRole(projectRole) {
 		return "", Invitation{}, fmt.Errorf("%w: a link grants member or guest, nothing else", ErrInvalidInput)
 	}
 	if ttl <= 0 {
 		ttl = DefaultInvitationTTL
-		if projectRole == RoleGuest {
+		if (RoleInfo{Role: projectRole}).GuestOnly() {
 			ttl = DefaultGuestInvitationTTL
 		}
 	}
@@ -114,7 +114,7 @@ func (s *Store) createProjectInvitation(actorPrincipal string, orgID int64, remo
 	// Ein Gast sieht nur, was die Durchsetzung ihm lässt. Ohne sie erlaubt die
 	// Matrix im Log-Modus alles, und der Link würde mehr gewähren, als die
 	// Seite verspricht.
-	if projectRole == RoleGuest && !s.AccessEnforced() {
+	if (RoleInfo{Role: projectRole}).GuestOnly() && !s.AccessEnforced() {
 		return "", Invitation{}, ErrGuestLinkNeedsEnforcement
 	}
 	remote, err = normalizeRemote(remote)
@@ -126,7 +126,7 @@ func (s *Store) createProjectInvitation(actorPrincipal string, orgID int64, remo
 		return "", Invitation{}, err
 	}
 	defer tx.Rollback()
-	if orgRoleTx(tx, orgID, actor) != OrgOwner {
+	if !orgCanTx(tx, orgID, actor, RightOrgMembers) {
 		return "", Invitation{}, ErrNotOrgOwner
 	}
 	if claim {

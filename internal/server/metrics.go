@@ -1,8 +1,11 @@
 package server
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -157,6 +160,7 @@ func (m *metricsRegistry) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	}
 
 	writeDBMetrics(w, runtimeStats)
+	writeDomainMetrics(w, m.store)
 	writeWriterMetrics(w, runtimeStats)
 	writeMetricHeader(w, "ghosttree_build_info", "Ghosttree build information.", "gauge")
 	fmt.Fprintf(w, "ghosttree_build_info{version=\"%s\"} 1\n", escapeLabel(m.version))
@@ -173,6 +177,31 @@ func (m *metricsRegistry) snapshot() metricsSnapshot {
 		errors:        cloneMap(m.errors),
 		durations:     cloneMap(m.durations),
 	}
+}
+
+// writeDomainMetrics schreibt Zähler über den Bestand: Workflow-Läufe nach
+// Zustand und Baustein, ihre Kosten, offene Requests und Vorschläge. Es sind
+// Summen ohne Projekt und Person. Ein Lesefehler lässt die Gruppe weg, statt
+// die ganze Abfrage scheitern zu lassen.
+func writeDomainMetrics(w http.ResponseWriter, st *store.Store) {
+	dm, err := st.DomainMetrics()
+	if err != nil {
+		return
+	}
+	writeMetricHeader(w, "ghosttree_workflow_runs", "Workflow runs by workflow and state.", "gauge")
+	for _, c := range dm.Runs {
+		fmt.Fprintf(w, "ghosttree_workflow_runs{workflow=\"%s\",state=\"%s\"} %d\n", escapeLabel(c.Workflow), escapeLabel(c.State), c.N)
+	}
+	writeMetricHeader(w, "ghosttree_workflow_cost_usd", "Summed cost of workflow runs in US dollars by workflow.", "gauge")
+	for _, c := range dm.Cost {
+		fmt.Fprintf(w, "ghosttree_workflow_cost_usd{workflow=\"%s\"} %s\n", escapeLabel(c.Workflow), formatFloat(c.USD))
+	}
+	writeMetricHeader(w, "ghosttree_requests_open", "Requests that are open.", "gauge")
+	fmt.Fprintf(w, "ghosttree_requests_open %d\n", dm.OpenRequests)
+	writeMetricHeader(w, "ghosttree_proposals_open", "Proposals waiting for a decision by kind.", "gauge")
+	fmt.Fprintf(w, "ghosttree_proposals_open{kind=\"idea\"} %d\n", dm.OpenIdeas)
+	fmt.Fprintf(w, "ghosttree_proposals_open{kind=\"knowledge\"} %d\n", dm.StagedKnowledge)
+	fmt.Fprintf(w, "ghosttree_proposals_open{kind=\"runbook\"} %d\n", dm.OpenRunbookProposals)
 }
 
 func writeDBMetrics(w http.ResponseWriter, stats store.RuntimeStats) {
@@ -279,4 +308,36 @@ func escapeLabel(value string) string {
 
 func formatFloat(value float64) string {
 	return strconv.FormatFloat(value, 'g', -1, 64)
+}
+
+// metricsGate lets /metrics through for the machine itself (the client address,
+// read through the trusted proxies, is loopback) and for the holder of the metrics
+// token. Anyone else gets what an unknown address gets: not found, so that the
+// route does not even show up.
+func (a *api) metricsGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.metricsAllowed(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	})
+}
+
+func (a *api) metricsAllowed(r *http.Request) bool {
+	if a.metricsToken != "" {
+		got := sha256.Sum256([]byte(strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))))
+		want := sha256.Sum256([]byte(a.metricsToken))
+		if subtle.ConstantTimeCompare(got[:], want[:]) == 1 {
+			return true
+		}
+	}
+	return a.fromThisMachine(r)
+}
+
+// fromThisMachine reports whether the client address, read through the trusted
+// proxies, is loopback.
+func (a *api) fromThisMachine(r *http.Request) bool {
+	ip, err := netip.ParseAddr(a.clientAddr(r))
+	return err == nil && ip.Unmap().IsLoopback()
 }

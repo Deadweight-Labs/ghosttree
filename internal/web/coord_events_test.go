@@ -32,7 +32,7 @@ func TestCoordEventStructureRetainsProgressiveSurfaceHooks(t *testing.T) {
 	template := string(mustReadEmbedded(t, "templates/coord.html"))
 	for _, hook := range []string{
 		`id="coord-rooms"`,
-		`class="coord-conversation"`,
+		`id="coord-conversation"`,
 		`id="coord-context"`,
 		`class="coord-messages"`,
 		`data-coord-sidebar-dynamic`,
@@ -40,7 +40,7 @@ func TestCoordEventStructureRetainsProgressiveSurfaceHooks(t *testing.T) {
 		`data-coord-standing-list`,
 		`data-coord-thread-list`,
 		`coord-thread-paging`,
-		`class="coord-thread-messages"`,
+		`coord-thread-messages`,
 		`data-coord-draft-key=`,
 		`data-coord-focus-key=`,
 		`data-coord-live-status`,
@@ -52,7 +52,7 @@ func TestCoordEventStructureRetainsProgressiveSurfaceHooks(t *testing.T) {
 }
 
 func TestCoordProgressiveClientRefetchesCanonicalVisibleSurfaces(t *testing.T) {
-	source := string(mustReadEmbedded(t, "static/app.js"))
+	source := string(mustReadEmbedded(t, "static/ui-coord.js"))
 	for _, want := range []string{
 		"new EventSource", "coord.changed", "resync", "DOMParser", "location.href",
 		"URLSearchParams", "around", "thread_around", "data-coord-live-status",
@@ -76,7 +76,7 @@ func TestCoordProgressiveClientRefetchesCanonicalVisibleSurfaces(t *testing.T) {
 }
 
 func TestCoordProgressiveClientOnlyInterceptsSafeCoordinationNavigationAndForms(t *testing.T) {
-	source := string(mustReadEmbedded(t, "static/app.js"))
+	source := string(mustReadEmbedded(t, "static/ui-coord.js"))
 	for _, want := range []string{
 		"history.pushState", "popstate", "event.submitter", "new FormData(form)",
 		"new URLSearchParams()", "coordFormBody",
@@ -104,7 +104,7 @@ func TestCoordProgressiveClientOnlyInterceptsSafeCoordinationNavigationAndForms(
 }
 
 func TestCoordProgressiveTargetClassificationRunsInNode(t *testing.T) {
-	source := string(mustReadEmbedded(t, "static/app.js"))
+	source := string(mustReadEmbedded(t, "static/ui-coord.js"))
 	start := strings.Index(source, "  const progressiveFormPaths =")
 	end := strings.Index(source, "  const liveStatus =")
 	if start < 0 || end <= start {
@@ -187,7 +187,7 @@ func TestCoordMessagePromotionHasStableDraftIdentity(t *testing.T) {
 }
 
 func TestCoordFocusIdentityPrefersStableOperationKey(t *testing.T) {
-	source := string(mustReadEmbedded(t, "static/app.js"))
+	source := string(mustReadEmbedded(t, "static/ui-coord.js"))
 	start := strings.Index(source, "const focusIdentity =")
 	end := strings.Index(source, "  const captureFocus =")
 	if start < 0 || end <= start {
@@ -211,7 +211,7 @@ if (!sameFocusIdentity(focusIdentity(oldUnkeyed), replacementUnkeyed)) throw new
 }
 
 func TestCoordDraftIdentityExcludesServerContextAndSurvivesReplyShapeChanges(t *testing.T) {
-	source := string(mustReadEmbedded(t, "static/app.js"))
+	source := string(mustReadEmbedded(t, "static/ui-coord.js"))
 	start := strings.Index(source, "  const draftControlSelector =")
 	end := strings.Index(source, "  const applyCoordinator =")
 	if start < 0 || end <= start {
@@ -305,7 +305,7 @@ if (replyControls[3].value !== "123" || replyControls[4].value !== "user draft")
 }
 
 func TestCoordApplyCoordinatorRejectsStaleNavigationPostAndRefreshResults(t *testing.T) {
-	source := string(mustReadEmbedded(t, "static/app.js"))
+	source := string(mustReadEmbedded(t, "static/ui-coord.js"))
 	start := strings.Index(source, "  const createCoordApplyCoordinator =")
 	end := strings.Index(source, "  const progressiveFormPaths =")
 	if start < 0 || end <= start {
@@ -368,7 +368,7 @@ const run = async (kind, pending) => {
 }
 
 func TestCoordThreadInvalidationAlsoRefreshesVisibleRoomMessages(t *testing.T) {
-	source := string(mustReadEmbedded(t, "static/app.js"))
+	source := string(mustReadEmbedded(t, "static/ui-coord.js"))
 	start := strings.Index(source, "  const roomSurfaces =")
 	end := strings.Index(source, "  const scheduleRefreshDrain =")
 	if start < 0 || end <= start {
@@ -391,7 +391,7 @@ if (selectors.includes("#coord-rooms") || selectors.includes("#coord-context")) 
 }
 
 func TestCoordAttentionInvalidationRefreshesDedicatedDetailSurface(t *testing.T) {
-	source := string(mustReadEmbedded(t, "static/app.js"))
+	source := string(mustReadEmbedded(t, "static/ui-coord.js"))
 	start := strings.Index(source, "  const roomSurfaces =")
 	end := strings.Index(source, "  const scheduleRefreshDrain =")
 	if start < 0 || end <= start {
@@ -412,7 +412,7 @@ if (!selectors.includes("[data-coord-sidebar-dynamic]")) throw new Error("attent
 }
 
 func TestCoordProgressiveNavigationHandlesThreadDrawerPopstateAndRefreshRetry(t *testing.T) {
-	source := string(mustReadEmbedded(t, "static/app.js"))
+	source := string(mustReadEmbedded(t, "static/ui-coord.js"))
 	applyStart := strings.Index(source, "  const applyCoordPage =")
 	applyEnd := strings.Index(source, "  const fetchCoordPage =")
 	if applyStart < 0 || applyEnd <= applyStart {
@@ -587,7 +587,7 @@ func TestCoordSSEStopsWhenRequestContextIsCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	a := &app{store: st, sessions: newSessions()}
+	a := &app{store: st, sessions: newSessions(st)}
 	principal := store.Principal{ID: "person:1", Label: "robin"}
 	sessionID, err := a.sessions.create(principal)
 	if err != nil {
@@ -616,7 +616,7 @@ func TestCoordSSESignalsTerminalBrowserSessionRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	a := &app{store: st, sessions: newSessions()}
+	a := &app{store: st, sessions: newSessions(st)}
 	principal := store.Principal{ID: "person:1", Label: "robin"}
 	sessionID, err := a.sessions.create(principal)
 	if err != nil {
@@ -688,7 +688,7 @@ func TestCoordSSEEndsWhenTokenIsRevoked(t *testing.T) {
 	if !ok {
 		t.Fatal("token rejected")
 	}
-	a := &app{store: st, sessions: newSessions()}
+	a := &app{store: st, sessions: newSessions(st)}
 	sessionID, err := a.sessions.create(principal)
 	if err != nil {
 		t.Fatal(err)
@@ -720,5 +720,44 @@ func TestCoordSSEEndsWhenTokenIsRevoked(t *testing.T) {
 	}
 	if _, ok := a.sessions.get(sessionID); ok {
 		t.Fatal("browser session survived")
+	}
+}
+
+// REQ-682 AC-4: what went wrong with a send stands at the composer, under the text field, and not as
+// a bar over the history; a form for a new thread opens in the column and is not a pop-up that
+// extends to the left (the column scrolls and cuts it off).
+func TestCoordSendErrorStandsAtTheComposerAndTheThreadFormOpensInTheColumn(t *testing.T) {
+	srv, st, client := signedIn(t)
+	room := store.RoomKeyForProject("github.com/x/y")
+	materializeWebRoom(t, st, room)
+	if _, err := st.AppendCoordMessage(store.CoordMessage{DestinationKind: store.DestinationRoom, DestinationID: room, SenderExternalID: "fixture:" + room, ClientID: "layout", Body: "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	page := coordPageBody(t, client, srv.URL+"/ui/coord?room="+room)
+	if n := strings.Count(page, `data-coord-action-status`); n != 1 {
+		t.Fatalf("the place of the error messages is there %d times, want once", n)
+	}
+	body := page[strings.Index(page, `class="rbody"`):]
+	history := body[:strings.Index(body, "</ol>")]
+	if strings.Contains(history, `data-coord-action-status`) {
+		t.Error("the error message lies in the history: it covers messages")
+	}
+	field := strings.Index(page, `name="body"`)
+	status := strings.Index(page, `data-coord-action-status`)
+	if field < 0 || status < field || status > strings.Index(page, `class="cx-f"`) {
+		t.Errorf("the error message is not between the text field and the buttons of the composer (field %d, status %d)", field, status)
+	}
+	css := string(mustReadEmbedded(t, "static/ui-rooms.css"))
+	for _, want := range []string{".coord-new-thread > .pop.pform { position: static;"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("ui-rooms.css lacks %q", want)
+		}
+	}
+	if strings.Contains(css, "& .coord-action-status { position: absolute") {
+		t.Error("the status is laid over the history again")
+	}
+	js := string(mustReadEmbedded(t, "static/ui-coord.js"))
+	if strings.Contains(js, "setTimeout(() => { const el = actionStatusEl()") {
+		t.Error("progress is drawn as a bar that fades again")
 	}
 }

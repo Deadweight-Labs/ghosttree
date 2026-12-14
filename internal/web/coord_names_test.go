@@ -33,7 +33,7 @@ func namesRoom(t *testing.T) (srv *httptest.Server, st *store.Store, room string
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.EnsureProject("person:1", project); err != nil {
+	if _, err := claimInOrg(st, "person:1", project); err != nil {
 		t.Fatal(err)
 	}
 	for who, role := range map[string]string{"person:2": store.RoleMember, "person:3": store.RoleGuest} {
@@ -61,11 +61,9 @@ func namesRoom(t *testing.T) (srv *httptest.Server, st *store.Store, room string
 		DestinationKind: store.DestinationRoom, DestinationID: room, SenderExternalID: namesAgentID, ClientID: "a1", Body: "on it", ReplyTo: first}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CoordinationFor(store.Principal{ID: "person:3", Label: "Gus", TokenKind: store.WebSessionKind}, "").Send(store.CoordMessage{
+	legacyGuestSend(t, st, "person:3", "person:3", store.CoordMessage{
 		DestinationKind: store.DestinationRoom, DestinationID: room, ClientID: "g1", Body: "thanks both", ReplyTo: first,
-		Intent: store.IntentQuestion, Mentions: []string{namesAgentID}}); err != nil {
-		t.Fatal(err)
-	}
+		Intent: store.IntentQuestion, Mentions: []string{namesAgentID}, AuthorKind: store.AuthorHuman}, namesAgentID)
 	srv = httptest.NewServer(New(st))
 	t.Cleanup(srv.Close)
 	return srv, st, room
@@ -117,8 +115,9 @@ func TestAMemberReadsAgentsAsToolOwnerAndSeesWhoIsInTheProject(t *testing.T) {
 	if strings.Contains(page, `name="mentions" value="person:3"`) {
 		t.Error("a listed-only person is offered as a recipient")
 	}
-	agents := visibleText(namesGet(t, srv, st, "Mia", "/ui/agents"))
-	if !strings.Contains(agents, "Claude · Robin") || rawIDRE.MatchString(agents) {
+	agentsPage := namesGet(t, srv, st, "Mia", "/ui/agents")
+	agents := visibleText(agentsPage)
+	if !strings.Contains(agentsPage, `title="Claude · Robin`) || !strings.Contains(strings.ToLower(agents), "claude") || rawIDRE.MatchString(agents) {
 		t.Errorf("agents page: %s", agents)
 	}
 }

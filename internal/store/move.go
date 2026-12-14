@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -120,6 +121,9 @@ func (s *Store) MoveRequest(id int64, project, person, reason string) error {
 	if _, err := tx.Exec(`UPDATE human_tasks SET project=? WHERE request_id=?`, project, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`UPDATE attachments SET project=? WHERE subject_kind='request' AND subject_id=?`, project, id); err != nil {
+		return err
+	}
 	// Edges to the moved request now cross a project border: they would be
 	// hidden by the pain page but shown by the request page.
 	if _, err := tx.Exec(`DELETE FROM entity_links WHERE dst_kind='request' AND dst_id=? AND project!=?`, id, project); err != nil {
@@ -200,6 +204,15 @@ func (s *Store) knowledgeAuthorID(id int64) int64 {
 	return acct
 }
 
+// authorRows reads the authors of the entries named in a JSON array of ids.
+func (s *Store) authorRows(idsJSON string) (*sql.Rows, error) {
+	if s.reader != nil {
+		return s.reader.authorRows(idsJSON)
+	}
+	return s.db.QueryContext(s.ctx(), `SELECT knowledge_id, account_id FROM knowledge_authors
+		WHERE knowledge_id IN (SELECT value FROM json_each(?))`, idsJSON)
+}
+
 // machineDeliveryIndex: Maschinenname -> Konto-Id des Besitzers und die Konto-Id
 // des Instanz-Owners (für Namen ohne Zeile und Altbestand). Namen von Personen
 // werden hier nicht mehr aufgelöst: die Autorschaft steht als Konto-Id in
@@ -234,16 +247,14 @@ func (s *Store) machineDeliveryIndex() (map[string]int64, int64) {
 // bleibt für seinen Autor sichtbar, wird nur nicht zugestellt.
 func (a *ProjectAccess) machineAuthorDelivers(k Knowledge) bool {
 	a.loadOwners()
-	author := a.st.knowledgeAuthorID(k.ID)
+	author := a.entryAuthor(k.ID)
 	if author == 0 {
 		// Ohne Besitzer: gehört dem Instanz-Owner.
 		author = a.ownerDefault
 	}
-	owner, claimed := a.ownerIDs[canonicalMachine(k.Scope.Machine)]
-	if !claimed {
-		owner = a.ownerDefault
-	}
-	return owner == author
+	// Mit Org-Freigabe zählt auch ein Autor, der über eine Schreib-Freigabe
+	// Mitglied einer Org ist, an die der Eintrag freigegeben ist (authorEntitled).
+	return a.authorEntitled(k.Scope.Machine, author, a.sharedOrgsOf(EntryKnowledge, k.ID, k.Scope.Machine))
 }
 
 // MayMakeGlobal: "global" heißt "überall für mich", es erreicht nur die Sessions

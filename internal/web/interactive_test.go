@@ -37,7 +37,7 @@ func TestPastedTokenSessionIsReadOnly(t *testing.T) {
 	// Lesen geht, Formulare fehlen.
 	resp, _ := pasted.Get(srv.URL + "/ui/orgs?org=alpha")
 	page := body(t, resp)
-	if resp.StatusCode != 200 || !strings.Contains(page, "Read-only") || !strings.Contains(page, "anna") || !strings.Contains(page, webRoleProject) {
+	if resp.StatusCode != 200 || !strings.Contains(page, `class="flash info devnote"`) || !strings.Contains(page, "anna") || !strings.Contains(page, webRoleProject) {
 		t.Fatalf("pasted-token org page: %d %s", resp.StatusCode, page)
 	}
 	for _, form := range []string{"/ui/orgs/project/role", "/ui/orgs/invite", "/ui/orgs/member/role", "/ui/orgs/member/remove", "/ui/orgs/project/move"} {
@@ -65,8 +65,15 @@ func TestPastedTokenSessionIsReadOnly(t *testing.T) {
 		"/ui/orgs/invite":        {"org": {"alpha"}, "role": {"owner"}},
 		"/ui/orgs/invite/revoke": {"org": {"alpha"}, "id": {"1"}},
 		"/ui/orgs/project/move":  {"org": {"alpha"}, "remote": {webRoleProject}, "to": {"beta"}},
-		"/ui/device":             {"user_code": {"ABCD-EFGH"}},
-		"/ui/device/decide":      {"user_code": {"ABCD-EFGH"}, "decision": {"approve"}},
+		// Review of PR #315: sharing a project with the whole organization, founding an
+		// organization, the retention of workflow runs and releasing held entries are a
+		// person's; a token session reached them once requireInteractive was gone.
+		"/ui/orgs/project/visibility": {"org": {"alpha"}, "remote": {webRoleProject}, "shared": {"1"}},
+		"/ui/orgs/create":             {"name": {"Via Token Session"}, "slug": {"via-token"}},
+		"/ui/orgs/workflows":          {"org": {"alpha"}, "retention_days": {"1"}},
+		"/ui/review/held":             {"kind": {"knowledge"}, "id": {"1"}, "release": {"1"}},
+		"/ui/device":                  {"user_code": {"ABCD-EFGH"}},
+		"/ui/device/decide":           {"user_code": {"ABCD-EFGH"}, "decision": {"approve"}},
 	}
 	for path, form := range forms {
 		f := url.Values{"csrf_token": {renderedCSRFToken(t, pasted, srv.URL+"/ui/orgs")}}
@@ -75,7 +82,7 @@ func TestPastedTokenSessionIsReadOnly(t *testing.T) {
 		}
 		resp := sameOriginPostForm(t, pasted, srv.URL+path, f)
 		page := body(t, resp)
-		if resp.StatusCode != http.StatusForbidden || !strings.Contains(page, "read-only session") || !strings.Contains(page, "login-link") {
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(page, "not a token") || !strings.Contains(page, "login-link") {
 			t.Fatalf("%s with a pasted token: %d %s", path, resp.StatusCode, page)
 		}
 	}
@@ -123,8 +130,8 @@ func TestPastedTokenCannotRevokeForeignTokens(t *testing.T) {
 	pasted := login(t, srv, aliceTok)
 	csrf := renderedCSRFToken(t, pasted, srv.URL+"/ui/account/tokens")
 	page, _ := pasted.Get(srv.URL + "/ui/account/tokens")
-	if strings.Contains(body(t, page), "/ui/account/tokens/revoke") {
-		t.Fatal("a pasted-token admin session shows revoke buttons")
+	if text := body(t, page); strings.Contains(text, `value="`+strconv.FormatInt(bobTokens[0].ID, 10)+`"`) || strings.Contains(text, ">ci<") {
+		t.Fatal("a pasted-token admin session lists another account's token")
 	}
 	resp := sameOriginPostForm(t, pasted, srv.URL+"/ui/account/tokens/revoke", url.Values{"token_id": {strconv.FormatInt(bobTokens[0].ID, 10)}, "csrf_token": {csrf}})
 	if resp.StatusCode != http.StatusForbidden {
