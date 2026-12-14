@@ -205,6 +205,23 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Added
 
+- GitHub beyond reading (REQ-613). Sign in with GitHub is a second way in next to
+  the identity provider (`GHOSTTREE_GITHUB_LOGIN=1`, off by default, and still off where an identity
+  provider is configured unless `GHOSTTREE_GITHUB_LOGIN_WITH_OIDC=1` says so too; the callback
+  `<server>/ui/login/github/callback` has to be registered with the GitHub App). It
+  signs in an account that linked GitHub on its profile page and nothing else: it
+  never creates an account, never links one, never reads an e-mail address, and
+  gives a session and no role. Finished check runs and check suites arrive by
+  webhook (events Check run and Check suite) and appear in the requirements list of
+  a pull request (`package_review`) as a suggestion at the matching open criterion
+  ("CI suggestion (data from GitHub, not evidence yet)", with the evidence kind and
+  reference to name); they meet nothing by themselves. The settings of a connected
+  GitHub organization compare its members with the members of the ghosttree
+  organization (per source, off by default, an owner's preview first, kept current
+  by the webhook event Organization): it only lists who is on GitHub and not here,
+  who is not linked, and who left GitHub; it never changes a member or a role; accounts the organization does not know
+  show only as "linked account exists". The requirements list names the GitHub App
+  that wrote a suggested check.
 - Coverage of the file descriptions (REQ-433, REQ-629): every file of a project
   is described, out of date, exempt or missing, counted per project and
   directory with `GET /api/ghosts/coverage`, `ctx ghost status`, the Code tab and
@@ -1925,6 +1942,13 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Security
 
+- The GitHub link of a profile asks GitHub without a scope, and the access token of
+  the person is revoked at GitHub (`DELETE /applications/{client_id}/token`) as soon
+  as the callback has read who they are, also in the organization flow. A link
+  carries `verified` (only the proof of the link flow sets it, never `ctx account
+  link-github`); the number is unique across accounts, and a link that is not
+  verified signs nobody in. A state of the organization flow is not accepted by the
+  link flow and the other way round.
 - Every API request body is limited to 1 MiB (413 `body_too_large`); only the
   routes that carry transcripts, documents, attachments, snapshots and idea texts
   take more, from one table (`internal/server/bodylimit.go`). List parameters

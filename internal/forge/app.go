@@ -169,6 +169,11 @@ type GitHubApp struct {
 	// über viele Commits nicht für jeden Abruf ein neues bei GitHub holt.
 	tokMu  sync.Mutex
 	tokens map[string]cachedToken
+
+	// ciSync and memberSync take what the webhook reports about check runs and
+	// organization members (webhook_ci.go); nil: the events are answered and dropped.
+	ciSync     CISync
+	memberSync MemberSync
 }
 
 // cachedToken ist ein Installations-Token mit seinem Ablauf. Es steht nur im
@@ -250,6 +255,7 @@ func (g *GitHubApp) ProveInstallation(ctx context.Context, code, redirectURI str
 	if err != nil {
 		return nil, err
 	}
+	defer g.revoke(ctx, token)
 	var installs []appInstallation
 	for page := 1; page <= maxRepoPages; page++ {
 		var resp struct {
@@ -322,6 +328,7 @@ func (g *GitHubApp) Identify(ctx context.Context, code, redirectURI string) (Ide
 	if err != nil {
 		return Identity{}, err
 	}
+	defer g.revoke(ctx, token)
 	var u struct {
 		Login string `json:"login"`
 		ID    int64  `json:"id"`

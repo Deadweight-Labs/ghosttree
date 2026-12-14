@@ -108,6 +108,37 @@ func (g *GitHubApp) WebhookHandlerWithVisibility(sync RepoSync, pulls PullSync, 
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if ev, ok := ParseCIEvent(r.Header.Get("X-GitHub-Event"), body); ok {
+			// The App's own checks (the review, the requirements list) are no
+			// evidence of anything; everything else is passed on for the store to
+			// bind to a project and to bound.
+			if g.ciSync != nil && ev.AppID != g.cfg.AppID {
+				if err := g.ciSync(ev); err != nil {
+					if onError != nil {
+						onError(err)
+					}
+					http.Error(w, "could not apply", http.StatusInternalServerError)
+					return
+				}
+			}
+			guard.remember(keys)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if ev, ok := ParseMemberEvent(r.Header.Get("X-GitHub-Event"), body); ok {
+			if g.memberSync != nil {
+				if err := g.memberSync(ev); err != nil {
+					if onError != nil {
+						onError(err)
+					}
+					http.Error(w, "could not apply", http.StatusInternalServerError)
+					return
+				}
+			}
+			guard.remember(keys)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		inst, add, remove := ParseRepoEvent(r.Header.Get("X-GitHub-Event"), body)
 		if visibility != nil {
 			if remote, private, ok := ParseRepoVisibility(r.Header.Get("X-GitHub-Event"), body); ok {

@@ -138,6 +138,8 @@ var linkRules = map[string]linkRule{
 	"POST /ui/orgs/source/import":               linkProof,
 	"POST /ui/orgs/prefix/visibility":           linkProof,
 	"POST /ui/orgs/follow":                      linkProof,
+	"POST /ui/orgs/members/compare":             linkProof,
+	"POST /ui/orgs/members/refresh":             linkProof,
 	"POST /ui/orgs/assign":                      linkProof,
 	"POST /ui/orgs/garden":                      linkProof,
 	"POST /ui/orgs/workflows":                   linkProof,

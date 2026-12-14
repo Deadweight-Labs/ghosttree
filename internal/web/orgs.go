@@ -561,6 +561,14 @@ func orgNotice(l lang, key string) string {
 		return l.msg("adm.notice.imported")
 	case "follow":
 		return l.msg("adm.notice.follow")
+	case "members_on":
+		return l.msg("adm.notice.members_on")
+	case "members_off":
+		return l.msg("adm.notice.members_off")
+	case "members_loaded":
+		return l.msg("adm.notice.members_loaded")
+	case "members_failed":
+		return l.msg("adm.notice.members_failed")
 	case "assigned":
 		return l.msg("adm.notice.assigned")
 	}
@@ -617,7 +625,7 @@ func noticeAnchor(notice string) string { return noticeSection[notice] }
 // noticeSection is the part of the settings a notice belongs to: after
 // connecting GitHub the page opens at the connected sources, not at General.
 var noticeSection = map[string]string{
-	"source_added": "#sources", "source_failed": "#sources", "source_proved": "#sources", "source_removed": "#sources", "imported": "#sources", "follow": "#sources", "assigned": "#projects",
+	"source_added": "#sources", "source_failed": "#sources", "source_proved": "#sources", "source_removed": "#sources", "imported": "#sources", "follow": "#sources", "members_on": "#sources", "members_off": "#sources", "members_loaded": "#sources", "members_failed": "#sources", "assigned": "#projects",
 	"visibility": "#projects", "project": "#projects", "moved": "#projects", "project_created": "#projects",
 	"role": "#members", "removed": "#members", "revoked": "#invitations", "garden": "#gardener", "workflows": "#workflows", "workflow_policy": "#workflows", "ai": "#ai", "ai_server": "#ai-server", "models": "#models",
 }
