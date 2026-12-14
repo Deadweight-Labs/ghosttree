@@ -71,6 +71,7 @@
 {{if .Project}}<div class="sblk"><h3>{{t "sessions.side.project"}}</h3><div class="v"><span class="mono">{{.Project}}</span>{{if .Branch}}<span class="sub mono">{{.Branch}}</span>{{end}}</div></div>{{end}}
 {{if .Side.Areas}}<div class="sblk"><h3>{{t "sessions.side.areas"}}</h3><div class="v pills">{{range .Side.Areas}}{{.}}{{end}}</div></div>{{end}}
 {{if .Side.Issues}}<div class="sblk"><h3>{{t "sessions.side.issues"}}</h3><div class="v pills">{{range .Side.Issues}}{{.}}{{end}}</div></div>{{end}}
+{{if .Side.Outcome}}<div class="sblk"><h3>{{t "sessions.side.outcome"}}</h3><div class="v">{{.Side.Outcome}}</div></div>{{end}}
 {{if .Side.Made}}<div class="sblk"><h3>{{t "sessions.side.made"}}</h3><div class="v made">{{range .Side.Made}}<span>{{mi .Icon}}{{.Text}}</span>{{end}}</div></div>{{end}}
 {{if and .RawView .Prompts}}<div class="sblk prompts"><h3>{{t "sessions.prompts"}}</h3><ol>{{range .Prompts}}<li class="pr{{if .Current}} is-current{{end}}"><a href="{{.Href}}"><span class="pr-n">{{.N}}</span><span class="pr-t">{{.Text}}</span><span class="pr-m"><span>{{.Time}}</span><span>{{.Tools}}</span></span>{{if .Hits}}<span class="pr-hits">{{.Hits}}</span>{{end}}</a></li>{{end}}</ol>{{if .MorePrompts.Href}}<a class="pr-more" href="{{.MorePrompts.Href}}">{{.MorePrompts.Text}}</a>{{end}}</div>{{end}}
 </aside></div>
