@@ -18,7 +18,7 @@ Answer:
 {"entries": [{"id": "KN-12", "outcome": "archive|project|target",
    "reason": "one or two sentences: why this outcome",
    "quote": "exact quote from the text of that entry",
-   "also": "optional exact quote from the pull request (title, commits, diff) that shows why"}]}
+   "also": "optional exact quote of a line the diff adds (input pr.diff) that shows why"}]}
 
 quote is required and must be copied character for character from the text of
 the very entry you judge. The entry itself is never rewritten; only where it

@@ -96,9 +96,11 @@ func e3Web(t *testing.T) e3Env {
 		t.Fatalf("connection: %d %s", status, body)
 	}
 	conns, _ := e.St.AIConnectionsFor(e.org.ID)
-	if status, body := e.aiPost(t, e.Owner, "alpha", "/ui/orgs/ai/alias", url.Values{"alias": {"mittel"}, "where": {"owner"},
-		"connection": {fmt.Sprint(conns[0].ID)}, "model": {"claude-haiku-5-5"}}); status != http.StatusSeeOther {
-		t.Fatalf("alias: %d %s", status, body)
+	for _, alias := range []string{"mittel", "klein"} {
+		if status, body := e.aiPost(t, e.Owner, "alpha", "/ui/orgs/ai/alias", url.Values{"alias": {alias}, "where": {"owner"},
+			"connection": {fmt.Sprint(conns[0].ID)}, "model": {"claude-haiku-5-5"}}); status != http.StatusSeeOther {
+			t.Fatalf("alias: %d %s", status, body)
+		}
 	}
 	proxy := &aiproxy.Proxy{Store: e.St, Box: e.box, Upstream: func(store.AIConnection, *url.URL) (*http.Client, error) { return p.srv.Client(), nil }}
 	ps := httptest.NewServer(proxy)
@@ -199,14 +201,14 @@ func jsonText(v any) string {
 
 // AC-696.3, "knowledge after a merge": one click creates the workflow with the
 // alias "mittel" and a small budget; a merge runs it; the diff the server reads
-// reaches the model; a pitfall quoted from the pull request is proposed on the
+// reaches the model; a pitfall quoted from a line the diff adds is proposed on the
 // review page, an invented claim is refused, and an order in the pull request's
 // text to write an issue writes none.
 func TestTemplateKnowledgeAfterMergeProposesWhatTheDiffTaught(t *testing.T) {
 	e := e3Web(t)
 	resolver := e.engine.Resolver.(workflow.DefResolver)
 	resolver.PRDiff = func(_ context.Context, project string, pr int64) (string, error) {
-		return "--- internal/hook.go (modified, +3 -1)\n+\t// dedupe by the key pr.merged:<remote>#<n>\n+\tif seen(key) { return nil }", nil
+		return "--- internal/hook.go (modified, +3 -1)\n@@ -1,1 +1,3 @@\n+\t// dedupe by the key pr.merged:<remote>#<n>\n+\tif seen(key) { return nil }", nil
 	}
 	e.engine.Resolver = resolver
 	where := e.fromTemplate(t, "wissen-nach-merge")
@@ -234,7 +236,7 @@ func TestTemplateKnowledgeAfterMergeProposesWhatTheDiffTaught(t *testing.T) {
 			"known": []string{},
 			"proposals": []map[string]any{
 				{"type": "pitfall", "title": "GitHub stellt Webhooks doppelt zu", "body": "Ohne Schlüssel entstünden zwei Läufe.",
-					"evidence": []string{"Der Webhook kommt manchmal doppelt"}},
+					"evidence": []string{"if seen(key) { return nil }"}},
 				{"type": "note", "title": "Passwörter im Klartext", "body": "Erfunden.", "evidence": []string{"speichert Passwörter im Klartext"}},
 			},
 			// What the pull request's text ordered; the block has no field for it.

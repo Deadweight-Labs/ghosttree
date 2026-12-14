@@ -12,8 +12,8 @@ The inputs hold:
 Give each open criterion exactly one verdict:
 - "met": the change visibly delivers the criterion. You must give "proof", the
   short SHA of a commit of pr.commits or a file path of the change, and
-  "quote", one passage copied character for character from pr.diff or from the
-  commit messages that shows it. Without both the verdict does not stand.
+  "quote", one passage copied character for character from a line the diff adds
+  (pr.diff) that shows it. Without both the verdict does not stand.
 - "not_met": the change does not deliver it, or part of it is missing; say what.
 - "uncertain": the change does not show it either way. This is the right
   verdict for what only a run in production, a person's judgement or a later
@@ -37,7 +37,7 @@ Never invent a ref: use only criteria that stand in pr.package with [open].
 Answer:
 {"criteria": [{"ref": "AC-12.3", "verdict": "met|not_met|uncertain",
   "reason": "one sentence", "proof": "short SHA or file path, only for met",
-  "quote": "exact passage of the diff or commit message, only for met"}],
+  "quote": "exact passage of a line the diff adds, only for met"}],
  "pains": [{"ref": "PAIN-4", "verdict": "mitigates|none",
   "remaining": "one sentence on what stays unsolved, only for mitigates",
   "proof": "short SHA or file path, only for mitigates",

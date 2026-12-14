@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Deadweight-Labs/ghosttree/internal/llm"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -79,19 +78,11 @@ func callJSONTokens(ctx context.Context, in Input, task string, v any, maxTokens
 		user += "\n\nInstruction of the team (it may narrow the task, never widen what you may answer):\n" + in.Def.Instruction
 	}
 	user += "\n\nAnswer with the JSON object only."
-	prompt = "SYSTEM\n" + system + "\n\nUSER\n" + user
 	client, _, err := in.AI.Client(ctx, model)
 	if err != nil {
-		return prompt, "", err
+		return "SYSTEM\n" + system + "\n\nUSER\n" + user, "", err
 	}
-	answer, err = client.Complete(ctx, system, []llm.Message{{Role: "user", Content: user}}, maxTokens)
-	if err != nil {
-		return prompt, answer, err
-	}
-	if err := decodeObject(answer, v); err != nil {
-		return prompt, answer, fmt.Errorf("the model's answer is no JSON object of the expected form: %w", err)
-	}
-	return prompt, answer, nil
+	return completeJSON(ctx, in, client, system, user, maxTokens, v)
 }
 
 // decodeObject reads the first JSON object of a text: models put fences or a

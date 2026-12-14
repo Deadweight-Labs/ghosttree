@@ -200,6 +200,7 @@ var wfInputTexts = []string{
 	"wf.in.pr.review_scope",
 	"wf.in.chronicle.context",
 	"wf.in.chronicle.recent",
+	"wf.in.merge.earlier",
 }
 
 var wfBlockKeys = map[string]string{

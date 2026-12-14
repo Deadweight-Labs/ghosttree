@@ -443,6 +443,13 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 			}
 			return strings.TrimSpace(b.String()), true
 		}
+	case MergeEarlierInput:
+		// What the steps before this one proposed in the same merge (REQ-846):
+		// only what nobody owns; a proposal from a private session is not shown.
+		if a.ev.Kind != store.EventPRMerged {
+			return "", false
+		}
+		return earlierText(earlierResults(a.st, a.run, mergeEventID(a.st, a.run, a.ev))), true
 	case "pr.files":
 		if pr := a.pr(); pr != nil {
 			return strings.Join(prFiles(pr), "\n"), true

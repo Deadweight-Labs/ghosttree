@@ -47,6 +47,8 @@ type insightsRow struct {
 
 type insightsFlow struct {
 	Name, Runs, Failed, Cost, Href string
+	// Budget is the count of runs a cap stopped, "" when none.
+	Budget string
 }
 
 type insightsView struct {
@@ -226,7 +228,7 @@ func (a *app) insightsPage(w http.ResponseWriter, r *http.Request) {
 		byFlow = in.Total.Workflow.By
 	}
 	for _, f := range byFlow {
-		v.Flows = append(v.Flows, insightsFlow{Name: f.Workflow, Runs: itoa(f.Runs), Failed: itoa(f.Failed), Cost: fmt.Sprintf("$%.2f", f.CostUSD), Href: f.Href})
+		v.Flows = append(v.Flows, insightsFlow{Name: f.Workflow, Runs: itoa(f.Runs), Failed: itoa(f.Failed), Budget: insightsBudget(l, f.Budget), Cost: fmt.Sprintf("$%.2f", f.CostUSD), Href: f.Href})
 	}
 	if pa.CanSeeWorkflows(project) {
 		v.Props = a.insightsProposals(l, project, time.Now().UTC())
@@ -371,4 +373,12 @@ func barChart(label string, cats []string, series []barSeries, marks []float64, 
 	}
 	b.WriteString(`</svg>`)
 	return template.HTML(b.String())
+}
+
+// insightsBudget words the runs a cap stopped; "" when there is none.
+func insightsBudget(l lang, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return l.msg("insights.budget", n)
 }

@@ -11,7 +11,7 @@ import (
 func TestARerunDoesNotProposeASecondEntryWhileOneIsOpen(t *testing.T) {
 	w := chronicleWorld(t, 1)
 	w.model.set(map[string]any{"entry": map[string]any{"headline": "Die Chronik kommt", "body": "Repos haben eine Geschichte.", "refs": []string{},
-		"evidence": []string{"PR#1 merged into main"}}})
+		"evidence": []string{"func chronikAtom() {}"}}})
 	run := w.merge(t)
 	before := w.model.calls
 	if _, err := w.st.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: project, Workflow: "repo-chronik", PR: 1}); err != nil {

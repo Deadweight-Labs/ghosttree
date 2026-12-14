@@ -55,6 +55,9 @@ type DefResolver struct {
 	// Review shows the reviews of pull requests on GitHub (REQ-838); nil keeps
 	// them in ghosttree.
 	Review *ReviewPublisher
+	// MergeBudgetUSD is what the steps of one merge may spend together
+	// (REQ-846); 0 means DefaultMergeBudgetUSD.
+	MergeBudgetUSD float64
 }
 
 // NewDefResolver is the resolver of a server with the default catalogue.
@@ -103,6 +106,9 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		return nil, version, Skip(SkipAuthorRights)
 	}
 	isIntake := spec.Alias == IntakeName || spec.Name == IntakeName
+	// A step of the merge keeps to its order, its one rule of evidence and the
+	// budget of the merge (mergepipeline.go, REQ-846).
+	mergeStep := IsMergeStep(spec.Name)
 	// once is one reading of the inputs, one model call and one pass through the
 	// gate. A schedule of the intake looks at several open packages, each in its
 	// own pass; they share what counts against the caps of the run (used) and
@@ -113,6 +119,24 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		// run acts for.
 		d := d
 		d.Inputs = mergeNames(d.Inputs, spec.Inputs)
+		merged := mergeStep && in.Event.Kind == store.EventPRMerged
+		if !merged {
+			// What the steps before proposed exists only at a merge.
+			d.Inputs = slices.DeleteFunc(d.Inputs, func(n string) bool { return n == MergeEarlierInput })
+		}
+		// The budget and the earlier steps belong to the real merge of the pull
+		// request, also for a run started by hand against it.
+		mergeEvent := mergeEventID(r.Store, run, in.Event)
+		var spentBefore, budget float64
+		if merged && !run.DryRun {
+			budget = r.mergeBudget()
+			if spentBefore = r.Store.WorkflowEventCost(mergeEvent, run.ID); spentBefore >= budget {
+				return mergeStop(r.Store, run, in.Event.SubjectID, spentBefore, budget), nil
+			}
+		}
+		// A repeated call, for a cut answer, needs room under every cap: the merge's
+		// budget (not for a dry run), the run's and the month's.
+		in.Budget = callBudget(r.Store, run, &d, spentBefore, budget)
 		asm := newAssembler(r.Store, run, in.Event, r.Store.WorkflowRunActor(run), r.PRDiff)
 		asm.pkg = pkg
 		// A look at an open pull request or package reads what came after the last one.
@@ -175,6 +199,23 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		finishReview := r.beginReview(ctx, run, &d, spec, policy, asm)
 		out, err := inner.Run(ctx, in)
 		finishReview(ctx, err, &out)
+		var stopped budgetStop
+		if errors.As(err, &stopped) {
+			// A cut answer that no cap leaves room to ask again: the run ends on the
+			// cap, with what it asked and got, not as a failure.
+			var stop store.WorkflowRunOutcome
+			if stopped.Reason == store.SkipMergeBudget {
+				own := 0.0
+				if u, uerr := r.Store.AIRunUsageOf(run.ID); uerr == nil {
+					own = u.CostUSD
+				}
+				stop = mergeStop(r.Store, run, in.Event.SubjectID, spentBefore+own, budget)
+			} else {
+				stop = store.WorkflowRunOutcome{State: store.RunBudget, Reason: stopped.Reason, Result: "the answer was cut off and the cap leaves no room to ask again"}
+			}
+			stop.Inputs, stop.Output = out.Inputs, out.Output
+			return stop, nil
+		}
 		if len(owners) > 0 {
 			// Counts of a run that read private sessions would tell what the
 			// owners wish; each owner reads them on the run page.
@@ -214,14 +255,31 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		if err != nil || ctx.Err() != nil {
 			return out, err
 		}
+		repeats := 0
+		if merged && !run.DryRun {
+			// A step does not propose what an earlier step of the merge did.
+			var pub, priv int
+			results, pub, priv = dropRepeats(results, earlierResults(r.Store, run, mergeEvent))
+			repeats = pub
+			_ = priv // dropped silently: whose proposal it repeats is not said
+		}
 		if len(results) == 0 {
+			if repeats > 0 && len(owners) == 0 {
+				out.Result = strings.TrimPrefix(out.Result+fmt.Sprintf("; %d repeats of earlier steps dropped", repeats), "; ")
+			}
 			return out, after()
 		}
 		// Evidence counts only from the declared inputs, never from the prompt
 		// or the instruction around them.
 		// What the read tools returned counts as input as well: the model
 		// may quote it, and it was read with the run's rights.
-		g := Gate{Store: r.Store, Run: run, Def: &d, Policy: policy, Trusted: trustedText(&d, in.Values, in.Tools.TrustedEvidence()), Inputs: inputsText(&d, in.Values) + in.Tools.Evidence(), Sources: asm.sources(),
+		gateInputs := inputsText(&d, in.Values)
+		if mergeStep {
+			// One rule of evidence for the steps of a merge: of the pull request,
+			// only the lines its diff adds.
+			gateInputs = evidenceInputs(&d, in.Values)
+		}
+		g := Gate{Store: r.Store, Run: run, Def: &d, Policy: policy, Trusted: trustedText(&d, in.Values, in.Tools.TrustedEvidence()), Inputs: gateInputs + in.Tools.Evidence(), Sources: asm.sources(),
 			Owners: owners, Used: used}
 		grep, gerr := g.Apply(results)
 		if gerr != nil {
@@ -230,6 +288,9 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		if len(owners) == 0 {
 			if out.Result != "" {
 				out.Result += "; "
+			}
+			if repeats > 0 {
+				out.Result += fmt.Sprintf("%d repeats of earlier steps dropped; ", repeats)
 			}
 			if run.DryRun {
 				out.Result += grep.Dry()

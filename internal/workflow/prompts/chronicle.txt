@@ -16,9 +16,9 @@ The entry:
   under "references you may name". Never write a reference you did not read there.
 - open_after: what is still open after this merge, at most three short points, very
   high level. An empty list is fine.
-- evidence: one to three quotes copied character for character from the inputs
-  (the pull request text, the commits, or chronicle.context such as a line
-  PKG-3 "Name of the package").
+- evidence: one to three quotes copied character for character from a line the
+  diff adds (input pr.diff). chronicle.context is not evidence, only a list of
+  what you may name.
 
 Never name a branch other than the one in chronicle.context, no person, no secret,
 no path of a file. Say nothing the inputs do not support. If the pull request is a

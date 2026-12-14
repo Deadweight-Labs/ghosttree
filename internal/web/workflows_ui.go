@@ -253,6 +253,7 @@ var wfReasonKeys = map[string]string{
 	store.AICapConnection: "wf.reason.cap.connection",
 	store.AICapServer:     "wf.reason.cap.server",
 	store.AICapLoan:       "wf.reason.cap.loan",
+	store.SkipMergeBudget: "wf.reason.cap.merge",
 }
 
 // wfDuration words how long a run took: seconds below two minutes, then
