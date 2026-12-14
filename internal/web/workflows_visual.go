@@ -176,6 +176,7 @@ var wfInputTexts = []string{
 	"wf.in.idea.number",
 	"wf.in.idea.title",
 	"wf.in.schedule.slot",
+	"wf.in.session.id",
 	"wf.in.pr.text",
 	"wf.in.pr.commits",
 	"wf.in.pr.files",
@@ -213,6 +214,10 @@ var wfBlockKeys = map[string]string{
 	"ghosttree/criteria":         "wf.blk.criteria",
 	"ghosttree/branch-knowledge": "wf.blk.branch_knowledge",
 	"ghosttree/proposal-queue":   "wf.blk.proposal_queue",
+	"ghosttree/watchdog":         "wf.blk.watchdog",
+	"ghosttree/handover":         "wf.blk.handover",
+	"ghosttree/tidy":             "wf.blk.tidy",
+	"ghosttree/resurface":        "wf.blk.resurface",
 	"ghosttree/pr-review":        "wf.blk.pr_review",
 	"ghosttree/chronicle":        "wf.blk.chronicle",
 }

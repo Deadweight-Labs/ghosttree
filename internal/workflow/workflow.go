@@ -143,6 +143,8 @@ type Engine struct {
 // Report counts what one tick did.
 type Report struct {
 	Schedules int
+	// Idle counts the session.idle events the round wrote (REQ-848).
+	Idle int
 	store.WorkflowDispatchReport
 	Executed int
 	Purged   int
@@ -209,6 +211,13 @@ func (e *Engine) Dispatch(ctx context.Context) (rep Report, err error) {
 			return rep, fmt.Errorf("schedules: %w", err)
 		}
 		rep.Schedules = n
+	}
+	if e.Store.SessionIdleDue(at) {
+		n, err := e.Store.EmitSessionIdle(at)
+		if err != nil {
+			return rep, fmt.Errorf("idle sessions: %w", err)
+		}
+		rep.Idle = n
 	}
 	if events, _ := e.Store.WorkflowWorkPending(); events {
 		d, err := e.Store.DispatchWorkflowEvents(200)

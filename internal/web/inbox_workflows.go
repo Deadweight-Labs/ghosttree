@@ -137,6 +137,9 @@ func (a *app) inboxHintRows(r *http.Request, project string) []inboxRow {
 			continue
 		}
 		switch {
+		case strings.HasPrefix(h.Subject, "REQ-") && h.Project != "":
+			// A hint about work: it leads to the issue.
+			row.Href = repoHref(h.Project) + "/issues/" + strings.TrimPrefix(h.Subject, "REQ-")
 		case h.Subject != "" && h.Project != "":
 			row.Href = workflowHref(h.Project, h.Subject)
 		case h.Code == "cap80" || h.Code == "cap80_workflow":
@@ -155,6 +158,9 @@ var hintKeys = map[string]string{
 	"queue_parked": "inbox.hint.queue_parked", "cap80": "inbox.hint.cap80",
 	"cap80_workflow": "inbox.hint.cap80_workflow", "rate_low": "inbox.hint.rate_low",
 	"merge_budget": "inbox.hint.merge_budget",
+	"watch_question": "inbox.hint.watch_question", "watch_task": "inbox.hint.watch_task", "watch_stuck": "inbox.hint.watch_stuck",
+	"tidy_package_dropped": "inbox.hint.tidy_package_dropped", "tidy_package_merged": "inbox.hint.tidy_package_merged", "tidy_task": "inbox.hint.tidy_task",
+	"resurface_date": "inbox.hint.resurface_date", "resurface_words": "inbox.hint.resurface_words",
 }
 
 // propDoneKeys are the lines after a batch, by verdict.

@@ -282,7 +282,7 @@ func syncWorkflowDefTriggerTx(tx *sql.Tx, defID int64, project, name string, ena
 		globs = strings.Join(in.Branches, "\n")
 	}
 	every := in.EveryMinutes
-	if in.Event != EventSchedule {
+	if in.Event != EventSchedule && in.Event != EventSessionIdle {
 		every = 0
 	}
 	_, err := tx.Exec(`INSERT INTO workflow_triggers(project,workflow,event_kind,branch,branch_globs,every_minutes,allow_chain,enabled,created_by,created_at)

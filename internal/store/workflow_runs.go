@@ -34,14 +34,19 @@ const (
 	EventIdeaCreated          = "idea.created"
 	EventIdeaDiscussionClosed = "idea.discussion_closed"
 	EventSchedule             = "schedule"
+	// EventSessionEnded: the SessionEnd hook closed a session (REQ-848).
+	// EventSessionIdle: a session whose agent is alive has been quiet for the
+	// threshold of the trigger (REQ-848).
+	EventSessionEnded = "session.ended"
+	EventSessionIdle  = "session.idle"
 )
 
 // WorkflowEventKinds lists every kind of event the log accepts.
-var WorkflowEventKinds = []string{EventPRMerged, EventPROpened, EventPRPushed, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule}
+var WorkflowEventKinds = []string{EventPRMerged, EventPROpened, EventPRPushed, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule, EventSessionEnded, EventSessionIdle}
 
 // WorkflowTriggerKinds lists the kinds of event a trigger may be set on:
 // all of them since stage E3, which writes idea.discussion_closed (DEC-46).
-var WorkflowTriggerKinds = []string{EventPRMerged, EventPROpened, EventPRPushed, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule}
+var WorkflowTriggerKinds = []string{EventPRMerged, EventPROpened, EventPRPushed, EventIdeaCreated, EventIdeaDiscussionClosed, EventSchedule, EventSessionEnded, EventSessionIdle}
 
 // Where an event came from.
 const (
@@ -306,7 +311,7 @@ type WorkflowDispatchReport struct {
 const workflowSchema = `
 CREATE TABLE IF NOT EXISTS workflow_events(
   id INTEGER PRIMARY KEY,
-  kind TEXT NOT NULL CHECK(kind IN ('pr.merged','pr.opened','pr.pushed','idea.created','idea.discussion_closed','schedule')),
+  kind TEXT NOT NULL CHECK(kind IN ('pr.merged','pr.opened','pr.pushed','idea.created','idea.discussion_closed','schedule','session.ended','session.idle')),
   project TEXT NOT NULL,
   org_id INTEGER NOT NULL DEFAULT 0,
   subject_kind TEXT NOT NULL DEFAULT '',
@@ -325,7 +330,7 @@ CREATE TABLE IF NOT EXISTS workflow_triggers(
   id INTEGER PRIMARY KEY,
   project TEXT NOT NULL,
   workflow TEXT NOT NULL,
-  event_kind TEXT NOT NULL CHECK(event_kind IN ('pr.merged','pr.opened','pr.pushed','idea.created','idea.discussion_closed','schedule')),
+  event_kind TEXT NOT NULL CHECK(event_kind IN ('pr.merged','pr.opened','pr.pushed','idea.created','idea.discussion_closed','schedule','session.ended','session.idle')),
   branch TEXT NOT NULL DEFAULT '',
   every_minutes INTEGER NOT NULL DEFAULT 0,
   allow_chain INTEGER NOT NULL DEFAULT 0 CHECK(allow_chain IN (0,1)),
@@ -375,6 +380,9 @@ func ensureWorkflows(db *sql.DB) error {
 		return err
 	}
 	if err := allowEventPROpened(db); err != nil {
+		return err
+	}
+	if err := allowEventSession(db); err != nil {
 		return err
 	}
 	if err := ensurePRReview(db); err != nil {
@@ -587,6 +595,11 @@ func setWorkflowTriggerTx(tx *sql.Tx, t WorkflowTrigger, by string) (WorkflowTri
 		if t.EveryMinutes < 5 || t.EveryMinutes > 7*24*60 {
 			return WorkflowTrigger{}, fmt.Errorf("%w: a schedule runs every 5 minutes to 7 days", ErrWorkflowTrigger)
 		}
+	} else if t.EventKind == EventSessionIdle {
+		// The minutes of silence after which a session counts as idle; 0 means the default.
+		if t.EveryMinutes < 0 || (t.EveryMinutes != 0 && t.EveryMinutes < SessionIdleMin) || t.EveryMinutes > SessionIdleMax {
+			return WorkflowTrigger{}, fmt.Errorf("%w: a session is idle after %d minutes to %d hours of silence", ErrWorkflowTrigger, SessionIdleMin, SessionIdleMax/60)
+		}
 	} else {
 		t.EveryMinutes = 0
 	}
@@ -662,6 +675,9 @@ func triggerMatches(t WorkflowTrigger, ev WorkflowEvent) bool {
 		}
 	case EventSchedule:
 		return ev.SubjectID == strconv.FormatInt(t.ID, 10)
+	case EventSessionIdle:
+		// One event per threshold: a trigger reacts to the event of its own.
+		return ev.Data["threshold"] == strconv.Itoa(t.IdleMinutes())
 	}
 	return true
 }

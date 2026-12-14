@@ -20,9 +20,11 @@ const workflowUsage = `usage: ctx workflow trigger --db <path> --project <remote
 
 Switches a workflow on (or with --off off) for a kind of event in a project,
 directly on the database of the server; only someone with the host can do it.
-Events: pr.merged, idea.created, idea.discussion_closed, schedule.
+Events: pr.merged, idea.created, idea.discussion_closed, schedule, session.ended,
+session.idle.
 --branch narrows pr.merged (empty: the default branch, *: every branch),
---every is the period of a schedule in minutes, --chain lets events that a
+--every is the period of a schedule in minutes, or on session.idle the minutes
+of silence after which a session counts as idle (default 120), --chain lets events that a
 run of this workflow causes start it again (two stages at most).
 The built-in workflow ghosttree/echo needs no model and echoes its event.
 The built-in workflow ghosttree/ask makes one model call through the model
