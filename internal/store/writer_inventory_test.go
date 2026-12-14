@@ -719,6 +719,7 @@ var writerMethodClasses = map[string]string{
 	"SeedGhostExemptions":           "write",
 	"GhostExemptionsOf":             "read",
 	"GhostExemptionsSeeded":         "read",
+	"SetGhostExemptionsPaused":      "write",
 	"RequestStatesOf":               "read",
 	"PutStandingInstruction":        "write",
 	"PutThreadOutcome":              "write",

@@ -25,7 +25,7 @@ const ghostCoverageUsage = `       ctx ghost status [--report] [--state <zustand
        ctx ghost unexempt <nr>
 
   status      Abdeckung der Beschreibungen: beschrieben, veraltet, ausgenommen, fehlt
-  --report    vorher die Dateiliste dieses Checkouts melden (sonst gilt die zuletzt gemeldete)
+  --report    vorher die Dateiliste dieses Checkouts melden (nur Leads; Checkout auf dem Standard-Branch) (sonst gilt die zuletzt gemeldete)
   --state     die Pfade eines Zustands auflisten: described, stale, exempt, missing, permanent, temporary
   exempt      Datei oder Muster begründet ausnehmen; dauerhaft, oder mit --temporary für eine Datei,
               bis sie sich deutlich ändert, das Datum erreicht ist (--until JJJJ-MM-TT) oder der Request erledigt ist
@@ -127,7 +127,8 @@ func reportInventoryIfDue(c *client.Client, gitCtx collector.GitContext) {
 	// refuses it must not be asked again at every session start. A failure is
 	// kept in the stamp, and ctx ghost status tells of it once.
 	note := ""
-	if _, err := reportGhostInventory(c, gitCtx.Project, gitCtx.Root, gitCtx.Branch); err != nil {
+	if _, err := reportGhostInventory(c, gitCtx.Project, gitCtx.Root, gitCtx.Branch); err != nil && !isForbidden(err) {
+		// A member's checkout is not meant to report: 403 is the rule, not a failure.
 		note = err.Error()
 	}
 	if os.MkdirAll(filepath.Dir(stamp), 0o700) == nil {
@@ -234,6 +235,9 @@ func printCoverage(stdout io.Writer, cov ghost.CoverageAnswer) {
 		fmt.Fprintf(stdout, "  (davon %d mit abgelaufener Ausnahme)", t.Expired)
 	}
 	fmt.Fprintln(stdout)
+	if cov.Paused > 0 {
+		fmt.Fprintf(stdout, "  pausierte Ausnahmen von Mitgliedern: %d (zu breit für die neue Dateiliste; ein Lead setzt sie neu)\n", cov.Paused)
+	}
 	if cov.AsOf != "" {
 		fmt.Fprintf(stdout, "  Stand der Dateiliste: %s", shortDay(cov.AsOf))
 		if cov.Branch != "" {
@@ -382,6 +386,9 @@ func ghostExemptions(args []string, stdout io.Writer) int {
 		fmt.Fprintf(stdout, "%4d  %-9s  %s  — %s", e.ID, kind, e.Pattern, e.Reason)
 		if e.Person != "" {
 			fmt.Fprintf(stdout, "  (%s, %s)", e.Person, shortDay(e.At))
+		}
+		if e.Paused {
+			fmt.Fprint(stdout, "  [pausiert: zu breit für die Dateiliste, ein Lead setzt sie neu]")
 		}
 		if e.RevokedAt != "" {
 			fmt.Fprintf(stdout, "  [zurückgenommen %s]", shortDay(e.RevokedAt))

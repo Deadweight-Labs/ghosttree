@@ -44,7 +44,14 @@ func (a *api) putGhostInventory(w http.ResponseWriter, r *http.Request) {
 	if !a.gateProject(w, r, in.Project) {
 		return
 	}
-	if denyAccess(w, a.access(r).Check(in.Project, store.ResGhost, store.ActCreate, store.Object{})) {
+	pa := a.access(r)
+	if denyAccess(w, pa.Check(in.Project, store.ResGhost, store.ActCreate, store.Object{})) {
+		return
+	}
+	// The file list is what the numbers and the limits of members' exemptions are
+	// measured against: whoever may replace it may not also be the one limited by it.
+	if !a.isLead(pa, in.Project) && !a.isGardener(r) {
+		writeErr(w, http.StatusForbidden, "the file list is reported by a lead or the gardener")
 		return
 	}
 	in.At = ""
@@ -56,7 +63,48 @@ func (a *api) putGhostInventory(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, 200, map[string]int{"files": len(in.Entries)})
+	// What members exempted is judged again against the new list: what is too wide
+	// now is paused, not deleted, and shows to the lead.
+	exempt, err := a.st.GhostExemptionsOf(in.Project, false)
+	if err != nil {
+		writeStoreError(w, http.StatusInternalServerError, err)
+		return
+	}
+	paths := inventoryPaths(in.Entries)
+	verdict := ghost.PauseMembersExemptions(exempt, paths)
+	changed := map[int64]bool{}
+	paused := 0
+	for _, e := range exempt {
+		if on, ok := verdict[e.ID]; ok {
+			if on != e.Paused {
+				changed[e.ID] = on
+			}
+			if on {
+				paused++
+			}
+		}
+	}
+	if len(changed) > 0 {
+		if err := a.st.SetGhostExemptionsPaused(in.Project, changed); err != nil {
+			writeStoreError(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]int{"files": len(in.Entries), "paused": paused})
+}
+
+func inventoryPaths(entries []store.GhostInventoryEntry) []string {
+	out := make([]string, len(entries))
+	for i, e := range entries {
+		out[i] = e.Path
+	}
+	return out
+}
+
+// isGardener: the caller is the gardener's account.
+func (a *api) isGardener(r *http.Request) bool {
+	id, ok := accountOf(principalOf(r))
+	return ok && id != 0 && id == a.st.GardenerAccountID()
 }
 
 func (a *api) ghostCoverage(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +138,7 @@ func (a *api) ghostCoverage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, out)
 		return
 	}
-	out.Branch, out.Children = cov.Inventory.Branch, kids
+	out.Branch, out.Children, out.Paused = cov.Inventory.Branch, kids, cov.Paused
 	state := q.Get("state")
 	for _, p := range cov.Paths {
 		if prefix != "" && !strings.HasPrefix(p.Path, prefix+"/") {
@@ -173,17 +221,34 @@ func (a *api) putGhostExemption(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "request_id names no request of this project")
 		return
 	}
-	// A pattern that covers a large part of the files decides about the
-	// coverage of the project, not about one file: that is for a lead.
+	// What a member may exempt is limited (ghost.WideForMember, the share cap);
+	// a lead is not. The list it is measured against is the lead's or the
+	// gardener's to report, never the member's own.
 	inv, err := a.st.GhostInventoryOf(in.Project)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	affected := countMatches(ghost.CompilePattern(in.Pattern), inv.Entries)
-	if isWide(affected, len(inv.Entries)) && !pa.Can(in.Project, store.RightFeatureManage) {
-		writeErr(w, http.StatusForbidden, "this pattern covers "+strconv.Itoa(affected)+" of "+strconv.Itoa(len(inv.Entries))+" files; a lead sets such an exemption")
-		return
+	paths := inventoryPaths(inv.Entries)
+	affected := ghost.CountMatches(ghost.CompilePattern(in.Pattern), paths)
+	lead := a.isLead(pa, in.Project)
+	if !lead {
+		if ghost.WideForMember(in.Pattern, paths) {
+			writeErr(w, http.StatusForbidden, "a lead sets an exemption for a glob or a directory (it covers "+strconv.Itoa(affected)+" of "+strconv.Itoa(len(paths))+" files); a member names single files")
+			return
+		}
+		patterns := []string{in.Pattern}
+		if cur, err := a.st.GhostExemptionsOf(in.Project, false); err == nil {
+			for _, e := range cur {
+				if !e.ByLead && !e.Default && !e.Paused && e.Pattern != in.Pattern {
+					patterns = append(patterns, e.Pattern)
+				}
+			}
+		}
+		if ghost.MembersCoverTooMuch(patterns, paths) {
+			writeErr(w, http.StatusForbidden, "the exemptions of members together would cover more than "+strconv.Itoa(ghost.MemberSharePercent)+" % of the files; a lead sets this one")
+			return
+		}
 	}
 	// Seed first, so a project's own pattern is never taken for a default.
 	if err := ghost.SeedStartingExemptions(a.st, in.Project); err != nil {
@@ -191,7 +256,7 @@ func (a *api) putGhostExemption(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := a.st.AddGhostExemption(store.GhostExemption{Project: in.Project, Pattern: in.Pattern, Kind: in.Kind,
-		Reason: in.Reason, Person: personOf(r), GitBlob: in.GitBlob, ExpiresAt: in.ExpiresAt, RequestID: in.RequestID})
+		Reason: in.Reason, Person: personOf(r), GitBlob: in.GitBlob, ExpiresAt: in.ExpiresAt, RequestID: in.RequestID, ByLead: lead})
 	if errors.Is(err, store.ErrTooManyExemptions) {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
@@ -201,27 +266,6 @@ func (a *api) putGhostExemption(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]int64{"id": id, "affected": int64(affected)})
-}
-
-// wideMin and wideShare: an exemption is wide when it covers at least wideMin
-// files and at least a fifth of the list.
-const (
-	wideMin   = 10
-	wideShare = 5
-)
-
-func isWide(affected, total int) bool {
-	return affected >= wideMin && affected*wideShare >= total
-}
-
-func countMatches(m *ghost.Matcher, files []store.GhostInventoryEntry) int {
-	n := 0
-	for _, f := range files {
-		if m.Match(f.Path) {
-			n++
-		}
-	}
-	return n
 }
 
 // exemptionsMax is the most one answer lists.
@@ -260,6 +304,7 @@ func (a *api) ghostExemptions(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	inv, _ := a.st.GhostInventoryOf(project)
+	paths := inventoryPaths(inv.Entries)
 	out := []store.GhostExemption{}
 	for _, e := range all {
 		m := ghost.CompilePattern(e.Pattern)
@@ -270,7 +315,7 @@ func (a *api) ghostExemptions(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if e.RevokedAt == "" {
-			e.Affected = countMatches(m, inv.Entries)
+			e.Affected = ghost.CountMatches(m, paths)
 		}
 		out = append(out, e)
 	}
@@ -313,4 +358,10 @@ func (a *api) revokeGhostExemption(w http.ResponseWriter, r *http.Request) {
 func (a *api) requestInProject(pa *store.ProjectAccess, project string, id int64) bool {
 	ref, err := a.st.RequestRef(store.RefRequest, id)
 	return err == nil && ref.Project == project && requestVisibleTo(pa, ref)
+}
+
+// isLead: the caller holds the lead rights of the project; where access is not
+// enforced yet, as everywhere else, every caller does.
+func (a *api) isLead(pa *store.ProjectAccess, project string) bool {
+	return !a.st.AccessEnforced() || pa.Can(project, store.RightFeatureManage)
 }

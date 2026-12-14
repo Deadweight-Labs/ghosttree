@@ -566,7 +566,11 @@ CREATE TABLE IF NOT EXISTS ghost_exemptions(
   git_blob TEXT NOT NULL DEFAULT '', expires_at TEXT NOT NULL DEFAULT '',
   request_id INTEGER NOT NULL DEFAULT 0,
   revoked_at TEXT NOT NULL DEFAULT '',
-  is_default INTEGER NOT NULL DEFAULT 0);
+  is_default INTEGER NOT NULL DEFAULT 0,
+  -- by_lead: a lead set it; what members set is checked again whenever the file
+  -- list is replaced, and paused (not deleted) when it has become too wide.
+  by_lead INTEGER NOT NULL DEFAULT 0,
+  paused INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS ghost_exemptions_project ON ghost_exemptions(project, revoked_at);
 CREATE TABLE IF NOT EXISTS ghost_exemption_seeded(
   project TEXT PRIMARY KEY, at TEXT NOT NULL);

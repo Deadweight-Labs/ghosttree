@@ -140,3 +140,36 @@ func TestRelativePathsAreResolvedAgainstTheRepositoryRoot(t *testing.T) {
 		}
 	}
 }
+
+// (d) A member's session start has nothing to report, and that is no failure
+// for ctx ghost status to tell of.
+func TestAMembersSessionStartReportsNothingAndComplainsOfNothing(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/ghosts/inventory" {
+			calls.Add(1)
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`{"error":"the file list is reported by a lead or the gardener"}`))
+			return
+		}
+		w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	c := client.New(config.Config{ServerURL: srv.URL, Token: "t"})
+	repo := newRepo(t)
+	makeDefaultBranch(t, repo)
+	for i := 0; i < 2; i++ {
+		reportInventoryIfDue(c, collector.ResolveGitContext(repo))
+	}
+	if calls.Load() != 1 {
+		t.Errorf("asked %d times", calls.Load())
+	}
+	if msg := lastInventoryFailure("github.com/test/repo"); msg != "" {
+		t.Errorf("a 403 for a member is not a failure: %q", msg)
+	}
+	// ctx ghost status --report names the refusal.
+	if _, err := reportGhostInventory(c, "github.com/test/repo", repo, collector.ResolveGitContext(repo).Branch); err == nil || !isForbidden(err) {
+		t.Errorf("--report must show the 403: %v", err)
+	}
+}

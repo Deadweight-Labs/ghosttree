@@ -259,6 +259,8 @@ type CoverageAnswer struct {
 	Children  []Child `json:"children"`
 	// Paths is the list of one state, when asked for with state=.
 	Paths []PathCoverage `json:"paths,omitempty"`
+	// Paused is the number of members' exemptions on hold, for a lead to look at.
+	Paused int `json:"paused,omitempty"`
 	// Truncated says the list of paths was cut at the limit of the answer.
 	Truncated bool `json:"truncated,omitempty"`
 	// Expired are the paths whose temporary exemption has ended: they are open

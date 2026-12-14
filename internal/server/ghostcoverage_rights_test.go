@@ -14,7 +14,7 @@ func TestGhostCoverageWritesAreForMembersOfTheProject(t *testing.T) {
 	ex := ghost.ExemptionRequest{Project: accProject, Pattern: "gen/**", Kind: store.ExemptPermanent, Reason: "generated"}
 	inv := store.GhostInventory{Project: accProject, Entries: []store.GhostInventoryEntry{{Path: "a.go", GitBlob: "b", Drift: -1}}}
 
-	// A guest and a stranger write nothing; a member does.
+	// A guest and a stranger write nothing; a lead does.
 	for _, who := range []string{"gus", "nora"} {
 		if code, _ := f.call(t, who, "POST", "/api/ghosts/exemptions", ex); code < 400 {
 			t.Errorf("%s set an exemption: %d", who, code)
@@ -24,7 +24,7 @@ func TestGhostCoverageWritesAreForMembersOfTheProject(t *testing.T) {
 		}
 	}
 	var made struct{ ID int64 }
-	if err := json.Unmarshal([]byte(f.expect(t, "mia", 200, "POST", "/api/ghosts/exemptions", ex)), &made); err != nil {
+	if err := json.Unmarshal([]byte(f.expect(t, "lena", 200, "POST", "/api/ghosts/exemptions", ex)), &made); err != nil {
 		t.Fatal(err)
 	}
 	for _, who := range []string{"gus", "nora"} {
@@ -32,23 +32,23 @@ func TestGhostCoverageWritesAreForMembersOfTheProject(t *testing.T) {
 			t.Errorf("%s took an exemption back: %d", who, code)
 		}
 	}
-	f.expect(t, "mia", 200, "POST", "/api/ghosts/exemptions/revoke", map[string]any{"project": accProject, "id": made.ID})
+	f.expect(t, "lena", 200, "POST", "/api/ghosts/exemptions/revoke", map[string]any{"project": accProject, "id": made.ID})
 }
 
 func TestAnExemptionThatNamesEveryFileIsRefused(t *testing.T) {
 	f := accessAPI(t, true)
 	for _, pattern := range []string{"**", "*", "**/*", "/", ".", "*/**", " ** "} {
-		code, _ := f.call(t, "mia", "POST", "/api/ghosts/exemptions", ghost.ExemptionRequest{Project: accProject, Pattern: pattern, Kind: store.ExemptPermanent, Reason: "all of it"})
+		code, _ := f.call(t, "lena", "POST", "/api/ghosts/exemptions", ghost.ExemptionRequest{Project: accProject, Pattern: pattern, Kind: store.ExemptPermanent, Reason: "all of it"})
 		if code != 400 {
 			t.Errorf("pattern %q: %d, want 400", pattern, code)
 		}
 	}
-	f.expect(t, "mia", 200, "POST", "/api/ghosts/exemptions", ghost.ExemptionRequest{Project: accProject, Pattern: "*.pb.go", Kind: store.ExemptPermanent, Reason: "generated"})
+	f.expect(t, "lena", 200, "POST", "/api/ghosts/exemptions", ghost.ExemptionRequest{Project: accProject, Pattern: "*.pb.go", Kind: store.ExemptPermanent, Reason: "generated"})
 }
 
 func TestAGuestReadsTheCoverageNumbersAndNoPathsOrReasons(t *testing.T) {
 	f := accessAPI(t, true)
-	f.expect(t, "mia", 200, "POST", "/api/ghosts/inventory", store.GhostInventory{Project: accProject, Entries: []store.GhostInventoryEntry{{Path: "a.go", GitBlob: "b", Drift: -1}, {Path: "secret/x.go", GitBlob: "c", Drift: -1}}})
+	f.expect(t, "lena", 200, "POST", "/api/ghosts/inventory", store.GhostInventory{Project: accProject, Entries: []store.GhostInventoryEntry{{Path: "a.go", GitBlob: "b", Drift: -1}, {Path: "secret/x.go", GitBlob: "c", Drift: -1}}})
 	f.expect(t, "mia", 200, "POST", "/api/ghosts/exemptions", ghost.ExemptionRequest{Project: accProject, Pattern: "secret/x.go", Kind: store.ExemptPermanent, Reason: "private reason", GitBlob: ""})
 	q := "?project=" + url.QueryEscape(accProject)
 

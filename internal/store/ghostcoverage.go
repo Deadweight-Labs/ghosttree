@@ -46,6 +46,10 @@ type GhostExemption struct {
 	// Affected is the number of files of the last file list the pattern covers;
 	// worked out when the exemption is shown, never stored.
 	Affected int `json:"affected,omitempty"`
+	// ByLead: a lead set it. Members' exemptions are checked again with every new
+	// file list; Paused ones do not count until a lead sets them again.
+	ByLead bool `json:"by_lead,omitempty"`
+	Paused bool `json:"paused,omitempty"`
 }
 
 // GhostInventoryEntry is one tracked file as the last reporting checkout saw it.
@@ -198,13 +202,16 @@ func (s *Store) AddGhostExemption(e GhostExemption) (int64, error) {
 		e.At, e.Project, e.Pattern); err != nil {
 		return 0, err
 	}
-	defInt := 0
+	defInt, leadInt := 0, 0
 	if e.Default {
 		defInt = 1
 	}
-	res, err := tx.Exec(`INSERT INTO ghost_exemptions(project,pattern,kind,reason,person,at,git_blob,expires_at,request_id,is_default)
-		VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		e.Project, e.Pattern, e.Kind, e.Reason, e.Person, e.At, e.GitBlob, e.ExpiresAt, e.RequestID, defInt)
+	if e.ByLead {
+		leadInt = 1
+	}
+	res, err := tx.Exec(`INSERT INTO ghost_exemptions(project,pattern,kind,reason,person,at,git_blob,expires_at,request_id,is_default,by_lead)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		e.Project, e.Pattern, e.Kind, e.Reason, e.Person, e.At, e.GitBlob, e.ExpiresAt, e.RequestID, defInt, leadInt)
 	if err != nil {
 		return 0, err
 	}
@@ -266,7 +273,7 @@ func (s *Store) GhostExemptionsOf(project string, withRevoked bool) ([]GhostExem
 	if s.reader != nil {
 		return s.reader.GhostExemptionsOf(project, withRevoked)
 	}
-	q := `SELECT id,project,pattern,kind,reason,person,at,git_blob,expires_at,request_id,revoked_at,is_default
+	q := `SELECT id,project,pattern,kind,reason,person,at,git_blob,expires_at,request_id,revoked_at,is_default,by_lead,paused
 		FROM ghost_exemptions WHERE project=?`
 	if !withRevoked {
 		q += ` AND revoked_at=''`
@@ -279,12 +286,12 @@ func (s *Store) GhostExemptionsOf(project string, withRevoked bool) ([]GhostExem
 	out := []GhostExemption{}
 	for rows.Next() {
 		var e GhostExemption
-		var def int
+		var def, lead, paused int
 		if err := rows.Scan(&e.ID, &e.Project, &e.Pattern, &e.Kind, &e.Reason, &e.Person, &e.At,
-			&e.GitBlob, &e.ExpiresAt, &e.RequestID, &e.RevokedAt, &def); err != nil {
+			&e.GitBlob, &e.ExpiresAt, &e.RequestID, &e.RevokedAt, &def, &lead, &paused); err != nil {
 			return nil, err
 		}
-		e.Default = def == 1
+		e.Default, e.ByLead, e.Paused = def == 1, lead == 1, paused == 1
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -305,4 +312,28 @@ func (s *Store) RequestStatesOf(project string, ids []int64) (map[int64]string, 
 		}
 	}
 	return out, nil
+}
+
+// SetGhostExemptionsPaused sets the paused mark of exemptions in force, by number.
+func (s *Store) SetGhostExemptionsPaused(project string, paused map[int64]bool) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{project, paused}, func(d *Store, p []any) error {
+			return d.SetGhostExemptionsPaused(p[0].(string), p[1].(map[int64]bool))
+		})
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for id, on := range paused {
+		v := 0
+		if on {
+			v = 1
+		}
+		if _, err := tx.Exec(`UPDATE ghost_exemptions SET paused=? WHERE id=? AND project=? AND revoked_at=''`, v, id, project); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

@@ -13,6 +13,8 @@ type CoverageOf struct {
 	Paths     []PathCoverage
 	// Exemptions are those in force, newest first.
 	Exemptions []store.GhostExemption
+	// Paused counts the members' exemptions that a new file list has put on hold.
+	Paused int
 }
 
 // LoadCoverage reads what the state is derived from and derives it. The
@@ -43,6 +45,15 @@ func LoadCoverage(st *store.Store, project string, now time.Time) (CoverageOf, e
 		return out, err
 	}
 	var ids []int64
+	inForce := exempt[:0:0]
+	for _, e := range exempt {
+		if e.Paused {
+			out.Paused++
+			continue
+		}
+		inForce = append(inForce, e)
+	}
+	exempt = inForce
 	for _, e := range exempt {
 		if e.RequestID > 0 {
 			ids = append(ids, e.RequestID)

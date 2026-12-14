@@ -1,6 +1,7 @@
 package ghost
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -212,5 +213,32 @@ func TestCleanPathIsOneCheckForEveryWayIn(t *testing.T) {
 	}
 	if IsBroadPattern("*.go") || IsBroadPattern("a/**") {
 		t.Error("a pattern with a name is not broad")
+	}
+}
+
+func TestWhatAMemberMayExemptAndWhatAListPauses(t *testing.T) {
+	var big []string
+	for i := 0; i < 60; i++ {
+		big = append(big, fmt.Sprintf("src/s%d.go", i))
+	}
+	if !WideForMember("*.go", nil) || !WideForMember("Makefile", nil) || WideForMember("a/b.go", nil) {
+		t.Error("no list: globs and extensionless names are for a lead, single files are not")
+	}
+	if !WideForMember("src", big) || !WideForMember("*.go", big) || WideForMember("src/s1.go", big) || WideForMember("*.txt", big) {
+		t.Error("a usable list: directories and wide globs are for a lead")
+	}
+	var pats []string
+	for i := 0; i < 13; i++ {
+		pats = append(pats, fmt.Sprintf("src/s%d.go", i))
+	}
+	if MembersCoverTooMuch(pats[:12], big) || !MembersCoverTooMuch(pats, big) {
+		t.Error("the cap is a fifth of the list (12 of 60 fine, 13 not)")
+	}
+	ex := []store.GhostExemption{ // newest first
+		{ID: 3, Pattern: "src/s2.go"}, {ID: 2, Pattern: "*.go"}, {ID: 1, Pattern: "docs/a.md", ByLead: true}, {ID: 4, Pattern: "go.sum", Default: true},
+	}
+	got := PauseMembersExemptions(ex, big)
+	if got[2] != true || got[3] != false || len(got) != 2 {
+		t.Errorf("only members' own exemptions are judged, oldest first: %v", got)
 	}
 }
