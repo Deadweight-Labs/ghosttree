@@ -34,6 +34,7 @@ func init() {
 		{"inbox.hint.rate_low", "Workflow %[1]s: only %[2]s %% of the proposals accepted (%[3]s of %[4]s). Pause it or sharpen its instruction?", "Workflow %[1]s: nur %[2]s %% der Vorschläge angenommen (%[3]s von %[4]s). Pausieren oder die Anweisung schärfen?"},
 		{"inbox.hint.merge_budget", "Merge of PR #%[1]s: budget of %[3]s USD used up (%[2]s USD). The step %[4]s and those after it did not run.", "Merge von PR #%[1]s: Budget von %[3]s USD aufgebraucht (%[2]s USD). Der Schritt %[4]s und die danach liefen nicht."},
 		{"wf.kind.hint", "Hint", "Hinweis"},
+		{"wf.policy.release_knowledge", "Release knowledge with two accounts as evidence", "Wissen mit Belegen aus zwei Konten freigeben"},
 		{"wf.tpl.wissens_freigabe", "Knowledge release", "Wissens-Freigabe"},
 		{"wf.blk.knowledge_release", "Knowledge release: let corroborated findings out of quarantine", "Wissens-Freigabe: belegte Funde aus der Quarantäne lassen"},
 		{"inbox.hint.release_done", "%[3]s: %[1]s findings released, %[2]s taken back. Nothing became verified.", "%[3]s: %[1]s Funde freigegeben, %[2]s zurückgenommen. Nichts wurde verifiziert."},

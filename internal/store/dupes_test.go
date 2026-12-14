@@ -1,9 +1,29 @@
 package store
 
 import (
+	"crypto/sha256"
+	"os"
 	"path/filepath"
 	"testing"
 )
+
+// dirHashes is every file of the directory with the hash of its content.
+func dirHashes(t *testing.T, dir string) map[string][32]byte {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][32]byte{}
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[e.Name()] = sha256.Sum256(b)
+	}
+	return out
+}
 
 // The measurement REQ-88 asked for runs on a database file nobody migrated
 // (a copy of prod from before the release table existed), writes nothing, and
@@ -28,6 +48,7 @@ func TestTheMeasurementReadsAnOldFileAndChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	before := dirHashes(t, filepath.Dir(path))[filepath.Base(path)]
 	m, err := MeasureKnowledgeAt(path, "")
 	if err != nil {
 		t.Fatal(err)
@@ -49,6 +70,12 @@ func TestTheMeasurementReadsAnOldFileAndChangesNothing(t *testing.T) {
 		t.Fatalf("quarantine = %d %v", m.Quarantined, m.BySessions)
 	}
 
+	// The database file is byte for byte what it was.
+	// (SQLite may leave an empty -wal and a -shm beside a database in WAL mode
+	// when a reader opens it; the database file itself is not touched.)
+	if dirHashes(t, filepath.Dir(path))[filepath.Base(path)] != before {
+		t.Fatal("the measurement changed the database file")
+	}
 	// Nothing was written: the table is still gone and the entry still waits.
 	again, err := OpenWithOptions(path, OpenOptions{MaxOpenConns: 1})
 	if err != nil {

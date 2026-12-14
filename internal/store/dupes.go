@@ -2,7 +2,6 @@ package store
 
 import (
 	"database/sql"
-	"os"
 	"sort"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/knowdup"
@@ -20,8 +19,8 @@ type DuplicateReport struct {
 	// eye whether the filter looks at the right thing.
 	Examples []DuplicateExample `json:"examples,omitempty"`
 	// Recurrence is how many active distilled entries rest on 0, 1, 2 and 3 or
-	// more independent sessions. If every entry sits on one session, the
-	// duplicate lock is hiding repetition instead of counting it.
+	// more different accounts. If every entry sits on one, the duplicate lock is
+	// hiding repetition instead of counting it, or only one person speaks.
 	Recurrence [4]int `json:"recurrence"`
 	// PromptTitles and PromptBytes are what KnowledgeTitlesForPrompt hands the
 	// model for this project today; PromptTokens is the usual estimate of four
@@ -30,6 +29,12 @@ type DuplicateReport struct {
 	PromptBytes  int `json:"prompt_bytes"`
 	PromptTokens int `json:"prompt_tokens"`
 }
+
+// accountsBehind counts the different accounts whose sessions carry an entry
+// (with ? for the account of old sessions without one, the owner of the
+// instance). Sessions of one account are one voice, however many there are.
+const accountsBehind = `(SELECT COUNT(DISTINCT CASE WHEN se.account_id=0 THEN ? ELSE se.account_id END)
+	FROM knowledge_evidence e JOIN sessions se ON se.id=e.session_id WHERE e.knowledge_id=k.id)`
 
 // DuplicateExample is one pair with both titles.
 type DuplicateExample struct {
@@ -133,8 +138,8 @@ func (s *Store) DuplicateReports(project string) ([]DuplicateReport, error) {
 
 func (s *Store) recurrenceHistogram(project string) ([4]int, error) {
 	var h [4]int
-	rows, err := s.db.Query(`SELECT COALESCE((SELECT COUNT(DISTINCT e.session_id) FROM knowledge_evidence e WHERE e.knowledge_id=k.id),0)
-		FROM knowledge k WHERE k.project=? AND k.status='active' AND k.origin='distilled'`, project)
+	rows, err := s.db.Query(`SELECT `+accountsBehind+`
+		FROM knowledge k WHERE k.project=? AND k.status='active' AND k.origin='distilled'`, instanceOwnerID(s.db), project)
 	if err != nil {
 		return h, err
 	}
@@ -161,32 +166,31 @@ type KnowledgeMeasure struct {
 	Usage   UsageSpread             `json:"usage"`
 	// Quarantined is how many active distilled entries wait for a decision, in
 	// all projects, and BySessions how many of them rest on 0, 1, 2 and 3 or more
-	// sessions.
+	// different accounts.
 	Quarantined int    `json:"quarantined"`
 	BySessions  [4]int `json:"by_sessions"`
 }
 
-// MeasureKnowledgeAt opens the database file for reading only (query_only, or
-// mode=ro for a file the caller may not write, as ChunkStats does) and measures
+// MeasureKnowledgeAt opens the database file read only (mode=ro) and measures
 // it. It creates no table and migrates nothing, so it may run on the live file
-// beside the server, as the user that owns it, or on a copy.
+// beside the server, or on a copy.
 func MeasureKnowledgeAt(path, project string) (KnowledgeMeasure, error) {
 	abs, err := databaseFilePath(path)
 	if err != nil {
 		return KnowledgeMeasure{}, err
 	}
-	query := "_pragma=busy_timeout(5000)&_pragma=query_only(1)"
-	if f, err := os.OpenFile(abs, os.O_RDWR, 0); err == nil {
-		f.Close()
-	} else {
-		query = "mode=ro&_pragma=busy_timeout(5000)"
-	}
-	db, err := sql.Open("sqlite", fileURI(abs, query))
+	// Always mode=ro: with query_only a read write connection still may create the
+	// -shm file or checkpoint the log, and a measurement must leave the file as
+	// it is.
+	db, err := sql.Open("sqlite", fileURI(abs, "mode=ro&_pragma=busy_timeout(5000)"))
 	if err != nil {
 		return KnowledgeMeasure{}, err
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		return KnowledgeMeasure{}, err
+	}
 	return (&Store{db: db}).MeasureKnowledge(project)
 }
 
@@ -202,7 +206,7 @@ func (s *Store) MeasureKnowledge(project string) (KnowledgeMeasure, error) {
 		return m, err
 	}
 	for _, d := range m.Dupes {
-		t, err := s.planRelease(d.Project, DistilledKnowledgeRule)
+		t, err := s.planRelease(d.Project, DistilledKnowledgeRule, true)
 		if err != nil {
 			return m, err
 		}
@@ -211,8 +215,8 @@ func (s *Store) MeasureKnowledge(project string) (KnowledgeMeasure, error) {
 	if m.Usage, err = s.KnowledgeUsageSpread(); err != nil {
 		return m, err
 	}
-	rows, err := s.db.Query(`SELECT COALESCE((SELECT COUNT(DISTINCT e.session_id) FROM knowledge_evidence e WHERE e.knowledge_id=k.id),0)
-		FROM knowledge k WHERE k.status='active' AND k.confidence='quarantined' AND k.origin='distilled'`)
+	rows, err := s.db.Query(`SELECT `+accountsBehind+`
+		FROM knowledge k WHERE k.status='active' AND k.confidence='quarantined' AND k.origin='distilled'`, instanceOwnerID(s.db))
 	if err != nil {
 		return m, err
 	}

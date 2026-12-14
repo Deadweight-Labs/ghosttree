@@ -1,6 +1,11 @@
 package workflow
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
+)
 
 // The release policy (REQ-95, KN-5670): for each kind of result, what counts
 // as a person's decision and what an owner may let stand by itself, on which
@@ -62,7 +67,7 @@ var ReleasePolicy = []KindRelease{
 	{ResultKnowledgePromote, ReleaseNever, "", ""},
 	{ResultChronicle, ReleaseNever, "", ""},
 	{ResultReview, ReleaseNever, "", ""},
-	{"distilled_knowledge", ReleaseRule, "two independent public sessions, each with a quote of at least 40 characters that is still in its chunk, comes from a person's or an agent's words and shares words with the claim; no open duplicate or contradiction note; no private session among the evidence", "taken back to staged when the rule stops holding or when it was delivered more often than nine in ten of the entries that proved useful and never used; verified entries are never touched"},
+	{"distilled_knowledge", ReleaseRule, distilledEvidence(store.DistilledKnowledgeRule), "taken back to staged when the rule stops holding, or when it was delivered more often than nine in ten of the entries that proved useful and was never searched for or used; entries a person verified are never touched"},
 }
 
 // ReleaseOf is the row of a kind.
@@ -78,3 +83,10 @@ func ReleaseOf(kind string) (KindRelease, bool) {
 // without a model that lets distilled knowledge out of quarantine by the rule
 // of store.DistilledKnowledgeRule and takes back what no longer stands.
 const KnowledgeReleaseName = "ghosttree/knowledge-release"
+
+// distilledEvidence words the rule of store.DistilledKnowledgeRule from its own
+// numbers, so that the table cannot say something else than the rule does.
+func distilledEvidence(r store.ReleaseRule) string {
+	return fmt.Sprintf("only if the owner switched it on; quotes from %d sessions of %d different accounts, each at least %d characters, still in its chunk, from what a person or an agent said before any tool call, sharing at least %d words with the claim; no open duplicate or contradiction note; no private session among the evidence; at most %d per run and %d per day and project",
+		r.MinSessions, r.MinAccounts, r.MinQuoteRunes, r.MinSupport, r.MaxPerRun, r.MaxPerDay)
+}

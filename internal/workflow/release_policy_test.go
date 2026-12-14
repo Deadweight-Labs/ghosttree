@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -109,5 +110,47 @@ func TestTheReleaseBlockReleasesAndReportsByNumbers(t *testing.T) {
 	}
 	if line := releaseLine(store.ReleaseTally{Held: map[string]int{"few_session": 3}}); !strings.Contains(line, "3 held back") || !strings.Contains(line, "(held: few_session 3)") {
 		t.Fatalf("line = %q", line)
+	}
+}
+
+// SHOULD 5: only what the owner switched on changes anything; without the
+// switch the block reports what it would have done and writes nothing.
+func TestTheReleaseBlockChangesNothingWithoutTheOwnersSwitch(t *testing.T) {
+	st := engineStore(t)
+	run := store.WorkflowRun{Project: project, Workflow: "wissens-freigabe"}
+	out, err := KnowledgeRelease.Run(context.Background(), Input{Store: st, Run: run})
+	if err != nil || !strings.HasPrefix(out.Result, "not switched on, nothing changed") {
+		t.Fatalf("result = %q err = %v", out.Result, err)
+	}
+	p, _ := st.ProjectByRemote(project)
+	if err := st.SetWorkflowPolicy("person:1", p.OrgID, store.WorkflowPolicy{ReleaseKnowledge: true}); err != nil {
+		t.Fatal(err)
+	}
+	out, err = KnowledgeRelease.Run(context.Background(), Input{Store: st, Run: run})
+	if err != nil || !strings.HasPrefix(out.Result, "0 looked at") {
+		t.Fatalf("result = %q err = %v", out.Result, err)
+	}
+}
+
+// The table says what the rule does, by its own numbers.
+func TestThePolicyRowOfDistilledKnowledgeMirrorsTheRule(t *testing.T) {
+	row, ok := ReleaseOf("distilled_knowledge")
+	if !ok {
+		t.Fatal("no row")
+	}
+	r := store.DistilledKnowledgeRule
+	for _, want := range []string{
+		fmt.Sprintf("%d sessions of %d different accounts", r.MinSessions, r.MinAccounts),
+		fmt.Sprintf("at least %d characters", r.MinQuoteRunes),
+		fmt.Sprintf("at least %d words", r.MinSupport),
+		fmt.Sprintf("at most %d per run and %d per day", r.MaxPerRun, r.MaxPerDay),
+		"switched it on",
+	} {
+		if !strings.Contains(row.Evidence, want) {
+			t.Errorf("the row lacks %q:\n%s", want, row.Evidence)
+		}
+	}
+	if r.MinAccounts < 2 {
+		t.Errorf("MinAccounts = %d: one account cannot corroborate itself", r.MinAccounts)
 	}
 }

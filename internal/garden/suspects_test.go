@@ -3,7 +3,18 @@ package garden
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
+
+// A cut in the middle of a letter would put broken text in the prompt.
+func TestThePartnerExcerptIsCutOnARuneBoundary(t *testing.T) {
+	long := strings.Repeat("ä", suspectExcerpt+50)
+	partner := suspectEntry(180, "Partner", long)
+	text := suspectsText([]Entry{suspectA}, []Suspect{{Entry: 170, Partner: partner}})
+	if !strings.Contains(text, "[gekürzt]") || !utf8.ValidString(text) {
+		t.Fatalf("excerpt cut badly: valid=%v", utf8.ValidString(text))
+	}
+}
 
 func suspectEntry(id int64, title, body string) Entry {
 	return Entry{ID: id, Type: "pitfall", Title: title, Body: body}

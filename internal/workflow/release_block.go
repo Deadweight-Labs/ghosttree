@@ -21,13 +21,19 @@ var KnowledgeRelease = BlockFunc(func(ctx context.Context, in Input) (store.Work
 	if in.Store == nil {
 		return store.WorkflowRunOutcome{}, fmt.Errorf("the knowledge release needs the store")
 	}
-	t, err := in.Store.ReleaseKnowledge(in.Run.Project, store.DistilledKnowledgeRule, !in.Run.DryRun)
+	// Only what the owner switched on changes anything: the switch is a part of
+	// the policy of the namespace, which only its owner may set.
+	switched := in.Store.WorkflowPolicyOfProject(in.Run.Project).ReleaseKnowledge
+	t, err := in.Store.ReleaseKnowledge(in.Run.Project, store.DistilledKnowledgeRule, !in.Run.DryRun && switched)
 	if err != nil {
 		return store.WorkflowRunOutcome{}, err
 	}
 	result := releaseLine(t)
 	if in.Run.DryRun {
 		return done("", "", "dry run: "+result), nil
+	}
+	if !switched {
+		return done("", "", "not switched on, nothing changed; would have: "+result), nil
 	}
 	if t.Released > 0 || t.Total(t.Reverted) > 0 {
 		args := []string{strconv.Itoa(t.Released), strconv.Itoa(t.Total(t.Reverted)), in.Run.Project}

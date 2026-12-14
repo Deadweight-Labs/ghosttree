@@ -96,8 +96,8 @@ func suspectsText(entries []Entry, suspects []Suspect) string {
 		}
 		seen[s.Partner.ID] = true
 		body := strings.TrimSpace(s.Partner.Body)
-		if len(body) > suspectExcerpt {
-			body = body[:suspectExcerpt] + "\n[gekürzt]"
+		if r := []rune(body); len(r) > suspectExcerpt {
+			body = string(r[:suspectExcerpt]) + "\n[gekürzt]"
 		}
 		fmt.Fprintf(&b, "\n=== PARTNER #%d (%s) ===\nTitel: %s\n\n%s\n", s.Partner.ID, s.Partner.Type, s.Partner.Title, body)
 	}

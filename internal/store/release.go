@@ -2,13 +2,16 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/chunktext"
 	"github.com/Deadweight-Labs/ghosttree/internal/knowdup"
+	"github.com/Deadweight-Labs/ghosttree/internal/rawcodec"
 )
 
 // Release of distilled knowledge by evidence (REQ-95, KN-5670).
@@ -32,27 +35,37 @@ import (
 // ReleaseRule is what lets a quarantined, distilled entry become trusted.
 type ReleaseRule struct {
 	Name string
-	// MinSessions is the number of independent sessions whose quote counts. A
-	// finding from one session is an anecdote; from two it was seen twice.
+	// MinSessions is the number of sessions whose quote counts, MinAccounts the
+	// number of different accounts those sessions belong to. Sessions are lines
+	// of one transcript archive: a second session of the same account, or a
+	// session that was continued or compacted and plays its text again, is the
+	// same person saying it twice, and what is released reaches every agent of
+	// the project. Only distinct accounts count as independent.
 	MinSessions int
+	MinAccounts int
 	// MinQuoteRunes is the shortest quote that counts: a few words are found in
 	// every transcript.
 	MinQuoteRunes int
 	// MinSupport is how many content words a quote must share with the entry
 	// (title and body). A verbatim quote proves the transcript says the words,
 	// not that they support the claim; sharing nothing with it is the plain case
-	// of a quote that does not.
+	// of a quote that does not; a handful of shared words is chance in a text of
+	// a few lines, so the bar is four.
 	MinSupport int
 	// MaxPerRun bounds how many entries one pass of one project releases, so that
 	// a first run over a large backlog does not flood the delivery budget in one
 	// night; the rest waits for the next run.
 	MaxPerRun int
+	// MaxPerDay bounds the releases of one project in 24 hours, whatever the
+	// number of passes: the cap of one run alone does not bound a schedule that
+	// runs often.
+	MaxPerDay int
 }
 
 // DistilledKnowledgeRule is the rule for knowledge a distiller wrote from
 // sessions. Written as data so that it is read, argued about and changed in one
 // place.
-var DistilledKnowledgeRule = ReleaseRule{Name: "distilled-corroborated", MinSessions: 2, MinQuoteRunes: 40, MinSupport: 2, MaxPerRun: 25}
+var DistilledKnowledgeRule = ReleaseRule{Name: "distilled-corroborated", MinSessions: 2, MinAccounts: 2, MinQuoteRunes: 40, MinSupport: 4, MaxPerRun: 25, MaxPerDay: 50}
 
 // Reasons an entry is held back or taken back. They are codes, never text.
 const (
@@ -75,11 +88,13 @@ const (
 	DemoteFloorDeliveries = 10
 	DemoteMinAge          = 14 * 24 * time.Hour
 	DemoteMinUsed         = 10
-	// DemotePercentile of the delivery counts of entries that were used at
-	// least once is how often an entry may be delivered without ever being
-	// searched or used before it counts as ballast: if nine in ten of the
-	// entries that proved useful were used within N deliveries, an entry that
-	// is still unused after N has been given a fair chance.
+	// DemotePercentile is the position in the delivery counts of the entries that
+	// were searched for or used at least once. Those counts are totals up to now,
+	// not the deliveries before the first use, so they say how often an entry
+	// that proved useful has been delivered altogether: an entry that was
+	// delivered more often than nine in ten of them and was never searched for or
+	// used has had more chances than nearly all useful ones, and counts as
+	// ballast.
 	DemotePercentile = 0.90
 )
 
@@ -150,17 +165,14 @@ func (s *Store) ReleaseKnowledge(project string, rule ReleaseRule, apply bool) (
 // when apply is set. The split keeps what a measurement runs free of every
 // write path.
 func (s *Store) releaseKnowledge(project string, rule ReleaseRule, apply bool) (ReleaseTally, error) {
-	t, err := s.planRelease(project, rule)
+	t, err := s.planRelease(project, rule, !apply)
 	if err != nil || !apply {
 		return t, err
 	}
 	// First take back, so that the count of what is delivered only grows by what
 	// stood the check.
 	for _, b := range t.toBack {
-		if err := s.updateKnowledge(b.id, map[string]string{"confidence": "staged", "confirmed_by": ""}, ReleaseEditor, false); err != nil {
-			return t, err
-		}
-		if _, err := s.db.Exec(`UPDATE knowledge_release SET reverted_at=?, revert_reason=? WHERE knowledge_id=? AND reverted_at=''`, now(), b.reason, b.id); err != nil {
+		if err := s.takeBackOne(b.id, b.reason); err != nil {
 			return t, err
 		}
 	}
@@ -188,14 +200,21 @@ type plannedBack struct {
 	reason string
 }
 
-// planRelease reads and judges; it writes nothing.
-func (s *Store) planRelease(project string, rule ReleaseRule) (ReleaseTally, error) {
+// planRelease reads and judges; it writes nothing. A pass that will write stops
+// looking when its cap is reached (full false): what is left waits for the next
+// pass and costs no reading now. A dry run looks at everything, so that its
+// counts say what is waiting (full true).
+func (s *Store) planRelease(project string, rule ReleaseRule, full bool) (ReleaseTally, error) {
 	t := ReleaseTally{Held: map[string]int{}, Reverted: map[string]int{}}
 	conflicts, err := s.openRelationIDs(project)
 	if err != nil {
 		return t, err
 	}
 	if err := s.planTakeBack(project, rule, conflicts, &t); err != nil {
+		return t, err
+	}
+	capNow, err := s.releaseCapNow(project, rule)
+	if err != nil {
 		return t, err
 	}
 	rows, err := s.db.Query(`SELECT k.id, k.title, k.body FROM knowledge k
@@ -224,6 +243,9 @@ func (s *Store) planRelease(project string, rule ReleaseRule) (ReleaseTally, err
 	}
 	rows.Close()
 	for _, c := range cands {
+		if !full && t.Released >= capNow {
+			break
+		}
 		t.Looked++
 		sessions, hold, err := s.judgeRelease(c.id, c.title, c.body, rule, conflicts)
 		if err != nil {
@@ -235,7 +257,7 @@ func (s *Store) planRelease(project string, rule ReleaseRule) (ReleaseTally, err
 			t.Held[hold]++
 			continue
 		}
-		if t.Released >= rule.MaxPerRun {
+		if t.Released >= capNow {
 			t.Held[ReleaseHoldCap]++
 			continue
 		}
@@ -246,8 +268,10 @@ func (s *Store) planRelease(project string, rule ReleaseRule) (ReleaseTally, err
 	return t, nil
 }
 
-// judgeRelease says whether an entry stands the rule: the number of sessions
-// that count and, when it does not stand, why not.
+// judgeRelease says whether an entry stands the rule: the number of accounts
+// that count and, when it does not stand, why not. A failure to read is an
+// error that ends the pass; only a chunk or a session that is really gone is a
+// reason to hold an entry or take it back.
 func (s *Store) judgeRelease(id int64, title, body string, rule ReleaseRule, conflicts map[int64]bool) (int, string, error) {
 	if conflicts[id] {
 		return 0, ReleaseHoldConflict, nil
@@ -259,20 +283,30 @@ func (s *Store) judgeRelease(id int64, title, body string, rule ReleaseRule, con
 	if err != nil {
 		return 0, "", err
 	}
-	counted := map[int64]bool{}
+	owner := instanceOwnerID(s.db)
+	accounts := map[int64]bool{}
+	sessions := map[int64]bool{}
 	ungrounded, unsupported := false, false
 	for _, e := range ev {
 		sess, err := s.SessionByID(e.SessionID)
-		if err != nil || !(sess.Shared || sess.Visibility == VisGuests) {
+		if errors.Is(err, sql.ErrNoRows) {
 			return 0, ReleaseHoldPrivate, nil
 		}
-		text, role, ok, err := s.chunkTextAndRole(e.SessionID, e.ChunkSeq)
 		if err != nil {
 			return 0, "", err
 		}
-		// Text of a tool or of the transcript's machinery ("other") is whatever a
-		// web page or a file said; it counts as no evidence, as in KN-4923.
-		if !ok || (role != "user" && role != "assistant") || !strings.Contains(text, e.Quote) {
+		if !(sess.Shared || sess.Visibility == VisGuests) {
+			return 0, ReleaseHoldPrivate, nil
+		}
+		role, text, found, err := s.evidenceChunk(sess.Harness, e.SessionID, e.ChunkSeq)
+		if err != nil {
+			return 0, "", err
+		}
+		// The role is the server's own reading of the stored line, not what the
+		// uploading client said. Text of a tool, or of anything but the people
+		// and agents of the session, is whatever a web page or a file said and
+		// counts as no evidence (KN-4923).
+		if !found || (role != "user" && role != "assistant") || !strings.Contains(text, e.Quote) {
 			ungrounded = true
 			continue
 		}
@@ -280,59 +314,114 @@ func (s *Store) judgeRelease(id int64, title, body string, rule ReleaseRule, con
 			unsupported = true
 			continue
 		}
-		counted[e.SessionID] = true
+		account := sess.AccountID
+		if account == 0 {
+			account = owner
+		}
+		accounts[account] = true
+		sessions[e.SessionID] = true
 	}
 	switch {
-	case len(counted) >= rule.MinSessions:
-		return len(counted), "", nil
-	case ungrounded && len(ev) > 0 && len(counted) == 0:
-		return len(counted), ReleaseHoldUngrounded, nil
-	case unsupported && len(counted) == 0 && !ungrounded:
-		return len(counted), ReleaseHoldNoSupport, nil
+	case len(accounts) >= rule.MinAccounts && len(sessions) >= rule.MinSessions:
+		return len(accounts), "", nil
+	case ungrounded && len(accounts) == 0:
+		return len(accounts), ReleaseHoldUngrounded, nil
+	case unsupported && len(accounts) == 0 && !ungrounded:
+		return len(accounts), ReleaseHoldNoSupport, nil
 	}
-	return len(counted), ReleaseHoldFewSession, nil
+	return len(accounts), ReleaseHoldFewSession, nil
 }
 
-// chunkTextAndRole reads a chunk the way the distiller verified its quote.
-func (s *Store) chunkTextAndRole(sessionID int64, seq int) (text, role string, ok bool, err error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return "", "", false, err
-	}
-	defer tx.Rollback()
-	if err := tx.QueryRow(`SELECT role FROM session_chunks WHERE session_id=? AND seq=?`, sessionID, seq).Scan(&role); err != nil {
-		if err == sql.ErrNoRows {
-			return "", "", false, nil
-		}
-		return "", "", false, err
-	}
-	text, err = s.chunkTextTx(tx, sessionID, seq)
-	if err != nil {
+// toolCallMark opens the lines that render a tool call into the text of a turn.
+// Their arguments are whatever the model sent to a tool, which a page or a file
+// it had read can have dictated; a quote counts only from the words before.
+const toolCallMark = "[tool call:"
+
+// evidenceChunk reads one chunk the way the server reads it: role and text
+// derived from the stored line, cut at the first tool call. found is false only
+// when the chunk is gone; any other failure to read is an error.
+func (s *Store) evidenceChunk(harness string, sessionID int64, seq int) (role, text string, found bool, err error) {
+	var raw rawcodec.Value
+	err = s.db.QueryRow(`SELECT raw FROM session_chunks WHERE session_id=? AND seq=?`, sessionID, seq).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", false, nil
 	}
-	return text, role, true, nil
+	if err != nil {
+		return "", "", false, err
+	}
+	line, err := s.rawState().line(s.ctx(), s.db, raw)
+	if err != nil {
+		return "", "", false, err
+	}
+	role, text = chunktext.Derive(harness, line)
+	if i := strings.Index(text, toolCallMark); i >= 0 {
+		text = text[:i]
+	}
+	return role, text, true, nil
 }
 
-// releaseOne marks the release first and moves the entry second: an entry that
-// is trusted without a record would have no way back.
-func (s *Store) releaseOne(id int64, rule ReleaseRule, sessions int) (bool, error) {
-	ts := now()
-	if _, err := s.db.Exec(`INSERT INTO knowledge_release(knowledge_id,released_at,rule,sessions) VALUES(?,?,?,?)`, id, ts, rule.Name, sessions); err != nil {
+// releaseCapNow is how many entries this pass may still release: the cap of a
+// run, and what is left of the cap of the day.
+func (s *Store) releaseCapNow(project string, rule ReleaseRule) (int, error) {
+	capNow := rule.MaxPerRun
+	if rule.MaxPerDay > 0 && s.tableExists("knowledge_release") {
+		var today int
+		since := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339)
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM knowledge_release r JOIN knowledge k ON k.id=r.knowledge_id
+			WHERE k.project=? AND r.released_at>=?`, project, since).Scan(&today); err != nil {
+			return 0, err
+		}
+		capNow = min(capNow, max(rule.MaxPerDay-today, 0))
+	}
+	return capNow, nil
+}
+
+// takeBackOne returns an entry to staged and closes its release record in one
+// transaction.
+func (s *Store) takeBackOne(id int64, reason string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	patch := map[string]string{"confidence": "staged", "confirmed_by": ""}
+	sets, args := patchColumns(patch)
+	if err := updateKnowledgeTx(tx, id, patch, sets, args, ReleaseEditor, false); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE knowledge_release SET reverted_at=?, revert_reason=? WHERE knowledge_id=? AND reverted_at=''`, now(), reason, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// releaseOne records the release and moves the entry in one transaction: an
+// entry that is trusted without a record would have no way back, and a record
+// without the move would claim a release that did not happen. It reports false
+// when the entry is no longer waiting (somebody judged it meanwhile).
+func (s *Store) releaseOne(id int64, rule ReleaseRule, accounts int) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return false, err
 	}
+	defer tx.Rollback()
 	var cur string
-	err := s.db.QueryRow(`SELECT confidence FROM knowledge WHERE id=? AND status='active'`, id).Scan(&cur)
-	if err == nil && cur == "quarantined" {
-		err = s.updateKnowledge(id, map[string]string{"confidence": "trusted", "confirmed_by": ""}, ReleaseEditor, false)
-		if err == nil {
-			return true, nil
-		}
+	err = tx.QueryRow(`SELECT confidence FROM knowledge WHERE id=? AND status='active'`, id).Scan(&cur)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && cur != "quarantined") {
+		return false, nil
 	}
-	_, _ = s.db.Exec(`DELETE FROM knowledge_release WHERE knowledge_id=? AND released_at=?`, id, ts)
-	if err == sql.ErrNoRows {
-		err = nil
+	if err != nil {
+		return false, err
 	}
-	return false, err
+	if _, err := tx.Exec(`INSERT INTO knowledge_release(knowledge_id,released_at,rule,sessions) VALUES(?,?,?,?)`, id, now(), rule.Name, accounts); err != nil {
+		return false, err
+	}
+	patch := map[string]string{"confidence": "trusted", "confirmed_by": ""}
+	sets, args := patchColumns(patch)
+	if err := updateKnowledgeTx(tx, id, patch, sets, args, ReleaseEditor, false); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // planTakeBack finds the entries to return this mechanism released to staged when they no

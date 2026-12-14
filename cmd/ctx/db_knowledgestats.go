@@ -27,9 +27,12 @@ Measure, without changing anything, what REQ-88 and REQ-95 ask to know first:
   - how long the title list is that every distillation prompt carries, in lines,
     bytes and estimated tokens.
 
-The file is opened read only (query_only, or mode=ro where the file is not
-writable), nothing is created or migrated, and the server may keep running. Run
-it as the user that owns the database, or on a copy.`
+Without --project the report covers every project and prints one block for
+each, with the strongest pairs of knowledge entries (five at most per project).
+
+The file is opened read only (mode=ro), nothing is created or migrated, and the
+server may keep running. The database file is not touched; SQLite may leave an
+empty -wal and a -shm file beside a database in WAL mode when it is read.`
 
 func cmdDBKnowledgeStats(args []string, stdout io.Writer) int {
 	fs := flag.NewFlagSet("db knowledge-stats", flag.ContinueOnError)

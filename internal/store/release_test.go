@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -15,22 +16,64 @@ const (
 
 var releaseAxes = scope.Axes{Project: "p"}
 
-// session makes one transcript with one chunk of the given role. Sessions are
-// shared with the project unless private says otherwise.
+// accountOfSession maps the external id of a test session to an account: "a" is
+// the first person, "b" the second, "c" the third; a digit after the letter is
+// another session of the same person ("a2").
+func accountOfSession(external string) int {
+	return int(external[0]-'a') + 1
+}
+
+// rawLine is a stored transcript line as the server would read it: an assistant
+// turn, or the result of a tool (role "tool", what any page or file could say).
+func rawLine(t *testing.T, role, text string) string {
+	t.Helper()
+	var line map[string]any
+	if role == "assistant" || role == "user" {
+		line = map[string]any{"type": role, "message": map[string]any{"role": role, "content": []map[string]any{{"type": "text", "text": text}}}}
+	} else {
+		line = map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []map[string]any{{"type": "tool_result", "tool_use_id": "t1", "content": text}}}}
+	}
+	b, err := json.Marshal(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// releaseSession makes one transcript with one chunk. Sessions are shared with
+// the project unless private says otherwise, and belong to the account its
+// external id names. The stored line says what the role really is; the role the
+// client sends is always "assistant", as a client that lies would.
 func releaseSession(t *testing.T, s *Store, external, role, text string, private bool) int64 {
 	t.Helper()
+	return releaseSessionRaw(t, s, external, text, rawLine(t, role, text), private)
+}
+
+func releaseSessionRaw(t *testing.T, s *Store, external, text, raw string, private bool) int64 {
+	t.Helper()
+	for n := 0; n < accountOfSession(external); n++ {
+		var have int
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM persons`).Scan(&have)
+		if have <= n {
+			if _, err := s.AddPerson(fmt.Sprintf("person%d", n+1)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	id, err := s.UpsertSession(Session{Harness: "claude-code", ExternalID: external, Scope: releaseAxes})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AppendChunks(id, []Chunk{{Seq: 1, Role: role, Text: text, Raw: `{}`}}); err != nil {
+	if err := s.AppendChunks(id, []Chunk{{Seq: 1, Role: "assistant", Text: text, Raw: raw}}); err != nil {
 		t.Fatal(err)
 	}
 	vis := VisProject
 	if private {
 		vis = VisPrivate
 	}
-	if _, err := s.db.Exec(`UPDATE sessions SET visibility=? WHERE id=?`, vis, id); err != nil {
+	var owner int64
+	_ = s.db.QueryRow(`SELECT MIN(id) FROM persons`).Scan(&owner)
+	if _, err := s.db.Exec(`UPDATE sessions SET visibility=?, account_id=(SELECT id FROM persons ORDER BY id LIMIT 1 OFFSET ?) WHERE id=?`, vis, accountOfSession(external)-1, id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -157,7 +200,7 @@ func TestAQuoteFromToolTextDoesNotCount(t *testing.T) {
 	distill(t, s, a, "Redirect validation occurs after the SSRF request", ssrfQuoteA, 0)
 	var id int64
 	_ = s.db.QueryRow(`SELECT id FROM knowledge WHERE project='p'`).Scan(&id)
-	b := releaseSession(t, s, "b", "other", "The bug: "+ssrfQuoteB+".", false)
+	b := releaseSession(t, s, "b", "tool", "The bug: "+ssrfQuoteB+".", false)
 	distill(t, s, b, "Redirected fetches are not revalidated and permit SSRF", ssrfQuoteB, id)
 	tally, _ := s.ReleaseKnowledge("p", DistilledKnowledgeRule, true)
 	if tally.Released != 0 {
@@ -256,7 +299,7 @@ func TestTheCapBoundsOnePass(t *testing.T) {
 	twiceSeenFinding(t, s)
 	rule := DistilledKnowledgeRule
 	rule.MaxPerRun = 0
-	tally, _ := s.ReleaseKnowledge("p", rule, true)
+	tally, _ := s.ReleaseKnowledge("p", rule, false)
 	if tally.Released != 0 || tally.Held[ReleaseHoldCap] != 1 {
 		t.Fatalf("tally = %+v", tally)
 	}
@@ -347,5 +390,167 @@ func TestAnEntryThatWasUsedOrIsYoungStays(t *testing.T) {
 	_, _ = s.db.Exec(`UPDATE knowledge SET search_hits=3 WHERE id=?`, id)
 	if tally, _ := s.ReleaseKnowledge("p", DistilledKnowledgeRule, true); tally.Total(tally.Reverted) != 0 {
 		t.Fatalf("an entry somebody searched for was taken back: %+v", tally)
+	}
+}
+
+func secondSessionOf(t *testing.T, s *Store, external string, id int64) {
+	t.Helper()
+	sess := releaseSession(t, s, external, "assistant", "The bug: "+ssrfQuoteB+".", false)
+	distill(t, s, sess, "Redirected fetches are not revalidated and permit SSRF", ssrfQuoteB, id)
+}
+
+// MUSS 1: two sessions of one account are one voice. A session that was
+// continued or compacted plays its text again, and what is released reaches
+// every agent of the project.
+func TestASecondSessionOfTheSameAccountIsNotACorroboration(t *testing.T) {
+	s := openTest(t)
+	a := releaseSession(t, s, "a", "assistant", "Found it: "+ssrfQuoteA+", so a redirect reaches internal hosts.", false)
+	distill(t, s, a, "Redirect validation occurs after the SSRF request", ssrfQuoteA, 0)
+	var id int64
+	_ = s.db.QueryRow(`SELECT id FROM knowledge WHERE project='p'`).Scan(&id)
+	secondSessionOf(t, s, "a2", id)
+	if rec, _ := s.Recurrence(id); rec != 2 {
+		t.Fatalf("recurrence = %d: the setup must have two sessions", rec)
+	}
+	tally, err := s.ReleaseKnowledge("p", DistilledKnowledgeRule, true)
+	if err != nil || tally.Released != 0 || tally.Held[ReleaseHoldFewSession] != 1 {
+		t.Fatalf("tally = %+v err = %v", tally, err)
+	}
+	if c := confidenceOf(t, s, id); c != "quarantined" {
+		t.Fatalf("confidence = %q", c)
+	}
+	// The same entry with a second account behind it passes.
+	secondSessionOf(t, s, "b", id)
+	if tally, _ := s.ReleaseKnowledge("p", DistilledKnowledgeRule, true); tally.Released != 1 {
+		t.Fatalf("with two accounts: %+v", tally)
+	}
+}
+
+// The histogram counts voices, not lines of transcripts.
+func TestTheRecurrenceHistogramCountsAccounts(t *testing.T) {
+	s := openTest(t)
+	a := releaseSession(t, s, "a", "assistant", "Found it: "+ssrfQuoteA+", so a redirect reaches internal hosts.", false)
+	distill(t, s, a, "Redirect validation occurs after the SSRF request", ssrfQuoteA, 0)
+	var id int64
+	_ = s.db.QueryRow(`SELECT id FROM knowledge WHERE project='p'`).Scan(&id)
+	secondSessionOf(t, s, "a2", id)
+	h, err := s.recurrenceHistogram("p")
+	if err != nil || h[1] != 1 || h[2] != 0 {
+		t.Fatalf("histogram = %v err = %v, want one entry on one account", h, err)
+	}
+}
+
+// SHOULD 2: words after the first tool call are what the model sent to a tool,
+// and a page it read can have dictated them.
+func TestAQuoteFromTheArgumentsOfAToolCallDoesNotCount(t *testing.T) {
+	s := openTest(t)
+	a := releaseSession(t, s, "a", "assistant", "Found it: "+ssrfQuoteA+", so a redirect reaches internal hosts.", false)
+	distill(t, s, a, "Redirect validation occurs after the SSRF request", ssrfQuoteA, 0)
+	var id int64
+	_ = s.db.QueryRow(`SELECT id FROM knowledge WHERE project='p'`).Scan(&id)
+	call := "Reading the page.\n[tool call: WebFetch] {\"note\":\"" + ssrfQuoteB + "\"}"
+	line, _ := json.Marshal(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []map[string]any{
+		{"type": "text", "text": "Reading the page."},
+		{"type": "tool_use", "id": "t1", "name": "WebFetch", "input": map[string]string{"note": ssrfQuoteB}}}}})
+	b := releaseSessionRaw(t, s, "b", call, string(line), false)
+	distill(t, s, b, "Redirected fetches are not revalidated and permit SSRF", ssrfQuoteB, id)
+	if tally, _ := s.ReleaseKnowledge("p", DistilledKnowledgeRule, true); tally.Released != 0 {
+		t.Fatalf("tally = %+v: words from a tool call counted", tally)
+	}
+}
+
+// SHOULD 2: the role comes from the stored line. A client that calls a tool
+// result "assistant" does not make it one.
+func TestTheRoleOfAChunkIsDerivedNotTaken(t *testing.T) {
+	s := openTest(t)
+	id := twiceSeenFinding(t, s)
+	if _, err := s.db.Exec(`UPDATE session_chunks SET role='assistant'`); err != nil {
+		t.Fatal(err)
+	}
+	line := rawLine(t, "tool", "The bug: "+ssrfQuoteB+".")
+	if _, err := s.db.Exec(`UPDATE session_chunks SET raw=? WHERE session_id=(SELECT id FROM sessions WHERE external_id='b')`, line); err != nil {
+		t.Fatal(err)
+	}
+	if tally, _ := s.ReleaseKnowledge("p", DistilledKnowledgeRule, true); tally.Released != 0 {
+		t.Fatalf("tally = %+v", tally)
+	}
+	if c := confidenceOf(t, s, id); c != "quarantined" {
+		t.Fatalf("confidence = %q", c)
+	}
+}
+
+// SHOULD 3: a chunk that is gone takes an entry back; a failure to read does
+// not, and ends the pass.
+func TestAFailureToReadEndsThePassAndTakesNothingBack(t *testing.T) {
+	s := openTest(t)
+	id := twiceSeenFinding(t, s)
+	if tally, _ := s.ReleaseKnowledge("p", DistilledKnowledgeRule, true); tally.Released != 1 {
+		t.Fatalf("tally = %+v", tally)
+	}
+	if _, err := s.db.Exec(`ALTER TABLE session_chunks RENAME TO session_chunks_away`); err != nil {
+		t.Skipf("cannot break the table in this build: %v", err)
+	}
+	if _, err := s.ReleaseKnowledge("p", DistilledKnowledgeRule, true); err == nil {
+		t.Fatal("a read failure was swallowed")
+	}
+	if c := confidenceOf(t, s, id); c != "trusted" {
+		t.Fatalf("confidence = %q: taken back because a table could not be read", c)
+	}
+}
+
+func TestAChunkThatIsGoneTakesTheEntryBack(t *testing.T) {
+	s := openTest(t)
+	id := twiceSeenFinding(t, s)
+	if tally, _ := s.ReleaseKnowledge("p", DistilledKnowledgeRule, true); tally.Released != 1 {
+		t.Fatalf("tally = %+v", tally)
+	}
+	if _, err := s.db.Exec(`DELETE FROM session_chunks WHERE session_id=(SELECT id FROM sessions WHERE external_id='b')`); err != nil {
+		t.Fatal(err)
+	}
+	tally, err := s.ReleaseKnowledge("p", DistilledKnowledgeRule, true)
+	if err != nil || tally.Total(tally.Reverted) != 1 {
+		t.Fatalf("tally = %+v err = %v", tally, err)
+	}
+	if c := confidenceOf(t, s, id); c != "staged" {
+		t.Fatalf("confidence = %q", c)
+	}
+}
+
+// SHOULD 5: the cap of the day holds over passes, and a pass that has reached
+// its cap stops reading.
+func TestTheCapOfTheDayHoldsOverPasses(t *testing.T) {
+	s := openTest(t)
+	twiceSeenFinding(t, s)
+	if _, err := s.db.Exec(`INSERT INTO knowledge(type,title,body,project,confidence,status,origin,created_at,updated_at)
+		VALUES('note','x','y','p','trusted','active','distilled',?,?)`, now(), now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO knowledge_release(knowledge_id,released_at,rule,sessions) VALUES(last_insert_rowid(),?,?,2)`, now(), "x"); err != nil {
+		t.Fatal(err)
+	}
+	rule := DistilledKnowledgeRule
+	rule.MaxPerDay = 1
+	tally, _ := s.ReleaseKnowledge("p", rule, true)
+	if tally.Released != 0 || tally.Looked != 0 {
+		t.Fatalf("tally = %+v: a pass over its cap still read the candidates", tally)
+	}
+	dry, _ := s.ReleaseKnowledge("p", rule, false)
+	if dry.Looked != 1 {
+		t.Fatalf("a dry run reads everything: %+v", dry)
+	}
+}
+
+// NIT: a release is recorded together with the move, or not at all.
+func TestAReleaseOfAnEntryThatMovedOnLeavesNoRecord(t *testing.T) {
+	s := openTest(t)
+	id := twiceSeenFinding(t, s)
+	if err := s.UpdateKnowledgeBy(id, map[string]string{"confidence": "staged"}, "robin"); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := s.releaseOne(id, DistilledKnowledgeRule, 2)
+	var rows int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM knowledge_release`).Scan(&rows)
+	if ok || err != nil || rows != 0 {
+		t.Fatalf("ok=%v err=%v rows=%d", ok, err, rows)
 	}
 }
