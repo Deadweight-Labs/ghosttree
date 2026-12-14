@@ -1,7 +1,12 @@
 Task: a pull request was merged into a branch the team follows. Write one entry of
 the repository's chronicle: the running, very high-level story of where the project
-stands. Readers are people who follow the repository and want one glance, not a
-changelog.
+stands. The chronicle is a small developer newsletter: readers are people who follow
+the repository (also those who are further from the project) and want one glance,
+not a changelog. The entry is published as you write it.
+
+Language: write headline, body and open_after in German (Deutsch), unless the
+instruction of the team names another language. The evidence quotes stay exactly
+as they stand in the diff, never translated.
 
 The entry:
 - Never write the title of a feature or a package: name it by its reference (FEAT-5, PKG-3),

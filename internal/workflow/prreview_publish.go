@@ -292,6 +292,8 @@ func reviewHeadline(rv store.PRReview, private, overridden bool) string {
 		return "The review did not run to its end"
 	case rv.State == store.ReviewSkipped:
 		return "No review ran for this commit"
+	case rv.State == store.ReviewEmpty && total == 0 && rv.Reason == store.ReviewReasonNoRequest:
+		return "Dieser PR nennt kein Issue"
 	case rv.State == store.ReviewEmpty && total == 0:
 		return "The pull request touches no request, nothing to review"
 	case rv.State == store.ReviewEmpty:
@@ -318,6 +320,10 @@ func renderReviewCheck(rv store.PRReview, private, overridden bool, link string)
 		run.Conclusion = forge.CheckSuccess
 	case rv.State == store.ReviewBlock:
 		run.Conclusion = forge.CheckFailure
+	case rv.State == store.ReviewEmpty && rv.Reason == store.ReviewReasonNoRequest && len(rv.Items) == 0:
+		// No request and no exemption: the check asks for one (KN-5766). The text
+		// says what to do, so no link is needed for it to be actionable.
+		run.Conclusion = forge.CheckActionRequired
 	case rv.State == store.ReviewEmpty:
 		// Nothing to judge: neutral is right, there is nothing to hold.
 		run.Conclusion = forge.CheckNeutral
@@ -348,6 +354,10 @@ func renderReviewBody(rv store.PRReview, private, overridden bool, link string) 
 			settledNote = fmt.Sprintf(", %d already done", rv.Done)
 		}
 		fmt.Fprintf(&b, "Criteria: %d proven, %d open, %d contradicted%s; %d hold the merge.\n", rv.Proven, rv.Open, rv.Contradicted, settledNote, rv.Blocked)
+	case store.ReviewEmpty:
+		if rv.Reason == store.ReviewReasonNoRequest {
+			b.WriteString("Dieser PR nennt kein Issue und sein Paket in ghosttree enthält keins. Nenne im PR-Text ein Issue (REQ-n) oder lege ein Issue an und binde es an das Paket des PR.\n\nAusgenommen sind Branches mit dem Präfix fix/, hotfix/, dependabot/, release/ und renovate/ sowie PRs von Bots. Ein Owner kann den Stand in ghosttree freigeben.\n")
+		}
 	case store.ReviewFailed, store.ReviewSkipped:
 		// The reason may name a model or a rate; a private repository only reads it.
 		if private && rv.Reason != "" {

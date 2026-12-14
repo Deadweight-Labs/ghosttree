@@ -25,8 +25,9 @@ import (
 // model's answer, and the gate checks again that each exists in the project.
 // The pull request and its package are added by the block itself, since the entry
 // is about them. The text is model text from foreign text (a pull request from
-// GitHub): it is never applied by itself (Gate.autoApplies refuses the kind), an owner
-// accepts it on the review page, and only then does it reach those who follow the repository.
+// GitHub), and the chronicle is a small newsletter: the gate applies it at once and those who
+// follow the repository get it (KN-5766). Only what came from a private session waits for its
+// owner. An owner edits an entry or takes it back.
 // The text names features and packages by number, never by title (numbersOnly).
 
 // ChronicleName is the block of the chronicle.
@@ -323,14 +324,14 @@ func chronicleNote(r Result) (title, body string) {
 	return title, body
 }
 
-// applyChronicle writes the entry. An automatic approval (noteID 0) marks it
-// "automatic, unchecked"; one a person accepted is not marked.
-func (w writer) applyChronicle(r Result, noteID int64) (string, error) {
+// applyChronicle writes the entry. It is not marked "automatic, unchecked", since the chronicle
+// is published without an acceptance (KN-5766); the mark stays for old rows.
+func (w writer) applyChronicle(r Result, _ int64) (string, error) {
 	if w.run.DryRun {
 		return "", errDryRunWrite
 	}
 	id, err := w.st.InsertChronicle(store.ChronicleEntryRow{Project: w.run.Project, Branch: r.Branch, Kind: r.Type, Headline: r.Title, Body: r.Body, Refs: r.Refs,
-		OpenAfter: r.Open, PR: r.PR, RunID: w.run.ID, Auto: noteID == 0})
+		OpenAfter: r.Open, PR: r.PR, RunID: w.run.ID})
 	if err != nil {
 		return "", err
 	}

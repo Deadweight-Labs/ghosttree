@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -157,30 +156,20 @@ func chronicleOf(t *testing.T, st *store.Store, branch string) []store.Chronicle
 
 // AC-836.2: the entry carries the pull request and its package by itself, keeps the feature
 // the machine read for it, drops every reference the model invented, and cuts a headline
-// that is too long; it is a proposal a person accepts, since its quotes stand in foreign text.
-func TestTheChronicleBlockDropsInventedReferencesAndWaitsForAPerson(t *testing.T) {
+// that is too long. KN-5766: it is published at once, without an owner's acceptance.
+func TestTheChronicleBlockDropsInventedReferencesAndPublishesAtOnce(t *testing.T) {
 	w := chronicleWorld(t, 1)
 	long := strings.Repeat("Schlagzeile ", 12)
 	w.model.set(map[string]any{"entry": map[string]any{"headline": long, "body": "Eins. Zwei. Drei. Vier. Fünf. Sechs.",
 		"refs":       []string{fmt.Sprintf("FEAT-%d", w.feature), "FEAT-999", "PKG-77", "REQ-5", "PR#42", fmt.Sprintf("PKG-%d", w.pkg)},
 		"open_after": []string{"a", "b", "c", "d", "e"}, "evidence": []string{"func chronikAtom() {}"}}})
 	run := w.merge(t)
-	if !strings.Contains(run.Result, "invented references dropped") || !strings.Contains(run.Result, "1 proposed") {
+	if !strings.Contains(run.Result, "invented references dropped") || !strings.Contains(run.Result, "1 applied") {
 		t.Fatalf("run result: %q", run.Result)
 	}
-	if got := chronicleOf(t, w.st, "main"); len(got) != 0 {
-		t.Fatalf("an entry exists before a person accepted it: %+v", got)
-	}
 	results, _ := w.st.WorkflowResultsOf(run.ID)
-	if len(results) != 1 || results[0].State != store.ResultProposed {
+	if len(results) != 1 || results[0].State != store.ResultAuto || results[0].NoteID != 0 {
 		t.Fatalf("results: %+v", results)
-	}
-	k, _ := w.st.KnowledgeByID(results[0].NoteID)
-	if !strings.HasPrefix(k.Title, ResultTitlePrefix+"Chronik? main: ") || k.Confidence != "staged" {
-		t.Fatalf("note: %+v", k)
-	}
-	if _, err := AcceptProposal(w.st, results[0].NoteID, 1); err != nil {
-		t.Fatal(err)
 	}
 	got := chronicleOf(t, w.st, "main")
 	if len(got) != 1 {
@@ -194,6 +183,7 @@ func TestTheChronicleBlockDropsInventedReferencesAndWaitsForAPerson(t *testing.T
 	if len([]rune(e.Headline)) > store.ChronicleHeadlineMax || store.ChronicleSentences(e.Body) > store.ChronicleSentenceMax || len(e.OpenAfter) > store.ChronicleOpenMax {
 		t.Fatalf("limits broken: %q / %q / %v", e.Headline, e.Body, e.OpenAfter)
 	}
+	// No mark "automatic, unchecked": the newsletter is published as it stands.
 	if e.Auto || e.RunID != run.ID || e.PR != 1 || e.Kind != store.ChronicleEntry {
 		t.Fatalf("entry: %+v", e)
 	}
@@ -221,31 +211,31 @@ func TestTheGateRefusesAChronicleResultWithAReferenceThatDoesNotExist(t *testing
 	}
 }
 
-// REQ-836 (supersedes KN-5661): a chronicle entry never applies by itself. The owner cannot even switch the
-// automatic approval on for the kind, and a quote from the lines the machine put into the context (the one
-// source that is no foreign text) does not change it: the entry is a proposal until an owner accepts it.
-func TestAChronicleEntryNeverAppliesByItself(t *testing.T) {
+// KN-5766 (supersedes KN-5662): a chronicle entry applies without an owner's acceptance, whatever
+// the policy says, and the owner has no switch for it. What a run wrote from a private session is
+// not published by itself.
+func TestAChronicleEntryAppliesWithoutAcceptance(t *testing.T) {
 	w := chronicleWorld(t, 1)
 	p, _ := w.st.ProjectByRemote(project)
 	if err := w.st.SetWorkflowPolicy("person:1", p.OrgID, store.WorkflowPolicy{AutoKinds: []string{"chronicle"}}); err == nil {
-		t.Fatal("the owner could switch on the automatic approval for the chronicle")
+		t.Fatal("the owner could switch on the automatic approval for the chronicle, which has no switch")
 	}
-	// Even a policy that got there by another way (an old setting) does not apply it.
-	g := Gate{Policy: store.WorkflowPolicy{AutoKinds: []string{"chronicle"}}, Trusted: "func chronikAtom() {}", Inputs: "func chronikAtom() {}"}
-	if g.autoApplies(Result{Kind: ResultChronicle, Evidence: []string{"func chronikAtom() {}"}}) {
-		t.Fatal("the gate applied a chronicle entry")
+	r := Result{Kind: ResultChronicle, Evidence: []string{"func chronikAtom() {}"}}
+	// An empty policy (nothing switched on) and a quote that is no member's text: it applies all the same.
+	if !(Gate{Inputs: "func chronikAtom() {}"}).autoApplies(r) {
+		t.Fatal("the gate did not apply a chronicle entry without a policy")
 	}
 	w.model.set(map[string]any{"entry": map[string]any{"headline": "Die Chronik kommt", "body": "Repos haben eine Geschichte.", "refs": []string{},
 		"evidence": []string{"func chronikAtom() {}"}}})
 	run := w.merge(t)
 	results, _ := w.st.WorkflowResultsOf(run.ID)
-	if len(results) != 1 || results[0].State != store.ResultProposed {
+	if len(results) != 1 || results[0].State != store.ResultAuto {
 		t.Fatalf("results: %+v", results)
 	}
-	if got := chronicleOf(t, w.st, "main"); len(got) != 0 {
-		t.Fatalf("an entry exists before an owner accepted it: %+v", got)
+	if got := chronicleOf(t, w.st, "main"); len(got) != 1 || got[0].Auto || got[0].Headline != "Die Chronik kommt" {
+		t.Fatalf("entries: %+v", got)
 	}
-	// A member who may confirm notes is no owner: accepting would publish model text to every follower.
+	// A member is no owner: taking the entry back is the owner's.
 	if _, err := w.st.AddAccount("lena", "", false); err != nil {
 		t.Fatal(err)
 	}
@@ -256,18 +246,59 @@ func TestAChronicleEntryNeverAppliesByItself(t *testing.T) {
 	if _, err := w.st.AcceptInvitation("person:2", code); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := AcceptProposal(w.st, results[0].NoteID, 2); !errors.Is(err, ErrProposalAuthorGone) {
-		t.Fatalf("a member accepted a chronicle entry: %v", err)
+	if err := UndoAuto(w.st, results[0].ID, 2, "lena"); err == nil {
+		t.Fatal("a member took a chronicle entry back")
 	}
-	if got := chronicleOf(t, w.st, "main"); len(got) != 0 {
-		t.Fatalf("an entry exists after a member's attempt: %+v", got)
+	if got := chronicleOf(t, w.st, "main"); len(got) != 1 {
+		t.Fatalf("entries after a member's attempt: %+v", got)
 	}
-	// Gegenprobe: a person accepts it, and then it is an entry that carries no mark.
-	if _, err := AcceptProposal(w.st, results[0].NoteID, 1); err != nil {
+	// The owner withdraws it (the run page's undo and the chronicle page do the same).
+	if err := UndoAuto(w.st, results[0].ID, 1, "robin"); err != nil {
 		t.Fatal(err)
 	}
-	if got := chronicleOf(t, w.st, "main"); len(got) != 1 || got[0].Auto {
-		t.Fatalf("after acceptance: %+v", got)
+	if got := chronicleOf(t, w.st, "main"); len(got) != 0 {
+		t.Fatalf("entries after the owner's undo: %+v", got)
+	}
+}
+
+// KN-5766: a result of a run that read a private session is not published by itself; it stays a
+// proposal of the session's owner.
+func TestAChronicleEntryFromAPrivateRunIsNotPublished(t *testing.T) {
+	r := Result{Kind: ResultChronicle, Evidence: []string{"x"}}
+	for name, tc := range map[string]struct {
+		owners map[string]int64
+		want   bool
+	}{
+		"no private session":          {nil, true},
+		"one private owner":           {map[string]int64{"s": 7}, false},
+		"two private owners":          {map[string]int64{"a": 7, "b": 8}, false},
+		"a private session of nobody": {map[string]int64{"s": -1}, false},
+	} {
+		g := Gate{Owners: tc.owners, Policy: store.WorkflowPolicy{AutoKinds: store.WorkflowAutoKinds}}
+		if got := g.autoApplies(r); got != tc.want {
+			t.Errorf("%s: applies = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// KN-5766 end to end: the gate of a private run proposes the entry to its owner and writes nothing.
+func TestThePrivateRunsChronicleEntryIsAProposalNotAnEntry(t *testing.T) {
+	w := chronicleWorld(t, 1)
+	w.model.set(map[string]any{"entry": nil, "chapter": nil})
+	run := w.merge(t)
+	def, _ := Check(chronicleDef, Env{Catalog: DefaultCatalog(), Alias: func(string) bool { return true }})
+	g := Gate{Store: w.st, Run: run, Def: &def, Inputs: chronicleDiff, Trusted: chronicleDiff, Owners: map[string]int64{"s1": 7}}
+	rep, err := g.Apply([]Result{{Kind: ResultChronicle, Type: store.ChronicleEntry, Title: "Privat gelesen", Branch: "main", Refs: []string{"PR#1"}, PR: 1, Evidence: []string{"func chronikAtom() {}"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Proposed != 1 || rep.Auto != 0 {
+		t.Fatalf("report: %+v", rep)
+	}
+	for _, e := range chronicleOf(t, w.st, "main") {
+		if e.Headline == "Privat gelesen" {
+			t.Fatalf("a private run published an entry: %+v", e)
+		}
 	}
 }
 
@@ -279,11 +310,7 @@ func TestTheEntryNamesObjectsByNumberNotByTitle(t *testing.T) {
 	w.model.set(map[string]any{"entry": map[string]any{
 		"headline": "Die repo-chronik ist da", "body": "Das Feature Repo-Chronik ist fertig. Mehr dazu später.", "open_after": []string{"REPO-CHRONIK prüfen"},
 		"evidence": []string{"func chronikAtom() {}"}}})
-	run := w.merge(t)
-	results, _ := w.st.WorkflowResultsOf(run.ID)
-	if _, err := AcceptProposal(w.st, results[0].NoteID, 1); err != nil {
-		t.Fatal(err)
-	}
+	w.merge(t)
 	e := chronicleOf(t, w.st, "main")[0]
 	want := fmt.Sprintf("FEAT-%d", w.feature)
 	if strings.Contains(strings.ToLower(e.Headline+e.Body+strings.Join(e.OpenAfter, "")), "repo-chronik") ||
@@ -315,14 +342,8 @@ func TestAPackageOfThreeRequestsMakesAChapter(t *testing.T) {
 		"evidence": []string{"func chronikAtom() {}"}},
 		"chapter": map[string]any{"headline": "Kapitel: die Chronik", "body": "Die Geschichte des Repos beginnt.", "evidence": []string{"func chronikAtom() {}"}}})
 	run := w.merge(t)
-	if !strings.Contains(run.Result, "and a chapter") || !strings.Contains(run.Result, "2 proposed") {
+	if !strings.Contains(run.Result, "and a chapter") || !strings.Contains(run.Result, "2 applied") {
 		t.Fatalf("run result: %q", run.Result)
-	}
-	results, _ := w.st.WorkflowResultsOf(run.ID)
-	for _, r := range results {
-		if _, err := AcceptProposal(w.st, r.NoteID, 1); err != nil {
-			t.Fatal(err)
-		}
 	}
 	got := chronicleOf(t, w.st, "main")
 	kinds := ""
@@ -407,7 +428,7 @@ func TestAChapterByHandAsksForAChapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _, _ := w.st.WorkflowRunByID(run.ID)
-	if !strings.Contains(got.Result, "and a chapter") || !strings.Contains(got.Result, "2 proposed") {
+	if !strings.Contains(got.Result, "and a chapter") || !strings.Contains(got.Result, "2 applied") {
 		t.Fatalf("run: %+v", got)
 	}
 	if !strings.Contains(w.model.prompt, "A chapter is due") {

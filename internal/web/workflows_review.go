@@ -44,6 +44,9 @@ func (a *app) wfReviewOf(l lang, remote string, runID int64) *wfReviewView {
 		return nil
 	}
 	look := wfReviewStates[rv.State]
+	if rv.State == store.ReviewEmpty && rv.Reason == store.ReviewReasonNoRequest {
+		look = struct{ key, tone string }{"wf.review.norequest", "bad"}
+	}
 	base := repoHref(remote)
 	v := &wfReviewView{StateKey: look.key, Tone: look.tone, Proven: rv.Proven, Open: rv.Open, Bad: rv.Contradicted, Blocked: rv.Blocked,
 		PullHref: base + "/pulls/" + strconv.FormatInt(rv.PR, 10)}

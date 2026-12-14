@@ -261,6 +261,12 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 	case len(items) == 0:
 		// Nothing was touched, so nothing was reviewed: no approval, only a note.
 		o.State, verdict = store.ReviewEmpty, "touches no request; nothing reviewed"
+		// Every pull request needs a request, except those the exemptions name (KN-5766).
+		if reviewExempt(pr) {
+			o.Reason = store.ReviewReasonExempt
+		} else {
+			o.Reason, verdict = store.ReviewReasonNoRequest, "names no request; action required"
+		}
 	case blocking > 0:
 		o.State, verdict = store.ReviewBlock, fmt.Sprintf("blocks the merge (%d)", blocking)
 	case diffIncomplete(diff, parseDiff(diff)):

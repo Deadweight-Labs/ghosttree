@@ -1354,6 +1354,22 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Changed
 
+- The chronicle is a small developer newsletter and appears without an owner's
+  acceptance: the gate applies its entries at once and subscribers get them as
+  soon as they are written. What stays: references are filtered when read, the
+  text refuses control characters, and the MCP output is framed as model text.
+  A run that read a private session publishes nothing by itself; its entry stays
+  a proposal of the session's owner. Owners edit an entry, or take it back
+  ("Withdraw" on the chronicle page, or undo on the run). The prompt writes
+  German by default; an instruction of the team can name another language.
+- The review of a pull request (`ghosttree/pr-review`) asks for a request: a pull
+  request that names none and whose package holds none is no longer neutral on
+  GitHub but "action required" ("Dieser PR nennt kein Issue"). Branches starting
+  with `fix/`, `hotfix/`, `dependabot/`, `release/` or `renovate/` and pull
+  requests of bots (GitHub account type Bot, or a login ending in `[bot]`) stay
+  neutral. ghosttree's own merge line does not hold such a pull request. The
+  stored author now carries whether GitHub lists it as a bot
+  (`git_pull_requests.author_bot`, additive).
 - A merge is one ordered run. The steps that hang on a merge run in a fixed
   order: merge close, branch knowledge, knowledge after a merge, intake,
   chronicle. A later step reads what the earlier ones proposed (the input

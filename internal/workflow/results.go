@@ -383,11 +383,14 @@ func (g Gate) autoApplies(r Result) bool {
 	if r.Kind == ResultHint {
 		return true
 	}
-	// A chronicle entry is model text written from foreign input (a pull request, commits): it
-	// never applies by itself, whatever the policy says. An owner accepts it, and only then
-	// does it reach those who follow the repository (REQ-836).
+	// The chronicle is a small newsletter for people who follow the repository, not an
+	// approval (KN-5766, replaces KN-5662): its entries apply at once, whatever the policy says.
+	// The protection stands at the other places: references are filtered when read, the text
+	// refuses control characters, and the MCP output is framed as model text. What a run wrote
+	// from a private session is not published by itself: it stays a proposal of its owner.
 	if r.Kind == ResultChronicle {
-		return false
+		owner, ok := g.ownerOf(r)
+		return ok && owner == 0
 	}
 	// Declaring a problem (even partly) dealt with is a person's decision
 	// (KN-5670): a proposal, never applied by itself.
@@ -824,6 +827,11 @@ func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 		return store.ErrWorkflowResult
 	}
 	reason := fmt.Sprintf("automatic approval of workflow run %d undone", res.RunID)
+	// An entry of the chronicle reaches everyone who follows the repository: only a
+	// person who may edit the chronicle takes it back (KN-5766).
+	if res.Kind == ResultChronicle && !st.Access(store.Principal{ID: fmt.Sprintf("person:%d", by)}).CanEditChronicle(res.Project) {
+		return store.ErrWorkflowResult
+	}
 	switch res.Kind {
 	case ResultKnowledge:
 		id, ok := knref.Parse(res.Ref)

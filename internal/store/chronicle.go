@@ -468,8 +468,8 @@ func (s *Store) ConfirmChronicle(id int64, by string) error {
 	return nil
 }
 
-// RetireChronicle removes an entry a run wrote automatically (the undo of the
-// automatic approval); a version history goes with it.
+// RetireChronicle removes an entry (the undo of a run's result, or an owner's withdrawal);
+// a version history goes with it.
 func (s *Store) RetireChronicle(id int64) error {
 	if s.writer != nil {
 		return queueWrite(s, []any{id}, func(d *Store, p []any) error { return d.RetireChronicle(p[0].(int64)) })

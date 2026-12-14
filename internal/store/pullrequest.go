@@ -49,6 +49,11 @@ func ensurePullRequests(db *sql.DB) error {
 	if err := ensureColumn(db, "git_pull_requests", "author", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return fmt.Errorf("git_pull_requests.author: %w", err)
 	}
+	// author_bot: GitHub führt den Autor als Bot (user.type "Bot"). Der Prüfer
+	// verlangt von Bot-PRs keinen REQ-Bezug. Altzeilen: 0.
+	if err := ensureColumn(db, "git_pull_requests", "author_bot", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return fmt.Errorf("git_pull_requests.author_bot: %w", err)
+	}
 	// head_sha: der neueste Commit des Head-Branches laut Webhook; an ihn hängt der
 	// Check-Run (lastenheft.go). Altzeilen bleiben leer, bis ein Ereignis ihn bringt.
 	if err := ensureColumn(db, "git_pull_requests", "head_sha", `TEXT NOT NULL DEFAULT ''`); err != nil {
@@ -110,8 +115,10 @@ type PullRequestChange struct {
 	// RepoPrivate sagt, ob GitHub das Repo als privat meldet (nil: das Ereignis
 	// sagt es nicht). Davon hängt ab, ob der Check-Run geschrieben wird.
 	RepoPrivate *bool
-	// Author ist der Login des PR-Autors (Fremddaten, wird geprüft).
-	Author string
+	// Author ist der Login des PR-Autors (Fremddaten, wird geprüft), AuthorBot sagt,
+	// ob GitHub das Konto als Bot führt (user.type "Bot").
+	Author    string
+	AuthorBot bool
 	// State: open, closed oder merged.
 	State string
 	// Body ist der Text des PRs (Fremddaten, wird bereinigt und gekürzt). nil: das
@@ -295,19 +302,20 @@ func (s *Store) RecordPullRequest(c PullRequestChange) (PullRequestResult, error
 		mergedAt = ts
 	}
 	author := cleanLogin(c.Author)
-	if _, err := tx.Exec(`INSERT INTO git_pull_requests(project,number,title,state,head_ref,base_ref,default_branch,merge_sha,opened_at,updated_at,merged_at,author,head_sha,head_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	if _, err := tx.Exec(`INSERT INTO git_pull_requests(project,number,title,state,head_ref,base_ref,default_branch,merge_sha,opened_at,updated_at,merged_at,author,head_sha,head_at,author_bot)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(project,number) DO UPDATE SET
 			head_sha=CASE WHEN excluded.head_sha!='' AND excluded.head_at>=git_pull_requests.head_at THEN excluded.head_sha ELSE git_pull_requests.head_sha END,
 			head_at=CASE WHEN excluded.head_sha!='' AND excluded.head_at>=git_pull_requests.head_at THEN excluded.head_at ELSE git_pull_requests.head_at END,
 			author=CASE WHEN excluded.author!='' THEN excluded.author ELSE git_pull_requests.author END,
+			author_bot=CASE WHEN excluded.author!='' THEN excluded.author_bot ELSE git_pull_requests.author_bot END,
 			title=CASE WHEN excluded.title!='' THEN excluded.title ELSE git_pull_requests.title END,
 			state=excluded.state, head_ref=excluded.head_ref, base_ref=excluded.base_ref,
 			default_branch=CASE WHEN excluded.default_branch!='' THEN excluded.default_branch ELSE git_pull_requests.default_branch END,
 			merge_sha=CASE WHEN excluded.merge_sha!='' THEN excluded.merge_sha ELSE git_pull_requests.merge_sha END,
 			updated_at=excluded.updated_at,
 			merged_at=CASE WHEN git_pull_requests.merged_at!='' THEN git_pull_requests.merged_at ELSE excluded.merged_at END`,
-		remote, c.Number, title, state, head, base, defaultBranch, mergeSHA, ts, ts, mergedAt, author, headSHA, headAt); err != nil {
+		remote, c.Number, title, state, head, base, defaultBranch, mergeSHA, ts, ts, mergedAt, author, headSHA, headAt, boolInt(author != "" && c.AuthorBot)); err != nil {
 		return res, err
 	}
 	if c.Body != nil {
