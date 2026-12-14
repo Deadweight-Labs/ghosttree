@@ -19,10 +19,26 @@ Give each open criterion exactly one verdict:
   verdict for what only a run in production, a person's judgement or a later
   step can show (a trial run, a review, a measurement, "documented elsewhere").
 
+pr.package may also list the pains (PAIN-n) that the issues of the package
+answer. Judge each pain once as well:
+- "mitigates": the change visibly reduces the problem. You must give "proof"
+  (the short SHA of a commit of pr.commits or a file path of the change),
+  "quote" (one passage copied character for character from the ADDED lines of
+  pr.diff) and "remaining": one sentence on what of the problem is still
+  unsolved. The sentence is required and never says there is nothing left: a
+  change mitigates a pain, a person decides whether it is solved.
+- "none": the change does not touch the problem, or you cannot show it.
+Never answer that a pain is solved or resolved. Use only PAIN-n that stand in
+pr.package.
+
 "reason" is one sentence. Prefer "uncertain" to a "met" you cannot quote.
 Never invent a ref: use only criteria that stand in pr.package with [open].
 
 Answer:
 {"criteria": [{"ref": "AC-12.3", "verdict": "met|not_met|uncertain",
   "reason": "one sentence", "proof": "short SHA or file path, only for met",
-  "quote": "exact passage of a line the diff adds, only for met"}]}
+  "quote": "exact passage of a line the diff adds, only for met"}],
+ "pains": [{"ref": "PAIN-4", "verdict": "mitigates|none",
+  "remaining": "one sentence on what stays unsolved, only for mitigates",
+  "proof": "short SHA or file path, only for mitigates",
+  "quote": "exact passage of the added lines of the diff, only for mitigates"}]}

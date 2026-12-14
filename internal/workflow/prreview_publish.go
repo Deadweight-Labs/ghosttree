@@ -50,7 +50,12 @@ type ReviewPublisher struct {
 	// BaseURL is the address the links of the check run lead to; empty writes
 	// no links, as for the check run of the requirements list.
 	BaseURL string
-	Now     func() time.Time
+	// PrivateBaseURL is the address used only for a private repository when
+	// BaseURL is empty: the check run of a public repository is readable by
+	// everyone, so the host, the project path and the run number stay out of it
+	// unless the operator set BaseURL on purpose (KN-4509).
+	PrivateBaseURL string
+	Now            func() time.Time
 	// OnError is told about errors that nobody else sees.
 	OnError func(error)
 
@@ -100,11 +105,15 @@ func (p *ReviewPublisher) rest(key string, until time.Time) {
 
 func restKey(kind string, installation int64) string { return fmt.Sprintf("%s:%d", kind, installation) }
 
-func (p *ReviewPublisher) link(project string, runID, pr int64) string {
-	if p.BaseURL == "" {
+func (p *ReviewPublisher) link(project string, runID, pr int64, private bool) string {
+	root := p.BaseURL
+	if root == "" && private {
+		root = p.PrivateBaseURL
+	}
+	if root == "" {
 		return ""
 	}
-	base := fmt.Sprintf("%s/ui/%s", strings.TrimRight(p.BaseURL, "/"), strings.TrimPrefix(project, "github.com/"))
+	base := fmt.Sprintf("%s/ui/%s", strings.TrimRight(root, "/"), strings.TrimPrefix(project, "github.com/"))
 	if runID > 0 {
 		return fmt.Sprintf("%s/workflows/runs/%d", base, runID)
 	}
@@ -133,6 +142,12 @@ func (p *ReviewPublisher) Finish(ctx context.Context, id int64, o *ReviewOutcome
 	rv, err := p.Store.FinishPRReview(id, state, items, reason)
 	if err != nil {
 		return rv, err
+	}
+	if o != nil && len(o.Notes) > 0 {
+		// Written before the check run is, so that the check run shows them.
+		if err := p.Store.SetPRReviewNotes(id, o.Notes); err != nil {
+			return rv, err
+		}
 	}
 	return p.publish(ctx, rv)
 }
@@ -212,7 +227,7 @@ func (p *ReviewPublisher) publish(ctx context.Context, rv store.PRReview) (store
 		return rv, err
 	}
 	overridden := p.Store.PRReviewOverridden(rv.Project, rv.PR, rv.HeadSHA)
-	run := renderReviewCheck(rv, private, overridden, p.link(rv.Project, rv.RunID, rv.PR))
+	run := renderReviewCheck(rv, private, overridden, p.link(rv.Project, rv.RunID, rv.PR, private))
 	id, err := p.Forge.PublishCheckRun(ctx, inst, rv.Project, rv.HeadSHA, run, rv.CheckRunID)
 	var rl *forge.RateLimitError
 	switch {
@@ -281,6 +296,8 @@ func reviewHeadline(rv store.PRReview, private, overridden bool) string {
 		return "The pull request touches no request, nothing to review"
 	case rv.State == store.ReviewEmpty:
 		return fmt.Sprintf("No mandatory request and 0 of %s proven, nothing holds the merge", plural(total, "criterion", "criteria"))
+	case rv.State == store.ReviewPass && rv.Done > 0:
+		return fmt.Sprintf("%d of %s proven, %d already done, none holds the merge", rv.Proven, plural(total-rv.Done, "criterion", "criteria"), rv.Done)
 	case rv.State == store.ReviewPass:
 		return fmt.Sprintf("%d of %s proven, none holds the merge", rv.Proven, plural(total, "criterion", "criteria"))
 	}
@@ -326,7 +343,11 @@ func renderReviewBody(rv store.PRReview, private, overridden bool, link string) 
 	fmt.Fprintf(&b, "**%s**\n\n", reviewHeadline(rv, private, overridden))
 	switch rv.State {
 	case store.ReviewPass, store.ReviewBlock:
-		fmt.Fprintf(&b, "Criteria: %d proven, %d open, %d contradicted; %d hold the merge.\n", rv.Proven, rv.Open, rv.Contradicted, rv.Blocked)
+		settledNote := ""
+		if rv.Done > 0 {
+			settledNote = fmt.Sprintf(", %d already done", rv.Done)
+		}
+		fmt.Fprintf(&b, "Criteria: %d proven, %d open, %d contradicted%s; %d hold the merge.\n", rv.Proven, rv.Open, rv.Contradicted, settledNote, rv.Blocked)
 	case store.ReviewFailed, store.ReviewSkipped:
 		// The reason may name a model or a rate; a private repository only reads it.
 		if private && rv.Reason != "" {
@@ -355,10 +376,55 @@ func renderReviewBody(rv store.PRReview, private, overridden bool, link string) 
 			fmt.Fprintf(&b, "| %s | %s%s | %s |\n", i.Ref, i.Verdict, mark, where)
 		}
 	}
+	b.WriteString(renderReviewNotes(rv.Notes, private))
 	if link != "" {
 		fmt.Fprintf(&b, "\nThe criteria and the passages are in [ghosttree](%s); you need access to the repository there to read them.\n", link)
 	} else if !private {
 		b.WriteString("\nThe details are in ghosttree.\n")
+	}
+	return b.String()
+}
+
+// renderReviewNotes is the part of the check run that the memory of the project
+// adds (REQ-849): a public repository gets entry numbers and a fixed word for
+// what happened to the test, nothing else; a private one gets titles too, except
+// for entries that come from a private session (KN-4509, KN-5676).
+func renderReviewNotes(notes []store.ReviewNote, private bool) string {
+	var regressions, anchors []store.ReviewNote
+	for _, n := range notes {
+		switch n.Kind {
+		case store.NoteRegression:
+			regressions = append(regressions, n)
+		case store.NoteAnchor:
+			anchors = append(anchors, n)
+		}
+	}
+	var b strings.Builder
+	title := func(n store.ReviewNote) string {
+		if private && n.TitleOK && n.Title != "" {
+			return ": " + mdText(n.Title)
+		}
+		return ""
+	}
+	if len(regressions) > 0 {
+		b.WriteString("\n**A test that covers a fix is changed**\n\n")
+		for _, n := range regressions {
+			if private && n.TitleOK && n.Test != "" && n.File != "" {
+				fmt.Fprintf(&b, "- KN-%d%s (%s %s in %s)\n", n.KnowledgeID, title(n), n.Change, mdCode(cut(oneLine(n.Test), 80)), mdCode(n.File))
+				continue
+			}
+			fmt.Fprintf(&b, "- KN-%d (a covering test is %s)\n", n.KnowledgeID, n.Change)
+		}
+	}
+	if len(anchors) > 0 {
+		b.WriteString("\n**Pitfalls and decisions on the files of this change**\n\n")
+		for _, n := range anchors {
+			kind := ""
+			if private {
+				kind = " " + mdText(n.Type)
+			}
+			fmt.Fprintf(&b, "- KN-%d%s%s\n", n.KnowledgeID, kind, title(n))
+		}
 	}
 	return b.String()
 }

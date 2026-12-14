@@ -21,6 +21,11 @@ Give each criterion exactly one verdict:
 - "contradicted": the diff does the opposite of the criterion or removes what
   it relies on. where and quote name the passage of the diff, note says why.
 
+A criterion whose state in the scope is "met" or "waived" is settled in ghosttree
+already. Do not judge it as proven or open. Give it a verdict only if the diff
+UNDOES it (removes what it relies on): then "contradicted" with where and quote.
+Otherwise leave it out of your answer.
+
 Be strict with "proven": a criterion that asks for a test needs a test in the
 diff, one that asks for behaviour needs the code that does it. Prefer "open"
 over a weak "proven". Use only the references AC-n.m that stand in the scope;

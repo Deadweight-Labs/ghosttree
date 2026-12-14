@@ -166,9 +166,10 @@ func (a *assembler) reviewScopeText() string {
 	if len(items) == 0 {
 		return "(the pull request touches no request)"
 	}
+	open := items
 	var b strings.Builder
 	last := int64(0)
-	for _, i := range items {
+	for _, i := range open {
 		if i.RequestID != last {
 			if last != 0 {
 				b.WriteString("</request>\n")

@@ -37,7 +37,7 @@ type pullGateForm struct {
 }
 
 var gateVerdictKeys = map[string]string{
-	store.VerdictProven: "pulls.gate.v.proven", store.VerdictOpen: "pulls.gate.v.open", store.VerdictContradicted: "pulls.gate.v.contradicted",
+	store.VerdictProven: "pulls.gate.v.proven", store.VerdictOpen: "pulls.gate.v.open", store.VerdictContradicted: "pulls.gate.v.contradicted", store.VerdictDone: "pulls.gate.v.done",
 }
 
 var gateNoteKeys = map[string]string{
