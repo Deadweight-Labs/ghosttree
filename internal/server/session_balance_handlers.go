@@ -45,8 +45,8 @@ type balanceJSON struct {
 	Commits   []balanceRef       `json:"commits"`
 	Work      []balanceWorkJSON  `json:"work"`
 	Activity  []balanceActivityJ `json:"activity"`
-	// ActivityTotal counts all ledger rows of the session; Activity keeps the newest.
-	ActivityTotal int `json:"activity_total"`
+	// ActivityCut: the list of ledger rows keeps the newest visible ones only.
+	ActivityCut bool `json:"truncated"`
 	// Narrative is the only told part: at most one short sentence per work assignment.
 	Narrative []balanceNarrativeJSON `json:"narrative"`
 }
@@ -94,7 +94,7 @@ func (a *api) sessionBalance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := balanceJSON{
-		Outcome: b.Outcome(), Empty: b.Empty(), ActivityTotal: b.ActivityTotal,
+		Outcome: pa.Outcome(sess, b), Empty: b.Empty(), ActivityCut: b.ActivityCut,
 		Knowledge: []balanceRef{}, Criteria: []balanceRef{}, Requests: []balanceRef{}, Ideas: []balanceRef{}, Pains: []balanceRef{}, Commits: []balanceRef{},
 		Work: []balanceWorkJSON{}, Activity: []balanceActivityJ{}, Narrative: []balanceNarrativeJSON{},
 	}
@@ -128,7 +128,7 @@ func (a *api) sessionBalance(w http.ResponseWriter, r *http.Request) {
 	out.Counts = map[string]int{
 		"knowledge": len(out.Knowledge), "criteria": len(out.Criteria), "requests": len(out.Requests),
 		"ideas": len(out.Ideas), "pains": len(out.Pains), "commits": len(out.Commits),
-		"work": len(out.Work), "activity": out.ActivityTotal,
+		"work": len(out.Work), "activity": len(out.Activity),
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -139,20 +139,41 @@ type outcomeCountJSON struct {
 	Count   int    `json:"count"`
 }
 
+type outcomesJSON struct {
+	Counts []outcomeCountJSON `json:"counts"`
+	// Truncated: more sessions matched than the call looks at (the newest come first).
+	Truncated bool `json:"truncated"`
+	Days      int  `json:"days"`
+	Limit     int  `json:"limit"`
+}
+
+const (
+	outcomeDaysDefault, outcomeDaysMax   = 30, 365
+	outcomeLimitDefault, outcomeLimitMax = 200, 500
+)
+
 // sessionOutcomes answers how many finished sessions ended with which derived
 // outcome, grouped by harness. The outcome is a signal over rows, not a verdict.
+// It looks at the sessions of the last days only (days, default 30) and at most
+// limit of them (default 200), newest first; name the project when you can.
 func (a *api) sessionOutcomes(w http.ResponseWriter, r *http.Request) {
 	project := scope.NormalizeRemote(r.URL.Query().Get("project"))
 	pa := a.access(r)
-	counts, err := a.st.SessionOutcomeCounts(pa, store.SessionFilter{Project: project, Harness: r.URL.Query().Get("harness"), LiveWithin: 30 * time.Minute})
+	// The access is asked on every path, an error included.
+	defer pa.Filtered()
+	days := min(max(intParam(r, "days", outcomeDaysDefault), 1), outcomeDaysMax)
+	limit := min(max(intParam(r, "limit", outcomeLimitDefault), 1), outcomeLimitMax)
+	counts, cut, err := a.st.SessionOutcomeCounts(pa, store.SessionFilter{
+		Project: project, Harness: r.URL.Query().Get("harness"), LiveWithin: 30 * time.Minute,
+		Since: time.Now().UTC().AddDate(0, 0, -days),
+	}, limit)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	pa.Filtered()
-	out := make([]outcomeCountJSON, 0, len(counts))
+	out := outcomesJSON{Counts: make([]outcomeCountJSON, 0, len(counts)), Truncated: cut, Days: days, Limit: limit}
 	for _, c := range counts {
-		out = append(out, outcomeCountJSON{Harness: c.Harness, Outcome: c.Outcome, Count: c.Count})
+		out.Counts = append(out.Counts, outcomeCountJSON{Harness: c.Harness, Outcome: c.Outcome, Count: c.Count})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

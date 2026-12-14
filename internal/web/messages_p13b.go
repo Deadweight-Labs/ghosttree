@@ -33,6 +33,7 @@ func init() {
 		"sessions.side.outcome":          {"Where it stands", "Stand"},
 		"sessions.outcome.open":          {"Work left open", "Arbeit offen geblieben"},
 		"sessions.outcome.changed":       {"Changed something", "Hat etwas verändert"},
+		"sessions.outcome.unknown":       {"Not assessable", "Nicht beurteilbar"},
 		"sessions.outcome.empty":         {"Changed nothing", "Nichts verändert"},
 		"sessions.ev.commits":            {"made %d commits", "hat %d Commits gemacht"},
 		"sessions.ev.commits_one":        {"made 1 commit", "hat 1 Commit gemacht"},

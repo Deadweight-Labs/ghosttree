@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -88,7 +89,6 @@ func TestSessionBalanceListsTheRowsBehindEachNumber(t *testing.T) {
 	if b.Outcome() != OutcomeChanged {
 		t.Errorf("outcome = %q", b.Outcome())
 	}
-	assertOutcomeAgrees(t, f, OutcomeChanged)
 }
 
 // Work left active or paused makes the outcome "open", whatever else was done;
@@ -102,7 +102,6 @@ func TestSessionOutcomeIsOpenWhileWorkIsLeft(t *testing.T) {
 	if got := f.balance(t).Outcome(); got != OutcomeOpen {
 		t.Fatalf("active work: outcome %q", got)
 	}
-	assertOutcomeAgrees(t, f, OutcomeOpen)
 	if _, err := f.st.FinishRequestWork(w.ID, "paused", "Derived handover (written by a ghosttree workflow, not by the agent): x.\nRecorded: nothing in the ledger.\nSummary (small model, derived, may be wrong): Worked on T, one criterion left.", "workflow:test"); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +112,6 @@ func TestSessionOutcomeIsOpenWhileWorkIsLeft(t *testing.T) {
 	if len(b.Narrative) != 1 || !b.Narrative[0].Derived || b.Narrative[0].Text != "Worked on T, one criterion left." {
 		t.Errorf("only the sentence of the model is told, marked derived: %+v", b.Narrative)
 	}
-	assertOutcomeAgrees(t, f, OutcomeOpen)
 	if _, err := f.st.db.Exec(`UPDATE request_work SET state='completed' WHERE id=?`, w.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -141,20 +139,13 @@ func TestSessionBalanceNarrativeIsOneShortPassage(t *testing.T) {
 
 // Rows the viewer cannot read stay out of the counts: a private session of
 // another account has no balance for a member at all, and its owner sees it.
-func TestSessionBalanceFollowsTheVisibilityOfTheSession(t *testing.T) {
+func TestSessionOutcomeCountsFollowTheVisibilityOfTheSession(t *testing.T) {
 	f := newVisFixture(t)
-	if _, err := f.st.db.Exec(`INSERT INTO session_commits(session_id,project,sha,source,recorded_at) VALUES(?,?,?,'reported',?)`, f.b.ID, roleProject, "fedcba9876543210", tsz); err != nil {
-		t.Fatal(err)
-	}
-	mia, rex := viewer(f.st, "person:3", "mia"), viewer(f.st, "person:4", "rex")
+	rex := viewer(f.st, "person:4", "rex")
 	if rex.CanSeeSessionMeta(f.b) {
 		t.Fatal("a private session of mia must not show for rex")
 	}
-	b, err := mia.SessionBalance(f.b)
-	if err != nil || len(b.Commits) != 1 {
-		t.Fatalf("owner: %+v %v", b, err)
-	}
-	counts, err := f.st.SessionOutcomeCounts(rex, SessionFilter{Project: roleProject})
+	counts, _, err := f.st.SessionOutcomeCounts(rex, SessionFilter{Project: roleProject}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,6 +155,81 @@ func TestSessionBalanceFollowsTheVisibilityOfTheSession(t *testing.T) {
 	}
 	if total != 3 { // c, d (shared with rex) and e (his own); a and b are private to others
 		t.Errorf("rex counts %d sessions: %+v", total, counts)
+	}
+}
+
+// The count of the outcomes is the outcome of the balance the viewer gets, with
+// the same rights: a shared session whose only work is on a request held back
+// from the viewer is "empty" for them (not "open"), and still "open" for the
+// one who may read the request. The count and the balance agree for both.
+func TestSessionOutcomeCountsAgreeWithTheBalanceWhenRowsAreHidden(t *testing.T) {
+	f := newVisFixture(t)
+	// mia's private session b has produced a held request; rex's shared session c works on it.
+	res, err := f.st.db.Exec(`INSERT INTO requests(type,title,description,state,project,origin,person,session_ref,created_at,updated_at)
+		VALUES('feature','held','d','open',?,'distilled','',?,?,?)`, roleProject, "session:"+strconv.FormatInt(f.b.ID, 10), tsz, tsz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rid, _ := res.LastInsertId()
+	if _, err := f.st.db.Exec(`INSERT INTO request_work(request_id,session_id,role,state,started_at) VALUES(?,?,'primary','active',?)`, rid, f.c.ID, tsz); err != nil {
+		t.Fatal(err)
+	}
+	// Commits of the shared session are readable for members; a guest of the project has the transcript of d only.
+	want := map[string]string{"person:3": OutcomeOpen, "person:2": OutcomeEmpty, "person:4": OutcomeEmpty}
+	for who, outcome := range want {
+		pa := viewer(f.st, who, who)
+		b, err := pa.SessionBalance(f.c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := pa.Outcome(f.c, b); got != outcome {
+			t.Errorf("%s: balance outcome %q, want %q", who, got, outcome)
+		}
+		counts, _, err := f.st.SessionOutcomeCounts(pa, SessionFilter{Project: roleProject}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		open := 0
+		for _, c := range counts {
+			if c.Outcome == OutcomeOpen {
+				open += c.Count
+			}
+		}
+		if (outcome == OutcomeOpen) != (open == 1) || (outcome != OutcomeOpen && open != 0) {
+			t.Errorf("%s: %d sessions counted open (%+v), the balance says %q", who, open, counts, outcome)
+		}
+	}
+}
+
+// Without the right to read the transcript the commits are hidden, so an empty
+// balance is "unknown", never "empty".
+func TestOutcomeIsUnknownWithoutTheRightToReadTheTranscript(t *testing.T) {
+	f := newVisFixture(t)
+	nora := viewer(f.st, "person:6", "nora")
+	if nora.CanSeeTranscript(f.d) {
+		t.Skip("a stranger reads the transcript here")
+	}
+	if got := nora.Outcome(f.d, SessionBalance{}); got != OutcomeUnknown {
+		t.Errorf("outcome = %q, want unknown", got)
+	}
+	robin := viewer(f.st, "person:1", "robin")
+	if got := robin.Outcome(f.c, SessionBalance{}); got != OutcomeEmpty {
+		t.Errorf("outcome with the right = %q, want empty", got)
+	}
+}
+
+// The ledger rows of a balance are cut after the filter and only say that they
+// were cut, never how many rows were left out.
+func TestSessionBalanceActivityIsCutWithoutCountingHiddenRows(t *testing.T) {
+	f := newBalanceFixture(t, "chatty")
+	for i := 0; i < balanceActivityMax+5; i++ {
+		if _, err := f.st.db.Exec(`INSERT INTO request_activity(request_id,kind,created_at,session_id) VALUES(?,'note',?,?)`, f.request, tsz, f.sess.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := f.balance(t)
+	if len(b.Activity) != balanceActivityMax || !b.ActivityCut {
+		t.Errorf("activity %d, cut %v", len(b.Activity), b.ActivityCut)
 	}
 }
 
@@ -183,7 +249,7 @@ func TestSessionOutcomeCountsGroupByHarness(t *testing.T) {
 	if _, err := st.db.Exec(`UPDATE sessions SET last_seen_at='2026-01-01T00:00:00Z' WHERE external_id IN ('c1','x1')`); err != nil {
 		t.Fatal(err)
 	}
-	counts, err := st.SessionOutcomeCounts(viewer(st, "person:1", "robin"), SessionFilter{LiveWithin: 30 * time.Minute})
+	counts, _, err := st.SessionOutcomeCounts(viewer(st, "person:1", "robin"), SessionFilter{LiveWithin: 30 * time.Minute}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,13 +259,5 @@ func TestSessionOutcomeCountsGroupByHarness(t *testing.T) {
 	}
 	if got["claude-code/empty"] != 1 || got["codex/empty"] != 1 || len(got) != 2 {
 		t.Errorf("counts = %v", got)
-	}
-}
-
-func assertOutcomeAgrees(t *testing.T, f balanceFixture, want string) {
-	t.Helper()
-	got, err := f.st.sessionOutcome(f.sess, instanceOwnerID(f.st.db))
-	if err != nil || got != want {
-		t.Errorf("query outcome = %q %v, balance says %q", got, err, want)
 	}
 }

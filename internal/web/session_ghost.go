@@ -216,7 +216,9 @@ func (a *app) ghostView(l lang, pa *store.ProjectAccess, sess, view store.Sessio
 	}
 	bal, berr := pa.SessionBalance(sess)
 	if berr == nil {
-		switch bal.Outcome() {
+		switch pa.Outcome(sess, bal) {
+		case store.OutcomeUnknown:
+			g.Outcome = l.msg("sessions.outcome.unknown")
 		case store.OutcomeOpen:
 			g.Outcome = l.msg("sessions.outcome.open")
 		case store.OutcomeChanged:

@@ -23,6 +23,10 @@ const (
 	OutcomeChanged = "changed"
 	// OutcomeEmpty: nothing in ledger, knowledge or git points at the session.
 	OutcomeEmpty = "empty"
+	// OutcomeUnknown: the viewer may not read the transcript, so the commits are
+	// hidden from them and "empty" would not be true. It depends on the viewer's
+	// right only, never on a hidden row.
+	OutcomeUnknown = "unknown"
 )
 
 // balanceActivityMax bounds the list of ledger activity rows of a balance.
@@ -63,19 +67,19 @@ type BalanceNarrative struct {
 }
 
 // SessionBalance is what a session changed. Each count is the length of the list
-// beside it, except ActivityTotal, which counts all rows of which the list keeps
-// the newest balanceActivityMax.
+// beside it. Activity keeps the newest balanceActivityMax visible rows;
+// ActivityCut says the list was cut, without telling how many rows were left out.
 type SessionBalance struct {
-	Knowledge     []SessionKnowledgeEntry
-	Criteria      []SessionCriterion
-	Requests      []SessionRequest
-	Ideas         []SessionIdea
-	Pains         []SessionPain
-	Work          []BalanceWork
-	Activity      []BalanceActivity
-	ActivityTotal int
-	Commits       []SessionCommitRow
-	Narrative     []BalanceNarrative
+	Knowledge   []SessionKnowledgeEntry
+	Criteria    []SessionCriterion
+	Requests    []SessionRequest
+	Ideas       []SessionIdea
+	Pains       []SessionPain
+	Work        []BalanceWork
+	Activity    []BalanceActivity
+	ActivityCut bool
+	Commits     []SessionCommitRow
+	Narrative   []BalanceNarrative
 }
 
 // Facts is how many rows the session left that count as a change: knowledge,
@@ -147,10 +151,7 @@ func (s *Store) SessionBalanceRaw(sess Session) (SessionBalance, error) {
 		return b, err
 	}
 
-	if err := s.db.QueryRowContext(s.ctx(), `SELECT COUNT(*) FROM request_activity WHERE session_id=?`, sess.ID).Scan(&b.ActivityTotal); err != nil {
-		return b, err
-	}
-	rows, err = s.db.QueryContext(s.ctx(), `SELECT id, request_id, kind, created_at FROM request_activity WHERE session_id=? ORDER BY id DESC LIMIT ?`, sess.ID, balanceActivityMax)
+	rows, err = s.db.QueryContext(s.ctx(), `SELECT id, request_id, kind, created_at FROM request_activity WHERE session_id=? ORDER BY id DESC`, sess.ID)
 	if err != nil {
 		return b, err
 	}
@@ -261,6 +262,10 @@ func (a *ProjectAccess) SessionBalance(sess Session) (SessionBalance, error) {
 			b.Work = append(b.Work, w)
 		}
 	}
+	// The narrative hangs on the right to read its request only. The session is
+	// already visible to the viewer, and the sentence is what the work of the
+	// session on that request says; the transcript is not quoted in it, and a
+	// private session gets no model sentence (writeHandover).
 	for _, n := range raw.Narrative {
 		if readable(n.RequestID) {
 			b.Narrative = append(b.Narrative, n)
@@ -271,17 +276,27 @@ func (a *ProjectAccess) SessionBalance(sess Session) (SessionBalance, error) {
 			b.Activity = append(b.Activity, act)
 		}
 	}
-	// The total of the viewer is what the visible rows add up to when the list
-	// was not cut; for a cut list the raw total is only used when nothing was hidden.
-	b.ActivityTotal = len(b.Activity)
-	if len(raw.Activity) == balanceActivityMax && len(b.Activity) == len(raw.Activity) {
-		b.ActivityTotal = raw.ActivityTotal
+	// Only visible rows are cut and counted: the cut is made after the filter, so
+	// neither a count nor the flag depends on rows the viewer cannot read.
+	if len(b.Activity) > balanceActivityMax {
+		b.Activity, b.ActivityCut = b.Activity[:balanceActivityMax], true
 	}
 	if a.CanSeeTranscript(sess) {
 		b.Commits = raw.Commits
 	}
 	sort.SliceStable(b.Work, func(i, j int) bool { return b.Work[i].WorkID < b.Work[j].WorkID })
 	return b, nil
+}
+
+// Outcome is the outcome of the balance for this viewer. Without the right to
+// read the transcript the commits are hidden, so an empty balance is "unknown"
+// and not "empty".
+func (a *ProjectAccess) Outcome(sess Session, b SessionBalance) string {
+	o := b.Outcome()
+	if o == OutcomeEmpty && !a.CanSeeTranscript(sess) {
+		return OutcomeUnknown
+	}
+	return o
 }
 
 // OutcomeCount is how many sessions of a harness ended with an outcome.
@@ -294,16 +309,16 @@ type OutcomeCount struct {
 // SessionOutcomeCounts answers "how many sessions ended with which outcome",
 // grouped by harness, over the sessions the viewer may see that are over (the
 // filter's LiveWithin decides what still runs; the sessions that run have no
-// outcome yet). It reads facts that do not depend on the viewer's right to
-// open the rows: the viewer sees the session, so only that it left rows is
-// told, never which.
-func (s *Store) SessionOutcomeCounts(pa *ProjectAccess, f SessionFilter) ([]OutcomeCount, error) {
+// outcome yet). Each outcome is that of the balance the viewer gets for the
+// session, with exactly its rights: no count tells of a row the viewer cannot
+// read. At most limit sessions, the newest first; cut says there were more.
+func (s *Store) SessionOutcomeCounts(pa *ProjectAccess, f SessionFilter, limit int) (counts []OutcomeCount, cut bool, err error) {
 	if s.reader != nil {
-		return s.reader.SessionOutcomeCounts(pa, f)
+		return s.reader.SessionOutcomeCounts(pa, f, limit)
 	}
 	all, err := s.allSessions()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var kept []Session
 	for _, sess := range all {
@@ -315,59 +330,25 @@ func (s *Store) SessionOutcomeCounts(pa *ProjectAccess, f SessionFilter) ([]Outc
 		f.State = "closed"
 		kept, _, _ = s.splitByState(kept, f)
 	}
-	owner := instanceOwnerID(s.db)
-	counts := map[[2]string]int{}
+	if limit > 0 && len(kept) > limit {
+		kept, cut = kept[:limit], true
+	}
+	n := map[[2]string]int{}
 	for _, sess := range kept {
-		kind, err := s.sessionOutcome(sess, owner)
+		b, err := pa.SessionBalance(sess)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		counts[[2]string{sess.Harness, kind}]++
+		n[[2]string{sess.Harness, pa.Outcome(sess, b)}]++
 	}
-	var out []OutcomeCount
-	for k, n := range counts {
-		out = append(out, OutcomeCount{Harness: k[0], Outcome: k[1], Count: n})
+	for k, c := range n {
+		counts = append(counts, OutcomeCount{Harness: k[0], Outcome: k[1], Count: c})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Harness != out[j].Harness {
-			return out[i].Harness < out[j].Harness
+	sort.Slice(counts, func(i, j int) bool {
+		if counts[i].Harness != counts[j].Harness {
+			return counts[i].Harness < counts[j].Harness
 		}
-		return out[i].Outcome < out[j].Outcome
+		return counts[i].Outcome < counts[j].Outcome
 	})
-	return out, nil
-}
-
-// sessionOutcome is Outcome of the balance of the session, asked as one query of
-// EXISTS tests instead of reading the rows. Both must agree; the test
-// TestSessionOutcomeAgreesWithBalance holds them to it.
-func (s *Store) sessionOutcome(sess Session, owner int64) (string, error) {
-	stamp := `(ea.session_id=? OR (ea.session_ref<>'' AND ea.session_ref=? AND ea.session_id IS NULL AND ea.account_id=?))`
-	acc := effectiveOwner(sess.AccountID, owner)
-	var open, changed int
-	err := s.db.QueryRowContext(s.ctx(), `SELECT
-		EXISTS(SELECT 1 FROM request_work WHERE session_id=? AND state IN ('active','paused')),
-		EXISTS(SELECT 1 FROM entry_actors ea JOIN request_criteria c ON c.id=ea.entry_id
-			WHERE ea.kind='criterion' AND c.state IN ('met','waived') AND `+stamp+`)
-		OR EXISTS(SELECT 1 FROM entry_actors ea JOIN knowledge k ON k.id=ea.entry_id WHERE ea.kind='knowledge' AND `+stamp+`)
-		OR EXISTS(SELECT 1 FROM entry_actors ea JOIN requests r ON r.id=ea.entry_id WHERE ea.kind='request' AND `+stamp+`)
-		OR EXISTS(SELECT 1 FROM entry_actors ea JOIN ideas i ON i.id=ea.entry_id WHERE ea.kind='idea' AND `+stamp+`)
-		OR EXISTS(SELECT 1 FROM entry_actors ea JOIN pains p ON p.id=ea.entry_id WHERE ea.kind='pain' AND `+stamp+`)
-		OR EXISTS(SELECT 1 FROM session_commits WHERE session_id=?)`,
-		sess.ID,
-		sess.ID, sess.ExternalID, acc,
-		sess.ID, sess.ExternalID, acc,
-		sess.ID, sess.ExternalID, acc,
-		sess.ID, sess.ExternalID, acc,
-		sess.ID, sess.ExternalID, acc,
-		sess.ID).Scan(&open, &changed)
-	if err != nil {
-		return "", err
-	}
-	switch {
-	case open == 1:
-		return OutcomeOpen, nil
-	case changed == 1:
-		return OutcomeChanged, nil
-	}
-	return OutcomeEmpty, nil
+	return counts, cut, nil
 }
