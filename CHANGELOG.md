@@ -190,7 +190,7 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   sees the old reason. After Edit or Write on a file without a description the
   hook offers both ways. The file list is reported at session start by a
   checkout of the default branch (at most every six hours) or by
-  `ctx ghost status --report`; the gardener writes nothing of it. A merge into the default branch now makes the
+  `ctx ghost status --report`, only from a checkout whose branch is origin's default; a pattern that covers a fifth of the files or more is for a lead, and guests see the totals only. A merge into the default branch now makes the
   gardener due a few minutes later, at most every half hour, so it describes
   what the merge changed without waiting for the night; the schedule and the
   runner (`ctx garden run-due`) stay as they are.

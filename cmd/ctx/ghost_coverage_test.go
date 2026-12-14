@@ -52,6 +52,7 @@ func TestGhostStatusAndExemptWorkEndToEnd(t *testing.T) {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
+	makeDefaultBranch(t, repo)
 	t.Chdir(repo)
 
 	run := func(args ...string) (int, string) {

@@ -1,6 +1,7 @@
 package ghost
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -190,5 +191,26 @@ func TestAnEmptyDescriptionIsNoDescription(t *testing.T) {
 	})
 	if got["a.go"].State != StateMissing {
 		t.Errorf("a blank description counts as described: %+v", got["a.go"])
+	}
+}
+
+func TestCleanPathIsOneCheckForEveryWayIn(t *testing.T) {
+	for _, bad := range []string{"", "..", "a/../b", "../x", "a/./b", "a//b", ".ghosttree", ".ghosttree/tree/a.md", "a\\b", "a\x00b", "a\nb", strings.Repeat("a", MaxPatternLen+1)} {
+		if got, err := CleanPath(bad, MaxPatternLen); err == nil {
+			t.Errorf("CleanPath(%q) = %q, want an error", bad, got)
+		}
+	}
+	for in, want := range map[string]string{"/a/b/": "a/b", " cmd/*.go ": "cmd/*.go", "**/testdata/**": "**/testdata/**", "a..b/c": "a..b/c"} {
+		if got, err := CleanPath(in, MaxPatternLen); err != nil || got != want {
+			t.Errorf("CleanPath(%q) = %q %v, want %q", in, got, err, want)
+		}
+	}
+	for _, broad := range []string{"**", "*", "**/*", "*/**", ".", "/"} {
+		if !IsBroadPattern(broad) {
+			t.Errorf("%q names every file", broad)
+		}
+	}
+	if IsBroadPattern("*.go") || IsBroadPattern("a/**") {
+		t.Error("a pattern with a name is not broad")
 	}
 }

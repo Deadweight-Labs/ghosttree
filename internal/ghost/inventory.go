@@ -2,6 +2,7 @@ package ghost
 
 import (
 	"strings"
+	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/gitsafe"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -15,7 +16,7 @@ import (
 // decided maps a path to the blob its description, its exemption or its "nothing
 // to say" was bound to; a path without an entry has nothing to drift from and
 // carries -1.
-func BuildInventory(repoRoot string, decided map[string]string) ([]store.GhostInventoryEntry, error) {
+func BuildInventory(repoRoot string, decided map[string]string, maxDiffs int, deadline time.Time) ([]store.GhostInventoryEntry, error) {
 	out, err := gitsafe.Command("-C", repoRoot, "ls-files", "-s", "-z").Output()
 	if err != nil {
 		return nil, err
@@ -24,7 +25,7 @@ func BuildInventory(repoRoot string, decided map[string]string) ([]store.GhostIn
 	for _, rec := range strings.Split(string(out), "\x00") {
 		// <mode> <blob> <stage>\t<path>
 		meta, p, ok := strings.Cut(rec, "\t")
-		if !ok || p == "" || strings.HasPrefix(p, ".ghosttree/") {
+		if !ok || p == "" || len(p) > MaxPathLen || strings.HasPrefix(p, ".ghosttree/") {
 			continue
 		}
 		fields := strings.Fields(meta)
@@ -35,9 +36,13 @@ func BuildInventory(repoRoot string, decided map[string]string) ([]store.GhostIn
 		if old := decided[p]; old != "" {
 			if old == e.GitBlob {
 				e.Drift = 0
-			} else if changed, ok := ChangedLines(repoRoot, old, e.GitBlob); ok {
-				if n := lineCountOf(repoRoot, e.GitBlob); n > 0 {
-					e.Drift = min(100, changed*100/n)
+			} else if maxDiffs > 0 && time.Now().Before(deadline) {
+				// The rest, once the budget is spent, stays -1: changed, extent unknown.
+				maxDiffs--
+				if changed, ok := ChangedLines(repoRoot, old, e.GitBlob); ok {
+					if n := lineCountOf(repoRoot, e.GitBlob); n > 0 {
+						e.Drift = min(100, changed*100/n)
+					}
 				}
 			}
 		}

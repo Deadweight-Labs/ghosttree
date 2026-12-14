@@ -376,9 +376,12 @@ type ExemptInput struct {
 }
 
 func (s *Server) handleExempt(ctx context.Context, _ *mcp.CallToolRequest, in ExemptInput) (*mcp.CallToolResult, any, error) {
-	pattern := strings.Trim(strings.TrimSpace(in.Path), "/")
-	if pattern == "" || strings.HasPrefix(pattern, ".ghosttree") || strings.Contains(pattern, "..") {
-		return nil, nil, fmt.Errorf("path must be a repository-relative file, directory or pattern")
+	pattern, err := ghost.CleanPath(in.Path, ghost.MaxPatternLen)
+	if err != nil {
+		return nil, nil, fmt.Errorf("path must be a repository-relative file, directory or pattern of at most 256 characters, without .. segments")
+	}
+	if in.Temporary && ghost.HasGlob(pattern) {
+		return nil, nil, fmt.Errorf("a temporary exemption is for one file, not a pattern")
 	}
 	if strings.TrimSpace(in.Reason) == "" {
 		return nil, nil, fmt.Errorf("a reason is required: the next agent that meets this path reads it")

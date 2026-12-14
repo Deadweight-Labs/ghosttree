@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/client"
+	"github.com/Deadweight-Labs/ghosttree/internal/collector"
 	"github.com/Deadweight-Labs/ghosttree/internal/config"
 	"github.com/Deadweight-Labs/ghosttree/internal/llmusage"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -43,6 +44,10 @@ Flags after -- go to check-knowledge unchanged (for example --mode agent
 // gardenUSDEpsilon is less than any budget anybody sets: a rest below it is
 // spent.
 const gardenUSDEpsilon = 0.005
+
+// reportAfterMergeRun reports the file list of the checkout a merge run worked
+// in. Set by cmdGardenRunDue; nil in tests that do not talk to a server.
+var reportAfterMergeRun func(project, dir string, stdout io.Writer)
 
 // gardenDueClient is what run-due needs of the server.
 type gardenDueClient interface {
@@ -100,6 +105,13 @@ func cmdGardenRunDue(args []string, stdout io.Writer) int {
 		full = append(full, "--state-file", path, "--force") // run-due only starts what the switch allows
 		return cmdGardenWith(append(full, pass...), stdout, ai)
 	}
+	reportAfterMergeRun = func(project, dir string, out io.Writer) {
+		gc := collector.ResolveGitContext(dir)
+		if _, err := reportGhostInventory(client.New(sc), project, dir, gc.Branch); err != nil {
+			fmt.Fprintf(out, "%s: file list for the coverage not reported: %v\n", project, err)
+		}
+	}
+	defer func() { reportAfterMergeRun = nil }()
 	return runGardenDue(client.New(sc), *reposDir, *outDir, spend, run, stdout)
 }
 
@@ -171,6 +183,11 @@ func runGardenDue(c gardenDueClient, reposDir, outDir string, spend gardenSpend,
 				return 1
 			}
 			code := run(args, start.AI)
+			if code == 0 && job.Cause == store.GardenCauseMerge && reportAfterMergeRun != nil {
+				// The checkout of the merge run is the default branch as it is now:
+				// its file list is what the coverage counts against.
+				reportAfterMergeRun(project, dir, stdout)
+			}
 			after, err := spend()
 			if err != nil {
 				_ = c.FinishGardenRun(id, "failed", 0, "state file unreadable after the run; cost unknown")

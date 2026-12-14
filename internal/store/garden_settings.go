@@ -785,6 +785,13 @@ func (s *Store) FinishGardenRun(accountPrincipal string, runID int64, state stri
 	if _, err := tx.Exec(`UPDATE garden_runs SET finished_at=?, state=?, proposals=?, cost_usd=?, note=? WHERE id=?`, ts, state, proposals, costUSD, note, runID); err != nil {
 		return err
 	}
+	// A wish is done when the run that took it is done. A failed run gives it
+	// back, so the next due check asks again; a run a budget stopped keeps it.
+	if state == "failed" {
+		if _, err := tx.Exec(`UPDATE garden_merge_wishes SET taken_at='' WHERE project=? AND taken_at=?`, project, started); err != nil {
+			return err
+		}
+	}
 	// The workflow run of the same run ends with it. The note is the runner's
 	// own line, not model text; it stays as the reason of a failed run only.
 	reason := ""

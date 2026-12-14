@@ -151,3 +151,24 @@ func TestRunDueNarrowsAMergeJobToTheDescriptions(t *testing.T) {
 		}
 	}
 }
+
+// A merge run reports the file list of its checkout; a scheduled run does not.
+func TestRunDueReportsTheFileListAfterAMergeRun(t *testing.T) {
+	dir := t.TempDir()
+	for _, p := range []string{"acme/a", "acme/b"} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := &fakeDue{finished: map[int64]string{}, costs: map[int64]float64{}, jobs: []store.GardenJob{
+		{OrgID: 1, Slug: "acme", Projects: []string{"github.com/acme/a"}, BudgetRun: 3, BudgetMon: 90, Cause: store.GardenCauseMerge},
+		{OrgID: 1, Slug: "acme", Projects: []string{"github.com/acme/b"}, BudgetRun: 3, BudgetMon: 90},
+	}}
+	var reported []string
+	reportAfterMergeRun = func(project, _ string, _ io.Writer) { reported = append(reported, project) }
+	t.Cleanup(func() { reportAfterMergeRun = nil })
+	runGardenDue(f, dir, "", func() (int64, error) { return 0, nil }, func([]string, *store.GardenAI) int { return 0 }, io.Discard)
+	if len(reported) != 1 || reported[0] != "github.com/acme/a" {
+		t.Fatalf("reported = %v", reported)
+	}
+}

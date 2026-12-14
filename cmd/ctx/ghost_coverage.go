@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -47,10 +48,30 @@ func ghostRepo(stdout io.Writer) (*client.Client, collector.GitContext, bool) {
 	return client.New(cfg), gitCtx, true
 }
 
+var errNotDefaultBranch = errors.New("the file list comes from a checkout of the default branch (origin/HEAD); this one is on another branch or has no origin/HEAD")
+
+const (
+	// inventoryMaxDiffs and inventoryBudget bound one report: files beyond them
+	// carry "changed, extent unknown" instead of a measured drift.
+	inventoryMaxDiffs = 300
+	inventoryBudget   = 10 * time.Second
+)
+
+// onDefaultBranch: the checkout is on what origin/HEAD names. Without one the
+// default is unknown, and an unknown branch never replaces the project's list.
+func onDefaultBranch(root, branch string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return branch != "" && collector.DefaultBaseRef(ctx, root) != "" && collector.IsDefaultBranch(ctx, root, branch)
+}
+
 // reportGhostInventory sends the tracked files of the checkout with the version
 // each decision was made on. Best effort for callers that are not the command
 // itself: the coverage is an account of what is there, never a gate.
 func reportGhostInventory(c *client.Client, project, root, branch string) (int, error) {
+	if !onDefaultBranch(root, branch) {
+		return 0, errNotDefaultBranch
+	}
 	decided := map[string]string{}
 	ghosts, err := c.GhostTree(project, "")
 	if err != nil {
@@ -75,7 +96,7 @@ func reportGhostInventory(c *client.Client, project, root, branch string) (int, 
 			}
 		}
 	}
-	entries, err := ghost.BuildInventory(root, decided)
+	entries, err := ghost.BuildInventory(root, decided, inventoryMaxDiffs, time.Now().Add(inventoryBudget))
 	if err != nil {
 		return 0, err
 	}
@@ -92,28 +113,44 @@ const inventoryEvery = 6 * time.Hour
 // branch never replaces the list of the project. Never fatal, like the rest of
 // the projection.
 func reportInventoryIfDue(c *client.Client, gitCtx collector.GitContext) {
-	dir, err := hookStateDir()
-	if err != nil {
+	if !onDefaultBranch(gitCtx.Root, gitCtx.Branch) {
 		return
 	}
-	stamp := filepath.Join(dir, "inventory", sanitizeStamp(gitCtx.Project)+".stamp")
+	stamp := inventoryStamp(gitCtx.Project)
+	if stamp == "" {
+		return
+	}
 	if fi, err := os.Stat(stamp); err == nil && time.Since(fi.ModTime()) < inventoryEvery {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if base := collector.DefaultBaseRef(ctx, gitCtx.Root); base == "" || !collector.IsDefaultBranch(ctx, gitCtx.Root, gitCtx.Branch) {
-		if cov, err := c.GhostCoverage(gitCtx.Project, "", ""); err != nil || cov.Inventory {
-			return
-		}
-	}
+	// The stamp is written whether the report worked or not: a server that
+	// refuses it must not be asked again at every session start. A failure is
+	// kept in the stamp, and ctx ghost status tells of it once.
+	note := ""
 	if _, err := reportGhostInventory(c, gitCtx.Project, gitCtx.Root, gitCtx.Branch); err != nil {
-		return
+		note = err.Error()
 	}
 	if os.MkdirAll(filepath.Dir(stamp), 0o700) == nil {
-		_ = os.WriteFile(stamp, nil, 0o600)
-		_ = os.Chtimes(stamp, time.Now(), time.Now())
+		_ = os.WriteFile(stamp, []byte(note), 0o600)
 	}
+}
+
+func inventoryStamp(project string) string {
+	dir, err := hookStateDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "inventory", sanitizeStamp(project)+".stamp")
+}
+
+// lastInventoryFailure is what the last automatic report ended with, "" when it worked.
+func lastInventoryFailure(project string) string {
+	if stamp := inventoryStamp(project); stamp != "" {
+		if b, err := os.ReadFile(stamp); err == nil {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	return ""
 }
 
 func sanitizeStamp(project string) string {
@@ -153,6 +190,9 @@ func ghostStatus(args []string, stdout io.Writer) int {
 		return 1
 	}
 	printCoverage(stdout, cov)
+	if msg := lastInventoryFailure(gitCtx.Project); msg != "" && !*report {
+		fmt.Fprintf(stdout, "\nDie letzte automatische Meldung der Dateiliste ist fehlgeschlagen: %s\n", msg)
+	}
 	return 0
 }
 
@@ -261,11 +301,10 @@ func ghostExempt(args []string, stdout io.Writer) int {
 	if !ok {
 		return 1
 	}
-	pattern := filepath.ToSlash(fs.Arg(0))
-	if filepath.IsAbs(pattern) {
-		if r, err := filepath.Rel(gitCtx.Root, pattern); err == nil {
-			pattern = filepath.ToSlash(r)
-		}
+	pattern, err := ghost.CleanPath(repoRelative(gitCtx.Root, fs.Arg(0)), ghost.MaxPatternLen)
+	if err != nil {
+		fmt.Fprintf(stdout, "%q ist kein Pfad oder Muster im Repository (relativ, ohne ..)\n", fs.Arg(0))
+		return 2
 	}
 	in := ghost.ExemptionRequest{Project: gitCtx.Project, Pattern: pattern, Kind: store.ExemptPermanent, Reason: *reason}
 	if *temporary {
@@ -295,6 +334,28 @@ func ghostExempt(args []string, stdout io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "ausgenommen (%s): %s — Nr. %d\n", in.Kind, pattern, id)
 	return 0
+}
+
+// repoRelative turns what was typed into a path relative to the repository
+// root: a file or directory named relative to the working directory, or an
+// absolute one, is resolved; a glob stays as typed, it is meant for the root.
+func repoRelative(root, typed string) string {
+	typed = filepath.ToSlash(typed)
+	if ghost.HasGlob(typed) {
+		return typed
+	}
+	abs := typed
+	if !filepath.IsAbs(abs) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return typed
+		}
+		abs = filepath.Join(cwd, filepath.FromSlash(typed))
+	}
+	if rel, err := filepath.Rel(root, abs); err == nil && !strings.HasPrefix(rel, "..") {
+		return filepath.ToSlash(rel)
+	}
+	return typed
 }
 
 func ghostExemptions(args []string, stdout io.Writer) int {

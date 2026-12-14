@@ -43,6 +43,9 @@ type GhostExemption struct {
 	RevokedAt string `json:"revoked_at,omitempty"`
 	// Default marks a pattern copied from the built-in starting list.
 	Default bool `json:"default,omitempty"`
+	// Affected is the number of files of the last file list the pattern covers;
+	// worked out when the exemption is shown, never stored.
+	Affected int `json:"affected,omitempty"`
 }
 
 // GhostInventoryEntry is one tracked file as the last reporting checkout saw it.
@@ -66,7 +69,7 @@ type GhostInventory struct {
 
 // MaxGhostInventory bounds one snapshot; a repository above it is not one this
 // number is meant for, and the coverage says so instead of cutting silently.
-const MaxGhostInventory = 100000
+const MaxGhostInventory = 50000
 
 // PutGhostInventory replaces the snapshot of a project.
 func (s *Store) PutGhostInventory(inv GhostInventory) error {
@@ -78,6 +81,11 @@ func (s *Store) PutGhostInventory(inv GhostInventory) error {
 	}
 	if len(inv.Entries) > MaxGhostInventory {
 		return errors.New("inventory too large")
+	}
+	for _, e := range inv.Entries {
+		if len(e.Path) > 1024 {
+			return errors.New("path too long")
+		}
 	}
 	at := inv.At
 	if at == "" {
@@ -133,6 +141,23 @@ func (s *Store) GhostInventoryOf(project string) (GhostInventory, error) {
 	return inv, rows.Err()
 }
 
+// MaxGhostExemptions bounds the exemptions in force in one project; each is
+// matched against every file.
+const MaxGhostExemptions = 500
+
+// ErrTooManyExemptions: the project has MaxGhostExemptions in force already.
+var ErrTooManyExemptions = errors.New("too many exemptions in force in this project; take some back first")
+
+// GhostExemptionsSeeded says whether the starting list was copied into the project.
+func (s *Store) GhostExemptionsSeeded(project string) (bool, error) {
+	if s.reader != nil {
+		return s.reader.GhostExemptionsSeeded(project)
+	}
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM ghost_exemption_seeded WHERE project=?`, project).Scan(&n)
+	return n > 0, err
+}
+
 // AddGhostExemption records an exemption and returns its number. A permanent
 // pattern that is already in force is not added twice.
 func (s *Store) AddGhostExemption(e GhostExemption) (int64, error) {
@@ -162,6 +187,11 @@ func (s *Store) AddGhostExemption(e GhostExemption) (int64, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
+	var inForce int
+	_ = tx.QueryRow(`SELECT COUNT(*) FROM ghost_exemptions WHERE project=? AND revoked_at='' AND pattern<>?`, e.Project, e.Pattern).Scan(&inForce)
+	if inForce >= MaxGhostExemptions {
+		return 0, ErrTooManyExemptions
+	}
 	// A newer decision about the same pattern replaces the one in force; the old
 	// row stays as revoked, so the history is not lost.
 	if _, err := tx.Exec(`UPDATE ghost_exemptions SET revoked_at=? WHERE project=? AND pattern=? AND revoked_at=''`,
@@ -241,7 +271,7 @@ func (s *Store) GhostExemptionsOf(project string, withRevoked bool) ([]GhostExem
 	if !withRevoked {
 		q += ` AND revoked_at=''`
 	}
-	rows, err := s.db.Query(q+` ORDER BY id DESC`, project)
+	rows, err := s.db.Query(q+` ORDER BY id DESC LIMIT 2000`, project)
 	if err != nil {
 		return nil, err
 	}

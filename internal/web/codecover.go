@@ -64,6 +64,9 @@ func (a *app) coverageOf(remote string) (ghost.CoverageOf, bool) {
 // state is asked for, the paths of that state below the folder. Without a
 // reported file list there is nothing honest to say, so the page shows nothing.
 func (a *app) codeCoverage(r *http.Request, pa *store.ProjectAccess, view *repoView, v *repoCodeView, folder string) {
+	if pa.GateList(view.Project, store.ResGhost, true) != nil {
+		return
+	}
 	cov, ok := a.coverageOf(view.Project)
 	if !ok {
 		return

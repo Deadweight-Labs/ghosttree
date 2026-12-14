@@ -4,6 +4,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 func gitIn(t *testing.T, repo string, args ...string) {
@@ -31,7 +32,7 @@ func TestInventoryListsTrackedFilesWithBlobAndDrift(t *testing.T) {
 	gitIn(t, repo, "add", "a.go")
 	gitIn(t, repo, "commit", "-q", "-m", "two")
 
-	got, err := BuildInventory(repo, map[string]string{"a.go": old, "b.go": same})
+	got, err := BuildInventory(repo, map[string]string{"a.go": old, "b.go": same}, 100, time.Now().Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,5 +54,40 @@ func TestInventoryListsTrackedFilesWithBlobAndDrift(t *testing.T) {
 	}
 	if byPath["c.go"] != -1 {
 		t.Errorf("a file nothing was decided about has nothing to drift from: %d", byPath["c.go"])
+	}
+}
+
+// Past the cap of measured files, or the deadline, the rest is "changed, extent unknown".
+func TestInventoryStopsMeasuringAtItsBudget(t *testing.T) {
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q")
+	old := map[string]string{}
+	for _, n := range []string{"a.go", "b.go", "c.go"} {
+		old[n] = write(t, repo, n, "one\ntwo\n")
+	}
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-q", "-m", "one")
+	for _, n := range []string{"a.go", "b.go", "c.go"} {
+		write(t, repo, n, "one\ntwo\nthree\n")
+	}
+	gitIn(t, repo, "add", ".")
+	measured := func(maxDiffs int, deadline time.Time) int {
+		got, err := BuildInventory(repo, old, maxDiffs, deadline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range got {
+			if e.Drift >= 0 {
+				n++
+			}
+		}
+		return n
+	}
+	if n := measured(2, time.Now().Add(time.Minute)); n != 2 {
+		t.Errorf("a cap of two measured %d", n)
+	}
+	if n := measured(10, time.Now().Add(-time.Second)); n != 0 {
+		t.Errorf("a passed deadline measured %d", n)
 	}
 }

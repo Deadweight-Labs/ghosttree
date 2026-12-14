@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -150,5 +151,62 @@ func TestAMergeIntoTheDefaultBranchMakesTheGardenerDueSoon(t *testing.T) {
 	}
 	if jobs, _ := st.GardenDue(time.Now().UTC().Add(mergeGap + time.Minute)); len(jobs) != 0 {
 		t.Fatalf("a merge run ignored the budget: %+v", jobs)
+	}
+}
+
+func TestAProjectHoldsAtMostSoManyExemptionsAtOnce(t *testing.T) {
+	st := orgStore(t, "robin")
+	const p = "github.com/alpha/one"
+	for i := 0; i < MaxGhostExemptions; i++ {
+		if _, err := st.AddGhostExemption(GhostExemption{Project: p, Pattern: fmt.Sprintf("f%d", i), Kind: ExemptPermanent, Reason: "x"}); err != nil {
+			t.Fatalf("exemption %d: %v", i, err)
+		}
+	}
+	if _, err := st.AddGhostExemption(GhostExemption{Project: p, Pattern: "one-more", Kind: ExemptPermanent, Reason: "x"}); err != ErrTooManyExemptions {
+		t.Fatalf("the 501st: %v", err)
+	}
+	// Replacing the decision about a pattern in force is not one more.
+	if _, err := st.AddGhostExemption(GhostExemption{Project: p, Pattern: "f0", Kind: ExemptPermanent, Reason: "newer"}); err != nil {
+		t.Fatalf("replacing: %v", err)
+	}
+}
+
+// A wish is done when the run that took it is done: a failed run gives it back.
+func TestAFailedMergeRunGivesTheWishBack(t *testing.T) {
+	st, o := gardenFixture(t)
+	const project = "github.com/alpha/one"
+	g := DefaultGardenSettings(o.ID)
+	g.Enabled, g.BudgetRun, g.BudgetMon = true, 3, 90
+	g.Repos = []string{project}
+	if err := st.SetGardenSettings("person:1", g); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`INSERT INTO garden_merge_wishes(project,pr,merge_sha,requested_at) VALUES(?,1,'abc','2026-01-01T00:00:00Z')`, project); err != nil {
+		t.Fatal(err)
+	}
+	open := func() int {
+		var n int
+		_ = st.db.QueryRow(`SELECT COUNT(*) FROM garden_merge_wishes WHERE taken_at=''`).Scan(&n)
+		return n
+	}
+	id, err := st.StartGardenRun("person:3", o.ID, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if open() != 0 {
+		t.Fatal("a run in progress holds the wish")
+	}
+	if err := st.FinishGardenRun("person:3", id, "failed", 0, "exit 1"); err != nil {
+		t.Fatal(err)
+	}
+	if open() != 1 {
+		t.Fatal("a failed run must give the wish back")
+	}
+	id, _ = st.StartGardenRun("person:3", o.ID, project)
+	if err := st.FinishGardenRun("person:3", id, "done", 0.1, ""); err != nil {
+		t.Fatal(err)
+	}
+	if open() != 0 {
+		t.Fatal("a done run keeps the wish done")
 	}
 }

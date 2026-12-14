@@ -57,15 +57,17 @@ func DeriveCoverage(in CoverageInput, now time.Time) []PathCoverage {
 	for _, r := range in.Reviews {
 		reviews[r.Path] = r
 	}
-	var permanent, temporary []store.GhostExemption
+	// Each pattern is compiled once, not once per path.
+	var permanent, temporary []compiledExemption
 	for _, e := range in.Exemptions {
 		if e.RevokedAt != "" {
 			continue
 		}
+		c := compiledExemption{e: e, m: CompilePattern(e.Pattern)}
 		if e.Kind == store.ExemptPermanent {
-			permanent = append(permanent, e)
+			permanent = append(permanent, c)
 		} else {
-			temporary = append(temporary, e)
+			temporary = append(temporary, c)
 		}
 	}
 
@@ -112,12 +114,17 @@ func DeriveCoverage(in CoverageInput, now time.Time) []PathCoverage {
 // than the drift threshold, or by an amount that could not be measured.
 func changedMuch(drift int) bool { return drift < 0 || drift > driftThreshold }
 
+type compiledExemption struct {
+	e store.GhostExemption
+	m *Matcher
+}
+
 // firstMatch returns the newest exemption (the list is newest first) whose
 // pattern covers the path.
-func firstMatch(list []store.GhostExemption, p string) (store.GhostExemption, bool) {
-	for _, e := range list {
-		if MatchPattern(e.Pattern, p) {
-			return e, true
+func firstMatch(list []compiledExemption, p string) (store.GhostExemption, bool) {
+	for _, c := range list {
+		if c.m.Match(p) {
+			return c.e, true
 		}
 	}
 	return store.GhostExemption{}, false
@@ -199,7 +206,7 @@ func Summarize(paths []PathCoverage, prefix string) (Totals, []Child) {
 			rest = p.Path[len(prefix)+1:]
 		}
 		all.Add(p)
-		name, tail, nested := strings.Cut(rest, "/")
+		name, _, nested := strings.Cut(rest, "/")
 		full := name
 		if prefix != "" {
 			full = prefix + "/" + name
@@ -212,7 +219,6 @@ func Summarize(paths []PathCoverage, prefix string) (Totals, []Child) {
 			}
 			kids[full] = c
 		}
-		_ = tail
 		c.Totals.Add(p)
 	}
 	out := make([]Child, 0, len(kids))
@@ -253,6 +259,8 @@ type CoverageAnswer struct {
 	Children  []Child `json:"children"`
 	// Paths is the list of one state, when asked for with state=.
 	Paths []PathCoverage `json:"paths,omitempty"`
+	// Truncated says the list of paths was cut at the limit of the answer.
+	Truncated bool `json:"truncated,omitempty"`
 	// Expired are the paths whose temporary exemption has ended: they are open
 	// again, with the old reason.
 	Expired []PathCoverage `json:"expired,omitempty"`
