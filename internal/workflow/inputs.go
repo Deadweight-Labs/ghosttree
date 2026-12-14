@@ -445,7 +445,7 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 		if a.ev.Kind != store.EventPRMerged {
 			return "", false
 		}
-		return earlierText(earlierResults(a.st, a.run)), true
+		return earlierText(earlierResults(a.st, a.run, mergeEventID(a.st, a.run, a.ev))), true
 	case "pr.files":
 		if pr := a.pr(); pr != nil {
 			return strings.Join(prFiles(pr), "\n"), true

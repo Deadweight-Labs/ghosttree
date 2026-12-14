@@ -33,6 +33,8 @@ type scripted struct {
 }
 
 type mergeModel struct {
+	// onCall runs on every model call, before the answer (a test books a cost).
+	onCall   func()
 	mu       sync.Mutex
 	script   []*scripted
 	requests map[string][]string
@@ -72,6 +74,9 @@ func (m *mergeModel) server(t *testing.T) *httptest.Server {
 		}
 		raw, _ := io.ReadAll(r.Body)
 		body := string(raw)
+		if m.onCall != nil {
+			m.onCall()
+		}
 		answer := `{}`
 		m.mu.Lock()
 		for _, s := range m.script {
@@ -220,12 +225,12 @@ func TestEvidenceOfAMergeComesFromAddedDiffLinesOnly(t *testing.T) {
 		"pr.package": `AC-1.1 [open] ein Kriterium des Pakets`, "chronicle.context": `PKG-3 "Name"`,
 	}
 	text := evidenceInputs(d, values)
-	for _, bad := range []string{"TEXT-OF-THE-PR", "COMMIT-MESSAGE", "TITLE-OF-THE-PR", "EARLIER-STEP-TITLE", "removedLineOfTheDiff", "internal/links.go", "@@", "old()"} {
+	for _, bad := range []string{"TEXT-OF-THE-PR", "COMMIT-MESSAGE", "TITLE-OF-THE-PR", "EARLIER-STEP-TITLE", "removedLineOfTheDiff", "internal/links.go", "@@", "old()", `PKG-3 "Name"`} {
 		if strings.Contains(text, bad) {
 			t.Errorf("%q counts as evidence", bad)
 		}
 	}
-	for _, good := range []string{"func linkTTL() time.Duration", "var errExpired", "ein Kriterium des Pakets", `PKG-3 "Name"`} {
+	for _, good := range []string{"func linkTTL() time.Duration", "var errExpired", "ein Kriterium des Pakets"} {
 		if !strings.Contains(text, good) {
 			t.Errorf("%q does not count as evidence", good)
 		}
@@ -278,7 +283,7 @@ func TestEarlierResultsCarryTheirOwnerMark(t *testing.T) {
 	}
 	rec(runs["melden"], "Fuer alle sichtbar", 0)
 	rec(runs["melden"], "Nur fuer den Besitzer", 7)
-	got := earlierResults(w.st, runs["wissen"])
+	got := earlierResults(w.st, runs["wissen"], runs["wissen"].EventID)
 	text := earlierText(got)
 	if !strings.Contains(text, "Fuer alle sichtbar") || strings.Contains(text, "Nur fuer den Besitzer") {
 		t.Fatalf("merge.earlier: %q", text)
@@ -287,7 +292,7 @@ func TestEarlierResultsCarryTheirOwnerMark(t *testing.T) {
 		t.Fatalf("earlier results: %+v", got)
 	}
 	// Not the other way round: the first step reads nothing of the later one.
-	if back := earlierResults(w.st, runs["melden"]); len(back) != 0 {
+	if back := earlierResults(w.st, runs["melden"], runs["melden"].EventID); len(back) != 0 {
 		t.Fatalf("a step reads a later one: %+v", back)
 	}
 }
@@ -419,12 +424,12 @@ func TestARetryNeedsBudgetAndOnlyFollowsACutAnswer(t *testing.T) {
 	in := Input{Def: d, Values: map[string]string{"pr.diff": strings.Repeat("x", 4000)}}
 	var v struct{}
 	c := &stubClient{answers: []string{`{"a": [`, `{}`}}
-	in.Budget = func() bool { return false }
-	if _, _, err := completeJSON(context.Background(), in, c, "s", "u", 100, &v); !errors.Is(err, errMergeBudget) || c.calls != 1 {
+	in.Budget = func() string { return store.SkipMergeBudget }
+	if _, _, err := completeJSON(context.Background(), in, c, "s", "u", 100, &v); !errors.As(err, new(budgetStop)) || c.calls != 1 {
 		t.Fatalf("without budget: %v after %d calls", err, c.calls)
 	}
 	c = &stubClient{answers: []string{`{"a": [`, `{}`}}
-	in.Budget = func() bool { return true }
+	in.Budget = func() string { return "" }
 	if _, _, err := completeJSON(context.Background(), in, c, "s", "u", 100, &v); err != nil || c.calls != 2 {
 		t.Fatalf("with budget: %v after %d calls", err, c.calls)
 	}
@@ -455,5 +460,130 @@ func TestTheTemplatesOfTheCheapStepsUseKlein(t *testing.T) {
 		if !rep.OK() || d.Model != want {
 			t.Errorf("%s: model %q, want %q (%v)", name, d.Model, want, rep.Errors)
 		}
+	}
+}
+
+// book puts a call of usd dollars on a run into the ledger, as the proxy would.
+func (w *mergeWorld) book(t *testing.T, run store.WorkflowRun, usd float64) {
+	t.Helper()
+	route := store.AIRoute{RunID: run.ID, OrgID: w.org, Project: project, Workflow: run.Workflow, Requested: "x",
+		Connection: store.AIConnection{ID: 1, Name: "c"}, Model: store.AIModel{Model: "m"}, Via: store.AIViaOwn}
+	if _, err := w.st.RecordAICall(store.AICall{RunID: run.ID, Route: route, InputTokens: 10, OutputTokens: 10, CostUSD: usd, Status: 200}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// bookOnRunning books usd on the run that is running right now.
+func (w *mergeWorld) bookOnRunning(t *testing.T, usd float64) func() {
+	return func() {
+		list, _ := w.st.WorkflowRunsIn(project, store.WorkflowRunFilter{Limit: 20})
+		for _, r := range list {
+			if r.State == store.RunRunning {
+				w.book(t, r, usd)
+			}
+		}
+	}
+}
+
+const cutAnswer = `{"known":[],"proposals":[{"type":"note","title":"Abgeschnitten","body":"Der Text bricht ab`
+
+// The repeated call must fit under the merge's budget: the first call cost
+// 0.90 of 1.00, a retry is estimated at 0.45 more, so none is made.
+func TestACutAnswerIsNotRepeatedWhenTheMergeBudgetHasNoRoom(t *testing.T) {
+	w := newMergeWorld(t, [2]string{"wissen", wissenDef})
+	w.model.on(needleKnowledge, cutAnswer, `{"known":[],"proposals":[]}`)
+	w.model.onCall = w.bookOnRunning(t, 0.9)
+	w.merge(5, "feat/x", "main")
+	run := w.runs(t)["wissen"]
+	if run.State != store.RunBudget || run.Reason != store.SkipMergeBudget || w.model.calls(needleKnowledge) != 1 {
+		t.Fatalf("run %+v, calls %d", run, w.model.calls(needleKnowledge))
+	}
+}
+
+// Outside a merge the cap of the run decides the same way, and it is the cap
+// that is named.
+func TestACutAnswerIsNotRepeatedWhenTheRunCapHasNoRoom(t *testing.T) {
+	def := "---\non: pr.merged\nuses: ghosttree/pr-knowledge@v1\nresults:\n  knowledge: 5\nmodel: mittel\nbudget:\n  run_usd: 0.5\n---\n"
+	w := newMergeWorld(t, [2]string{"wissen", def})
+	w.install(w.eng.AIBaseURL, 100)
+	w.model.on(needleKnowledge, cutAnswer, `{"known":[],"proposals":[]}`)
+	w.model.onCall = w.bookOnRunning(t, 0.4)
+	w.merge(5, "feat/x", "main")
+	run := w.runs(t)["wissen"]
+	if run.State != store.RunBudget || run.Reason != store.AICapRun || w.model.calls(needleKnowledge) != 1 {
+		t.Fatalf("run %+v, calls %d", run, w.model.calls(needleKnowledge))
+	}
+}
+
+// callBudget names the cap that is short: the merge's, the run's, the month's.
+func TestCallBudgetNamesTheShortCap(t *testing.T) {
+	w := newMergeWorld(t, [2]string{"wissen", wissenDef})
+	w.merge(5, "feat/x", "main")
+	run := w.runs(t)["wissen"]
+	w.book(t, run, 0.2) // average call 0.2, a retry about 0.1
+	d := &Def{}
+	if got := callBudget(w.st, run, d, 0, 0)(); got != "" {
+		t.Fatalf("no cap: %q", got)
+	}
+	if got := callBudget(w.st, run, d, 0.5, 0.75)(); got != store.SkipMergeBudget {
+		t.Fatalf("merge budget: %q", got)
+	}
+	if got := callBudget(w.st, run, d, 0.1, 0.75)(); got != "" {
+		t.Fatalf("room in the merge: %q", got)
+	}
+	if got := callBudget(w.st, run, &Def{RunUSD: 0.25}, 0, 0)(); got != store.AICapRun {
+		t.Fatalf("run cap: %q", got)
+	}
+	// The month: the default cap of the owner is 25 USD; 24.95 are spent.
+	w.book(t, run, 24.75)
+	if got := callBudget(w.st, run, d, 0, 0)(); got != store.AICapOwner {
+		t.Fatalf("month cap: %q", got)
+	}
+}
+
+// A run started by hand against a merged pull request counts against the
+// budget of the real merge and reads its earlier steps, not its own event.
+func TestAManualRunUsesTheBudgetOfTheRealMerge(t *testing.T) {
+	w := newMergeWorld(t, [2]string{"wissen", wissenDef})
+	w.model.on(needleKnowledge, `{"known":[],"proposals":[]}`)
+	w.model.on(needleBranch, `{"entries":[]}`)
+	w.merge(5, "feat/x", "main")
+	real := w.runs(t)["melden"]
+	w.book(t, real, 0.9)
+	w.install(w.eng.AIBaseURL, 0.5)
+	calls := w.model.calls(needleKnowledge)
+	manual, err := w.st.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: project, Workflow: "wissen", PR: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manual.EventID == real.EventID {
+		t.Fatal("a run by hand shares the event of the merge")
+	}
+	ev, _ := w.st.WorkflowEventByID(manual.EventID)
+	if got := mergeEventID(w.st, manual, ev); got != real.EventID {
+		t.Fatalf("event of the merge: %d, want %d", got, real.EventID)
+	}
+	if _, err := w.eng.Execute(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := w.st.WorkflowRunByID(manual.ID)
+	if err != nil || got.State != store.RunBudget || got.Reason != store.SkipMergeBudget || w.model.calls(needleKnowledge) != calls {
+		t.Fatalf("manual run %+v %v, calls %d, was %d", got, err, w.model.calls(needleKnowledge), calls)
+	}
+}
+
+// A step that fails does not hold back the steps after it.
+func TestALaterStepRunsWhenAnEarlierOneFails(t *testing.T) {
+	w := newMergeWorld(t, [2]string{"wissen", wissenDef})
+	w.scenario()
+	w.model.on(needleBranch, `no json at all`)
+	w.model.on(needleKnowledge, `{"known":[],"proposals":[]}`)
+	w.merge(5, "feat/x", "main")
+	runs := w.runs(t)
+	if runs["melden"].State != store.RunFailed || runs["wissen"].State != store.RunDone {
+		t.Fatalf("melden %+v, wissen %+v", runs["melden"], runs["wissen"])
+	}
+	if w.model.calls(needleKnowledge) != 1 || runs["melden"].ID > runs["wissen"].ID {
+		t.Fatalf("calls %d", w.model.calls(needleKnowledge))
 	}
 }

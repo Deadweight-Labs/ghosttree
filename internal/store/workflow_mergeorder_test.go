@@ -143,3 +143,67 @@ func TestKleinPointsAtTheCheapModelOnANewServer(t *testing.T) {
 		t.Fatalf("price of the small model: %v %v %v", in, out, err)
 	}
 }
+
+// The cost of a merge is what the proxy booked per run (ai_calls), also of a run
+// that failed or was interrupted and left a cost of 0 on the run itself.
+func TestWorkflowEventCostCountsTheBookedCallsOfEveryRun(t *testing.T) {
+	st := prFixture(t)
+	for _, w := range []string{"ghosttree/package-close", "ghosttree/chronicle", "ghosttree/pr-knowledge"} {
+		mustTrigger(t, st, WorkflowTrigger{Project: prProject, Workflow: w, EventKind: EventPRMerged, Branch: "*"})
+	}
+	if _, err := st.RecordPullRequest(prEvent(7, "opened", "open", "feat/a")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecordPullRequest(prEvent(7, "closed", "merged", "feat/a")); err != nil {
+		t.Fatal(err)
+	}
+	mustDispatch(t, st)
+	book := func(run WorkflowRun, usd float64) {
+		t.Helper()
+		route := AIRoute{RunID: run.ID, OrgID: run.OrgID, Project: run.Project, Workflow: run.Workflow, Connection: AIConnection{ID: 1, Name: "c"}, Model: AIModel{Model: "m"}, Via: AIViaOwn}
+		if _, err := st.RecordAICall(AICall{RunID: run.ID, Route: route, CostUSD: usd, Status: 200}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, ev, _, _ := st.ClaimWorkflowRun()
+	book(first, 0.3)
+	book(first, 0.2)
+	if err := st.FinishWorkflowRun(first.ID, WorkflowRunOutcome{State: RunFailed, Reason: "boom"}); err != nil { // cost on the run: 0
+		t.Fatal(err)
+	}
+	second, _, _, _ := st.ClaimWorkflowRun()
+	book(second, 0.1)
+	if err := st.FinishWorkflowRun(second.ID, WorkflowRunOutcome{State: RunDone, CostUSD: 0.4}); err != nil { // the run's own figure is the larger
+		t.Fatal(err)
+	}
+	third, _, _, _ := st.ClaimWorkflowRun()
+	if got := st.WorkflowEventCost(ev.ID, third.ID); got < 0.8999 || got > 0.9001 {
+		t.Fatalf("cost before the third run: %v, want 0.9 (0.5 booked of a failed run, 0.4 of the next)", got)
+	}
+}
+
+// The real merge is the event the server wrote; one a person made by hand is not.
+func TestMergeEventOfIsTheRealMergeNotARunByHand(t *testing.T) {
+	st := prFixture(t)
+	mustTrigger(t, st, WorkflowTrigger{Project: prProject, Workflow: "ghosttree/echo", EventKind: EventPRMerged, Branch: "*"})
+	if got := st.MergeEventOf(prProject, "7"); got != 0 {
+		t.Fatalf("before the merge: %d", got)
+	}
+	if _, err := st.RecordPullRequest(prEvent(7, "opened", "open", "feat/a")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecordPullRequest(prEvent(7, "closed", "merged", "feat/a")); err != nil {
+		t.Fatal(err)
+	}
+	real := st.MergeEventOf(prProject, "7")
+	if real == 0 {
+		t.Fatal("no real merge event")
+	}
+	if _, _, err := st.RecordWorkflowEvent(WorkflowEventInput{Kind: EventPRMerged, Project: prProject, SubjectKind: "pr", SubjectID: "7",
+		Origin: EventOrigin{Kind: OriginHuman, Person: "person:1"}, DedupeKey: "manual:x"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.MergeEventOf(prProject, "7"); got != real {
+		t.Fatalf("after a run by hand: %d, want %d", got, real)
+	}
+}

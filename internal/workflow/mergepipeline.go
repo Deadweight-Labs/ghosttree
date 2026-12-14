@@ -43,8 +43,11 @@ const DefaultMergeBudgetUSD = 1.0
 // MergeEarlierInput is the input that lists the proposals of the earlier steps.
 const MergeEarlierInput = "merge.earlier"
 
-// errMergeBudget: the merge has no budget left for another model call.
-var errMergeBudget = errors.New("the budget of the merge is used up")
+// budgetStop: a cap does not leave room for another model call. Reason is the
+// cap that is short: store.SkipMergeBudget, or the run's or the month's cap.
+type budgetStop struct{ Reason string }
+
+func (e budgetStop) Error() string { return "budget reached: " + e.Reason }
 
 // maxEarlierLines bounds the list of earlier proposals a step reads.
 const maxEarlierLines = 40
@@ -52,12 +55,16 @@ const maxEarlierLines = 40
 // IsMergeStep says whether a block is one of the steps of a merge.
 func IsMergeStep(block string) bool { return store.MergeStepRank(block) > 0 }
 
-// changeText are the inputs of a pull request that its author writes freely and
-// that are never evidence, whatever a step makes of them; MergeEarlierInput is
-// text a model wrote from such text.
-var changeText = map[string]bool{
-	"event": true, "pr.title": true, "pr.text": true, "pr.commits": true, "pr.base": true, "pr.head": true, "pr.files": true,
-	MergeEarlierInput: true,
+// evidenceAllowed are the inputs a quote of a merge step may come from: what
+// members wrote or the project holds (sessions, criteria, issues, knowledge, the
+// package) and the diff, which counts only with its added lines. Everything else
+// is no evidence: the text of the pull request, its commits, titles and files,
+// the machine's own lines (chronicle.context), what earlier model answers wrote
+// (merge.earlier, chronicle.recent). A new input is no evidence until it is listed.
+var evidenceAllowed = map[string]bool{
+	"pr.diff": true, "pr.package": true, "pr.knowledge": true, "knowledge.related": true, "branch.knowledge": true,
+	"pr.sessions.user_messages": true, "pr.sessions.writes": true, "pr.sessions.assistant": true,
+	"pr.sessions.changes": true, "pr.sessions.agents": true, "requests.criteria": true, "requests.open": true,
 }
 
 // addedDiffText is what the diff adds, line by line: no file header, no line it
@@ -75,13 +82,13 @@ func addedDiffText(diff string) string {
 }
 
 // evidenceInputs is the text against which the quotes of a merge step are
-// checked: the declared inputs, with the diff reduced to its added lines and
-// without the text of the pull request and its commits.
+// checked: the declared inputs on the allow list, with the diff reduced to its
+// added lines.
 func evidenceInputs(d *Def, values map[string]string) string {
 	var b strings.Builder
 	for _, n := range d.Inputs {
 		switch {
-		case changeText[n]:
+		case !evidenceAllowed[n]:
 			continue
 		case n == "pr.diff":
 			b.WriteString(addedDiffText(values[n]))
@@ -107,13 +114,25 @@ type earlier struct {
 	Public bool
 }
 
-// earlierResults reads what the earlier runs of the event of this run wrote and
-// did not have refused.
-func earlierResults(st *store.Store, run store.WorkflowRun) []earlier {
+// mergeEventID is the event the steps of a merge share: the real merge of the
+// pull request if the server wrote one (a run started by hand has an event of its
+// own), else the event of the run.
+func mergeEventID(st *store.Store, run store.WorkflowRun, ev store.WorkflowEvent) int64 {
+	if ev.Kind == store.EventPRMerged && ev.SubjectKind == "pr" {
+		if id := st.MergeEventOf(run.Project, ev.SubjectID); id > 0 {
+			return id
+		}
+	}
+	return run.EventID
+}
+
+// earlierResults reads what the earlier runs of the merge event wrote and did
+// not have refused.
+func earlierResults(st *store.Store, run store.WorkflowRun, eventID int64) []earlier {
 	if st == nil {
 		return nil
 	}
-	rows, err := st.WorkflowResultsBefore(run.EventID, run.ID)
+	rows, err := st.WorkflowResultsBefore(eventID, run.ID)
 	if err != nil {
 		return nil
 	}
@@ -218,15 +237,37 @@ func mergeStop(st *store.Store, run store.WorkflowRun, pr string, spent, limit f
 		Result: fmt.Sprintf("budget of the merge used up: %.2f of %.2f USD spent by the steps before", spent, limit)}
 }
 
-// mergeBudgetLeft is the check a step hands to its model calls: whether the
-// merge can pay for one more, with what this run has spent so far.
-func mergeBudgetLeft(st *store.Store, run store.WorkflowRun, spentBefore, limit float64) func() bool {
-	return func() bool {
-		own := 0.0
-		if u, err := st.AIRunUsageOf(run.ID); err == nil {
+// callBudget is the check a step hands to its second model call: whether the
+// caps leave room for it. The retry is estimated at half the average call the run
+// has made so far (its input is halved); it is made only if the budget of the
+// merge (limit > 0), the cap of the run (Def.RunUSD) and the monthly caps of the
+// owner and the workflow each have room for that and what is spent. It returns
+// the cap that is short, "" when there is room. A model without a price books 0,
+// so none of these stops its calls (the proxy limits their number instead).
+func callBudget(st *store.Store, run store.WorkflowRun, d *Def, spentBefore, limit float64) func() string {
+	return func() string {
+		var own, est float64
+		if u, err := st.AIRunUsageOf(run.ID); err == nil && u.Calls > 0 {
 			own = u.CostUSD
+			est = u.CostUSD / float64(u.Calls) / 2
 		}
-		return spentBefore+own < limit
+		switch {
+		case limit > 0 && spentBefore+own+est > limit:
+			return store.SkipMergeBudget
+		case d != nil && d.RunUSD > 0 && own+est > d.RunUSD:
+			return store.AICapRun
+		}
+		if p, ok := st.ProjectByRemote(run.Project); ok {
+			for _, c := range st.WorkflowCapUsage(p.OrgID) {
+				if (c.Workflow == "" || c.Workflow == run.Workflow) && c.Limit > 0 && c.Spent+est > c.Limit {
+					if c.Workflow == "" {
+						return store.AICapOwner
+					}
+					return store.AICapWorkflow
+				}
+			}
+		}
+		return ""
 	}
 }
 
@@ -291,8 +332,11 @@ func completeJSON(ctx context.Context, in Input, client llm.Client, system, user
 	if !answerCut(answer) {
 		return prompt, answer, fmt.Errorf("the model's answer is no JSON object of the expected form: %w", derr)
 	}
-	if in.Budget != nil && !in.Budget() {
-		return prompt, answer, fmt.Errorf("%w: the answer was cut off and the retry would cost more than is left", errMergeBudget)
+	if in.Budget != nil {
+		if reason := in.Budget(); reason != "" {
+			// The answer was cut off and the second call would cost more than is left.
+			return prompt, answer, budgetStop{reason}
+		}
 	}
 	user2 := "<inputs>\n" + renderInputsShrunk(in.Def, in.Values) + "</inputs>"
 	if in.Def.Instruction != "" {

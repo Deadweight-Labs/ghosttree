@@ -90,6 +90,7 @@ var writerMethodClasses = map[string]string{
 	"WorkflowResultsOf":             "read",
 	"WorkflowResultsBefore":         "read",
 	"WorkflowEventCost":             "read",
+	"MergeEventOf":                  "read",
 	"WorkflowResultByID":            "read",
 	"WorkflowResultOfNote":          "read",
 	"SettleWorkflowResult":          "write",

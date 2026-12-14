@@ -124,14 +124,19 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 			// What the steps before proposed exists only at a merge.
 			d.Inputs = slices.DeleteFunc(d.Inputs, func(n string) bool { return n == MergeEarlierInput })
 		}
+		// The budget and the earlier steps belong to the real merge of the pull
+		// request, also for a run started by hand against it.
+		mergeEvent := mergeEventID(r.Store, run, in.Event)
 		var spentBefore, budget float64
 		if merged && !run.DryRun {
 			budget = r.mergeBudget()
-			if spentBefore = r.Store.WorkflowEventCost(run.EventID, run.ID); spentBefore >= budget {
+			if spentBefore = r.Store.WorkflowEventCost(mergeEvent, run.ID); spentBefore >= budget {
 				return mergeStop(r.Store, run, in.Event.SubjectID, spentBefore, budget), nil
 			}
-			in.Budget = mergeBudgetLeft(r.Store, run, spentBefore, budget)
 		}
+		// A repeated call, for a cut answer, needs room under every cap: the merge's
+		// budget (not for a dry run), the run's and the month's.
+		in.Budget = callBudget(r.Store, run, &d, spentBefore, budget)
 		asm := newAssembler(r.Store, run, in.Event, r.Store.WorkflowRunActor(run), r.PRDiff)
 		asm.pkg = pkg
 		// A look at an open pull request or package reads what came after the last one.
@@ -194,14 +199,20 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		finishReview := r.beginReview(ctx, run, &d, spec, policy, asm)
 		out, err := inner.Run(ctx, in)
 		finishReview(ctx, err, &out)
-		if err != nil && errors.Is(err, errMergeBudget) {
-			// A cut answer the budget of the merge cannot pay to ask again: the run
-			// ends on the cap, with what it asked and got, not as a failure.
-			own := 0.0
-			if u, uerr := r.Store.AIRunUsageOf(run.ID); uerr == nil {
-				own = u.CostUSD
+		var stopped budgetStop
+		if errors.As(err, &stopped) {
+			// A cut answer that no cap leaves room to ask again: the run ends on the
+			// cap, with what it asked and got, not as a failure.
+			var stop store.WorkflowRunOutcome
+			if stopped.Reason == store.SkipMergeBudget {
+				own := 0.0
+				if u, uerr := r.Store.AIRunUsageOf(run.ID); uerr == nil {
+					own = u.CostUSD
+				}
+				stop = mergeStop(r.Store, run, in.Event.SubjectID, spentBefore+own, budget)
+			} else {
+				stop = store.WorkflowRunOutcome{State: store.RunBudget, Reason: stopped.Reason, Result: "the answer was cut off and the cap leaves no room to ask again"}
 			}
-			stop := mergeStop(r.Store, run, in.Event.SubjectID, spentBefore+own, budget)
 			stop.Inputs, stop.Output = out.Inputs, out.Output
 			return stop, nil
 		}
@@ -248,7 +259,7 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		if merged && !run.DryRun {
 			// A step does not propose what an earlier step of the merge did.
 			var pub, priv int
-			results, pub, priv = dropRepeats(results, earlierResults(r.Store, run))
+			results, pub, priv = dropRepeats(results, earlierResults(r.Store, run, mergeEvent))
 			repeats = pub
 			_ = priv // dropped silently: whose proposal it repeats is not said
 		}

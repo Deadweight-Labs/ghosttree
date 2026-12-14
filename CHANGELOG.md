@@ -1245,8 +1245,12 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   messages. The steps of one merge share a budget (1 USD by default); a step
   that finds it used up calls no model, ends as "budget" with the reason
   "Budget of the merge reached", and tells the people who decide in the inbox.
-  Insights counts such runs beside the failed ones. An answer cut off by the
-  model's length limit is asked again once with half of every long input. The
+  Insights counts such runs beside the failed ones. The budget counts what the
+  model proxy booked, also for failed runs; a model without a price books 0, so
+  the Haiku price must be set on the connection. An answer cut off by the
+  model's length limit is asked again once with half of every long input, only
+  if the budget of the merge, the cap of the run and the monthly caps have room
+  for it. The
   alias `klein` of a new server on Anthropic points to `claude-haiku-5-5`, and
   the templates `repo-chronik`, `branch-wissen-nach-merge` and `idee-abgleich`
   use it; a server that already has the alias keeps what is set. Intake and

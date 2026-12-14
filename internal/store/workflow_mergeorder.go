@@ -74,16 +74,37 @@ func orderMergeTriggers(tx *sql.Tx, ev WorkflowEvent, ts []WorkflowTrigger) []Wo
 }
 
 // WorkflowEventCost is what the runs of an event that ran before the given
-// run cost, in USD. Dry runs do not count: they are a person's test.
+// run cost, in USD, as the model proxy booked it (ai_calls): also a run that
+// was interrupted or failed after calls were booked. A run without booked calls
+// counts with the cost on the run. Dry runs do not count: they are a person's
+// test. A model without a price books 0, so no budget in dollars stops it.
 func (s *Store) WorkflowEventCost(eventID, beforeRun int64) float64 {
 	if s.reader != nil {
 		return s.reader.WorkflowEventCost(eventID, beforeRun)
 	}
 	var sum sql.NullFloat64
-	if err := s.db.QueryRow(`SELECT SUM(cost_usd) FROM workflow_runs WHERE event_id=? AND id<? AND dry_run=0`, eventID, beforeRun).Scan(&sum); err != nil {
+	if err := s.db.QueryRow(`SELECT SUM(MAX(r.cost_usd, COALESCE(c.s,0))) FROM workflow_runs r
+		LEFT JOIN (SELECT run_id, SUM(cost_usd) s FROM ai_calls GROUP BY run_id) c ON c.run_id=r.id
+		WHERE r.event_id=? AND r.id<? AND r.dry_run=0`, eventID, beforeRun).Scan(&sum); err != nil {
 		return 0
 	}
 	return sum.Float64
+}
+
+// MergeEventOf is the event of the real merge of a pull request (the one the
+// server wrote when GitHub reported it), 0 when there is none. A run started by
+// hand against a merged pull request has an event of its own; the budget and the
+// earlier steps of the merge belong to the real one.
+func (s *Store) MergeEventOf(project, pr string) int64 {
+	if s.reader != nil {
+		return s.reader.MergeEventOf(project, pr)
+	}
+	var id int64
+	if err := s.db.QueryRow(`SELECT id FROM workflow_events WHERE kind=? AND project=? AND subject_kind='pr' AND subject_id=? AND origin_kind=? ORDER BY id LIMIT 1`,
+		EventPRMerged, project, pr, OriginSystem).Scan(&id); err != nil {
+		return 0
+	}
+	return id
 }
 
 // WorkflowResultsBefore are the results the earlier runs of the same event
