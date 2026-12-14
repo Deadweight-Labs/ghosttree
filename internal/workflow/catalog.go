@@ -263,6 +263,9 @@ func DefaultCatalog() Catalog {
 	for _, b := range betweenBlocks() {
 		c[b.Name] = b
 	}
+	for _, b := range releaseBlocks() {
+		c[b.Name] = b
+	}
 	return c
 }
 

@@ -453,6 +453,17 @@ func (s *Store) updateKnowledge(id int64, patch map[string]string, editor string
 		return err
 	}
 	defer tx.Rollback()
+	if err := updateKnowledgeTx(tx, id, patch, sets, args, editor, web); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// updateKnowledgeTx is the body of updateKnowledge inside a transaction of the
+// caller's, so that a change of an entry can be one step with others (the
+// release record of REQ-95). sets and args are the column assignments the
+// caller built from the patch.
+func updateKnowledgeTx(tx *sql.Tx, id int64, patch map[string]string, sets []string, args []any, editor string, web bool) error {
 	ts := now()
 	if err := archiveKnowledgeTx(tx, id, editor, ts); err != nil {
 		return err
@@ -522,7 +533,18 @@ func (s *Store) updateKnowledge(id int64, patch map[string]string, editor string
 		FROM knowledge k WHERE search_documents.kind='knowledge' AND search_documents.domain_id=k.id AND k.id=?`, id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
+}
+
+// patchColumns turns a patch into the assignments of an update.
+func patchColumns(patch map[string]string) (sets []string, args []any) {
+	for _, col := range []string{"type", "title", "body", "confidence", "status", "origin", "observed_at", "confirmed_by"} {
+		if v, ok := patch[col]; ok {
+			sets = append(sets, col+" = ?")
+			args = append(args, v)
+		}
+	}
+	return sets, args
 }
 
 // markSupersededTx sets an entry and everything it had superseded before to
