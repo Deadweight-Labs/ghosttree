@@ -1376,7 +1376,11 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   packages and requests of the pull requests merged into dev that it brings to
   main (done criteria show as "already done"), and asks for action only if none
   of them has a package or request; a release whose scope holds only done
-  criteria passes without a model call and without a look at its diff. The
+  criteria passes without a model call and without a look at its diff, but only
+  if it comes from the repository itself (no fork), goes into the default
+  branch, takes its scope from the packages of the merged pull requests alone
+  (no request named in its text, commits or sessions) and has no commit of its
+  own; otherwise the normal review runs. The
   pull requests it reads are those merged since the last release pull request
   (at most 200). The check can be avoided with a `fix/` branch or a REQ
   reference in the text: it is a reminder, not a security gate. ghosttree's own merge line does not hold such a pull request. The

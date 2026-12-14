@@ -244,7 +244,7 @@ func prReview(ctx context.Context, in Input, ask reviewAsker) (store.WorkflowRun
 	prompt, answer := "", ""
 	// A release pull request whose scope holds nothing but criteria the ledger has settled
 	// already has nothing to prove: no model call, and its (large) diff is not looked at.
-	releaseSettled := isReleaseBranch(pr.Head) && len(scope) > 0 && allSettled(scope)
+	releaseSettled := in.Data.ReleaseCarriesOnlyMerged && isReleaseBranch(pr.Head) && len(scope) > 0 && allSettled(scope)
 	switch {
 	case len(scope) == 0:
 		// Nothing to judge: no call, no cost.

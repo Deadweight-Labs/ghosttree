@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -722,4 +723,63 @@ func (s *Store) PullTextOf(project string, pr int64) (title, body string) {
 	}
 	_ = s.db.QueryRow(`SELECT title, body FROM git_pull_requests WHERE project=? AND number=?`, scopeNormalize(project), pr).Scan(&title, &body)
 	return title, body
+}
+
+// ReleaseCarriesOnlyMerged says whether every commit of the pull request is accounted for by the
+// given merged pull requests: it is their merge commit, one of their own commits, or a merge
+// commit (two parents or more) that carries no code of its own. A commit without a stored parent
+// list counts as code of its own, and so does a full list of commits (the list may be cut).
+func (s *Store) ReleaseCarriesOnlyMerged(project string, pr int64, merged []int64) (bool, error) {
+	if s.reader != nil {
+		return s.reader.ReleaseCarriesOnlyMerged(project, pr, merged)
+	}
+	project = scopeNormalize(project)
+	if len(merged) == 0 {
+		return false, nil
+	}
+	allowed := map[string]bool{}
+	for _, n := range merged {
+		var ms string
+		_ = s.db.QueryRow(`SELECT merge_sha FROM git_pull_requests WHERE project=? AND number=?`, project, n).Scan(&ms)
+		if ms != "" {
+			allowed[strings.ToLower(ms)] = true
+		}
+		rows, err := s.db.Query(`SELECT sha FROM git_pr_commits WHERE project=? AND pr=? AND in_pr=1`, project, n)
+		if err != nil {
+			return false, err
+		}
+		for rows.Next() {
+			var sha string
+			if err := rows.Scan(&sha); err != nil {
+				rows.Close()
+				return false, err
+			}
+			allowed[strings.ToLower(sha)] = true
+		}
+		rows.Close()
+	}
+	rows, err := s.db.Query(`SELECT c.sha, COALESCE(m.parents,'[]') FROM git_pr_commits c
+		LEFT JOIN git_commit_meta m ON m.project=c.project AND m.sha=c.sha
+		WHERE c.project=? AND c.pr=? AND c.in_pr=1`, project, pr)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		var sha, parents string
+		if err := rows.Scan(&sha, &parents); err != nil {
+			return false, err
+		}
+		count++
+		if allowed[strings.ToLower(sha)] {
+			continue
+		}
+		var ps []string
+		if json.Unmarshal([]byte(parents), &ps) == nil && len(ps) >= 2 {
+			continue
+		}
+		return false, nil
+	}
+	return count > 0 && count < MaxPullCommits, rows.Err()
 }

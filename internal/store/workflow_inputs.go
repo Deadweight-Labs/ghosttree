@@ -28,6 +28,8 @@ type WorkflowPR struct {
 	Title, Body, Base, Head string
 	// HeadSHA is the head commit ghosttree knows; State is open, closed or merged.
 	HeadSHA, State string
+	// DefaultBranch is the default branch GitHub reported for the pull request.
+	DefaultBranch string
 	// Author is the login of the author, AuthorBot says GitHub lists the account
 	// as a bot (or the login ends in "[bot]").
 	Author    string
@@ -56,7 +58,7 @@ func (s *Store) WorkflowPRInput(project string, pr int64) (WorkflowPR, error) {
 	}
 	out.Known, out.Title, out.Base, out.Head, out.Knowledge = brief.Known, brief.Title, brief.Base, brief.Head, brief.Knowledge
 	var bot int
-	_ = s.db.QueryRow(`SELECT body, head_sha, state, author, author_bot FROM git_pull_requests WHERE project=? AND number=?`, project, pr).Scan(&out.Body, &out.HeadSHA, &out.State, &out.Author, &bot)
+	_ = s.db.QueryRow(`SELECT body, head_sha, state, author, author_bot, default_branch FROM git_pull_requests WHERE project=? AND number=?`, project, pr).Scan(&out.Body, &out.HeadSHA, &out.State, &out.Author, &bot, &out.DefaultBranch)
 	out.AuthorBot = bot == 1 || strings.HasSuffix(out.Author, "[bot]")
 	rows, err := s.db.Query(`SELECT c.sha, c.title, COALESCE(m.message,''), COALESCE(m.files,'[]') FROM git_pr_commits c
 		LEFT JOIN git_commit_meta m ON m.project=c.project AND m.sha=c.sha

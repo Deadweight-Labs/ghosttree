@@ -67,6 +67,11 @@ type Data struct {
 	Review      *ReviewOutcome
 	// ScopeErr is set when the touched requests could not be read.
 	ScopeErr string
+	// ReleaseCarriesOnlyMerged is true only for a release pull request that the shortcut for
+	// settled criteria may cover: from the repository itself (no fork), into the default branch,
+	// with a scope made only of the packages of the pull requests merged into dev that it carries,
+	// and without a commit of its own (reviewScope).
+	ReleaseCarriesOnlyMerged bool
 	// Diff is the whole diff the server read for the pull request, before it was
 	// cut to the budget of the model: the findings of the review that need no
 	// model (prreview_memory.go) read all of it.

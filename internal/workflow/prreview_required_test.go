@@ -190,14 +190,34 @@ func TestAReleasePullRequestCarriesThePackagesOfTheMergedPullRequests(t *testing
 	}
 }
 
-// A2: a release pull request whose scope holds only criteria the ledger has settled passes without
-// a model call and without a look at its diff, however large or incomplete the diff is. An open
-// criterion in the scope is judged as before.
-func TestAReleaseOfSettledCriteriaPassesWithoutModelOrDiff(t *testing.T) {
+// settledRelease sets up a release pull request (number 40) over one merged pull request (21) whose
+// package holds request 1, with every criterion of requests 1 and 2 settled in the ledger, a huge
+// diff and a model that would fail if it were asked, runs the review and returns it.
+type releaseOpts struct {
+	base       string // base of the release, default main
+	headRemote string // head repository, default the same
+	body       string // text of the release pull request
+	extraOwn   bool   // a commit of its own
+	settleAll  bool   // settle the third criterion of request 1 as well
+}
+
+func settledRelease(t *testing.T, o releaseOpts) (*reviewEnv, []store.PRReview) {
+	t.Helper()
 	e := newReviewEnv(t, true, false, true)
 	private := true
 	at := time.Now().UTC().Format(time.RFC3339)
 	body := "Release."
+	if o.body != "" {
+		body = o.body
+	}
+	base := o.base
+	if base == "" {
+		base = "main"
+	}
+	headRemote := o.headRemote
+	if headRemote == "" {
+		headRemote = project
+	}
 	shaOf := func(n int) string { return fmt.Sprintf("%040x", 0xbeef00+n) }
 	if _, err := e.st.CreatePackage(requestdomain.PackageInput{Project: project, Branch: "feat/a", Members: []requestdomain.PackageMember{{RequestID: 1}}}); err != nil {
 		t.Fatal(err)
@@ -212,48 +232,85 @@ func TestAReleaseOfSettledCriteriaPassesWithoutModelOrDiff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	settle := func(from, to int64) {
-		t.Helper()
-		for id := from; id <= to; id++ {
+	settle := func(ids ...int64) {
+		for _, id := range ids {
 			if err := e.st.SetCriterionState(id, "met", requestdomain.Evidence{Kind: "session", Ref: "run:1", Person: "robin"}); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	settle(1, 2)
-	if _, err := e.st.RecordPullRequest(store.PullRequestChange{InstallationID: 77, Remote: project, HeadRemote: project, Number: 40, Action: "opened",
-		Title: "Release", Head: "release/2.0", Base: "main", DefaultBranch: "main", HeadSHA: shaOf(140), HeadAt: at, State: "open", RepoPrivate: &private, Body: &body}); err != nil {
+	if _, err := e.st.RecordPullRequest(store.PullRequestChange{InstallationID: 77, Remote: project, HeadRemote: headRemote, Number: 40, Action: "opened",
+		Title: "Release", Head: "release/2.0", Base: base, DefaultBranch: "main", HeadSHA: shaOf(140), HeadAt: at, State: "open", RepoPrivate: &private, Body: &body}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.RecordPullCommits(store.PullCommitsChange{InstallationID: 77, Remote: project, Number: 40, Commits: []store.PullCommit{{SHA: shaOf(21), Title: "Merge", Message: "Merge"}}}); err != nil {
+	commits := []store.PullCommit{{SHA: shaOf(21), Title: "Merge", Message: "Merge"}}
+	if o.extraOwn {
+		commits = append(commits, store.PullCommit{SHA: shaOf(99), Title: "own", Message: "own code", Parents: []string{shaOf(21)}})
+	}
+	if _, err := e.st.RecordPullCommits(store.PullCommitsChange{InstallationID: 77, Remote: project, Number: 40, Commits: commits}); err != nil {
 		t.Fatal(err)
 	}
-	// A big diff that is cut, and a model that would fail if it were asked.
 	e.diff = "--- a/x.go (modified, +9 -0)\n@@ -1,0 +1,9 @@\n" + strings.Repeat("+line of a very large release diff\n", 60000)
 	e.askErr = context.DeadlineExceeded
 	review := func() {
 		t.Helper()
 		if _, err := e.st.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: project, Workflow: "pr-review", PR: 40}); err != nil {
+			if o.headRemote != "" {
+				// A fork is no pull request of the project: no run can even start for it.
+				return
+			}
 			t.Fatal(err)
 		}
 		if _, err := e.eng.Tick(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// One criterion is still open: the model is asked as before (and fails here), no pass.
-	review()
-	if open, _ := e.st.PRReviewsOf(project, 40); len(open) != 1 || open[0].State == store.ReviewPass {
-		t.Fatalf("an open criterion passed without a model: %+v", open)
+	if !o.settleAll {
+		// One criterion is still open: the model is asked as before (and fails here), no pass.
+		review()
+		if open, _ := e.st.PRReviewsOf(project, 40); len(open) != 1 || open[0].State == store.ReviewPass {
+			t.Fatalf("an open criterion passed without a model: %+v", open)
+		}
 	}
-	settle(3, 3)
+	settle(3)
 	review()
 	all, _ := e.st.PRReviewsOf(project, 40)
+	return e, all
+}
+
+// A2: a release pull request whose scope holds only criteria the ledger has settled passes without
+// a model call and without a look at its diff, however large or incomplete the diff is. An open
+// criterion in the scope is judged as before.
+func TestAReleaseOfSettledCriteriaPassesWithoutModelOrDiff(t *testing.T) {
+	_, all := settledRelease(t, releaseOpts{})
 	if len(all) != 1 || all[0].State != store.ReviewPass || len(all[0].Items) == 0 {
 		t.Fatalf("settled release review: %+v", all)
 	}
 	for _, it := range all[0].Items {
 		if it.Verdict != store.VerdictDone {
 			t.Fatalf("item: %+v", it)
+		}
+	}
+}
+
+// The shortcut needs every condition: a repository of its own (no fork), the default branch as
+// base, a scope from the merged pull requests only, and no commit of the release's own. Without
+// one of them the normal review runs (here the model fails, so there is no pass).
+func TestTheReleaseShortcutNeedsEveryCondition(t *testing.T) {
+	for name, o := range map[string]releaseOpts{
+		"wrong base":              {base: "dev"},
+		"request named in text":   {body: "Siehe auch REQ-2, schon erledigt."},
+		"commit of its own":       {extraOwn: true},
+		"fork":                    {headRemote: "github.com/evil/app"},
+		"request named in text 2": {body: "AC-2.1"},
+	} {
+		o.settleAll = true
+		_, all := settledRelease(t, o)
+		for _, rv := range all {
+			if rv.State == store.ReviewPass {
+				t.Errorf("%s: passed by the shortcut: %+v", name, rv)
+			}
 		}
 	}
 }
