@@ -202,7 +202,7 @@ func SubmitBatch(ctx context.Context, st *store.Store, client llm.BatchClient, o
 			customID = fmt.Sprintf("%s%d", requestPrefix, session.ID)
 		} else {
 			sent, dropped := SelectWithinBudget(chunks, opts.Budget)
-			sel, err := candidates.Select(ctx, session.Scope.Project, session.AccountID, submitted, chunks)
+			sel, err := candidates.Select(ctx, session.Scope.Project, store.DistillViewerOf(session), submitted, chunks)
 			if err != nil {
 				return report, err
 			}

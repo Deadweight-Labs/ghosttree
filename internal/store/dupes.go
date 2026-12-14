@@ -135,7 +135,7 @@ func (s *Store) DuplicateReports(project string) ([]DuplicateReport, error) {
 			rep.PromptBytes += len(l) + len("\n- ")
 		}
 		rep.PromptTokens = rep.PromptBytes / 4
-		visible, err := s.KnowledgeVisibleToDistillation(p, nil, 0)
+		visible, err := s.KnowledgeVisibleToDistillation(p, nil, DistillViewer{})
 		if err != nil {
 			return nil, err
 		}

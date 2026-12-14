@@ -56,7 +56,7 @@ type QueryEmbedder interface {
 
 // CandidateSource is what the selection reads from the store.
 type CandidateSource interface {
-	KnowledgeVisibleToDistillation(project string, excludeSessions []int64, account int64) ([]store.PromptKnowledge, error)
+	KnowledgeVisibleToDistillation(project string, excludeSessions []int64, viewer store.DistillViewer) ([]store.PromptKnowledge, error)
 	KnowledgeCosines(ids []int64, model, prefixVersion string, qvecs [][]float32) (map[int64]float32, error)
 }
 
@@ -68,6 +68,11 @@ type Candidates struct {
 	Embedder QueryEmbedder
 	// K is how many entries a prompt shows; zero means DefaultCandidates.
 	K int
+
+	// down is the first failure of the embedding server. After it the server is
+	// not asked again for the rest of the run: a batch of sessions would otherwise
+	// wait for the timeout once each. A new run asks again.
+	down string
 }
 
 // Selection is the answer: the finished lines for the prompt and what is known
@@ -102,8 +107,8 @@ func (c *Candidates) k() int {
 // Select chooses the candidates for a session of a project. account is the
 // account of that session (store.Session.AccountID); exclude are the sessions of
 // the same submission, whose own entries are about to be archived.
-func (c *Candidates) Select(ctx context.Context, project string, account int64, exclude []int64, chunks []store.Chunk) (Selection, error) {
-	visible, err := c.Source.KnowledgeVisibleToDistillation(project, exclude, account)
+func (c *Candidates) Select(ctx context.Context, project string, viewer store.DistillViewer, exclude []int64, chunks []store.Chunk) (Selection, error) {
+	visible, err := c.Source.KnowledgeVisibleToDistillation(project, exclude, viewer)
 	if err != nil {
 		return Selection{}, err
 	}
@@ -120,8 +125,16 @@ func (c *Candidates) Select(ctx context.Context, project string, account int64, 
 
 	var ranked []int64
 	cosines := map[int64]float32{}
-	if c.Embedder != nil {
-		cosines, sel.Fallback = c.cosines(ctx, visible, queries)
+	switch {
+	case c.Embedder == nil:
+	case c.down != "":
+		sel.Fallback = c.down
+	default:
+		var serverDown bool
+		cosines, sel.Fallback, serverDown = c.cosines(ctx, visible, queries)
+		if serverDown {
+			c.down = sel.Fallback
+		}
 	}
 	if len(cosines) == 0 {
 		sel.Mode = ModeWords
@@ -163,7 +176,7 @@ func (c *Candidates) Select(ctx context.Context, project string, account int64, 
 
 // cosines embeds the query texts and scores the visible entries. A non-empty
 // reason says why there are no scores.
-func (c *Candidates) cosines(ctx context.Context, visible []store.PromptKnowledge, queries []string) (map[int64]float32, string) {
+func (c *Candidates) cosines(ctx context.Context, visible []store.PromptKnowledge, queries []string) (scores map[int64]float32, reason string, serverDown bool) {
 	var vecs [][]float32
 	for _, q := range queries {
 		qctx, cancel := context.WithTimeout(ctx, queryTimeout)
@@ -171,14 +184,14 @@ func (c *Candidates) cosines(ctx context.Context, visible []store.PromptKnowledg
 		cancel()
 		if err != nil {
 			if len(vecs) == 0 {
-				return nil, "embedding server: " + err.Error()
+				return nil, "embedding server: " + err.Error(), true
 			}
 			break
 		}
 		vecs = append(vecs, v)
 	}
 	if len(vecs) == 0 {
-		return nil, "nothing to embed"
+		return nil, "nothing to embed", false
 	}
 	ids := make([]int64, len(visible))
 	for i, v := range visible {
@@ -186,12 +199,12 @@ func (c *Candidates) cosines(ctx context.Context, visible []store.PromptKnowledg
 	}
 	scores, err := c.Source.KnowledgeCosines(ids, c.Embedder.Model(), c.Embedder.PrefixVersion(), vecs)
 	if err != nil {
-		return nil, "reading vectors: " + err.Error()
+		return nil, "reading vectors: " + err.Error(), false
 	}
 	if len(scores) == 0 {
-		return nil, "no entry has a vector of this model"
+		return nil, "no entry has a vector of this model", false
 	}
-	return scores, ""
+	return scores, "", false
 }
 
 func wordRank(text string, items []store.PromptKnowledge, k int) []int64 {

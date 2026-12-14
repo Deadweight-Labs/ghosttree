@@ -309,7 +309,7 @@ func distillSynchronously(st *store.Store, model llm.Client, candidates *session
 		if err != nil || exists {
 			continue
 		}
-		sel, err := candidates.Select(context.Background(), session.Scope.Project, session.AccountID, []int64{session.ID}, chunks)
+		sel, err := candidates.Select(context.Background(), session.Scope.Project, store.DistillViewerOf(session), []int64{session.ID}, chunks)
 		if err != nil {
 			fmt.Fprintf(stdout, "session %d knowledge: %v\n", session.ID, err)
 			return 1

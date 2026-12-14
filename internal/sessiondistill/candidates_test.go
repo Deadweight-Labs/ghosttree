@@ -119,7 +119,7 @@ func TestParaphraseEntryIsACandidate(t *testing.T) {
 
 	// The words alone do not find it.
 	words := &Candidates{Source: st, K: 5}
-	byWords, err := words.Select(context.Background(), "p", 0, nil, chunks)
+	byWords, err := words.Select(context.Background(), "p", store.DistillViewer{}, nil, chunks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestParaphraseEntryIsACandidate(t *testing.T) {
 	}
 
 	c := &Candidates{Source: st, Embedder: e, K: 5}
-	sel, err := c.Select(context.Background(), "p", 0, nil, chunks)
+	sel, err := c.Select(context.Background(), "p", store.DistillViewer{}, nil, chunks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestEntryWithoutVectorStillFoundByWords(t *testing.T) {
 	fresh := addEntry(t, st, e, "Redirect validation occurs after the SSRF request",
 		"httpx follow_redirects walks the chain before the host is checked", false)
 	chunks := sessionChunks("redirect validation after the ssrf request: httpx follow_redirects walks the chain before the host is checked")
-	sel, err := (&Candidates{Source: st, Embedder: e, K: 6}).Select(context.Background(), "p", 0, nil, chunks)
+	sel, err := (&Candidates{Source: st, Embedder: e, K: 6}).Select(context.Background(), "p", store.DistillViewer{}, nil, chunks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestWithoutEmbeddingTheWordFilterChoosesAndNeverTheFullList(t *testing.T) {
 		"server down":          {Source: st, Embedder: e},
 		"no server configured": {Source: st},
 	} {
-		sel, err := c.Select(context.Background(), "p", 0, nil, chunks)
+		sel, err := c.Select(context.Background(), "p", store.DistillViewer{}, nil, chunks)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,12 +186,12 @@ func TestWithoutEmbeddingTheWordFilterChoosesAndNeverTheFullList(t *testing.T) {
 			t.Errorf("%s: visible = %d", name, sel.Visible)
 		}
 	}
-	sel, _ := (&Candidates{Source: st, Embedder: e}).Select(context.Background(), "p", 0, nil, chunks)
+	sel, _ := (&Candidates{Source: st, Embedder: e}).Select(context.Background(), "p", store.DistillViewer{}, nil, chunks)
 	if !strings.Contains(sel.Fallback, "connection refused") {
 		t.Errorf("fallback = %q, want the reason", sel.Fallback)
 	}
 	// A session that shares nothing with any entry gets an empty list, not the stock.
-	none, _ := (&Candidates{Source: st}).Select(context.Background(), "p", 0, nil, sessionChunks("completely different topic zebra giraffe"))
+	none, _ := (&Candidates{Source: st}).Select(context.Background(), "p", store.DistillViewer{}, nil, sessionChunks("completely different topic zebra giraffe"))
 	if len(none.Lines) != 0 {
 		t.Fatalf("lines = %v, want none", none.Lines)
 	}
@@ -235,7 +235,7 @@ func TestCandidatesRespectVisibility(t *testing.T) {
 	}
 
 	titles := func(account int64) string {
-		got, err := st.KnowledgeVisibleToDistillation("p", nil, account)
+		got, err := st.KnowledgeVisibleToDistillation("p", nil, store.DistillViewer{Account: account, Private: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -279,7 +279,7 @@ func TestSameAsOfAShownCandidateRecordsEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sel, err := (&Candidates{Source: st}).Select(context.Background(), "p", 0, []int64{second}, chunks)
+	sel, err := (&Candidates{Source: st}).Select(context.Background(), "p", store.DistillViewer{Private: true}, []int64{second}, chunks)
 	if err != nil || len(sel.IDs) != 1 {
 		t.Fatalf("candidates = %+v err %v", sel, err)
 	}
@@ -339,7 +339,7 @@ func TestPromptSizeBeforeAndAfter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sel, err := (&Candidates{Source: st, Embedder: e}).Select(context.Background(), "p", 0, nil, chunks)
+	sel, err := (&Candidates{Source: st, Embedder: e}).Select(context.Background(), "p", store.DistillViewer{}, nil, chunks)
 	if err != nil {
 		t.Fatal(err)
 	}
