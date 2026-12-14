@@ -43,6 +43,10 @@ type Input struct {
 	// Store is the server's store, for a block that reads and settles what the
 	// store holds and needs no model (the proposal queue, REQ-847).
 	Store *store.Store
+	// Code reads the default branch of the project for a block that checks a
+	// claim against the code (the gardener check, KN-5767); nil where the server
+	// has no GitHub App.
+	Code CodeSource
 	// Budget names the cap that is too short for one more, repeated model call
 	// (REQ-846), "" when there is room; nil: only the caps of the proxy limit
 	// the run.

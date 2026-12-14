@@ -811,6 +811,10 @@ func (s *Store) FinishGardenRun(accountPrincipal string, runID int64, state stri
 			return err
 		}
 	}
+	// A finished run asks the machine check for a look at what it filed (KN-5767).
+	if state == "done" {
+		gardenerCheckTriggerTx(tx, project, runID)
+	}
 	// Its token for the model proxy ends with it.
 	if err := revokeRunTokensTx(tx, `id=(SELECT workflow_run_id FROM garden_runs WHERE id=?)`, runID); err != nil {
 		return err

@@ -55,6 +55,9 @@ type DefResolver struct {
 	// Review shows the reviews of pull requests on GitHub (REQ-838); nil keeps
 	// them in ghosttree.
 	Review *ReviewPublisher
+	// Code reads the default branch for the gardener check (KN-5767); nil: the
+	// check takes nothing over.
+	Code CodeSource
 	// MergeBudgetUSD is what the steps of one merge may spend together
 	// (REQ-846); 0 means DefaultMergeBudgetUSD.
 	MergeBudgetUSD float64
@@ -197,6 +200,7 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		var results []Result
 		in.Propose = func(r Result) { results = append(results, r) }
 		finishReview := r.beginReview(ctx, run, &d, spec, policy, asm)
+		in.Code = r.Code
 		out, err := inner.Run(ctx, in)
 		finishReview(ctx, err, &out)
 		var stopped budgetStop

@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
@@ -67,6 +68,7 @@ var ReleasePolicy = []KindRelease{
 	{ResultKnowledgePromote, ReleaseNever, "", ""},
 	{ResultChronicle, ReleaseAlways, "none: the chronicle is a small newsletter, published without acceptance; what came from a private session is a proposal of its owner", "an owner withdraws the entry (undo or the chronicle page) or edits it"},
 	{ResultReview, ReleaseNever, "", ""},
+	{GardenerProposalKind, ReleaseRule, gardenerCheckEvidence(), "undo from the run page puts the effect back (the description it wrote is removed, the pitfall is unjudged, the entry is active again) and the proposal waits for a person again; what a person changed since is left alone"},
 	{"distilled_knowledge", ReleaseRule, distilledEvidence(store.DistilledKnowledgeRule), "taken back to staged when the rule stops holding, or when it was delivered more often than nine in ten of the entries that proved useful and was never searched for or used; entries a person verified are never touched"},
 }
 
@@ -83,6 +85,17 @@ func ReleaseOf(kind string) (KindRelease, bool) {
 // without a model that lets distilled knowledge out of quarantine by the rule
 // of store.DistilledKnowledgeRule and takes back what no longer stands.
 const KnowledgeReleaseName = "ghosttree/knowledge-release"
+
+// GardenerProposalKind is the row of the policy for the proposals of the
+// gardener that the machine check may take over (KN-5767, an exception to KN-5670
+// (a) that is limited to proof a program can check).
+const GardenerProposalKind = "gardener_proposal"
+
+// gardenerCheckEvidence words the rule of the machine check from its own numbers.
+func gardenerCheckEvidence() string {
+	return fmt.Sprintf("only for the kinds the owner switched on (%s); a mechanical check holds at the default branch (the description fits the blob of the file and the file has none, the test is in the code and the last CI run of the commit is green, the path or symbol the entry names is gone); a second model, not the gardener's own and without its reasoning, agrees with a verbatim quote that is found in the code without comments (for an outdated entry in the entry's own text); nothing from a private session; nothing verified by a person; at most %d per run and %d per day and project; accepted as machine checked, never as verified (KN-5767)",
+		strings.Join(store.GardenerCheckKinds, ", "), store.GardenerCheckCaps.PerRun, store.GardenerCheckCaps.PerDay)
+}
 
 // distilledEvidence words the rule of store.DistilledKnowledgeRule from its own
 // numbers, so that the table cannot say something else than the rule does.

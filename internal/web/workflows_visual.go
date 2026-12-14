@@ -215,6 +215,7 @@ var wfBlockKeys = map[string]string{
 	"ghosttree/branch-knowledge":  "wf.blk.branch_knowledge",
 	"ghosttree/proposal-queue":    "wf.blk.proposal_queue",
 	"ghosttree/knowledge-release": "wf.blk.knowledge_release",
+	"ghosttree/gardener-check":    "wf.blk.gardener_check",
 	"ghosttree/watchdog":          "wf.blk.watchdog",
 	"ghosttree/handover":          "wf.blk.handover",
 	"ghosttree/tidy":              "wf.blk.tidy",
