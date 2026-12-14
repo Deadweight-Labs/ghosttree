@@ -57,6 +57,8 @@ type lastenheftPublisher struct {
 	baseURL string
 	onError func(error)
 	now     func() time.Time
+	// body schreibt den Abschnitt im PR-Text (lastenheft_body.go); nil: nicht.
+	body sectionPublisher
 
 	mu sync.Mutex
 	// pausedUntil: bis wann eine Installation in Ruhe bleibt (fehlendes Recht,
@@ -183,6 +185,9 @@ func (l *lastenheftPublisher) sweep(ctx context.Context) {
 		}
 		cctx, cancel := context.WithTimeout(ctx, lastenheftJobTimeout)
 		_, err := l.publish(cctx, t)
+		if err == nil {
+			err = l.publishSection(cctx, t)
+		}
 		cancel()
 		if err != nil {
 			l.report(fmt.Errorf("check run of %s#%d: %w", t.Project, t.PR, err))
@@ -273,6 +278,10 @@ func (l *lastenheftPublisher) publishAsync(jobs *detailJobs, t store.LastenheftT
 			t = fresh
 			if _, err := l.publish(ctx, t); err != nil {
 				l.report(fmt.Errorf("check run of %s#%d: %w", t.Project, t.PR, err))
+				return
+			}
+			if err := l.publishSection(ctx, t); err != nil {
+				l.report(fmt.Errorf("pull request section of %s#%d: %w", t.Project, t.PR, err))
 				return
 			}
 		}

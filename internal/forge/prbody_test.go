@@ -1,0 +1,59 @@
+package forge
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestWithSectionAppendsReplacesAndKeepsTheAuthorsText(t *testing.T) {
+	author := "## Zusammenfassung\n\nMein Text mit <!-- Kommentar --> und REQ-5.\n"
+	out, changed, err := WithSection(author, "### Lastenheft\n\nv1")
+	if err != nil || !changed {
+		t.Fatalf("append: %v %v", changed, err)
+	}
+	if !strings.HasPrefix(out, author) || !strings.Contains(out, SectionBegin+"\n### Lastenheft\n\nv1\n"+SectionEnd) {
+		t.Fatalf("appended text: %q", out)
+	}
+	// Dasselbe noch einmal ändert nichts.
+	if again, changed, err := WithSection(out, "### Lastenheft\n\nv1"); err != nil || changed || again != out {
+		t.Fatalf("idempotent: %v %v", changed, err)
+	}
+	// Ersetzen: Text davor und danach bleibt Byte für Byte.
+	edited := "Vorher\n" + out + "\nNachher vom Autor\n"
+	next, changed, err := WithSection(edited, "### Lastenheft\n\nv2")
+	if err != nil || !changed {
+		t.Fatalf("replace: %v %v", changed, err)
+	}
+	if !strings.HasPrefix(next, "Vorher\n"+author) || !strings.HasSuffix(next, SectionEnd+"\n\nNachher vom Autor\n") || strings.Contains(next, "v1") || !strings.Contains(next, "v2") {
+		t.Fatalf("replaced text: %q", next)
+	}
+	// Entfernen.
+	gone, changed, err := WithSection(next, "")
+	if err != nil || !changed || strings.Contains(gone, "ghosttree:lastenheft") || !strings.HasSuffix(gone, "Nachher vom Autor\n") {
+		t.Fatalf("remove: %q %v %v", gone, changed, err)
+	}
+	// Leerer Text.
+	if out, changed, err := WithSection("", "x"); err != nil || !changed || !strings.HasPrefix(out, SectionBegin) {
+		t.Fatalf("empty body: %q %v %v", out, changed, err)
+	}
+}
+
+func TestWithSectionRefusesBrokenMarkersAndTooLongText(t *testing.T) {
+	for name, body := range map[string]string{
+		"only begin":      "a " + SectionBegin + " b",
+		"only end":        "a " + SectionEnd + " b",
+		"end before":      SectionEnd + " x " + SectionBegin,
+		"twice":           SectionBegin + SectionEnd + SectionBegin + SectionEnd,
+		"begin twice one": SectionBegin + SectionBegin + SectionEnd,
+	} {
+		out, changed, err := WithSection(body, "neu")
+		if !errors.Is(err, ErrSectionBroken) || changed || out != body {
+			t.Errorf("%s: %q %v %v", name, out, changed, err)
+		}
+	}
+	long := strings.Repeat("a", maxPullBody-10)
+	if out, changed, err := WithSection(long, strings.Repeat("b", 100)); !errors.Is(err, ErrBodyTooLong) || changed || out != long {
+		t.Errorf("too long: %v %v", changed, err)
+	}
+}

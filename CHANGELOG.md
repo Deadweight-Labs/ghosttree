@@ -651,6 +651,18 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   numbers and counts with links, never titles or criteria. The App needs the
   permission `Checks: write`; without it the server does nothing (no error, one
   attempt per hour and installation). See `deploy/README.md`.
+- Section "Lastenheft" in the text of a pull request (REQ-601): between two
+  hidden markers (`<!-- ghosttree:lastenheft:begin -->` and `...:end -->`) the
+  server writes one line per request with role and criteria counts and keeps it
+  current. Text outside the markers is never touched; if the markers are not a
+  clean pair, nothing is written. Same rules as the check run: only repositories
+  GitHub reports as private, request numbers and counts only (no titles, no
+  criteria), links only with `--check-public-url`. Needs the App permission
+  `Pull requests: write`; without it the server rests for an hour, no error.
+- The knowledge tab of a pull request also lists what the sessions of the pull
+  request filed (also sub-agents in their own worktrees under another branch
+  name) and what was filed on its branch, as far as the viewer may read it
+  (REQ-601).
 
 - The search page answers at once: it shows a progress bar and the groups of
   hits (requests, ideas, knowledge, sessions, tasks, pains) as each kind is

@@ -753,7 +753,7 @@ func proxyConfigWarning(cfg serveConfig) string {
 // „Lastenheft“ (lastenheft.go). Dazu läuft eine Schleife, die geänderten Stand
 // nachträgt, solange der Prozess lebt.
 func lastenheftWebhook(st *store.Store, ghApp *forge.GitHubApp, publicURL string, logger *slog.Logger) forge.PullSync {
-	lh := newLastenheftPublisher(st, ghApp, publicURL, func(err error) { logger.Error("github_check_run", "error", err.Error()) })
+	lh := newLastenheftPublisher(st, ghApp, publicURL, func(err error) { logger.Error("github_check_run", "error", err.Error()) }).withSectionWriter(ghApp)
 	go lh.loop(context.Background(), lastenheftSweepEvery)
 	hook, _ := pullWebhookWith(st, ghApp, lh, func(err error) { logger.Error("github_pull_commits", "error", err.Error()) })
 	return hook

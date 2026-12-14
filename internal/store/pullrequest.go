@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -521,24 +522,62 @@ func (s *Store) PullRequestBriefOf(project string, pr int64) (PullRequestBrief, 
 	case !errors.Is(err, sql.ErrNoRows):
 		return b, err
 	}
-	rows, err := s.db.Query(`SELECT k.id,k.type,k.title,k.branch,k.status,k.person,k.machine FROM knowledge k JOIN git_anchors a ON a.id=k.anchor_id
-		WHERE k.project=? AND a.pr=? ORDER BY k.id`, project, pr)
+	// Wissen des PRs (REQ-601 AC-13): was seinen Anker trägt, was auf seinem Branch
+	// abgelegt wurde, und was die Sessions des PRs abgelegt haben (session_ref ist die
+	// Session-ID des Harness). Sub-Agenten in eigenen Worktrees legen unter einem
+	// anderen Branchnamen ab, tragen aber dieselbe Session (oder haben Commits im PR),
+	// darum zählt der Weg über die Session. Wer es lesen darf, entscheidet der
+	// Aufrufer je Eintrag (PullRequestBriefView).
+	seen := map[int64]bool{}
+	collect := func(query string, args ...any) error {
+		rows, err := s.db.Query(query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k PRKnowledge
+			if err := rows.Scan(&k.ID, &k.Type, &k.Title, &k.Branch, &k.Status, &k.Person, &k.Machine); err != nil {
+				return err
+			}
+			if !seen[k.ID] {
+				seen[k.ID] = true
+				b.Knowledge = append(b.Knowledge, k)
+			}
+		}
+		return rows.Err()
+	}
+	if err := collect(`SELECT k.id,k.type,k.title,k.branch,k.status,k.person,k.machine FROM knowledge k JOIN git_anchors a ON a.id=k.anchor_id
+		WHERE k.project=? AND a.pr=? ORDER BY k.id`, project, pr); err != nil {
+		return b, err
+	}
+	// Der Branchname trägt nur, solange er nie ein anderer PR war: sonst wäre es
+	// dieselbe Bezeichnung für eine andere Arbeit (wie bei autoPackageTx).
+	var reused int
+	if b.Head != "" {
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM git_pull_requests WHERE project=? AND head_ref=? AND number<>?`, project, b.Head, pr).Scan(&reused); err != nil {
+			return b, err
+		}
+	}
+	if b.Head != "" && reused == 0 {
+		if err := collect(`SELECT k.id,k.type,k.title,k.branch,k.status,k.person,k.machine FROM knowledge k
+			WHERE k.project=? AND k.branch=? ORDER BY k.id`, project, b.Head); err != nil {
+			return b, err
+		}
+	}
+	links, err := s.SessionsForPull(project, pr)
 	if err != nil {
 		return b, err
 	}
-	for rows.Next() {
-		var k PRKnowledge
-		if err := rows.Scan(&k.ID, &k.Type, &k.Title, &k.Branch, &k.Status, &k.Person, &k.Machine); err != nil {
-			rows.Close()
+	for _, l := range links {
+		if err := collect(`SELECT k.id,k.type,k.title,k.branch,k.status,k.person,k.machine FROM knowledge k
+			JOIN sessions s ON s.external_id=k.session_ref
+			WHERE s.id=? AND s.project=? AND k.project=? AND k.session_ref!='' ORDER BY k.id`, l.SessionID, project, project); err != nil {
 			return b, err
 		}
-		b.Knowledge = append(b.Knowledge, k)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return b, err
-	}
-	rows, err = s.db.Query(`SELECT g.path FROM ghost_files g JOIN git_anchors a ON a.id=g.anchor_id WHERE g.project=? AND a.pr=?
+	sort.Slice(b.Knowledge, func(i, j int) bool { return b.Knowledge[i].ID < b.Knowledge[j].ID })
+	rows, err := s.db.Query(`SELECT g.path FROM ghost_files g JOIN git_anchors a ON a.id=g.anchor_id WHERE g.project=? AND a.pr=?
 		UNION SELECT g.path FROM ghost_branch_files g JOIN git_anchors a ON a.id=g.anchor_id WHERE g.project=? AND a.pr=? ORDER BY 1`, project, pr, project, pr)
 	if err != nil {
 		return b, err

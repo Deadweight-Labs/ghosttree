@@ -24,6 +24,12 @@ CREATE TABLE IF NOT EXISTS github_check_runs(
   digest TEXT NOT NULL,
   published_at TEXT NOT NULL,
   PRIMARY KEY(project, pr)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS github_pr_sections(
+  project TEXT NOT NULL,
+  pr INTEGER NOT NULL,
+  digest TEXT NOT NULL,
+  published_at TEXT NOT NULL,
+  PRIMARY KEY(project, pr)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS github_repo_visibility(
   remote TEXT PRIMARY KEY,
   private INTEGER NOT NULL CHECK(private IN (0,1)),
@@ -268,4 +274,31 @@ func (s *Store) RepoPrivate(project string) (bool, error) {
 		return false, nil
 	}
 	return private == 1, err
+}
+
+// LastenheftSectionDigest sagt, mit welchem Stand der Abschnitt im PR-Text zuletzt
+// geschrieben wurde; leer, wenn noch nie.
+func (s *Store) LastenheftSectionDigest(project string, pr int64) (string, error) {
+	if s.reader != nil {
+		return s.reader.LastenheftSectionDigest(project, pr)
+	}
+	var d string
+	err := s.db.QueryRow(`SELECT digest FROM github_pr_sections WHERE project=? AND pr=?`, scopeNormalize(project), pr).Scan(&d)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return d, err
+}
+
+// MarkLastenheftSection merkt sich den Stand des Abschnitts im PR-Text.
+func (s *Store) MarkLastenheftSection(project string, pr int64, digest string) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{project, pr, digest}, func(d *Store, p []any) error {
+			return d.MarkLastenheftSection(p[0].(string), p[1].(int64), p[2].(string))
+		})
+	}
+	_, err := s.db.Exec(`INSERT INTO github_pr_sections(project,pr,digest,published_at) VALUES(?,?,?,?)
+		ON CONFLICT(project,pr) DO UPDATE SET digest=excluded.digest, published_at=excluded.published_at`,
+		scopeNormalize(project), pr, digest, now())
+	return err
 }

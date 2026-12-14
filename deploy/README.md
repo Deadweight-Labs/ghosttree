@@ -93,6 +93,13 @@ statuses: read`); without them the commit page simply leaves the blocks out, and
 `ctx github sync-prs --commits` says which permission is missing. Parents,
 message and co-authors need only `Pull requests: read`.
 
+The pull request text gets a section "Lastenheft" between the markers
+`<!-- ghosttree:lastenheft:begin -->` and `<!-- ghosttree:lastenheft:end -->`.
+It needs `Pull requests: write` and follows the same rules as the check run
+below (private repositories only, numbers and counts only, links only with
+`--check-public-url`); the text of the author outside the markers is never
+changed, and without the permission the server rests for an hour per installation.
+
 The check run "ghosttree Lastenheft" at a pull request with a work package needs
 one more permission, `Checks: write` (a repository permission; the check run is
 written from the "Pull request" webhook the pull request pages already use). The
