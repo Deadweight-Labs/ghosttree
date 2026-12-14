@@ -77,7 +77,7 @@ Register the App (organization settings, Developer settings, GitHub Apps) for
 | Webhook secret | a long random string, also written to the secret file below |
 | Repository permissions | Metadata: read (the only permission; mandatory for every App) |
 | Organization permissions | none |
-| Subscribe to events | Repository, Installation repositories |
+| Subscribe to events | Repository, Installation repositories (and, for the optional parts below: Pull request, Check run, Check suite, Organization) |
 | Where can this App be installed | Only on this account |
 
 No code, no write permission. The admin check uses the user's own token against
@@ -92,6 +92,13 @@ Those two come from `Contents: read` and `Checks: read` (optionally `Commit
 statuses: read`); without them the commit page simply leaves the blocks out, and
 `ctx github sync-prs --commits` says which permission is missing. Parents,
 message and co-authors need only `Pull requests: read`.
+
+The pull request text gets a section "Lastenheft" between the markers
+`<!-- ghosttree:lastenheft:begin -->` and `<!-- ghosttree:lastenheft:end -->`.
+It needs `Pull requests: write` and follows the same rules as the check run
+below (private repositories only, numbers and counts only, links only with
+`--check-public-url`); the text of the author outside the markers is never
+changed, and without the permission the server rests for an hour per installation.
 
 The check run "ghosttree Lastenheft" at a pull request with a work package needs
 one more permission, `Checks: write` (a repository permission; the check run is
@@ -111,6 +118,72 @@ that may be seen there; without it there is no link and no server address in the
 check run. A later change at the same commit updates the existing check run; a
 commit GitHub does not know is skipped until the next head commit, and a rate
 limit pauses the installation until it resets.
+
+### What the App can do beyond reading (all optional)
+
+One App carries all of it; every part is a permission of its own, and what the
+installation has not been granted is simply skipped (no error, one attempt per
+hour and installation). An organization that wants read-only access leaves the
+write permissions unapproved on the installation's page on GitHub. There is no
+second, separate bot App: the permissions are per installation already, and a
+second App would only add a second key set and a second installation number to
+keep in step.
+
+| Part | Permission and event | What happens without it |
+|---|---|---|
+| Check run "ghosttree Review" and "ghosttree Lastenheft" at a pull request | Checks: write; event Pull request | No check run; the review stays in ghosttree |
+| Comment and review of the bot at a pull request (the review workflow with `results: comment`): one comment, updated with every push, with the pitfalls and decisions written on the files of the change; it asks for changes while the review blocks and never approves | Pull requests: write | The check run stands alone |
+| CI as a suggestion of evidence | Checks: read; events Check run, Check suite | No suggestions |
+| Comparison of the GitHub members with the members here | Members: read (organization permission); event Organization | The settings say that GitHub did not give the list |
+
+CI as a suggestion: a finished check run or suite is kept per commit (latest result
+per check name, 21 days, bounded) and only for a repository that is a project of the
+organization the installation belongs to. In the requirements list of a pull request
+(`package_review`) a successful run at the head commit stands under each open
+criterion that shares a word with the check's name, as a line marked "data from
+GitHub, not evidence yet" with the evidence kind (`test`) and reference to name. It
+meets nothing: a reviewer confirms with `request action=criterion_met`. The check
+name is foreign text and is cut to one short line of plain characters before it is
+kept; the App's own checks are left out.
+
+Member comparison: in the organization settings, under a connected source, an owner
+switches "Members on GitHub" on and loads the list once (the preview). From then on
+the Organization event keeps it current. The comparison lists who is on GitHub and
+linked but not in the organization here, who is on GitHub without a linked account,
+and who is here (linked) but no longer on GitHub. It never invites, adds, removes or
+changes a role; an owner role is not even a suggestion. A GitHub account counts as
+linked only through the proof of the link flow (by its number), never by name or
+address.
+
+Sign in with GitHub (off unless `GHOSTTREE_GITHUB_LOGIN=1`): the sign-in page offers
+"Continue with GitHub" next to the identity provider. It signs in an account that
+linked GitHub on its profile page, found by the number GitHub reports and only
+through a link the link flow proved. It creates no account, links no account, never
+reads an e-mail address and gives no role in any organization. Register
+`https://ghosttree.deadweightlabs.com/ui/login/github/callback` as one more callback
+URL of the App (the App may have several); the OAuth app fallback allows one
+callback only and needs it set to the server address so that both paths lie below
+it. Without the variable the button is not offered.
+
+Where an identity provider (OIDC) is configured, `GHOSTTREE_GITHUB_LOGIN=1` does
+nothing: the provider is where your access policy lives (second factor, who may sign
+in, offboarding), and a second way in beside it would go around that. To offer GitHub
+in addition to the provider you must say so with a second, explicit variable,
+`GHOSTTREE_GITHUB_LOGIN_WITH_OIDC=1`, and accept that a person who linked a GitHub
+account can then sign in without the provider. The state of the flow is signed
+(expiry, random part, HMAC with a key that lives in the process) and tied to a cookie
+of the browser that started it; nothing is stored per start, so a flood of starts
+crowds nobody out.
+
+### What the App deliberately does not do
+
+- No mirroring of requests as GitHub issues (two truths).
+- No Contents: write, no Workflows, no Administration, no Secrets, no Actions
+  permission. Contents: read is used only for the changed files on the commit page.
+- No approval of a pull request: the bot comments or asks for changes, never
+  approves, so it can never satisfy a required review.
+- No automatic decision from GitHub data: a green check does not meet a criterion,
+  a member list does not change a role, a sign-in does not link an account.
 
 Give the server the App's credentials. The private key (PEM, as downloaded from
 GitHub) and the webhook secret are read from files only and never logged or sent
@@ -784,6 +857,20 @@ sudo systemctl enable --now ghosttree-distill.timer
 Generated knowledge remains quarantined until review. The bill does not, so
 start with a small limit and inspect the results.
 
+The unit passes `--workflow`: the distiller is then a system workflow of the
+tab Workflows (block `ghosttree/distill-sessions`). It works only for the
+projects of namespaces whose owner ticked "Distiller works here" next to the
+gardener in the organization settings; nothing is switched on by default, and
+a timer that runs before anyone ticks it submits nothing (it still collects
+batches that are already running). Each pass records one run per project with
+its cost; the entries it filed are the run's results, decided on the review
+page. A finding that an open proposal already makes (knowledge after a merge,
+the gardener) is left out and counted on the run. `--limit` counts per project
+with `--workflow`. Without `--workflow` the command behaves as before and
+ignores the switch. The unit opens the database directly, so it runs on the
+machine that holds it; the gardener's runner on another machine uses the API
+instead.
+
 ## AI connections and the model proxy
 
 Workflow runs reach models through named AI connections (REQ-694): the
@@ -989,8 +1076,14 @@ Until step 4 is done for an organization, its gardener runs as before on
 
 ## Gardener in the sandbox
 
-`ghosttree-garden.service` runs the gardener (`ctx garden check-knowledge`) as a
-Claude Code agent. Its entries are data an attacker may have written, so the
+`ghosttree-garden.service` runs the gardener as a Claude Code agent. Its
+`run.sh` must call `ctx garden run-due` and nothing else: only run-due asks the
+server for the switch, the schedule and the budget and records each run (the
+tab Workflows lists it as the system workflow "Gardener"). A `run.sh` that calls
+`ctx garden check-knowledge` directly ignores all three and leaves no recorded
+run; the tab then says "Runs outside the settings". `check-knowledge` called by
+hand warns on stderr when the switch is off for the project; `--force` silences
+it. Its entries are data an attacker may have written, so the
 session is treated as untrusted:
 
 - **No Bash.** The session gets Read, Grep and Glob (only below the checkout)

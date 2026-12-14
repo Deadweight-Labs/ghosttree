@@ -185,7 +185,7 @@ func TestPagesNameStaticFilesWithVersionAndLoadTheBundles(t *testing.T) {
 		}
 	}
 	ref := regexp.MustCompile(`(?:href|src|srcset)="(/static/[^"]+)"`)
-	for _, path := range []string{"/ui/inbox", "/ui/agents", "/ui/knowledge", "/ui/profile", "/ui/coord"} {
+	for _, path := range []string{"/ui/inbox", "/ui/agents", "/ui/knowledge", "/ui/settings", "/ui/coord"} {
 		_, page := fetchPage(t, e.Owner, e.Base+path)
 		refs := ref.FindAllStringSubmatch(page, -1)
 		if len(refs) == 0 {

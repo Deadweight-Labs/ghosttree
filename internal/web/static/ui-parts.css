@@ -3,7 +3,7 @@
    hover card, copyable command block. Markup comes from components.html and
    components.go; mock: git-native-v2 gh.css, gh3.css, gh5.css. */
 
-:is(.g2, .gh-header, .rband, .gt-foot, .pcard) {
+:is(.g2, .gh-header, .rband, .rside, .gt-foot, .pcard) {
   /* ---- Reference: icon + #nr, as plain short form (.ref) or as the pill (.ref.pill, with the title after it in the long form) ---- */
   & .ref { display: inline-flex; align-items: baseline; gap: 3px; font-family: inherit; font-size: inherit; color: var(--fg-muted); white-space: nowrap; text-decoration: none; }
   & .ref > svg, & .ref > .i { align-self: center; width: 14px; height: 14px; flex: none; }
@@ -370,7 +370,7 @@
   :is(.g2) .irow .rt .rp { width: auto; }
 }
 @media (max-width: 767px) {
-  :is(.g2, .gh-header, .rband, .gt-foot) {
+  :is(.g2, .gh-header, .rband, .rside, .gt-foot) {
     & .irow { grid-template-columns: 16px minmax(0, 1fr); }
     & .irow .rt { grid-column: 2; flex-wrap: wrap; gap: 4px 16px; min-height: 0; margin-top: 4px; align-self: start; }
     & .irow .rt .rw { min-width: 0; }

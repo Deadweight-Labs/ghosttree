@@ -1,10 +1,12 @@
 package store
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
+	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 )
 
 const lhHead1, lhHead2 = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
@@ -181,5 +183,44 @@ func TestEvidenceShaWordsNeedALetterAndADigit(t *testing.T) {
 	want := []string{"b0cd1b9", "e33198b"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("shas: %v, want %v", got, want)
+	}
+}
+
+// Ein Request, den noch der Besitzer einer privaten Session hält, und einer, der an
+// eine Maschine gebunden ist, stehen nicht im Lastenheft, das auf GitHub landet: weder
+// als Nummer noch in den Zahlen, und der Digest folgt dem.
+func TestLastenheftLeavesOutHeldAndMachineBoundRequests(t *testing.T) {
+	st := prFixture(t)
+	shown := pkgRequestIn(t, st, prProject, "Sichtbar")
+	held := pkgRequestIn(t, st, prProject, "Gehalten")
+	bound := pkgRequestIn(t, st, prProject, "Maschine")
+	if _, err := st.CreatePackage(requestdomain.PackageInput{Project: prProject, Branch: "feat/held", Name: "P", Person: "robin",
+		Members: []requestdomain.PackageMember{{RequestID: shown}, {RequestID: held}, {RequestID: bound}}}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := st.RecordPullRequest(prEvent(61, "opened", "open", "feat/held")); err != nil || !res.PackageBound {
+		t.Fatalf("opened: %+v %v", res, err)
+	}
+	before, _, _ := st.PullLastenheft(prProject, 61)
+	if len(before.Members) != 3 {
+		t.Fatalf("all three before: %+v", before.Members)
+	}
+	sid, err := st.UpsertSession(Session{Harness: "claude-code", ExternalID: "priv-1", Scope: scope.Axes{Project: prProject}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.accessCfg().enforce.Store(true)
+	if _, err := st.db.Exec(`UPDATE requests SET origin='distilled', person='', session_ref=? WHERE id=?`, fmt.Sprintf("session:%d", sid), held); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`UPDATE requests SET machine='build-1' WHERE id=?`, bound); err != nil {
+		t.Fatal(err)
+	}
+	after, _, err := st.PullLastenheft(prProject, 61)
+	if err != nil || len(after.Members) != 1 || after.Members[0].RequestID != shown {
+		t.Fatalf("only the visible one is left: %+v %v", after.Members, err)
+	}
+	if after.Digest() == before.Digest() {
+		t.Error("the digest must follow what is shown")
 	}
 }

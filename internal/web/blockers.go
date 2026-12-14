@@ -33,7 +33,7 @@ func (a *app) repoOpenTasks(pa *store.ProjectAccess, remote string) []humantask.
 	if pa == nil {
 		return nil
 	}
-	list, err := a.store.ListHumanTasks(pa, store.TaskFilter{Project: remote, State: humantask.Open, Limit: repoCountAt})
+	list, err := a.store.ListHumanTasks(pa, store.TaskFilter{Project: remote, State: humantask.Open, Limit: scanTasks})
 	if err != nil {
 		return nil
 	}

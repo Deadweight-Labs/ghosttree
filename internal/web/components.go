@@ -34,7 +34,9 @@ import (
 type bandTab struct {
 	Key, Label, Href, Icon, Count string
 	Mentions                      int
-	Current                       bool
+	// Dot is a mark behind the label (something in the sidebar waits for the viewer), never a number.
+	Dot     template.HTML
+	Current bool
 }
 
 // bandView is the band under the header: Tabs are the row, Extras the second
@@ -52,6 +54,8 @@ type bandView struct {
 	Head *bandHead
 	// Waiting are the people a task of the repository waits for (REQ-599); the Tasks tab shows them behind its number.
 	Waiting []string
+	// Watch is the menu "Watch" of a repository, before the link to GitHub (REQ-836).
+	Watch *watchMenu
 }
 
 // bandHead is the owner line above the tabs.
@@ -93,7 +97,9 @@ func userBand(base, current string, counts map[string]int, opts orgBandOpts) *ba
 		return t
 	}
 	v := &bandView{Label: "ui.org.tabs", Tabs: []bandTab{
-		tab("repos", "ui.org.tab.repos", "", "repo"),
+		tab("overview", "ui.org.tab.overview", "", "people"),
+		tab("repos", "ui.org.tab.repos", "/repositories", "repo"),
+		tab("agents", "ui.org.tab.agents", "/agents", "bot"),
 		tab("machines", "ui.org.tab.machines", "/machines", "server"),
 	}}
 	if opts.Gardener {
@@ -168,8 +174,9 @@ type uiRow struct {
 	Labels                 []rowLabel
 	Kind                   string
 	// Age is the short time ("4 d"), AgeTitle the long one for the tooltip.
-	Age, AgeTitle string
-	Person        string
+	// AgeStamp is the time as RFC 3339 for the <time> element; see setAge.
+	Age, AgeTitle, AgeStamp string
+	Person                  string
 	// Actor is the agent behind Person, if one wrote it (REQ-620).
 	Actor actorView
 	// Meta are further pieces of line two (branch, PR, sub-issues), ready as HTML.
@@ -187,6 +194,10 @@ type uiRow struct {
 	// issue so the live stream can replace it.
 	Live   template.HTML
 	LiveID string
+	// Class is an extra class of the row, for a list that styles its own part of it.
+	Class string
+	// Git is the anchor (commit, pull request, branch) the object was written at.
+	Git *anchorView
 }
 
 // HasRight says whether the row has anything for its right column; a row without
@@ -526,8 +537,11 @@ func waitStack(l lang, names []string) template.HTML {
 // branch as a further piece, the waiting person left of the progress.
 func issueUIRow(l lang, r issueRow) uiRow {
 	row := uiRow{Icon: r.Icon, Tone: r.Tone, StateLabel: r.StateLabel, Num: "#" + strconv.FormatInt(r.N, 10), Title: r.Title, Href: r.Href,
-		Kind: r.TypeLabel, Age: r.Age, AgeTitle: r.Opened, Person: r.Person, Actor: r.Actor, Labels: r.Labels,
+		Kind: r.TypeLabel, Age: r.Age, AgeStamp: r.Stamp, AgeTitle: r.Opened, Person: r.Person, Actor: r.Actor, Labels: r.Labels,
 		Excerpt: r.Excerpt, ExLead: r.ExLead, Pill: r.Pill, PillTone: r.PillTone}
+	if at := parseTime(r.Stamp); !at.IsZero() {
+		row.AgeTitle = fullStamp(l, at)
+	}
 	if r.Branch != "" {
 		b := html.EscapeString(r.Branch)
 		row.Meta = append(row.Meta, template.HTML(`<a class="bn" href="?q=branch%3A`+url.QueryEscape(r.Branch)+`">`+string(mockIcon("branch"))+b+`</a>`))

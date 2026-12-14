@@ -110,6 +110,10 @@ func run(args []string, stdout io.Writer) int {
 		return cmdDistillSessions(rest, stdout)
 	case "usage":
 		return cmdUsage(rest, stdout)
+	case "insights":
+		return cmdInsights(rest, stdout)
+	case "chronicle":
+		return cmdChronicle(rest, stdout)
 	case "cost":
 		return cmdCost(rest, stdout)
 	case "upgrade-schema":
@@ -253,6 +257,8 @@ const usage = `usage: ctx <command>
                      --reprocess-version to redo work of an older prompt)
   usage    list knowledge nobody has used within a window
   cost     report LLM spend and forecast the remaining backlog
+  insights counts from the stock: done, created, lead time, workflow cost per week or month
+  chronicle the short story of a repository, per branch: ctx chronicle [--branch main] [--since 7d]
   upgrade-schema  one-off knowledge table rebuild for trust tiers
   origin               backfill the origin context (time, areas) of older entries
   canonicalize-scopes  one-off project name backfill and duplicate merge

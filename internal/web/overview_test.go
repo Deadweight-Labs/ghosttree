@@ -223,7 +223,7 @@ func TestGettingStartedIsForOwnersAndAConnectedMachineDoesNotTrapThem(t *testing
 		t.Errorf("an old connection without an agent should not hold the owner in Getting started: %d", status)
 	}
 	_, agents := fetchPage(t, e.Owner, e.Base+"/ui/agents")
-	if !strings.Contains(agents, "Start Claude or Codex in a project") || !strings.Contains(agents, "oldbox") || !strings.Contains(agents, "Last seen 1 h ago") {
+	if !strings.Contains(agents, "Start Claude or Codex in a project") || !strings.Contains(agents, "oldbox") || !strings.Contains(agents, "Last seen 1h ago") {
 		t.Errorf("the agents page should show the machine and the next step: %s", agents)
 	}
 }
@@ -251,7 +251,7 @@ func TestAgentStateFollowsTheLeaseWindows(t *testing.T) {
 	}
 }
 
-func TestTheRootAndTheBrandLeadToTheInbox(t *testing.T) {
+func TestTheRootIsTheDashboardAndTheBrandLeadsThere(t *testing.T) {
 	srv, _, token := testWeb(t)
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	c := login(t, srv, token)
@@ -261,11 +261,11 @@ func TestTheRootAndTheBrandLeadToTheInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/ui/inbox" {
-		t.Errorf("GET /ui/ = %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("GET /ui/ = %d, want the dashboard", resp.StatusCode)
 	}
-	if !strings.Contains(brandHref(t, c, srv.URL), `href="/ui/inbox"`) {
-		t.Error("the brand link does not lead to the inbox")
+	if !strings.Contains(brandHref(t, c, srv.URL), `href="/ui/"`) {
+		t.Error("the brand link does not lead to the dashboard")
 	}
 }
 

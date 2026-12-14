@@ -195,6 +195,12 @@ func issueEvents(l lang, acts []requestdomain.Activity, criteria []criterionLine
 				// The requirement is what the stamp of who reopened it hangs on.
 				ev.CriterionID = byNum[n].ID
 			}
+		case "gate.overridden":
+			// "PR #7 at <commit> — <reason>": the reason is the owner's own words.
+			ev.Icon, ev.Sentence = "tri", sentence("issue.ev.review_overridden")
+			if _, reason, ok := strings.Cut(act.Data, " — "); ok {
+				ev.Quote = quote(strings.TrimSpace(reason))
+			}
 		case "relation.taken_over":
 			ev.Icon, ev.Sentence = "book", sentence("issue.ev.relation_taken_over")
 		case "pr.merged":

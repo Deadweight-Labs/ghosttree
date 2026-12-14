@@ -142,8 +142,11 @@ func Check(text string, env Env) (Def, CheckReport) {
 	switch {
 	case d.On == store.EventSchedule && (d.Every < 5 || d.Every > 7*24*60):
 		errf(KeyEvery, "a schedule runs every 5 minutes to 7 days (every: 5 to 10080)")
-	case d.On != store.EventSchedule && d.Every != 0:
-		errf(KeyEvery, "every only belongs to on: %s", store.EventSchedule)
+	case d.On == store.EventSessionIdle && d.Every != 0 && (d.Every < store.SessionIdleMin || d.Every > store.SessionIdleMax):
+		// On session.idle, every is the minutes of silence after which a session counts as idle.
+		errf(KeyEvery, "a session is idle after %d minutes to %d hours of silence (every: %d to %d)", store.SessionIdleMin, store.SessionIdleMax/60, store.SessionIdleMin, store.SessionIdleMax)
+	case d.On != store.EventSchedule && d.On != store.EventSessionIdle && d.Every != 0:
+		errf(KeyEvery, "every only belongs to on: %s and on: %s", store.EventSchedule, store.EventSessionIdle)
 	}
 	// Task: stage 1 and 2 use a block; stage 3 is an own prompt with read
 	// tools, run in ghosttree's loop (REQ-698).
@@ -250,6 +253,9 @@ func Check(text string, env Env) (Def, CheckReport) {
 				can = "it can create: " + strings.Join(block.Results, ", ")
 			}
 			itemf(KeyResults, r.Kind, "%s cannot create %s (%s)", block.Name, r.Kind, can)
+			continue
+		case own && isBranchKnowledgeKind(r.Kind):
+			errf(KeyResults, "verdicts on entries of a merged branch are the block %s's; an own prompt cannot create them", BranchKnowledgeName)
 			continue
 		case own && r.Kind == ResultDescription:
 			errf(KeyResults, "descriptions of files are the gardener's; an own prompt cannot create them")

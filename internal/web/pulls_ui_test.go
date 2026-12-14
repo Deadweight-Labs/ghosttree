@@ -159,7 +159,7 @@ func TestPullPageShowsConversationChecklistKnowledgeAndCommits(t *testing.T) {
 	mustContain(t, "pull page", page, "feat(web): Pull requests tab", "#12", `class="state open"`, "Open", "alice-gh", "wants to merge 2 commits from", "feat/x", "into", "main",
 		"opened the pull request", "committed 1 commit", `href="/ui/x/shell/commits/`+pullShaA+`"`, "aaaaaaa", `class="tlx"`,
 		"Git-native", "1 of 2 criteria met", "Checklist", `href="https://github.com/x/shell/pull/12"`, `aria-label="Open on GitHub: pull request #12"`,
-		`data-tab="talk"`, `data-tab="checklist"`, `data-tab="knowledge"`, `data-tab="commits"`, "Work package", "1/2 criteria")
+		`data-tab="talk"`, `data-tab="checklist"`, `data-tab="knowledge"`, `data-tab="commits"`, "Package", "1/2 criteria")
 	mustNotContain(t, "pull page", page, "SECRET", "<script>", "Merge pull request")
 
 	_, list := fetchPage(t, e.Owner, base+"?tab=checklist")

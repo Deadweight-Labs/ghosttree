@@ -30,6 +30,47 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   account go to the instance owner. A JSON plan (`--plan`) names the
   exceptions by the ids projects have before the migration; running it again
   with the same plan changes nothing.
+- What workflows propose is decided in the inbox: one entry per run with a
+  tick for each proposal, accepted or rejected in a batch with the same checks
+  as the review page. A new kind of entry, the hint, tells you something that
+  needs no decision (it leaves when read or after two weeks; a workflow may
+  write at most three per run and twenty per person and day). The new
+  template `vorschlags-stau` (block `ghosttree/proposal-queue`, no model)
+  bundles proposals about the same object and sets aside, never deletes, those
+  whose issue is closed, pull request dropped, file or entry gone, or that
+  waited over 30 days; "Bring back" restores them. Insights shows accepted,
+  rejected and unread proposals per workflow and the cost per accepted one,
+  from five runs with a verdict. Owners get a hint at 80 percent of a monthly
+  cap, and a suggestion to pause a workflow or sharpen its instruction when
+  under 30 percent of its judged proposals were accepted; nothing is switched
+  off automatically. The workflow names `system` and `ghosttree` are reserved.
+- Distilled knowledge no longer waits for a person to judge each entry. The
+  new template `wissens-freigabe` (block `ghosttree/knowledge-release`, no
+  model, on a schedule) lets an entry out of quarantine as `trusted` when
+  independent evidence stands: two public sessions of two different accounts
+  (a second session of one account, or a continued session, is one voice), each
+  with a quote of at least 40 characters that is still in its chunk, comes from
+  what a person or an agent said before any tool call (not from a tool or a web
+  page) and shares at least four words with the claim, and no duplicate or
+  contradiction note of the gardener is open about it. It changes something
+  only where an owner ticked "Release knowledge with two accounts as evidence"
+  in the workflow policy; otherwise it reports what it would have done. Never
+  `verified`, never anything that rests on a private session, at most 25
+  entries per project and run and 50 per day. The same pass takes an entry back to
+  `staged` when that stops holding, or when it was delivered more often than
+  nine in ten of the entries that proved useful (never below 10 deliveries,
+  never younger than 14 days) without being searched for or used; entries a
+  person verified are left alone. Which kind of workflow result applies by
+  itself, on which evidence and how it is taken back is one table
+  (`workflow.ReleasePolicy`), and a test holds it to what the gate does.
+- The gardener gets candidate pairs for duplicates: a word filter picks at most
+  five similar pairs per session, the model compares them, and a confirmed one
+  is a staged note with a verbatim quote from each entry, as before. Nothing
+  is merged. `ctx db knowledge-stats --db <path>` measures the share of
+  repeated findings, the sessions behind the entries, what the release rule
+  would do, the spread of delivery counts and the length of the title list in
+  the distillation prompt; it opens the file read only and may run on the live
+  database.
 - A GitHub owner verified by GitHub has precedence over an unverified
   namespace of the same name: linking a login (a person's namespace takes the
   login as its address) or connecting an organization's GitHub source moves
@@ -138,7 +179,7 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 - Hybrid search is off unless `GHOSTTREE_EMBED_URL` is set. Sessions are only
   sent to the embedding server when `session` is named in
   `GHOSTTREE_EMBED_KINDS` (`all` does not include it; `all,session` does).
-- Building from source needs Go 1.26.11 or newer.
+- Building from source needs Go 1.26.12 or newer (security fixes in net/http and mime/multipart).
 - The first start after the upgrade builds a narrow index from chunks to
   sessions (`chunk_index_chunk`). On a large database this takes about as long
   as reading `chunk_index` once (around a minute for three million chunks on
@@ -163,6 +204,310 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   to 217 MiB.
 
 ### Added
+
+- GitHub beyond reading (REQ-613). Sign in with GitHub is a second way in next to
+  the identity provider (`GHOSTTREE_GITHUB_LOGIN=1`, off by default, and still off where an identity
+  provider is configured unless `GHOSTTREE_GITHUB_LOGIN_WITH_OIDC=1` says so too; the callback
+  `<server>/ui/login/github/callback` has to be registered with the GitHub App). It
+  signs in an account that linked GitHub on its profile page and nothing else: it
+  never creates an account, never links one, never reads an e-mail address, and
+  gives a session and no role. Finished check runs and check suites arrive by
+  webhook (events Check run and Check suite) and appear in the requirements list of
+  a pull request (`package_review`) as a suggestion at the matching open criterion
+  ("CI suggestion (data from GitHub, not evidence yet)", with the evidence kind and
+  reference to name); they meet nothing by themselves. The settings of a connected
+  GitHub organization compare its members with the members of the ghosttree
+  organization (per source, off by default, an owner's preview first, kept current
+  by the webhook event Organization): it only lists who is on GitHub and not here,
+  who is not linked, and who left GitHub; it never changes a member or a role; accounts the organization does not know
+  show only as "linked account exists". The requirements list names the GitHub App
+  that wrote a suggested check.
+- Coverage of the file descriptions (REQ-433, REQ-629): every file of a project
+  is described, out of date, exempt or missing, counted per project and
+  directory with `GET /api/ghosts/coverage`, `ctx ghost status`, the Code tab and
+  Insights. An exemption (`ctx ghost exempt`, `context_remember
+  action=exempt_file`) carries reason, author and time. It is permanent for a
+  path or pattern (lockfiles, `*.sum`, generated files, `testdata`, vendored
+  code and binaries are exempt from the start, per project and adjustable with
+  `ctx ghost unexempt`), or temporary for one file until it changes markedly, a
+  date or a request is done; then the file is open again and the next agent
+  sees the old reason. After Edit or Write on a file without a description the
+  hook offers both ways. The file list is reported at session start by a
+  checkout of the default branch (at most every six hours) or by
+  `ctx ghost status --report`, only from a checkout whose branch is origin's default; only a lead or the gardener reports the list; members exempt single, rooted files (at most ten while the list is small), a glob, a directory or a bare name that matches in every depth is for a lead, and members together cover at most a fifth of the list (what a new list makes too wide is paused, not deleted); guests see the totals only. A merge into the default branch now makes the
+  gardener due a few minutes later, at most every half hour, so it describes
+  what the merge changed without waiting for the night; the schedule and the
+  runner (`ctx garden run-due`) stay as they are.
+
+- Balance and outcome of a session (REQ-167, REQ-85): the page of a session
+  says what the session changed, counted from rows of the database and not told:
+  the commits it made (with their SHAs), the knowledge, requirements, issues,
+  ideas and pains it wrote, and the work it left open. The one told part is a
+  single sentence per work assignment; when a workflow wrote it, it is marked
+  "Derived summary". "Where it stands" is a signal over those rows: work left
+  open, changed something, or changed nothing. It never says that a goal was
+  reached and closes nothing. A session that only read shows "Changed nothing"
+  and no invented rows; without the right to read the transcript it says "Not
+  assessable", because commits are hidden then. `GET /api/sessions/{id}/balance`
+  returns each number with the rows behind it (`truncated` says the ledger list
+  was cut). `GET /api/session-outcomes` counts finished sessions by harness and
+  outcome with the same rights as the balance, so it never tells of a row the
+  caller cannot read. It looks at the last `days` days (default 30, at most 365)
+  and at most `limit` sessions (default 200, at most 500), newest first; name the
+  project with `project`. The answer is an object `{counts, truncated, days,
+  limit}`, not a bare list. A private session of someone else does not exist for
+  the caller.
+
+- Project memory in the pull request review and the merge close (REQ-849): the
+  check "ghosttree Review" now names, without a model, a test that covers a
+  pitfall (`regression_cover`) when the change removes, renames or skips it, and
+  at most five pitfalls or decisions anchored to the files of the change, the
+  most trusted first. A public repository sees only KN numbers, a private one
+  titles too, never those of entries from a private session. The merge close
+  proposes "mitigated" (never "resolved") for pains of the package, with a proof
+  from the diff and a required sentence on what remains; the new result kind
+  `pain_close` never applies by itself, and the template `merge-abschluss`
+  declares it (`pain_close: 5`; saved copies need the line added). The review
+  shows criteria the ledger already has met or waived as "already done" (not
+  counted as open), spreads the diff budget
+  over the files instead of cutting after the first 60k characters, and the check
+  run links to the run page; without `--check-public-url` the link is written only for private
+  repositories (with `--public-url`), never into the check run of a public one.
+  Criteria the ledger has met or waived stay context for the model and can only
+  turn "contradicted" when the diff undoes them.
+- Review of a pull request by ghosttree: the workflow block
+  `ghosttree/pr-review` judges, at the opening of a pull request and at every
+  new head commit, each criterion of the requests the pull request touches (its
+  work package, `REQ-n` and `AC-n.m` in its text and commits, the work of the
+  sessions of its commits) as proven, open or contradicted by the diff. A verdict
+  of proven or contradicted stands only on a passage that is in the diff word for
+  word (for proven, in what the diff adds); a passage of a commit message or of
+  the text of the pull request, and a commit a message merely names, prove
+  nothing. The review is stored as a result of its own kind and never meets a
+  criterion. The new event `pr.opened` (opened, reopened) joins `pr.pushed`:
+  one event per head commit, at most one per pull request in ten minutes (it was
+  thirty for `pr.pushed` alone), and a push inside the window is kept, the
+  youngest head wins and becomes the event when the window has passed. Two
+  templates, "Review at every push" and "Review when opened", come with a
+  budget of 0.30 USD per run and 10 USD (3 USD) per month. The review shows as
+  the check run "ghosttree Review" at the head commit: running while the run
+  works, then success (every mandatory criterion proven, met or waived, nothing
+  contradicted) or failure, with the link to the run when `--check-public-url`
+  is set; a public repository gets numbers only, a private one references and
+  files, never the text of a criterion. A run that ends without a verdict (model,
+  budget, timeout, a run that died) and a head commit no run reviewed show as
+  "action required" with the reason and the link to ghosttree (a required check
+  must not be satisfied by a review that did not happen; without a link they
+  fail), and say that this is no verdict on the change; an owner releases them
+  in ghosttree, which turns the check to success. A pull request that touches no
+  request is neutral. Without the right Checks: write the run page and the
+  pull request say so, and the verdict is written once the right is there. A
+  review also never passes on a diff that is only a part of the change (cut by
+  the size bound or the pages of files, a file without a patch, also a removed
+  one), and only code of a file of a known source language counts as proof, with
+  its line, trailing and block comments taken out (a string literal still counts);
+  text of strangers in a prompt cannot close or open any tag of the machine. A
+  workflow that declares `results: comment` also writes one comment that every
+  push updates and, where the App holds Pull requests: write, a review that asks
+  for changes while the review blocks and otherwise only comments (the App never
+  approves). The pull request page shows "Released by
+  ghosttree" or "Blocked by ghosttree" with the open criteria in its status line,
+  and an owner can release a blocked or pending head commit with a reason, naming
+  the commit and the review the page showed (a push in between refuses it); the
+  override is
+  logged on the requests of the package, shown on the pull request and turns the
+  check run to success. A dry run writes no check run, no comment and no review.
+  A database of before learns the event `pr.opened`.
+- Repository chronicle and subscriptions (REQ-836). The new block
+  `ghosttree/chronicle@v1` (template "repo-chronik") writes one short entry per
+  merge into `dev` or `main`: a headline of at most 90 characters, up to four
+  sentences, the features, package and pull request it touches, and up to three
+  open points. Invented references are dropped and the gate checks that each exists;
+  the text counts as foreign text, so an entry always waits for an owner on the
+  review page (the automatic approval cannot be switched on for it), and names
+  features and packages by number only. Every way out of the chronicle shows only
+  the references the viewer may read.
+  A merged package with three requests or more, or a run started by hand as a
+  chapter, adds a chapter that sums up the entries since the last one. The page
+  "Chronicle" (sidebar of the Insights tab) shows a timeline per branch with the
+  chapters set apart; owners edit entries, every edit is a version. Also as
+  `GET /api/projects/{p}/chronicle` and `chronicle.atom`, the MCP tool
+  `chronicle_get` and `ctx chronicle [--branch main] [--since 7d]`. A "Watch" menu
+  in the repository band chooses Participating, Branches, Releases or Off per
+  person; new entries of the chosen branches reach the inbox as quiet
+  "Subscription" cards that can be switched off and cleared in bulk. Issues,
+  packages and pull requests have a subscription switch in their sidebar. The MCP
+  tool list ceilings grew by 50 bytes for it.
+- Account settings have a page of their own, `/ui/settings`, with a navigation
+  at the left (Profile, Language, Notifications, Sessions, Devices and tokens,
+  Connections) that opens one section at a time. The page of a person shows no
+  settings any more. `/ui/profile`, `?view=settings` and the old anchors
+  (`#sprache`, `#benachrichtigungen`, `#sessions`) lead to the matching section.
+  Links in mails and in the texts of `ctx` and the MCP tools name the new address.
+- The organization settings are in four groups (General, Members and permissions,
+  AI and automation, Integrations), and no two entries carry the same name: the
+  three "AI connections" are now "AI connections", "Server AI release" and
+  "Language model of the server", "Ownership" is "Repository owner" and
+  "In short" is "Summaries". The form of the gardener lines up at 1440 and
+  390 px; before, its checkboxes ran into the next label.
+- A glossary (`internal/web/glossary.go`) fixes how the interface names each
+  object in German and in English. Issue, Pull Request, Feature, Workflow,
+  Runbook, Session and Pain stay English in German, as in GitHub's German
+  interface; Wissen, Idee, Paket, Raum, Aufgabe, Gärtner and Prüfung are German.
+  Tests hold both catalogs to it and look for words of the other language in the
+  catalogs, on the main pages in both languages, and in Go code.
+
+- Issue, idea, pain, work package and pull request pages share one column of
+  facts in a fixed order (assignees, labels, work package, features, development),
+  each group with a short "None" when it is empty. Under "Development" an issue
+  lists the pull requests and branches tied to it, through its work package and
+  through mentions, as pills that say open, merged or closed. A pull request has a
+  tab "Checks" with the state GitHub reported for its latest commit and, above the
+  conversation, a status line with the checks, the open required criteria and a
+  link to merge on GitHub. Text from bots, workflows and GitHub shows as Markdown
+  and never with its HTML tags.
+- A command palette opens with Ctrl+K or `/` and jumps to recently visited pages,
+  repositories, the pages of the current repository, objects by number (REQ-n,
+  PKG-n, KN-n, IDEA-n, PAIN-n, TASK-n, #n; only what the viewer may read) and
+  commands, with the full-text search as the last row. It works by keyboard and
+  as a combobox for screen readers; without JavaScript the header search stays
+  as it was.
+- "New" in the header makes an issue, idea or pain in the repository the page is
+  in. Outside a repository it asks which repository, instead of opening the form
+  of the first one.
+- Lists: knowledge, sessions, features and work packages use the same row as issues and pull requests, each with an open/closed switch that shows the number behind it (knowledge: open or retired/superseded; sessions: running or ended; features: active or retired). The filter buttons write into the search field and the field sets the buttons (`is:`, `type:`, `author:`, `area:`, `harness:`, `machine:`, `since:`, `branch:`); a word a list does not understand is named in a notice. Gardener and workflow suggestions are shown only under Review. Times read the same everywhere with the full date, including the year, in the tooltip; singular forms are correct in English and German ("1 Monat", "1 issue"), and date groups of another year show the year.
+- Insights: figures counted from the stock, without a model. Requests and
+  criteria now carry the time they were done, dropped, met or waived (filled
+  from the activity log on the first start). `GET /api/projects/{p}/insights`,
+  the repository tab Insights, `ctx insights` and `context_get action=insights`
+  show created, done and dropped per kind, lead time, open requests, met
+  criteria and workflow runs with their cost per week or month; every number
+  links to the list behind it (new search qualifier `closed:`). Only what the
+  viewer may read is counted. `/metrics` gains workflow run, cost, open request
+  and open proposal counters.
+
+- Merge close: the workflow block `ghosttree/package-close` (template "Merge
+  close") runs when a pull request with a work package is merged and judges
+  every open criterion of the package once against the change: met (with a
+  commit or file of the change and a passage of the diff or commits that was
+  checked, otherwise the verdict stays "uncertain"), not met, or uncertain,
+  each with a reason shown on the run page. Required criteria that stay open
+  become one follow-up issue with exactly those criteria, derived from every
+  issue they came from and added to the package, plus a message in the inbox of
+  whoever made the package. The owner decides: the new result kind `followup`
+  is a proposal that waits for one click on the run page or the review page, or
+  applies at once where the owner's policy allows it (one click takes it back);
+  a criterion proposed as met is always confirmed by a person. A package now
+  shows its state after the merge on the package board, in the package list and
+  on the pull request page: complete, merged with rest (with a link to the
+  follow-up), or merged and not checked (workflow off or run failed). A dry run
+  by hand against a merged pull request shows the verdicts and writes nothing
+  into the project.
+
+- Wish intake: the workflow block `ghosttree/intake` judges every wish a person
+  typed in the sessions of a pull request, once, with their own words as the
+  quote: already captured (naming the criterion, idea or pain that carries it),
+  partly captured (naming the gap), done (naming the commit or file), or new.
+  A new wish becomes a proposed idea, pain, issue or criterion; the owner may
+  let ideas and pains apply by themselves, and one click takes them back. The
+  run page shows a balance per session, which is also stored for the insights.
+  It reads what the session recorded itself, so a wish that was filed is not
+  proposed again, and it ignores skill texts, hook reminders and task
+  notifications. The new event `pr.pushed` (a push to an open pull request, at
+  most one per pull request in 30 minutes) starts check-ins that propose
+  nothing twice; a run by hand also takes an open pull request. `pr-wishes`
+  stays as an alias, the template "Wishes in the pull request" now uses the
+  intake, and `ctx distill-sessions --requests` is gone (`--requests
+  --collect` still collects batches of the old mode that are running, and
+  submits nothing). Check-ins compare a wish by session and passage, without a
+  limit on how far back they look. The insights show the wishes judged per week or month (captured, partly, done, new), for whoever may read the workflow runs. A database of before learns the new event
+  at start-up in one write transaction.
+
+- A setting per person and repository, "Share my sessions with the project":
+  while it is on, new sessions of that person in the repository are shared
+  with its members, guests included, from the moment they arrive. "Share
+  existing" shares the sessions made before (the count first, then a
+  confirmation); switching the setting off leaves what is already shared
+  shared. It is in the profile (block Sessions, linked from the repository
+  settings). Switching it on and sharing existing sessions are done by the
+  person in the web page: the API refuses a token for them (403
+  `web_session_required`), and `ctx session share --default on|--backfill`
+  only prints the page (the backfill with the count). Switching off,
+  `ctx session share --default off --project <remote>` and reading the state
+  (`session_share` action of `context_get`, read only) work with a token. It is the owner's own, for
+  repositories they belong to; a token bound to a project and to reading
+  (the gardener's) reaches none of it. Workflows that read what people typed
+  (such as the pull request wishes) only read shared sessions, so this is
+  what lets them see a person's messages.
+- Workflows between the merges. Two new events, `session.ended` (the
+  SessionEnd hook closed a session) and `session.idle` (an agent that is alive
+  has been quiet for a while; `every:` on that event is the minutes of silence,
+  5 to 1440, default 120, and each threshold gets its own event). Four new
+  blocks and templates use them, none of which declares anything done, closes
+  anything because it is old, or restarts an agent: the watchdog ("Festhänger-
+  Wächter") tells a person once for each case when running work waits for them
+  (a question in the room, a task, an agent silent in the middle of a turn) and
+  pauses the work of sessions the hooks proved over, so that issues stop
+  showing "Working" for them; the handover ("Übergabe bei Session-Ende") writes
+  a handover on the issue when a session ends with open work and none was
+  written, with facts from the ledger and one sentence of the small model,
+  marked as derived (a private session gets ledger facts only, no commits and
+  no model text); the tidier ("Aufräumer") suggests to close a package whose
+  pull request was closed or merged, reminds of tasks marked done and not
+  confirmed and empties status lines older than two days; the resubmission
+  ("Wiedervorlage") suggests to reopen deferred decisions whose date has come
+  (a date in the trigger text) or whose trigger in words a new issue or pain
+  meets, and names the quote. All of them write hints into the inbox, each case
+  once and only to people who can read the project and act on it.
+  (the gardener's) reaches none of it. Workflows read every session of the
+  project whether it is shared or not (see the next entry), so this setting
+  decides who may read a transcript, not what a workflow sees.
+
+- Workflows (the wish intake, the merge close and the others that read what
+  people typed) read all sessions of a project, shared or not. What comes out of
+  a private session belongs to its owner until somebody accepts it: the proposal
+  (title, quote, kind) is invisible to everyone else on the review page, in the
+  API, in MCP and in the CLI, on the run page the results, the balance rows
+  naming the session and the text of the run are hidden, and an automatic
+  approval never applies it. The owner accepts it (or, without the right to
+  review, hands it to the reviewers); from then on it is a normal proposal.
+  The organization setting "Share sessions by default" (organization settings,
+  owner only, only from the web page: the API answers a token with 403
+  `web_session_required`) shares all private sessions of the projects of the
+  organization with its members, the number first and a confirmation, and every
+  new session on arrival; switching it off takes nothing back.
+
+- The wish intake reads more: sessions that filed the issues of a package or
+  worked on them (an orchestrator that started the workers, which wrote the
+  commits), inside the time of the package, the files and commands an agent
+  ran (as evidence for "done", never for an automatic approval) and what
+  sub-agents reported back (context only); a turn of a sub-agent's own thread
+  is no wish. A check-in on a push, by hand or on the daily schedule reads only
+  what came after the last one and carries ONE note forward on the pull request
+  (Checks tab: "recorded x, open y"); nothing is written to GitHub. Two
+  templates: "Wish check-in on every push" and "Wish check-in every day"; the
+  daily look only serves projects with an open package and calls no model
+  without news.
+
+- Workflows can be started by hand, like `workflow_dispatch` at GitHub: the
+  button "Start run" on the page of a workflow, `ctx workflow run <name> --pr N
+  [--idea N] [--dry-run]` and the MCP tool `workflow_run`. A dry run calls the
+  model and checks every result, but writes no proposal, note or automatic
+  approval; its run page shows what would have been created. A run by hand
+  names who started it and counts against the hourly cap of its trigger.
+- Branch knowledge after a merge: the workflow block `ghosttree/branch-knowledge`
+  (template "Branch knowledge after a merge") reviews, when a pull request is
+  merged, every entry that applied to its head branch alone and that members
+  read, and gives each one outcome with a reason and a quote from the entry:
+  archive it (retired with a reason, never deleted), lift it to the project, or
+  lift it to the branch the change was merged into. The results are the new
+  kinds `knowledge_retire` and `knowledge_promote`. Every verdict is a
+  proposal that a person with the right to edit the entry accepts; none
+  applies by itself, since an entry's text may come from an agent. Only where
+  an entry applies, or whether it still does, changes, never its text, and an
+  accepted verdict can be undone from the run page. Only entries written since
+  the last merge of the same branch are judged, and default or development
+  branches (such as dev into main) are not.
 
 - Docker: a `Dockerfile` (static `ctx` on a base without a shell, run as an
   unprivileged user, read-only file system), an image per release on
@@ -350,6 +695,27 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   numbers and counts with links, never titles or criteria. The App needs the
   permission `Checks: write`; without it the server does nothing (no error, one
   attempt per hour and installation). See `deploy/README.md`.
+- Section "Lastenheft" in the text of a pull request (REQ-601): between two
+  hidden markers (`<!-- ghosttree:lastenheft:begin -->` and `...:end -->`) the
+  server writes one line per request with role and criteria counts and keeps it
+  current. Text outside the markers is never touched; if the markers are not a
+  clean pair, nothing is written. Same rules as the check run: only repositories
+  GitHub reports as private, request numbers and counts only (no titles, no
+  criteria), links only with `--check-public-url`. Needs the App permission
+  `Pull requests: write`; without it the server rests for an hour, no error.
+  A marker pair inside a code fence, inline code or an indented block of the
+  author is an example and is left alone. Requests that the owner of a private
+  session still holds and requests bound to a machine are not listed. An error
+  other than a missing permission or a rate limit (404, 422, pull request closed
+  or archived on GitHub) lets that pull request rest for 30 minutes; a section
+  of a package that became empty is removed; the first sweep after a start
+  writes at most five pull requests, later ones 25. A repository that GitHub
+  reports as made public (`repository` event, `publicized`) is treated as public
+  at once.
+- The knowledge tab of a pull request also lists what the sessions of the pull
+  request filed (also sub-agents in their own worktrees under another branch
+  name) and what was filed on its branch, as far as the viewer may read it
+  (REQ-601).
 
 - The search page answers at once: it shows a progress bar and the groups of
   hits (requests, ideas, knowledge, sessions, tasks, pains) as each kind is
@@ -782,6 +1148,14 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 #### Web interface
 
+- The start page is now a dashboard: your repositories by last activity, at
+  most five cards of what waits for you, open packages with progress and the
+  latest merges; the inbox sits behind the bell and groups its cards into
+  today, this week and older (older than 14 days is folded). Your profile is one
+  page with Overview, Repositories and Agents; the agent list shows how many
+  agents are active and folds the inactive ones. Selected inbox cards can be
+  discarded after a confirmation (tasks are dropped, not counted as done), and
+  notices older than 14 days can be cleared in one step.
 - A web interface modelled on how a code host works: the repository is the
   starting point, with its code tree and the file descriptions next to it,
   issues, pains, ideas, features, runbooks, pull requests and commits as tabs,
@@ -979,6 +1353,71 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
   lock for about 3 ms.
 
 ### Changed
+
+- A merge is one ordered run. The steps that hang on a merge run in a fixed
+  order: merge close, branch knowledge, knowledge after a merge, intake,
+  chronicle. A later step reads what the earlier ones proposed (the input
+  `merge.earlier`; nothing from a private session) and does not propose it
+  again. One rule of evidence holds for all of them: of a pull request only
+  the lines its diff adds count as a quote, never its text or its commit
+  messages. The steps of one merge share a budget (1 USD by default); a step
+  that finds it used up calls no model, ends as "budget" with the reason
+  "Budget of the merge reached", and tells the people who decide in the inbox.
+  Insights counts such runs beside the failed ones. The budget counts what the
+  model proxy booked, also for failed runs; a model without a price books 0, so
+  the Haiku price must be set on the connection. An answer cut off by the
+  model's length limit is asked again once with half of every long input, only
+  if the budget of the merge, the cap of the run and the monthly caps have room
+  for it. The
+  alias `klein` of a new server on Anthropic points to `claude-haiku-5-5`, and
+  the templates `repo-chronik`, `branch-wissen-nach-merge` and `idee-abgleich`
+  use it; a server that already has the alias keeps what is set. Intake and
+  review on a pull request share one debounce window.
+- One name for one thing: "Work package" and "Arbeitspaket" are "Package" and
+  "Paket", "Request" in German is "Issue", "Review" and "Reviewer" in German are
+  "Prüfung" and "Prüfer", and an agent Session is a "Session" where the German
+  texts said "Sitzung" (a sign-in of a browser stays a "Sitzung").
+- The Workflows tab is built like Actions: the workflows on the left, the
+  gardener and the distiller pinned and marked as system workflows, the runs on
+  the right with status, trigger, pull request, branch, duration, cost and age.
+  The runs filter by workflow, status, trigger and branch (parameters of the
+  address, so a link keeps the filter). The gardener's tab no longer keeps a
+  run list of its own but leads to the system workflows there, and says what
+  its one switch runs. Before a workflow is switched on, its page and "From
+  template" say when no AI connection or alias is reachable, and templates for
+  pr.merged propose the default and the development branch instead of firing on
+  the default branch only (and none when the default branch is not known).
+  The gardener shows "Running" only with a recorded run in the last 48 hours,
+  and "Runs outside the settings" when it wrote entries no recorded run covers.
+  `ctx garden check-knowledge` warns on stderr when the switch is off for the
+  project (`--force` silences it); a timer should call `ctx garden run-due`.
+- What the gardener files in a run is now a result of that run: the run page
+  lists each entry (description, knowledge, proof) with its state, and a
+  decision on the review page settles it. An automatic approval of a rule is
+  taken back on the run page as well (the description goes with it). The
+  session distiller is a system workflow of its own, "Distiller", off until an
+  owner switches it on next to the gardener in the organization settings. Run
+  by `ctx distill-sessions --workflow` it works only for the namespaces that
+  switched it on, records one run per project with its cost in the same run
+  list and Insights, and leaves out findings that an open proposal (knowledge
+  after a merge, the gardener) already makes. Without `--workflow` the command
+  behaves as before. Gardener runs that ended before this version have no
+  results listed.
+
+- The tab row of a repository has at most seven tabs in a fixed order (Code,
+  Issues, Pull requests, Knowledge, Workflows, Insights, Settings) and no
+  "More" menu. The other pages stand in a sidebar of the tab they belong to:
+  Commits and Branches under Code; Ideas, Pains, Packages and Tasks under
+  Issues; Review, Agent context, Documents, Features, Runbooks, Sessions and
+  Rooms under Knowledge. A tab without its feature is missing. Only the Issues
+  and Pull requests tabs carry a number, and it counts what is open, in full.
+  A count that cannot be made in full (a search cut at its limit, a list longer
+  than the store returns) shows no number instead of "99+" or "n+". Every old
+  address still works (the old Ideas and Pains addresses keep their search),
+  and the command palette offers the same pages.
+- The account menu has two groups (profile, repositories, agents, organizations;
+  settings, appearance, sign out) and no work numbers. Every number in the
+  header now stands once.
 
 - Every permission check asks one named right from a catalog (REQ-722). The
   browser, the CLI and MCP now ask the same right for the same action: a
@@ -1263,6 +1702,19 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Fixed
 
+- Gardener and workflow pages, findings of the walkthrough of 2026-12-13
+  (REQ-837): the gardener switches in the organization settings are one short
+  line each, the weekday only shows for a weekly schedule, the editor names the
+  inputs and blocks of the review and the chronicle instead of showing their
+  raw names (a test keeps every catalogue entry named in German and English),
+  and on a phone the run list comes before the template and the button for a
+  new workflow.
+- Browser sign-ins survive a server restart (REQ-845). Sessions are kept in the
+  database under a hash of the cookie value and end at their expiry, on
+  sign-out, when an account's sessions or token are revoked, or when the account
+  is disabled. Sessions from one-time login links keep their restrictions and
+  fixed lifetime. New `web_sessions` table (additive); the upgrade itself signs
+  everyone out once.
 - The inbox names the right sender and keeps the whole question (REQ-689). A
   question from one person to another shows the person's name instead of
   "Someone", in the row and in "Reply sent to …". The answer to a question that
@@ -1490,6 +1942,13 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Security
 
+- The GitHub link of a profile asks GitHub without a scope, and the access token of
+  the person is revoked at GitHub (`DELETE /applications/{client_id}/token`) as soon
+  as the callback has read who they are, also in the organization flow. A link
+  carries `verified` (only the proof of the link flow sets it, never `ctx account
+  link-github`); the number is unique across accounts, and a link that is not
+  verified signs nobody in. A state of the organization flow is not accepted by the
+  link flow and the other way round.
 - Every API request body is limited to 1 MiB (413 `body_too_large`); only the
   routes that carry transcripts, documents, attachments, snapshots and idea texts
   take more, from one table (`internal/server/bodylimit.go`). List parameters

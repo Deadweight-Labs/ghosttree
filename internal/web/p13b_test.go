@@ -260,3 +260,40 @@ func TestTheGhosttreeViewShowsRoomQuestionsOnlyToThoseWhoMayReadTheRoom(t *testi
 		t.Error("the store helper does not say what the room page does")
 	}
 }
+
+// The session page tells what the session changed (REQ-167): the commits it made
+// with their SHAs, the one sentence of a derived handover marked as derived, and
+// where it stands. A session that changed nothing says so and invents nothing;
+// the outcome is never "reached" (REQ-85).
+func TestTheGhosttreeViewTellsTheBalanceOfTheSession(t *testing.T) {
+	e := seedSessions(t)
+	_, page := e.get(t, e.Owner, "/ui/sessions/"+e.pid["alice-private"])
+	if !strings.Contains(page, "Changed nothing") {
+		t.Error("a session without changes must say so")
+	}
+	if strings.Contains(page, "made 1 commit") || strings.Contains(page, "Derived summary") {
+		t.Error("the empty balance carries invented rows")
+	}
+
+	sid := e.id["alice-private"]
+	d, err := e.St.CreateRequest(requestdomain.CreateInput{Request: requestdomain.Request{Type: "feature", Title: "Balance", Scope: scope.Axes{Project: shellProject}, Person: "alice"}, Criteria: []string{"c"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _, err := e.St.StartRequestWork(d.Request.ID, sid, "primary", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.St.FinishRequestWork(w.ID, "paused", "Derived handover (written by a ghosttree workflow, not by the agent): x.\nSummary (small model, derived, may be wrong): Worked on the balance.", "workflow:test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.St.DB().Exec(`INSERT INTO session_commits(session_id,project,sha,source,recorded_at) VALUES(?,?,?,'reported','2026-01-01T00:00:00Z')`, sid, shellProject, "0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	_, page = e.get(t, e.Owner, "/ui/sessions/"+e.pid["alice-private"])
+	for _, want := range []string{"Work left open", "made 1 commit", "0123456", "Derived summary on", "Worked on the balance."} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the balance lacks %q", want)
+		}
+	}
+}

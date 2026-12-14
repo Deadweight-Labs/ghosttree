@@ -26,32 +26,36 @@ import (
 var files embed.FS
 
 type app struct {
-	store         *store.Store
-	sessions      *sessions
-	oidc          *oidcClient
-	bootstrapFile string
-	registered    []string
-	cursorOnce    sync.Once
-	flashOnce     sync.Once
-	flashStore    *flashes // rejected form input, shown again once (formfail.go)
-	cursorSeal    *flowSealer
-	proxies       proxytrust.Set
-	publicOrigin  string // scheme://host of GHOSTTREE_PUBLIC_URL, or empty
-	publicHTTPS   bool
-	joinLimits    *joinLimiter
-	inviteNames   *inviteNameGuard
-	inviteLinks   *inviteLinks
-	distSums      distCache
-	distDir       string           // ctx archives + checksums.txt served at /dist/; empty = off
-	oidcName      string           // display name of the identity provider; empty = unnamed
-	language      lang             // server language (GHOSTTREE_LANGUAGE); empty = not set
-	explain       *explain.Service // "Kurz erklärt"; nil = off
-	aiBox         *secretbox.Box   // seals the keys of AI connections; nil without a server key
-	aiTester      AITester         // tests a connection with one minimal call; nil: the button is not offered
-	aiTests       aiTestLog        // the last outcome of a test per connection
-	gardenLimits  llmusage.Limits  // caps of the gardener, shown to administrators
-	prover        forge.Prover     // proof behind "connect GitHub"; nil = off
-	sourceFlows   *sourceFlows
+	store          *store.Store
+	sessions       *sessions
+	oidc           *oidcClient
+	bootstrapFile  string
+	registered     []string
+	cursorOnce     sync.Once
+	flashOnce      sync.Once
+	flashStore     *flashes // rejected form input, shown again once (formfail.go)
+	cursorSeal     *flowSealer
+	proxies        proxytrust.Set
+	publicOrigin   string // scheme://host of GHOSTTREE_PUBLIC_URL, or empty
+	publicHTTPS    bool
+	joinLimits     *joinLimiter
+	paletteRate    paletteLimiter
+	inviteNames    *inviteNameGuard
+	inviteLinks    *inviteLinks
+	distSums       distCache
+	distDir        string           // ctx archives + checksums.txt served at /dist/; empty = off
+	oidcName       string           // display name of the identity provider; empty = unnamed
+	language       lang             // server language (GHOSTTREE_LANGUAGE); empty = not set
+	explain        *explain.Service // "Kurz erklärt"; nil = off
+	aiBox          *secretbox.Box   // seals the keys of AI connections; nil without a server key
+	aiTester       AITester         // tests a connection with one minimal call; nil: the button is not offered
+	aiTests        aiTestLog        // the last outcome of a test per connection
+	gardenLimits   llmusage.Limits  // caps of the gardener, shown to administrators
+	prover         forge.Prover     // proof behind "connect GitHub"; nil = off
+	sourceFlows    *sourceFlows
+	githubLogin    bool // sign-in with GitHub is switched on (github_login.go)
+	githubWithOIDC bool // ... also where OIDC is configured
+	githubFlows    *githubLoginFlows
 	// Profile pictures of people with a linked GitHub account (avatars.go).
 	avatars      *avatarCache
 	avatarDir    string
@@ -125,6 +129,7 @@ type pageData struct {
 	Invite               bool
 	InviteV              *joinView
 	ProviderName         string
+	GitHubLogin          bool
 	Auth                 authView
 	Bootstrap, TokenOpen bool
 	Shell                shellView
@@ -132,6 +137,9 @@ type pageData struct {
 	Agents               agentsView
 	Profile              profileView
 	InboxV               *inboxView
+	DashV                *dashboardView
+	NewPickV             *newPickView
+	InboxConfirm         *inboxConfirmView
 	NewIssueV            *newIssueView
 	IdeaV                *ideaPageView
 	DecisionV            *decisionPageView
@@ -159,6 +167,8 @@ type pageData struct {
 	TasksV               *tasksView
 	TaskV                *taskPageView
 	PackagesV            *packagesView
+	InsightsV            *insightsView
+	ChronicleV           *chronicleView
 	PackageV             *packageView
 	// Styles and Scripts are the files of pageAssets for this page.
 	Styles, Scripts []string
@@ -245,11 +255,12 @@ func (a *app) uiHeaders(h http.Header) {
 
 func newApp(st *store.Store, opts ...Option) http.Handler {
 	parsePages()
-	a := &app{store: st, sessions: newSessions(), joinLimits: newJoinLimiter(), inviteNames: newInviteNameGuard(), inviteLinks: newInviteLinks(), sourceFlows: newSourceFlows()}
+	a := &app{store: st, sessions: newSessions(st), joinLimits: newJoinLimiter(), inviteNames: newInviteNameGuard(), inviteLinks: newInviteLinks(), sourceFlows: newSourceFlows()}
 	for _, opt := range opts {
 		opt(a)
 	}
 	a.guards = newEmailGuards()
+	a.githubFlows = newGitHubLoginFlows()
 	a.avatars = newAvatarCache(st, a.avatarClient, a.avatarDir)
 	serverVersionText.Store(version.Label(a.buildVersion))
 	mux := http.NewServeMux()
@@ -263,6 +274,8 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "POST /ui/login", a.requireSameOrigin(http.HandlerFunc(a.loginSubmit)))
 	a.handle(mux, "POST /ui/login/oidc", a.requireSameOrigin(http.HandlerFunc(a.oidcStart)))
 	a.handle(mux, "GET /ui/login/oidc/callback", a.oidcCallback)
+	a.handle(mux, "POST /ui/login/github", a.requireSameOrigin(http.HandlerFunc(a.githubLoginStart)))
+	a.handle(mux, "GET /ui/login/github/callback", a.githubLoginCallback)
 	a.handle(mux, "GET /ui/register", a.registerPage)
 	a.handle(mux, "POST /ui/register", a.requireSameOrigin(http.HandlerFunc(a.registerSubmit)))
 	a.handle(mux, "POST /ui/login/password", a.requireSameOrigin(http.HandlerFunc(a.passwordLoginSubmit)))
@@ -308,6 +321,8 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "POST /ui/inbox/mention-reply", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxMentionReply)))))
 	a.handle(mux, "POST /ui/inbox/reply", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxReply)))))
 	a.handle(mux, "POST /ui/inbox/done", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxDone)))))
+	a.handle(mux, "POST /ui/inbox/proposals", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxProposalsDecide)))))
+	a.handle(mux, "POST /ui/inbox/hint-read", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.inboxHintRead)))))
 	a.handle(mux, "GET /ui/overview", a.requirePerson(http.HandlerFunc(a.overviewPage)))
 	a.handle(mux, "GET /ui/agents", a.requirePerson(http.HandlerFunc(a.agentsPage)))
 	a.handle(mux, "GET /ui/agents/{id}", a.requirePerson(http.HandlerFunc(a.agentPage)))
@@ -347,10 +362,15 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "POST /ui/workflows/template", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowFromTemplate)))))
 	a.handle(mux, "POST /ui/workflows/enabled", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowEnable)))))
 	a.handle(mux, "POST /ui/workflows/undo", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowUndo)))))
+	a.handle(mux, "POST /ui/workflows/run", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowStart)))))
 	a.handle(mux, "POST /ui/workflows/rerun", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowRerun)))))
+	a.handle(mux, "POST /ui/pulls/override", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.pullGateOverride)))))
 	a.handle(mux, "POST /ui/labels/assign", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.labelAssign)))))
 	a.registerPainTaskPages(mux)
+	a.registerChroniclePages(mux)
 	a.handle(mux, "GET /ui/search", a.requirePerson(http.HandlerFunc(a.searchPage)))
+	a.handle(mux, "GET /ui/palette", a.requirePerson(http.HandlerFunc(a.palette)))
+	a.handle(mux, "GET /ui/new", a.requirePerson(http.HandlerFunc(a.newPickPage)))
 	a.handle(mux, "GET /ui/search/stream", a.requirePerson(http.HandlerFunc(a.searchStream)))
 	a.handle(mux, "GET /ui/search/suggest", a.requirePerson(http.HandlerFunc(a.searchSuggest)))
 	a.handle(mux, "GET /ui/knowledge", a.requirePerson(http.HandlerFunc(a.knowledgePage)))
@@ -397,9 +417,12 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "GET /ui/account/tokens", a.requirePerson(http.HandlerFunc(a.tokensPage)))
 	a.handle(mux, "POST /ui/account/tokens/revoke", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.tokenRevoke)))))
 	a.handle(mux, "POST /ui/account/tokens/revoke-unused", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.tokensRevokeUnused)))))
-	a.handle(mux, "GET /ui/profile", a.requirePerson(http.HandlerFunc(a.profilePage)))
+	a.handle(mux, "GET /ui/settings", a.requirePerson(http.HandlerFunc(a.profilePage)))
+	a.handle(mux, "GET /ui/profile", a.requirePerson(http.HandlerFunc(a.profileLegacy)))
 	a.handle(mux, "POST /ui/profile", a.requirePerson(a.requireSignIn(store.RightAccountSecurity, limitBody(a.requireCSRF(http.HandlerFunc(a.profileSave))))))
 	a.handle(mux, "POST /ui/profile/notifications", a.requirePerson(a.requireSignIn(store.RightAccountSecurity, limitBody(a.requireCSRF(http.HandlerFunc(a.profileNotifySave))))))
+	a.handle(mux, "POST /ui/profile/session-sharing", a.requirePerson(a.requireSignIn(store.RightAccountSecurity, limitBody(a.requireCSRF(http.HandlerFunc(a.profileSessionShareSave))))))
+	a.handle(mux, "POST /ui/profile/session-sharing/backfill", a.requirePerson(a.requireSignIn(store.RightAccountSecurity, limitBody(a.requireCSRF(http.HandlerFunc(a.profileSessionShareBackfill))))))
 	a.handle(mux, "POST /ui/profile/github/link", a.requirePerson(a.requireSignIn(store.RightAccountSecurity, limitBody(a.requireCSRF(http.HandlerFunc(a.profileGitHubLink))))))
 	a.handle(mux, "POST /ui/profile/github/unlink", a.requirePerson(a.requireSignIn(store.RightAccountSecurity, limitBody(a.requireCSRF(http.HandlerFunc(a.profileGitHubUnlink))))))
 	a.handle(mux, "GET /ui/orgs", a.requirePerson(http.HandlerFunc(a.orgsPage)))
@@ -415,7 +438,8 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 		"/ui/orgs/source/connect": a.orgSourceConnect, "/ui/orgs/source/add": a.orgSourceAdd,
 		"/ui/orgs/source/remove": a.orgSourceRemove, "/ui/orgs/source/import": a.orgSourceImport,
 		"/ui/orgs/prefix/visibility": a.orgPrefixVisibility, "/ui/orgs/follow": a.orgFollowGitHub,
-		"/ui/orgs/garden": a.orgGardenSave, "/ui/orgs/workflows": a.orgWorkflowsSave, "/ui/orgs/workflow-policy": a.orgWorkflowPolicySave, "/ui/orgs/models": a.orgModelsSave, "/ui/gardener/undo": a.gardenAutoUndo,
+		"/ui/orgs/members/compare": a.orgMembersCompare, "/ui/orgs/members/refresh": a.orgMembersRefresh,
+		"/ui/orgs/garden": a.orgGardenSave, "/ui/orgs/workflows": a.orgWorkflowsSave, "/ui/orgs/workflow-policy": a.orgWorkflowPolicySave, "/ui/orgs/session-sharing": a.orgSessionShareSave, "/ui/orgs/models": a.orgModelsSave, "/ui/gardener/undo": a.gardenAutoUndo,
 		"/ui/handover": a.handoverConsent, "/ui/orgs/takeover": a.handoverTakeOver,
 		"/ui/orgs/assign": a.orgAssign, "/ui/orgs/member/login-link": a.orgMemberLoginLink,
 	} {
@@ -439,7 +463,8 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 		// on the invitation page: not by a pasted or device token.
 		a.handle(mux, "POST "+path, a.requirePerson(a.requireSignIn(store.RightAccountSecurity, limitBody(a.requireCSRF(h)))))
 	}
-	a.handle(mux, "GET /ui/{$}", a.uiRoot)
+	a.handle(mux, "GET /ui/{$}", a.requirePerson(http.HandlerFunc(a.dashboardPage)))
+	a.handle(mux, "POST /ui/inbox/bulk", a.requirePerson(a.requireSignIn(store.RightDecideHuman, limitBody(a.requireCSRF(http.HandlerFunc(a.inboxBulk))))))
 	a.registerRepoPages(mux)
 	a.registerNewPages(mux)
 	return &appHandler{Handler: mux, app: a}
@@ -494,6 +519,8 @@ func (a *app) renderBrowser(w http.ResponseWriter, r *http.Request, name string,
 	switch name {
 	case "inbox":
 		data.NavSection = "inbox"
+	case "dashboard":
+		data.NavSection = "dashboard"
 	case "overview", "setup":
 		data.NavSection = "overview"
 	case "agents", "agentmodels":
@@ -681,172 +708,190 @@ func init() {
 }
 
 var webRoutes = map[string]webClass{
-	"GET /static/":                          webPublic,
-	"GET /install.sh":                       webPublic,
-	"GET /dist/{name}":                      webPublic,
-	"GET /join/{code}":                      webPublic,
-	"GET /join/{code}/login":                webPublic,
-	"GET /join/":                            webPublic,
-	"GET /join/pair":                        webAccount,
-	"GET /join/pair/state":                  webAccount,
-	"POST /join/pair":                       webAdmin,
-	"POST /join/pair/decide":                webAdmin,
-	"POST /join/{code}/accept":              webAdmin,
-	"POST /join/{code}/signout":             webAccount,
-	"GET /ui/login":                         webPublic,
-	"POST /ui/language":                     webPublic,
-	"POST /ui/login":                        webPublic,
-	"POST /ui/login/oidc":                   webPublic,
-	"GET /ui/login/oidc/callback":           webPublic,
-	"GET /ui/login/code":                    webPublic,
-	"GET /ui/register":                      webPublic,
-	"POST /ui/register":                     webPublic,
-	"POST /ui/login/code":                   webPublic,
-	"POST /ui/login/password":               webPublic,
-	"GET /ui/password/forgot":               webPublic,
-	"POST /ui/mail/{purpose}/request":       webPublic,
-	"POST /ui/mail/{purpose}/code":          webPublic,
-	"GET /ui/mail/{purpose}/link":           webPublic,
-	"POST /ui/mail/{purpose}/link":          webPublic,
-	"GET /ui/email/confirm":                 webAccount,
-	"POST /ui/email/confirm":                webAdmin,
-	"POST /ui/profile/email":                webAdmin,
-	"POST /ui/profile/password":             webAdmin,
-	"POST /ui/welcome/dismiss":              webAdmin,
-	"POST /ui/orgs/member/login-link":       webAdmin,
-	"GET /{$}":                              webPublic,
-	"GET /":                                 webPublic,
-	"GET /favicon.ico":                      webPublic,
-	"GET /ui/{$}":                           webPublic,
-	"GET /ui/inbox":                         webAccount,
-	"POST /ui/searches":                     webProject,
-	"GET /ui/refs":                          webProject,
-	"GET /ui/mentions":                      webProject,
-	"POST /ui/inbox/mention-read":           webProject,
-	"POST /ui/comments/{id}/edit":           webProject,
-	"POST /ui/comments/{id}/delete":         webProject,
-	"POST /ui/reactions":                    webProject,
-	"POST /ui/ideas/{id}/state":             webProject,
-	"POST /ui/issues/create":                webProject,
-	"POST /ui/inbox/mention-reply":          webProject,
-	"POST /ui/inbox/reply":                  webCoord,
-	"POST /ui/inbox/done":                   webCoord,
-	"GET /ui/{a}":                           webAccount,
-	"GET /ui/{a}/{b}":                       webProject,
-	"GET /ui/{a}/{b}/{c}":                   webProject,
-	"GET /ui/{a}/{b}/{c}/{d}":               webProject,
-	"GET /ui/{a}/{b}/{c}/{d}/{rest...}":     webProject,
-	"GET /ui/overview":                      webAccount,
-	"GET /ui/agents":                        webCoord,
-	"GET /ui/agents/{id}":                   webCoord,
-	"GET /ui/agents/models":                 webAccount,
-	"POST /ui/agents/{id}/seen":             webAdmin,
-	"POST /ui/agents/{id}/signal":           webAdmin,
-	"GET /ui/rooms":                         webCoord,
-	"POST /ui/logout":                       webAccount,
-	"GET /ui/requests":                      webProject,
-	"GET /ui/requests/{id}":                 webProject,
-	"POST /ui/requests/{id}/criteria":       webAdmin,
-	"POST /ui/requests/{id}/criteria/{cid}": webAdmin,
-	"POST /ui/requests/{id}/correct":        webAdmin,
-	"POST /ui/requests/{id}/move":           webAdmin,
-	"POST /ui/requests/{id}/close":          webAdmin,
-	"POST /ui/requests/{id}/complete":       webAdmin,
-	"POST /ui/requests/{id}/drop":           webAdmin,
-	"GET /ui/knowledge":                     webProject,
-	"GET /ui/knowledge/{id}":                webProject,
-	"POST /ui/knowledge/{id}/comment":       webProject,
-	"POST /ui/knowledge/{id}/edit":          webAdmin,
-	"POST /ui/knowledge/{id}/move":          webAdmin,
-	"GET /ui/review":                        webProject,
-	"GET /ui/review/held/{kind}/{id}":       webProject,
-	"GET /ui/search":                        webProject,
-	"GET /ui/search/stream":                 webProject,
-	"GET /ui/search/suggest":                webProject,
-	"POST /ui/review/bulk":                  webAdmin,
-	"POST /ui/review/held":                  webAdmin,
-	"POST /ui/review/{id}/{verdict}":        webAdmin,
-	"POST /ui/review/{id}/merge":            webAdmin,
-	"POST /ui/review/{id}/criterion":        webAdmin,
-	"POST /ui/review/{id}/describe":         webAdmin,
-	"POST /ui/review/{id}/cover":            webAdmin,
-	"GET /ui/sessions":                      webProject,
-	"GET /ui/sessions/{id}":                 webProject,
-	"POST /ui/sessions/{id}/share":          webAdmin,
-	"GET /ui/context":                       webProject,
-	"GET /ui/coord":                         webCoord,
-	"GET /ui/coord/events":                  webCoord,
-	"GET /ui/live":                          webAccount,
-	"GET /ui/avatar/{id}":                   webAccount,
-	"GET /ui/avatar/org/{id}":               webAccount,
-	"GET /ui/coord/thread/{id}":             webCoord,
-	"POST /ui/coord/send":                   webCoord,
-	"POST /ui/coord/thread/create":          webCoord,
-	"POST /ui/coord/thread/post":            webCoord,
-	"POST /ui/coord/thread/state":           webCoord,
-	"POST /ui/coord/read":                   webCoord,
-	"POST /ui/coord/unread":                 webCoord,
-	"POST /ui/coord/attention/action":       webCoord,
-	"POST /ui/coord/standing/end":           webCoord,
-	"POST /ui/coord/standing/create":        webCoord,
-	"POST /ui/coord/direct/start":           webCoord,
-	"POST /ui/coord/group/create":           webCoord,
-	"POST /ui/coord/group/update":           webCoord,
-	"POST /ui/coord/group/leave":            webCoord,
-	"GET /ui/device":                        webAccount,
-	"POST /ui/device":                       webAdmin,
-	"POST /ui/device/decide":                webAdmin,
-	"POST /ui/coord/agent/control":          webAdmin,
-	"GET /ui/account/tokens":                webAccount,
-	"POST /ui/account/tokens/revoke":        webAccount,
-	"POST /ui/account/tokens/revoke-unused": webAccount,
-	"GET /ui/profile":                       webAccount,
-	"POST /ui/profile":                      webAdmin,
-	"POST /ui/profile/notifications":        webAdmin,
-	"POST /ui/profile/github/link":          webAdmin,
-	"POST /ui/profile/github/unlink":        webAdmin,
-	"GET /ui/orgs":                          webAccount,
-	"GET /ui/orgs/new":                      webAccount,
-	"POST /ui/orgs/invite":                  webAdmin,
-	"POST /ui/orgs/invite/revoke":           webAdmin,
-	"POST /ui/orgs/member/role":             webAdmin,
-	"POST /ui/orgs/member/remove":           webAdmin,
-	"POST /ui/orgs/project/move":            webAdmin,
-	"POST /ui/orgs/project/role":            webAdmin,
-	"POST /ui/orgs/project/create":          webAdmin,
-	"POST /ui/orgs/project/visibility":      webAdmin,
-	"POST /ui/orgs/source/connect":          webAdmin,
-	"POST /ui/orgs/source/add":              webAdmin,
-	"POST /ui/orgs/source/remove":           webAdmin,
-	"POST /ui/orgs/source/import":           webAdmin,
-	"POST /ui/orgs/prefix/visibility":       webAdmin,
-	"POST /ui/orgs/follow":                  webAdmin,
-	"POST /ui/orgs/assign":                  webAdmin,
-	"POST /ui/orgs/garden":                  webAdmin,
-	"POST /ui/orgs/workflows":               webAdmin,
-	"POST /ui/orgs/workflow-policy":         webAdmin,
-	"POST /ui/orgs/models":                  webAdmin,
-	"POST /ui/orgs/ai/connection":           webAdmin,
-	"POST /ui/orgs/ai/connection/delete":    webAdmin,
-	"POST /ui/orgs/ai/connection/test":      webAdmin,
-	"POST /ui/orgs/ai/alias":                webAdmin,
-	"POST /ui/orgs/ai/alias/delete":         webAdmin,
-	"POST /ui/orgs/ai/cap":                  webAdmin,
-	"POST /ui/orgs/ai/lend":                 webAdmin,
-	"POST /ui/orgs/ai/loan/revoke":          webAdmin,
-	"POST /ui/orgs/ai/release":              webAdmin,
-	"POST /ui/orgs/ai/grant":                webAdmin,
-	"POST /ui/gardener/undo":                webAdmin,
-	"POST /ui/handover":                     webAdmin,
-	"POST /ui/orgs/takeover":                webAdmin,
-	"GET /ui/orgs/source/callback":          webAccount,
-	"POST /ui/orgs/create":                  webAdmin,
-	"POST /ui/orgs/rename":                  webAdmin,
-	"POST /ui/orgs/accept":                  webAccount,
+	"GET /static/":                              webPublic,
+	"GET /install.sh":                           webPublic,
+	"GET /dist/{name}":                          webPublic,
+	"GET /join/{code}":                          webPublic,
+	"GET /join/{code}/login":                    webPublic,
+	"GET /join/":                                webPublic,
+	"GET /join/pair":                            webAccount,
+	"GET /join/pair/state":                      webAccount,
+	"POST /join/pair":                           webAdmin,
+	"POST /join/pair/decide":                    webAdmin,
+	"POST /join/{code}/accept":                  webAdmin,
+	"POST /join/{code}/signout":                 webAccount,
+	"GET /ui/login":                             webPublic,
+	"POST /ui/language":                         webPublic,
+	"POST /ui/login":                            webPublic,
+	"POST /ui/login/oidc":                       webPublic,
+	"GET /ui/login/oidc/callback":               webPublic,
+	"POST /ui/login/github":                     webPublic,
+	"GET /ui/login/github/callback":             webPublic,
+	"GET /ui/login/code":                        webPublic,
+	"GET /ui/register":                          webPublic,
+	"POST /ui/register":                         webPublic,
+	"POST /ui/login/code":                       webPublic,
+	"POST /ui/login/password":                   webPublic,
+	"GET /ui/password/forgot":                   webPublic,
+	"POST /ui/mail/{purpose}/request":           webPublic,
+	"POST /ui/mail/{purpose}/code":              webPublic,
+	"GET /ui/mail/{purpose}/link":               webPublic,
+	"POST /ui/mail/{purpose}/link":              webPublic,
+	"GET /ui/email/confirm":                     webAccount,
+	"POST /ui/email/confirm":                    webAdmin,
+	"POST /ui/profile/email":                    webAdmin,
+	"POST /ui/profile/password":                 webAdmin,
+	"POST /ui/welcome/dismiss":                  webAdmin,
+	"POST /ui/orgs/member/login-link":           webAdmin,
+	"GET /{$}":                                  webPublic,
+	"GET /":                                     webPublic,
+	"GET /favicon.ico":                          webPublic,
+	"GET /ui/{$}":                               webPublic,
+	"GET /ui/inbox":                             webAccount,
+	"POST /ui/searches":                         webProject,
+	"GET /ui/refs":                              webProject,
+	"GET /ui/mentions":                          webProject,
+	"POST /ui/inbox/mention-read":               webProject,
+	"POST /ui/comments/{id}/edit":               webProject,
+	"POST /ui/comments/{id}/delete":             webProject,
+	"POST /ui/reactions":                        webProject,
+	"POST /ui/ideas/{id}/state":                 webProject,
+	"POST /ui/issues/create":                    webProject,
+	"POST /ui/inbox/mention-reply":              webProject,
+	"POST /ui/inbox/reply":                      webCoord,
+	"POST /ui/inbox/done":                       webCoord,
+	"POST /ui/inbox/chronicle-seen":             webProject,
+	"POST /ui/watch":                            webProject,
+	"POST /ui/watch/object":                     webProject,
+	"POST /ui/chronicle/{id}/edit":              webProject,
+	"POST /ui/chronicle/{id}/confirm":           webProject,
+	"GET /ui/{a}":                               webAccount,
+	"GET /ui/{a}/{b}":                           webProject,
+	"GET /ui/{a}/{b}/{c}":                       webProject,
+	"GET /ui/{a}/{b}/{c}/{d}":                   webProject,
+	"GET /ui/{a}/{b}/{c}/{d}/{rest...}":         webProject,
+	"GET /ui/overview":                          webAccount,
+	"GET /ui/agents":                            webCoord,
+	"GET /ui/agents/{id}":                       webCoord,
+	"GET /ui/agents/models":                     webAccount,
+	"POST /ui/agents/{id}/seen":                 webAdmin,
+	"POST /ui/agents/{id}/signal":               webAdmin,
+	"GET /ui/rooms":                             webCoord,
+	"POST /ui/logout":                           webAccount,
+	"GET /ui/requests":                          webProject,
+	"GET /ui/requests/{id}":                     webProject,
+	"POST /ui/requests/{id}/criteria":           webAdmin,
+	"POST /ui/requests/{id}/criteria/{cid}":     webAdmin,
+	"POST /ui/requests/{id}/correct":            webAdmin,
+	"POST /ui/requests/{id}/move":               webAdmin,
+	"POST /ui/requests/{id}/close":              webAdmin,
+	"POST /ui/requests/{id}/complete":           webAdmin,
+	"POST /ui/requests/{id}/drop":               webAdmin,
+	"GET /ui/knowledge":                         webProject,
+	"GET /ui/knowledge/{id}":                    webProject,
+	"POST /ui/knowledge/{id}/comment":           webProject,
+	"POST /ui/knowledge/{id}/edit":              webAdmin,
+	"POST /ui/knowledge/{id}/move":              webAdmin,
+	"GET /ui/review":                            webProject,
+	"GET /ui/review/held/{kind}/{id}":           webProject,
+	"GET /ui/search":                            webProject,
+	"GET /ui/search/stream":                     webProject,
+	"GET /ui/search/suggest":                    webProject,
+	"GET /ui/palette":                           webProject,
+	"GET /ui/new":                               webProject,
+	"POST /ui/review/bulk":                      webAdmin,
+	"POST /ui/review/held":                      webAdmin,
+	"POST /ui/review/{id}/{verdict}":            webAdmin,
+	"POST /ui/review/{id}/merge":                webAdmin,
+	"POST /ui/review/{id}/criterion":            webAdmin,
+	"POST /ui/review/{id}/describe":             webAdmin,
+	"POST /ui/review/{id}/cover":                webAdmin,
+	"GET /ui/sessions":                          webProject,
+	"GET /ui/sessions/{id}":                     webProject,
+	"POST /ui/sessions/{id}/share":              webAdmin,
+	"GET /ui/context":                           webProject,
+	"GET /ui/coord":                             webCoord,
+	"GET /ui/coord/events":                      webCoord,
+	"GET /ui/live":                              webAccount,
+	"GET /ui/avatar/{id}":                       webAccount,
+	"GET /ui/avatar/org/{id}":                   webAccount,
+	"GET /ui/coord/thread/{id}":                 webCoord,
+	"POST /ui/coord/send":                       webCoord,
+	"POST /ui/coord/thread/create":              webCoord,
+	"POST /ui/coord/thread/post":                webCoord,
+	"POST /ui/coord/thread/state":               webCoord,
+	"POST /ui/coord/read":                       webCoord,
+	"POST /ui/coord/unread":                     webCoord,
+	"POST /ui/coord/attention/action":           webCoord,
+	"POST /ui/coord/standing/end":               webCoord,
+	"POST /ui/coord/standing/create":            webCoord,
+	"POST /ui/coord/direct/start":               webCoord,
+	"POST /ui/coord/group/create":               webCoord,
+	"POST /ui/coord/group/update":               webCoord,
+	"POST /ui/coord/group/leave":                webCoord,
+	"GET /ui/device":                            webAccount,
+	"POST /ui/device":                           webAdmin,
+	"POST /ui/device/decide":                    webAdmin,
+	"POST /ui/coord/agent/control":              webAdmin,
+	"GET /ui/account/tokens":                    webAccount,
+	"POST /ui/account/tokens/revoke":            webAccount,
+	"POST /ui/account/tokens/revoke-unused":     webAccount,
+	"GET /ui/profile":                           webAccount,
+	"GET /ui/settings":                          webAccount,
+	"POST /ui/profile":                          webAdmin,
+	"POST /ui/profile/notifications":            webAdmin,
+	"POST /ui/profile/github/link":              webAdmin,
+	"POST /ui/profile/github/unlink":            webAdmin,
+	"GET /ui/orgs":                              webAccount,
+	"GET /ui/orgs/new":                          webAccount,
+	"POST /ui/orgs/invite":                      webAdmin,
+	"POST /ui/orgs/invite/revoke":               webAdmin,
+	"POST /ui/orgs/member/role":                 webAdmin,
+	"POST /ui/orgs/member/remove":               webAdmin,
+	"POST /ui/orgs/project/move":                webAdmin,
+	"POST /ui/orgs/project/role":                webAdmin,
+	"POST /ui/orgs/project/create":              webAdmin,
+	"POST /ui/orgs/project/visibility":          webAdmin,
+	"POST /ui/orgs/source/connect":              webAdmin,
+	"POST /ui/orgs/source/add":                  webAdmin,
+	"POST /ui/orgs/source/remove":               webAdmin,
+	"POST /ui/orgs/source/import":               webAdmin,
+	"POST /ui/orgs/prefix/visibility":           webAdmin,
+	"POST /ui/orgs/follow":                      webAdmin,
+	"POST /ui/orgs/members/compare":             webAdmin,
+	"POST /ui/orgs/members/refresh":             webAdmin,
+	"POST /ui/orgs/assign":                      webAdmin,
+	"POST /ui/orgs/garden":                      webAdmin,
+	"POST /ui/orgs/workflows":                   webAdmin,
+	"POST /ui/orgs/workflow-policy":             webAdmin,
+	"POST /ui/orgs/session-sharing":             webAdmin,
+	"POST /ui/orgs/models":                      webAdmin,
+	"POST /ui/orgs/ai/connection":               webAdmin,
+	"POST /ui/orgs/ai/connection/delete":        webAdmin,
+	"POST /ui/orgs/ai/connection/test":          webAdmin,
+	"POST /ui/orgs/ai/alias":                    webAdmin,
+	"POST /ui/orgs/ai/alias/delete":             webAdmin,
+	"POST /ui/orgs/ai/cap":                      webAdmin,
+	"POST /ui/orgs/ai/lend":                     webAdmin,
+	"POST /ui/orgs/ai/loan/revoke":              webAdmin,
+	"POST /ui/orgs/ai/release":                  webAdmin,
+	"POST /ui/orgs/ai/grant":                    webAdmin,
+	"POST /ui/gardener/undo":                    webAdmin,
+	"POST /ui/handover":                         webAdmin,
+	"POST /ui/orgs/takeover":                    webAdmin,
+	"GET /ui/orgs/source/callback":              webAccount,
+	"POST /ui/orgs/create":                      webAdmin,
+	"POST /ui/orgs/rename":                      webAdmin,
+	"POST /ui/orgs/accept":                      webAccount,
+	"POST /ui/profile/session-sharing":          webAdmin,
+	"POST /ui/profile/session-sharing/backfill": webAdmin,
 
 	"GET /ui/tasks":               webProject,
 	"POST /ui/tasks/done":         webAdmin,
 	"POST /ui/inbox/answer":       webAdmin,
+	"POST /ui/inbox/bulk":         webAdmin,
+	"POST /ui/inbox/proposals":    webAdmin,
+	"POST /ui/inbox/hint-read":    webProject,
 	"GET /ui/pains":               webProject,
 	"GET /ui/pains/{id}":          webProject,
 	"POST /ui/pains/{id}/state":   webAdmin,
@@ -876,6 +921,8 @@ var webRoutes = map[string]webClass{
 	"POST /ui/workflows/template":   webAdmin,
 	"POST /ui/workflows/undo":       webAdmin,
 	"POST /ui/workflows/rerun":      webAdmin,
+	"POST /ui/workflows/run":        webAdmin,
+	"POST /ui/pulls/override":       webAdmin,
 }
 
 // handle registriert eine Route und bricht ab, wenn sie nicht klassifiziert ist.

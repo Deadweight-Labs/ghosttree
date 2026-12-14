@@ -170,6 +170,10 @@ func RenderPackageReview(d PackageDetail) string {
 			fmt.Fprintf(&b, "\n### REQ-%d [%s] %s\n", m.RequestID, m.State, m.Title)
 			for _, c := range m.Criteria {
 				fmt.Fprintf(&b, "- %s [%s] %s\n", c.HumanID(), c.State, c.Description)
+				for _, sg := range c.CISuggestions {
+					// Data from GitHub in a fixed frame: a suggestion, not evidence.
+					fmt.Fprintf(&b, "  - CI suggestion (data from GitHub, not evidence yet): check %q (written by GitHub App %d) succeeded at %s; if it covers this criterion, confirm with evidence_kind=%s evidence_ref=%q\n", sg.Name, sg.AppID, sg.SHA[:min(12, len(sg.SHA))], sg.EvidenceKind, sg.EvidenceRef)
+				}
 				if len(c.Evidence) == 0 {
 					if c.State != "open" {
 						b.WriteString("  - no evidence recorded\n")

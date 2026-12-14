@@ -399,7 +399,7 @@ func TestCoordCursorCarriesItsTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	a := &app{store: st, sessions: newSessions()}
+	a := &app{store: st, sessions: newSessions(st)}
 	principal := store.Principal{ID: "person:1", Label: "robin"}
 	room := store.RoomKeyForProject("github.com/x/y")
 	materializeWebRoom(t, st, room)

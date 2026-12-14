@@ -39,16 +39,16 @@ func counterOf(page, label string) string {
 // A qualifier drops hits after the read, so a read that was cut at its limit
 // proves only a lower bound: three bugs among the newest 200 candidates are "3+",
 // not "3", while a search that read everything states its number as it is.
-func TestSearchCountOfAQualifiedSearchSaysPlusWhenTheReadWasCut(t *testing.T) {
+func TestSearchCountOfAQualifiedSearchHasNoNumberWhenTheReadWasCut(t *testing.T) {
 	e := ovEnv(t)
 	needles(t, e, 100, 3, 102)
 	for _, target := range []string{"/ui/search?q=Needle+type:bug", "/ui/search?q=Needle+type:bug&kind=requests"} {
 		_, page := fetchPage(t, e.Member, e.Base+target)
-		if got := counterOf(page, "Issues"); got != "3+" {
-			t.Errorf("%s: the Issues facet reads %q, want 3+", target, got)
+		if got := counterOf(page, "Issues"); got != "" {
+			t.Errorf("%s: the Issues facet reads %q, want no number for a cut read", target, got)
 		}
-		if got := counterOf(page, "All"); got != "3+" {
-			t.Errorf("%s: the All facet reads %q, want 3+", target, got)
+		if got := counterOf(page, "All"); got != "" {
+			t.Errorf("%s: the All facet reads %q, want no number for a cut read", target, got)
 		}
 	}
 	_, kind := fetchPage(t, e.Member, e.Base+"/ui/search?q=Needle+type:bug&kind=requests")
@@ -94,7 +94,7 @@ func TestSearchCountOfAQuickFilterWithSeveralLinesIsTheUnion(t *testing.T) {
 	}
 }
 
-func TestSearchCountOfAQuickFilterWithACutLineSaysPlus(t *testing.T) {
+func TestSearchCountOfAQuickFilterWithACutLineHasNoNumber(t *testing.T) {
 	e := ovEnv(t)
 	needles(t, e, 100, 3, 102)
 	pa := e.St.Access(store.Principal{ID: "person:1", Label: "alice"})
@@ -102,8 +102,8 @@ func TestSearchCountOfAQuickFilterWithACutLineSaysPlus(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, page := fetchPage(t, e.Owner, e.Base+"/ui/search?preset=cut&project="+url.QueryEscape(shellProject))
-	if got := counterOf(page, "Issues"); got != "100+" {
-		t.Errorf("the first line has 205 hits, the page reads %q, want 100+", got)
+	if got := counterOf(page, "Issues"); got != "" {
+		t.Errorf("the first line has 205 hits, the page reads %q, want no number", got)
 	}
 }
 

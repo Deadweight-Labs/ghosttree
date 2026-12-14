@@ -54,7 +54,7 @@ func (a *app) languageSwitch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	fallback := "/ui/login"
 	if signedIn {
-		fallback = "/ui/profile"
+		fallback = settingsHref + "#language"
 	}
 	http.Redirect(w, r, languageBack(r, fallback), http.StatusSeeOther)
 }

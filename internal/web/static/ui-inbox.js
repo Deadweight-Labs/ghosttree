@@ -119,6 +119,55 @@
   });
 })();
 
+// "Done" for the ticked rows: the button stands disabled until a row is ticked and says how many.
+(() => {
+  const button = document.querySelector("[data-bulk-selected]");
+  if (!button) return;
+  const ticks = [...document.querySelectorAll("input[data-pick]")];
+  const label = button.querySelector(".gb-n") || null;
+  const refresh = () => {
+    const picked = ticks.filter((t) => t.checked);
+    button.disabled = picked.length === 0;
+    for (const t of ticks) t.closest(".nrow")?.classList.toggle("picked", t.checked);
+    if (label) label.textContent = picked.length ? String(picked.length) : "";
+  };
+  for (const t of ticks) t.addEventListener("change", refresh);
+  refresh();
+})();
+
+// The proposals of a run: the buttons stand disabled until a proposal is ticked and say how many.
+// "All" ticks the waiting ones, never the ones the queue set aside; "Bring back" needs one of those.
+(() => {
+  for (const form of document.querySelectorAll("form[data-props]")) {
+    const ticks = [...form.querySelectorAll("input[data-prop]")];
+    const waiting = ticks.filter((t) => !t.hasAttribute("data-parked"));
+    const all = form.querySelector("input[data-prop-all]");
+    const acts = [...form.querySelectorAll("[data-prop-act]")];
+    const restore = form.querySelector("[data-prop-restore]");
+    const refresh = () => {
+      const picked = ticks.filter((t) => t.checked);
+      for (const b of acts) {
+        b.disabled = picked.length === 0;
+        const n = b.querySelector(".gb-n");
+        if (n) n.textContent = picked.length ? String(picked.length) : "";
+      }
+      if (restore) restore.disabled = !picked.some((t) => t.hasAttribute("data-parked"));
+      if (all) {
+        const on = waiting.filter((t) => t.checked).length;
+        all.checked = waiting.length > 0 && on === waiting.length;
+        all.indeterminate = on > 0 && on < waiting.length;
+      }
+      for (const t of ticks) t.closest(".pit")?.classList.toggle("picked", t.checked);
+    };
+    for (const t of ticks) t.addEventListener("change", refresh);
+    all?.addEventListener("change", () => {
+      for (const t of waiting) t.checked = all.checked;
+      refresh();
+    });
+    refresh();
+  }
+})();
+
 // The old address of a task was /ui/tasks#task-N, which leads to the inbox with
 // that anchor. A task has its own page now (/ui/t/N leads to it in its repository).
 (() => {

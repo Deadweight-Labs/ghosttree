@@ -20,8 +20,14 @@ import (
 // membersReadKnowledge: an active, confirmed entry of the project, not bound
 // to a machine and not held from its members, that the run's account may read.
 func (a *assembler) membersReadKnowledge(k store.Knowledge) bool {
-	return a.pa != nil && k.Scope.Project == a.run.Project && k.Scope.Machine == "" && k.Status == "active" &&
-		k.Confidence != "staged" && k.Confidence != "quarantined" && a.pa.CanSeeKnowledge(k) && !a.st.HeldFromMembers(store.HeldKnowledge, k.ID)
+	return membersReadKnowledgeBy(a.st, a.pa, a.run.Project, k)
+}
+
+// membersReadKnowledgeBy is that rule for any account's access: the gate asks
+// it again when a result is about an entry, not only the assembler.
+func membersReadKnowledgeBy(st *store.Store, pa *store.ProjectAccess, project string, k store.Knowledge) bool {
+	return pa != nil && k.Scope.Project == project && k.Scope.Machine == "" && k.Status == "active" &&
+		k.Confidence != "staged" && k.Confidence != "quarantined" && pa.CanSeeKnowledge(k) && !st.HeldFromMembers(store.HeldKnowledge, k.ID)
 }
 
 // membersReadKnowledgeID is membersReadKnowledge for an entry known by its

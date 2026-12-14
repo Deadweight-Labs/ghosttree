@@ -177,6 +177,8 @@ func (a *app) fillIssue(r *http.Request, pa *store.ProjectAccess, remote, base, 
 		}
 		v.Branch = b
 	}
+	v.Side = a.issueSide(r, l, pa, remote, repo, v)
+	a.watchSide(r, l, v.Side, pa, remote, store.WatchRequest, v.ID)
 	now := overviewNow().UTC()
 	assignees := map[int64]string{}
 	for _, b := range v.Blockers {
@@ -186,7 +188,7 @@ func (a *app) fillIssue(r *http.Request, pa *store.ProjectAccess, remote, base, 
 	if v.Branch != nil {
 		pkg = v.Branch.Package
 	}
-	ago := func(at string) string { return shortAgo(l, now, parseTime(at)) }
+	ago := func(at string) string { return longAge(l, now, parseTime(at)) }
 	acts := a.visibleActivity(pa, detail)
 	v.Events = issueEvents(l, acts, v.Criteria, assignees, pkg, ago, repoHref(remote))
 	a.stampEvents(l, v.Events, req.ID)
@@ -202,7 +204,7 @@ func (a *app) fillIssue(r *http.Request, pa *store.ProjectAccess, remote, base, 
 	if v.CanEdit {
 		editHref = v.Base + "/" + strconv.FormatInt(req.ID, 10) + "?panel=edit#edit"
 	}
-	v.First = firstOf(l, v.Actor, firstNonEmpty(v.Actor.Label, v.Person), l.msg("issue.commented"), shortAgo(l, now, parseTime(req.CreatedAt)), l.msg("issue.author"), editHref)
+	v.First = firstOf(l, v.Actor, firstNonEmpty(v.Actor.Label, v.Person), l.msg("issue.commented"), longAge(l, now, parseTime(req.CreatedAt)), l.msg("issue.author"), editHref)
 	events := withoutRepeatedNotes(v.Events, comments)
 	if v.hasFirst() {
 		for _, e := range events {
@@ -246,9 +248,34 @@ func (a *app) fillIssue(r *http.Request, pa *store.ProjectAccess, remote, base, 
 		if now.Sub(created) < time.Minute {
 			v.Opened = l.msg("issue.opened_now")
 		} else {
-			v.Opened = l.msg("issue.opened", shortAgo(l, now, created))
+			v.Opened = l.msg("issue.opened", longAge(l, now, created))
 		}
 	}
+}
+
+// issueSide is the column of facts of an issue: who is on it, its labels, the work
+// packages it is in, the features it touches, and the pull requests and branches
+// tied to it.
+func (a *app) issueSide(r *http.Request, l lang, pa *store.ProjectAccess, remote, repo string, v *requestView) *sideBar {
+	s := newSideBar(l)
+	var who []string
+	for _, w := range v.Work {
+		who = append(who, w.Owner)
+	}
+	for _, b := range v.Blockers {
+		who = append(who, b.Assignee)
+	}
+	s.set(sideAssignees, sidePeople(who))
+	s.labels(v.LabelBox)
+	var branches []string
+	if v.Branch != nil {
+		branches = append(branches, v.Branch.Name)
+	}
+	pkgs, feats, dev := a.requestsSide(r, l, pa, remote, repo, []int64{v.ID}, branches)
+	s.set(sidePackage, pkgs)
+	s.set(sideFeatures, feats)
+	s.set(sideDev, dev)
+	return s
 }
 
 // issueComposer is the field at the foot of the history, the one place where the

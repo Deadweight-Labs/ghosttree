@@ -47,6 +47,22 @@ func (a *api) gardenDue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, jobs)
 }
 
+// gardenEnabled answers GET /api/garden/enabled?project=: whether the switch of
+// the gardener is on for the project (the gardener's account only).
+func (a *api) gardenEnabled(w http.ResponseWriter, r *http.Request) {
+	p := principalOf(r)
+	if p.ScopeProject != "" {
+		writeGardenError(w, store.ErrNotGardener)
+		return
+	}
+	on, err := a.st.GardenEnabledFor(p.ID, r.URL.Query().Get("project"))
+	if err != nil {
+		writeGardenError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"enabled": on})
+}
+
 // gardenSessionToken answers POST /api/garden/session-token {project}: the
 // token a gardener session reads ghosttree with. It is bound to that project
 // and to reading (store.CreateGardenSessionToken); the server holds it to

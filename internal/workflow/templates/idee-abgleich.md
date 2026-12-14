@@ -5,7 +5,7 @@ uses: ghosttree/idea-match@v1
 results:
   comment: 1
   relation: 3
-model: mittel
+model: klein
 budget:
   run_usd: 0.20
   month_usd: 5

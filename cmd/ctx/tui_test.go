@@ -143,7 +143,7 @@ func TestCLIBackendLoginWritesConfigAndNamesTheAccount(t *testing.T) {
 		t.Fatalf("login since %v expires %v", s.Since, s.Expires)
 	}
 	local := b.Local()
-	if len(local.Servers) != 1 || local.Servers[0].Token != tui.TokenStored || local.Channel != "dev" || local.ProfileURL != url+"/ui/profile" {
+	if len(local.Servers) != 1 || local.Servers[0].Token != tui.TokenStored || local.Channel != "dev" || local.ProfileURL != url+"/ui/settings#connections" {
 		t.Fatalf("local %+v", local)
 	}
 

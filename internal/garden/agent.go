@@ -55,6 +55,9 @@ type SessionStat struct {
 type Package struct {
 	Name    string
 	Entries []Entry
+	// Suspects are candidate duplicates a word filter found for entries of the
+	// package (suspects.go); empty when there are none.
+	Suspects []Suspect
 }
 
 const (
@@ -269,6 +272,7 @@ func PackagePrompt(p Package, project string, maxTurns int) string {
 		}
 		fmt.Fprintf(&b, "=== EINTRAG #%d (%s)%s, beobachtet %s ===\nTitel: %s\n\n%s\n\n", e.ID, e.Type, tag, e.Since(), e.Title, body)
 	}
+	b.WriteString(suspectsText(p.Entries, p.Suspects))
 	b.WriteString("Prüfe diese Einträge jetzt und antworte mit dem JSON-Objekt.")
 	return b.String()
 }

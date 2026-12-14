@@ -236,7 +236,7 @@ func inboxItems(c *client.Client, keep func(client.InboxEntry) bool) ([]tui.Item
 		if !keep(e) {
 			continue
 		}
-		kind := map[string]string{store.InboxTask: "Task", store.InboxDecision: "Decision", store.InboxAttention: "Question"}[e.Kind]
+		kind := map[string]string{store.InboxTask: "Task", store.InboxDecision: "Decision", store.InboxAttention: "Question", store.InboxProposals: "Proposals", store.InboxHintKind: "Hint"}[e.Kind]
 		status := e.Reason
 		if status == "" {
 			status = e.State

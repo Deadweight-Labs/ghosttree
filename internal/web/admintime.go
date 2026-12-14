@@ -1,28 +1,14 @@
 package web
 
 import (
-	"html"
 	"html/template"
 	"time"
 )
 
 // timeTag schreibt einen RFC3339-Zeitstempel als <time> mit relativer Angabe
-// und dem vollen Datum im title; ein unlesbarer Wert bleibt leer.
+// und dem vollen Datum samt Jahr im title; ein unlesbarer Wert bleibt leer.
 func timeTag(l lang, stamp string) template.HTML {
-	t := parseTime(stamp)
-	if t.IsZero() {
-		return ""
-	}
-	now := overviewNow().UTC()
-	text := l.msg("age.now")
-	switch d := now.Sub(t); {
-	case d >= time.Minute:
-		text = l.msg("time.ago", spanText(l, d, false))
-	case d <= -time.Minute:
-		text = l.msg("time.in", spanText(l, -d, true))
-	}
-	full := t.UTC().Format("2006-01-02 15:04 UTC")
-	return template.HTML(`<time datetime="` + html.EscapeString(t.UTC().Format(time.RFC3339)) + `" data-local="title" title="` + full + `">` + html.EscapeString(text) + `</time>`)
+	return timeElem(l, parseTime(stamp), true, "")
 }
 
 const (

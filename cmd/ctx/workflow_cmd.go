@@ -15,13 +15,16 @@ import (
 const workflowUsage = `usage: ctx workflow trigger --db <path> --project <remote> --workflow <name> --on <event>
          [--branch <name>|*] [--every <minutes>] [--chain] [--off]
        ctx workflow check <file> [--project <remote>] [--offline]
+       ctx workflow run <name> [--project <remote>] [--pr N | --idea N] [--dry-run] [--json]
 ` + workflowWorktreeUsage + `
 
 Switches a workflow on (or with --off off) for a kind of event in a project,
 directly on the database of the server; only someone with the host can do it.
-Events: pr.merged, idea.created, idea.discussion_closed, schedule.
+Events: pr.merged, idea.created, idea.discussion_closed, schedule, session.ended,
+session.idle.
 --branch narrows pr.merged (empty: the default branch, *: every branch),
---every is the period of a schedule in minutes, --chain lets events that a
+--every is the period of a schedule in minutes, or on session.idle the minutes
+of silence after which a session counts as idle (default 120), --chain lets events that a
 run of this workflow causes start it again (two stages at most).
 The built-in workflow ghosttree/echo needs no model and echoes its event.
 The built-in workflow ghosttree/ask makes one model call through the model
@@ -31,13 +34,19 @@ check reads a workflow file and reports unknown keys, kinds of result and
 model aliases as errors, then what the workflow would read, write and cost at
 most. It never calls a model. With a server it checks the aliases and caps of
 the project (default: the project of this directory); --offline checks only
-the file and the catalogue of blocks. The exit code is 1 when there are errors.`
+the file and the catalogue of blocks. The exit code is 1 when there are errors.
+
+run starts a run by hand against a merged pull request or an idea, on the
+server, optionally as a dry run that writes nothing (ctx workflow run --help).`
 
 // cmdWorkflow is the operator's way to switch workflows on until workflows
 // get their own pages (REQ-693, stage E2).
 func cmdWorkflow(args []string, stdout io.Writer) int {
 	if len(args) > 0 && args[0] == "check" {
 		return workflowCheck(args[1:], stdout)
+	}
+	if len(args) > 0 && args[0] == "run" {
+		return workflowRun(args[1:], stdout)
 	}
 	if len(args) > 0 && isWorkflowWorktreeCommand(args[0]) {
 		return cmdWorkflowWorktree(args[0], args[1:], stdout)

@@ -171,7 +171,9 @@ type requestView struct {
 	Blockers []blockerLine
 	Links    []issueLink
 	Branch   *branchLine
-	Base     string
+	// Side is the column of facts every detail page shares (sidebar.go).
+	Side *sideBar
+	Base string
 	// Events is the history as sentences; Panel the open action panel (edit,
 	// move, complete, drop), "" for none.
 	Events []issueEvent
@@ -355,7 +357,12 @@ func (a *app) requestPage(w http.ResponseWriter, r *http.Request) {
 // way on is to make one.
 func (a *app) requestNew(w http.ResponseWriter, r *http.Request) {
 	target := "/ui/orgs"
-	if m := a.newMenuFor(r, a.shellBaseFor(r), a.pickOrg(r, a.orgsOf(r))); m != nil && m.Issue != "" {
+	base := a.shellBaseFor(r)
+	here := selectedProjectOf(base)
+	if !repoAddressable(here) {
+		here = ""
+	}
+	if m := a.newMenuFor(r, base, a.pickOrg(r, a.orgsOf(r)), here); m != nil && m.Issue != "" {
 		target = m.Issue
 		if r.URL.RawQuery != "" {
 			target += "?" + r.URL.RawQuery
@@ -721,6 +728,7 @@ var activityKinds = map[string]string{
 	"work.started": "requests.act.work_started", "work.resumed": "requests.act.work_resumed", "work.finished": "requests.act.work_finished",
 	"evidence.migrated": "requests.act.evidence_migrated",
 	"request.reopened":  "requests.act.request_reopened", "criterion.reopened": "requests.act.criterion_reopened",
+	"gate.overridden":     "requests.act.review_overridden",
 	"relation.taken_over": "requests.act.relation_taken_over", "pr.merged": "requests.act.pr_merged",
 	"package.added": "requests.act.package_added", "package.removed": "requests.act.package_removed", "package.role": "requests.act.package_role",
 	"pain.linked": "requests.act.pain_linked", "pain.unlinked": "requests.act.pain_unlinked",

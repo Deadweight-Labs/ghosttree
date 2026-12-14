@@ -26,7 +26,9 @@ type WorkflowPR struct {
 	// it does only for one of the project's own repository, never for a fork.
 	Known                   bool
 	Title, Body, Base, Head string
-	Commits                 []WorkflowPRCommit
+	// HeadSHA is the head commit ghosttree knows; State is open, closed or merged.
+	HeadSHA, State string
+	Commits        []WorkflowPRCommit
 	// Paths are the changed paths a client reported for the pull request.
 	Paths []string
 	// Knowledge are the entries written on its commits.
@@ -49,7 +51,7 @@ func (s *Store) WorkflowPRInput(project string, pr int64) (WorkflowPR, error) {
 		return out, err
 	}
 	out.Known, out.Title, out.Base, out.Head, out.Knowledge = brief.Known, brief.Title, brief.Base, brief.Head, brief.Knowledge
-	_ = s.db.QueryRow(`SELECT body FROM git_pull_requests WHERE project=? AND number=?`, project, pr).Scan(&out.Body)
+	_ = s.db.QueryRow(`SELECT body, head_sha, state FROM git_pull_requests WHERE project=? AND number=?`, project, pr).Scan(&out.Body, &out.HeadSHA, &out.State)
 	rows, err := s.db.Query(`SELECT c.sha, c.title, COALESCE(m.message,''), COALESCE(m.files,'[]') FROM git_pr_commits c
 		LEFT JOIN git_commit_meta m ON m.project=c.project AND m.sha=c.sha
 		WHERE c.project=? AND c.pr=? AND c.in_pr=1 ORDER BY c.position, c.committed_at`, project, pr)
@@ -131,6 +133,53 @@ func (s *Store) OpenRequestTitles(project string, limit int) ([]RequestTitle, er
 			return nil, err
 		}
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// RequestCriteria is an open issue with its criteria, as a run reads it.
+type RequestCriteria struct {
+	ID       int64
+	Title    string
+	Criteria []RequestCriterionLine
+}
+
+// RequestCriterionLine is one criterion of an issue: AC-<request>.<Number>.
+type RequestCriterionLine struct {
+	Number int
+	Text   string
+	State  string
+}
+
+// OpenRequestCriteria lists the open issues of a project with their
+// criteria, newest first, at most limit issues. Like OpenRequestTitles it
+// reads no rights; the caller drops what the audience may not read.
+func (s *Store) OpenRequestCriteria(project string, limit int) ([]RequestCriteria, error) {
+	if s.reader != nil {
+		return s.reader.OpenRequestCriteria(project, limit)
+	}
+	rows, err := s.db.Query(`SELECT r.id, r.title, COALESCE(c.number,0), COALESCE(c.description,''), COALESCE(c.state,'')
+		FROM (SELECT id, title FROM requests WHERE project=? AND state='open' ORDER BY id DESC LIMIT ?) r
+		LEFT JOIN request_criteria c ON c.request_id=r.id ORDER BY r.id DESC, c.number`, scopeNormalize(project), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RequestCriteria
+	for rows.Next() {
+		var id int64
+		var title string
+		var l RequestCriterionLine
+		if err := rows.Scan(&id, &title, &l.Number, &l.Text, &l.State); err != nil {
+			return nil, err
+		}
+		if len(out) == 0 || out[len(out)-1].ID != id {
+			out = append(out, RequestCriteria{ID: id, Title: title})
+		}
+		if l.Number > 0 {
+			last := &out[len(out)-1]
+			last.Criteria = append(last.Criteria, l)
+		}
 	}
 	return out, rows.Err()
 }

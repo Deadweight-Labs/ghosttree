@@ -168,6 +168,16 @@ func (c *Client) GardenDue() ([]store.GardenJob, error) {
 	return out, err
 }
 
+// GardenEnabled says whether the gardener's switch is on for a project
+// (gardener's account only).
+func (c *Client) GardenEnabled(project string) (bool, error) {
+	var out struct {
+		Enabled bool `json:"enabled"`
+	}
+	err := c.do("GET", "/api/garden/enabled", url.Values{"project": {project}}, nil, &out)
+	return out.Enabled, err
+}
+
 // StartGardenRun reports the start of a run in one repository; the answer
 // may carry the run's way to its model through the server's model proxy.
 func (c *Client) StartGardenRun(orgID int64, project string) (store.GardenRunStart, error) {

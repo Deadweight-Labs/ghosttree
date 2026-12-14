@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/client"
+	"github.com/Deadweight-Labs/ghosttree/internal/collector"
 	"github.com/Deadweight-Labs/ghosttree/internal/config"
 	"github.com/Deadweight-Labs/ghosttree/internal/llmusage"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -23,7 +24,10 @@ settings in the web interface: how often, which repositories, budget) and runs
 check-knowledge once per repository, with the budget of the run and of the
 month from those settings. Each run is reported back, with its cost, and shows
 on the Gardener tab. Run it from a timer (every hour is enough); nothing is
-due most of the time and then nothing happens.
+due most of the time and then nothing happens. A merge into the default
+branch makes its repository due a few minutes later, at most every half hour:
+that run describes what the merge changed and leaves the knowledge check and
+the ledger to the schedule.
 
   --repos-dir   one checkout per repository: <dir>/<owner>/<name>; a repository
                 without one is reported as failed and skipped
@@ -40,6 +44,10 @@ Flags after -- go to check-knowledge unchanged (for example --mode agent
 // gardenUSDEpsilon is less than any budget anybody sets: a rest below it is
 // spent.
 const gardenUSDEpsilon = 0.005
+
+// reportAfterMergeRun reports the file list of the checkout a merge run worked
+// in. Set by cmdGardenRunDue; nil in tests that do not talk to a server.
+var reportAfterMergeRun func(project, dir string, stdout io.Writer)
 
 // gardenDueClient is what run-due needs of the server.
 type gardenDueClient interface {
@@ -94,9 +102,16 @@ func cmdGardenRunDue(args []string, stdout io.Writer) int {
 	}
 	run := func(extra []string, ai *store.GardenAI) int {
 		full := append([]string{"check-knowledge"}, extra...)
-		full = append(full, "--state-file", path)
+		full = append(full, "--state-file", path, "--force") // run-due only starts what the switch allows
 		return cmdGardenWith(append(full, pass...), stdout, ai)
 	}
+	reportAfterMergeRun = func(project, dir string, out io.Writer) {
+		gc := collector.ResolveGitContext(dir)
+		if _, err := reportGhostInventory(client.New(sc), project, dir, gc.Branch); err != nil {
+			fmt.Fprintf(out, "%s: file list for the coverage not reported: %v\n", project, err)
+		}
+	}
+	defer func() { reportAfterMergeRun = nil }()
 	return runGardenDue(client.New(sc), *reposDir, *outDir, spend, run, stdout)
 }
 
@@ -152,6 +167,12 @@ func runGardenDue(c gardenDueClient, reposDir, outDir string, spend gardenSpend,
 			}
 			args := []string{"--project", project, "--repo", dir,
 				"--max-usd", strconv.FormatFloat(budget, 'f', 2, 64)}
+			if job.Cause == store.GardenCauseMerge {
+				// A merge asked for this run (REQ-629): the descriptions of what it
+				// changed, not the knowledge check and the ledger, which keep
+				// their schedule. Flags after -- still win.
+				args = append(args, "--type", "none", "--requests", "0", "--idle-days", "0")
+			}
 			if outDir != "" {
 				args = append(args, "--out", filepath.Join(outDir, time.Now().UTC().Format("2006-01-02")+"-"+strings.ReplaceAll(strings.TrimPrefix(project, "github.com/"), "/", "-")+".md"))
 			}
@@ -162,6 +183,11 @@ func runGardenDue(c gardenDueClient, reposDir, outDir string, spend gardenSpend,
 				return 1
 			}
 			code := run(args, start.AI)
+			if code == 0 && job.Cause == store.GardenCauseMerge && reportAfterMergeRun != nil {
+				// The checkout of the merge run is the default branch as it is now:
+				// its file list is what the coverage counts against.
+				reportAfterMergeRun(project, dir, stdout)
+			}
 			after, err := spend()
 			if err != nil {
 				_ = c.FinishGardenRun(id, "failed", 0, "state file unreadable after the run; cost unknown")

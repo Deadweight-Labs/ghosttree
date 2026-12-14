@@ -26,10 +26,12 @@ const (
 	NotifyDecision = "decision"
 	NotifyTask     = "task"
 	NotifyGardener = "gardener"
+	// NotifyWatch: the quiet cards of the chronicle of the repositories and objects one follows (REQ-836).
+	NotifyWatch = "watch"
 )
 
 // NotifyKinds sind alle Arten.
-var NotifyKinds = []string{NotifyMention, NotifyQuestion, NotifyDecision, NotifyTask, NotifyGardener}
+var NotifyKinds = []string{NotifyMention, NotifyQuestion, NotifyDecision, NotifyTask, NotifyGardener, NotifyWatch}
 
 // NotifyOff nennt die Arten, die das Konto abgeschaltet hat. Ein Konto ohne
 // Zeilen (und eine Person, die es nicht gibt) hat nichts abgeschaltet.

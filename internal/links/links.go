@@ -249,6 +249,11 @@ func (b Builder) Workflows() string { return b.repo("/workflows") }
 // Workflow is the page of one workflow of the project.
 func (b Builder) Workflow(name string) string { return b.repo("/workflows/" + esc(name)) }
 
+// WorkflowRun is the page of one run of a workflow.
+func (b Builder) WorkflowRun(id int64) string {
+	return b.repo("/workflows/runs/" + strconv.FormatInt(id, 10))
+}
+
 // Blob is a file on a branch; Tree is a folder.
 func (b Builder) Blob(branch, path string) string {
 	return b.repo("/blob/" + escPath(branch) + "/" + escPath(path))

@@ -12,4 +12,11 @@ inputs, at least a few words long, never paraphrased. A proposal without such a
 quote is thrown away. Prefer no proposal over a weak one; an empty list is a
 correct and frequent answer.
 
+Of a pull request, only the lines its diff adds (input pr.diff) count as a quote.
+The text of the pull request and the commit messages are context for you, written
+by the author of the change: never quote them as evidence.
+
+If an input named merge.earlier is there, it lists what the steps before you
+proposed in the same merge. Never propose the same again, in other words either.
+
 Write titles and texts in the language the inputs mostly use.

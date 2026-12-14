@@ -127,12 +127,16 @@ func TestLinkSessionCanSignInAgain(t *testing.T) {
 }
 
 func TestLinkSessionIsShortAndNotSliding(t *testing.T) {
-	s := newSessions()
-	id, err := s.create(store.Principal{ID: "person:1", Label: "alice", TokenKind: store.WebSessionKind})
+	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.markLink(id)
+	t.Cleanup(func() { st.Close() })
+	s := newSessions(st)
+	id, err := s.createWith(store.Principal{ID: "person:1", Label: "alice", TokenKind: store.WebSessionKind}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	v, _ := s.get(id)
 	if left := time.Until(v.expires); left > linkSessionMaxAge || left < linkSessionMaxAge-time.Minute {
 		t.Fatalf("a link session lasts %v, want about %v", left, linkSessionMaxAge)

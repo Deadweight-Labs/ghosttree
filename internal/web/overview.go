@@ -37,7 +37,7 @@ const (
 	connectedShownFor = 15 * time.Minute
 
 	// overviewMaxProposals: how far the count of proposals waiting for review
-	// is taken; beyond it the row says "100+".
+	// is taken; beyond it the row says "many", without a number.
 	overviewMaxProposals = 100
 	overviewMaxAgents    = 10
 	overviewMaxRequests  = 6
@@ -137,23 +137,6 @@ func agentState(now, signal time.Time) string {
 		return "offline"
 	}
 	return "idle"
-}
-
-// shortAge schreibt ein Alter knapp: now, 5m, 3h, 2d.
-func shortAge(l lang, now, t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	d := now.Sub(t)
-	switch {
-	case d < time.Minute:
-		return l.msg("age.now")
-	case d < time.Hour:
-		return l.msg("age.short.min", int(d/time.Minute))
-	case d < 48*time.Hour:
-		return l.msg("age.short.hours", int(d/time.Hour))
-	}
-	return l.msg("age.short.days", int(d/(24*time.Hour)))
 }
 
 func parseTime(s string) time.Time {
@@ -347,6 +330,11 @@ func (a *app) listAgents(r *http.Request, pa *store.ProjectAccess, project strin
 			if state == "active" {
 				state = "idle"
 			}
+		}
+		if state == "offline" {
+			// No sign of life for a day: whatever the agent last said it waited for
+			// is history. It is not running, and it asks nobody for anything.
+			flag, neutral, activity = "", "", ""
 		}
 		if neutral != "" {
 			activity = neutral
@@ -901,31 +889,11 @@ func ownMachines(l lang, tokens []store.TokenInfo, now time.Time) []machineRow {
 	for _, m := range list {
 		row := machineRow{Name: m.name, Href: machineHrefOf(m.name), State: "active", StateText: l.msg("machine.connected"), Age: shortAge(l, now, m.at)}
 		if now.Sub(m.at) > agentActiveWithin {
-			row.State, row.StateText = "idle", l.msg("machine.last_seen", shortAgo(l, now, m.at))
+			row.State, row.StateText = "idle", l.msg("machine.last_seen", longAge(l, now, m.at))
 		}
 		rows = append(rows, row)
 	}
 	return rows
-}
-
-// shortAgo writes a time as "2 min ago" for a sentence.
-func shortAgo(l lang, now, t time.Time) string {
-	d := now.Sub(t)
-	switch {
-	case d < time.Minute:
-		return l.msg("age.just_now")
-	case d < time.Hour:
-		return l.msg("age.min_ago", int(d/time.Minute))
-	case d < 48*time.Hour:
-		return l.msg("age.hours_ago", int(d/time.Hour))
-	case d < 2*week:
-		return l.msg("age.days_ago", int(d/day))
-	case d < 8*week:
-		return l.msg("age.weeks_ago", int(d/week))
-	case d < year:
-		return l.msg("age.months_ago", int(d/month))
-	}
-	return l.msg("age.years_ago", int(d/year))
 }
 
 func recentMachine(tokens []store.TokenInfo, now time.Time) (string, bool) {

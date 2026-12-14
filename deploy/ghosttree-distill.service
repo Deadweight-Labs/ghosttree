@@ -39,5 +39,8 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 # Collect completed batches before submitting more work. The limit applies to
 # one submission; tune it after measuring your provider's cost and results.
+# --workflow: only the namespaces whose owner switched the distiller on (off by
+# default), one recorded run per project in the tab Workflows. --limit counts
+# per project then.
 ExecStart=/usr/local/bin/ctx distill-sessions --db /var/lib/ghosttree/ghosttree.db \
-    --idle 1h --limit 100 --collect --submit
+    --workflow --idle 1h --limit 100 --collect --submit

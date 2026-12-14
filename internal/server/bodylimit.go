@@ -18,6 +18,10 @@ const defaultBodyLimit = 1 << 20
 // documentBodyLimit lässt Platz für die JSON-Maskierung eines Dokumenttexts.
 const documentBodyLimit = 2*docwork.MaxBodyBytes + 64<<10
 
+// ghostInventoryBodyLimit: a file list of up to store.MaxGhostInventory files
+// with paths up to ghost.MaxPathLen; a real one is a few MiB.
+const ghostInventoryBodyLimit = 16 << 20
+
 // bodyLimits nennt die Routen, die mehr als defaultBodyLimit brauchen: Uploads
 // von Transkripten, Dokumente, Anhänge, Snapshots und Konzepttexte. Wer eine
 // Route hier größer macht, begründet es; die Handler setzen ihre eigene, engere
@@ -36,6 +40,7 @@ func (a *api) bodyLimits() map[string]int64 {
 		"POST /api/ideas/{id}/texts":                 maxWorkshopBody,
 		"POST /api/ideas/{id}/concept":               maxWorkshopBody,
 		"POST /api/attachments":                      maxAttachmentBody,
+		"POST /api/ghosts/inventory":                 ghostInventoryBodyLimit,
 	}
 }
 

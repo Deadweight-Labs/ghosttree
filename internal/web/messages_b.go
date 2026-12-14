@@ -11,7 +11,6 @@ var messagesB = map[string]string{
 	"knowledge.seg.entries":      "Entries",
 	"knowledge.seg.review":       "Review",
 	"knowledge.seg.context":      "Agent context",
-	"knowledge.tab.all":          "All",
 	"knowledge.menu.level":       "Status",
 	"knowledge.menu.area":        "Area",
 	"knowledge.menu.any_area":    "Any area",
@@ -57,15 +56,12 @@ var messagesB = map[string]string{
 	"coord.open_state":    "open",
 	"coord.participants":  "Participants",
 	// Sessions
-	"sessions.n_sessions":     "%d sessions",
-	"sessions.n_sessions_one": "1 session",
-	"sessions.n_live":         "%d running",
-	"sessions.state.done":     "Ended",
-	"sessions.raw":            "Raw history",
-	"sessions.views":          "Views",
-	"sessions.details":        "About this session",
-	"sessions.side.agent":     "Agent",
-	"sessions.side.project":   "Repository",
+	"sessions.state.done":   "Ended",
+	"sessions.raw":          "Raw history",
+	"sessions.views":        "Views",
+	"sessions.details":      "About this session",
+	"sessions.side.agent":   "Agent",
+	"sessions.side.project": "Repository",
 	// Agenten
 	"agent.compose.placeholder": "Message to %s",
 	"agent.signal":              "Signal",
@@ -158,7 +154,6 @@ var messagesB = map[string]string{
 	"login.new_here":            "new here?",
 	"login.create_account":      "Create an account",
 	// Profil
-	"profile.agents": "Your agents",
 	// --- end ---
 }
 
@@ -168,7 +163,6 @@ var messagesBDE = map[string]string{
 	"knowledge.seg.entries":      "Einträge",
 	"knowledge.seg.review":       "Prüfen",
 	"knowledge.seg.context":      "Agentenkontext",
-	"knowledge.tab.all":          "Alle",
 	"knowledge.menu.level":       "Status",
 	"knowledge.menu.area":        "Bereich",
 	"knowledge.menu.any_area":    "Jeder Bereich",
@@ -214,15 +208,12 @@ var messagesBDE = map[string]string{
 	"coord.open_state":    "offen",
 	"coord.participants":  "Beteiligte",
 	// Sessions
-	"sessions.n_sessions":     "%d Sessions",
-	"sessions.n_sessions_one": "1 Session",
-	"sessions.n_live":         "%d läuft",
-	"sessions.state.done":     "Beendet",
-	"sessions.raw":            "Rohverlauf",
-	"sessions.views":          "Ansichten",
-	"sessions.details":        "Zur Session",
-	"sessions.side.agent":     "Agent",
-	"sessions.side.project":   "Repository",
+	"sessions.state.done":   "Beendet",
+	"sessions.raw":          "Rohverlauf",
+	"sessions.views":        "Ansichten",
+	"sessions.details":      "Zur Session",
+	"sessions.side.agent":   "Agent",
+	"sessions.side.project": "Repository",
 	// Agenten
 	"agent.compose.placeholder": "Nachricht an %s",
 	"agent.signal":              "Signal",
@@ -315,7 +306,6 @@ var messagesBDE = map[string]string{
 	"login.new_here":            "neu hier?",
 	"login.create_account":      "Konto erstellen",
 	// Profil
-	"profile.agents": "Deine Agenten",
 	// --- end ---
 }
 

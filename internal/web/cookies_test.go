@@ -66,7 +66,7 @@ func cycle(t *testing.T, p peer, origin string, opts ...Option) (login, logout *
 	if login = sessionOf(resp); login == nil {
 		t.Fatalf("login set no session cookie, status %d", resp.StatusCode)
 	}
-	csrf := h.(*appHandler).app.sessions.values[login.Value].csrf
+	csrf := csrfFor(login.Value)
 	resp = p.post(h, "http://gt.test/ui/logout", origin, url.Values{"csrf_token": {csrf}}, login)
 	if logout = sessionOf(resp); logout == nil {
 		t.Fatalf("logout set no clearing cookie, status %d", resp.StatusCode)
@@ -182,7 +182,7 @@ func TestSecureCookiesOverRealTLSServer(t *testing.T) {
 	if login == nil {
 		t.Fatalf("no session cookie, status %d", resp.StatusCode)
 	}
-	csrf := h.(*appHandler).app.sessions.values[login.Value].csrf
+	csrf := csrfFor(login.Value)
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/ui/logout", strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", srv.URL)

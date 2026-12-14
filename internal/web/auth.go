@@ -3,15 +3,16 @@ package web
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -54,37 +55,49 @@ type browserSession struct {
 	// in, so the profile refuses address and password changes in it.
 	link bool
 }
-type sessions struct {
-	mu     sync.Mutex
-	values map[string]browserSession
+
+// sessionMaxAge is how long a browser session lasts; every use moves the end
+// forward, except for a session from a one-time link.
+const sessionMaxAge = 30 * 24 * time.Hour
+
+// sessionSlideEvery is how much of sessionMaxAge must have passed before a use
+// writes the new end to the database, so a page view is not a write.
+const sessionSlideEvery = time.Hour
+
+// sessions are the browser sessions. They live in the store, under the hash of
+// the cookie value, so a restart of the server ends none of them: a session
+// ends at its expiry, on sign-out, or when an account's sessions are revoked.
+type sessions struct{ st *store.Store }
+
+func newSessions(st *store.Store) *sessions { return &sessions{st: st} }
+
+// csrfFor derives the CSRF value of a session from its id. It is not stored:
+// only whoever holds the cookie can compute it.
+func csrfFor(id string) string {
+	sum := sha256.Sum256([]byte("gt-csrf\x00" + id))
+	return hex.EncodeToString(sum[:])
 }
 
-func newSessions() *sessions { return &sessions{values: map[string]browserSession{}} }
 func (s *sessions) create(principal store.Principal) (string, error) {
+	return s.createWith(principal, false)
+}
+
+// createWith makes a session. One from a one-time link (link) has a fixed
+// lifetime that use does not extend.
+func (s *sessions) createWith(principal store.Principal, link bool) (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
 	}
 	id := hex.EncodeToString(raw)
-	if _, err := rand.Read(raw); err != nil {
+	life := sessionMaxAge
+	if link {
+		life = linkSessionMaxAge
+	}
+	if err := s.st.CreateWebSession(id, principal, link, time.Now().Add(life)); err != nil {
 		return "", err
 	}
-	s.mu.Lock()
-	s.values[id] = browserSession{principal: principal, csrf: hex.EncodeToString(raw), expires: time.Now().Add(30 * 24 * time.Hour)}
-	s.mu.Unlock()
 	return id, nil
-}
-
-// markLink kennzeichnet die Sitzung als eine aus einem Einmal-Link und gibt ihr
-// eine feste Laufzeit, die bei Nutzung nicht nachrückt.
-func (s *sessions) markLink(id string) {
-	s.mu.Lock()
-	if v, ok := s.values[id]; ok {
-		v.link = true
-		v.expires = time.Now().Add(linkSessionMaxAge)
-		s.values[id] = v
-	}
-	s.mu.Unlock()
 }
 
 // linkSession says whether the request's session started from a login link.
@@ -93,52 +106,41 @@ func (a *app) linkSession(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	a.sessions.mu.Lock()
-	defer a.sessions.mu.Unlock()
-	return a.sessions.values[c.Value].link
+	ws, ok := a.sessions.st.WebSession(c.Value)
+	return ok && ws.Link
 }
 
 func (s *sessions) get(id string) (browserSession, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v, ok := s.values[id]
-	if !ok || time.Now().After(v.expires) {
-		delete(s.values, id)
+	ws, ok := s.st.WebSession(id)
+	if !ok {
 		return browserSession{}, false
 	}
-	// Eine Link-Sitzung behält ihr festes Ende; jede andere rückt bei Nutzung nach.
-	if !v.link {
-		v.expires = time.Now().Add(30 * 24 * time.Hour)
-		s.values[id] = v
+	v := browserSession{principal: ws.Principal, csrf: csrfFor(id), expires: ws.Expires, link: ws.Link}
+	// A link session keeps its fixed end; every other one moves on with use.
+	if !ws.Link && time.Until(ws.Expires) < sessionMaxAge-sessionSlideEvery {
+		v.expires = time.Now().Add(sessionMaxAge)
+		if err := s.st.ExtendWebSession(id, v.expires); err != nil {
+			slog.Warn("session_extend_failed", "error", err)
+		}
 	}
 	return v, true
 }
 
 // relabel gives every session of an account its new display name.
 func (s *sessions) relabel(accountID, label string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for id, v := range s.values {
-		if v.principal.ID == accountID {
-			v.principal.Label = label
-			s.values[id] = v
-		}
+	if err := s.st.RelabelWebSessions(accountID, label); err != nil {
+		slog.Warn("session_relabel_failed", "error", err)
 	}
 }
-func (s *sessions) remove(id string) { s.mu.Lock(); delete(s.values, id); s.mu.Unlock() }
+
+func (s *sessions) remove(id string) error { return s.st.DeleteWebSession(id) }
 
 // dropAccount ends every session of an account (a new password, a reset).
-func (s *sessions) dropAccount(accountID string) { s.dropAccountExcept(accountID, "") }
+func (s *sessions) dropAccount(accountID string) error { return s.dropAccountExcept(accountID, "") }
 
 // dropAccountExcept ends every session of an account but the one named keep.
-func (s *sessions) dropAccountExcept(accountID, keep string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for id, v := range s.values {
-		if v.principal.ID == accountID && id != keep {
-			delete(s.values, id)
-		}
-	}
+func (s *sessions) dropAccountExcept(accountID, keep string) error {
+	return s.st.DeleteWebSessionsOf(accountID, keep)
 }
 func browserPrincipal(r *http.Request) store.Principal {
 	v, _ := r.Context().Value(personKey{}).(store.Principal)
@@ -157,7 +159,7 @@ func (a *app) requirePerson(next http.Handler) http.Handler {
 				// das Konto noch gelten, sonst überlebte ein Widerruf bis zum
 				// Neustart.
 				if !a.store.PrincipalValid(session.principal) {
-					a.sessions.remove(cookie.Value)
+					_ = a.sessions.remove(cookie.Value)
 					http.SetCookie(w, a.sessionCookieFor(r, "", -1))
 					a.loginRedirect(w, r)
 					return
@@ -355,7 +357,7 @@ func (a *app) loginData(title, errMsg string) pageData {
 	d := pageData{
 		Title: title, Error: errMsg, OIDC: a.oidc != nil, Paste: a.pasteLoginAllowed(),
 		ProviderName: a.oidcName, Bootstrap: a.oidc == nil && a.bootstrapPending(),
-		Mail: a.mailAvailable(), PasswordLogin: a.passwordsOn(),
+		Mail: a.mailAvailable(), PasswordLogin: a.passwordsOn(), GitHubLogin: a.githubLoginReady(),
 	}
 	// Without a mail setup (and without an identity provider) the page names the
 	// ways back in that exist: a login link from an owner, or ctx web.
@@ -436,7 +438,7 @@ func (a *app) loginPage(w http.ResponseWriter, r *http.Request) {
 	// Wer schon angemeldet ist, sieht kein Anmeldeformular, sondern landet dort,
 	// wo die Anmeldung hinführt.
 	if _, ok := a.joinSession(r); ok {
-		http.Redirect(w, r, a.takeNext(w, r, "/ui/inbox"), http.StatusSeeOther)
+		http.Redirect(w, r, a.takeNext(w, r, "/ui/"), http.StatusSeeOther)
 		return
 	}
 	data := a.loginData(l.msg("login.tab"), "")
@@ -467,7 +469,7 @@ func (a *app) loginSubmit(w http.ResponseWriter, r *http.Request) {
 // finishLogin startet eine Websitzung für ein Konto, ohne Token. Die Sitzung
 // gilt, solange das Konto aktiv ist (TokenKind "web").
 func (a *app) finishLogin(w http.ResponseWriter, r *http.Request, account store.Account) {
-	a.finishLoginTo(w, r, account, "/ui/inbox")
+	a.finishLoginTo(w, r, account, "/ui/")
 }
 
 // finishLoginTo ist finishLogin mit einem eigenen Ziel für den Fall, dass keine
@@ -480,7 +482,7 @@ func (a *app) finishLoginTo(w http.ResponseWriter, r *http.Request, account stor
 // Konto kommt aus der Einladung, für das Konto entsteht die Join-Sitzung, und die
 // Seite danach zeigt den Paarungscode und später die Freigabe des Geräts.
 func (a *app) finishJoinLogin(w http.ResponseWriter, r *http.Request, account store.Account) {
-	next := "/ui/inbox"
+	next := "/ui/"
 	if land := a.guestLanding(account.ID); land != "" {
 		// A guest has no computer to pair: they go to the project shared with them.
 		next = land
@@ -493,7 +495,7 @@ func (a *app) finishJoinLogin(w http.ResponseWriter, r *http.Request, account st
 // startSession vergibt immer eine neue Sitzungs-ID und verwirft eine
 // mitgebrachte (keine Session-Fixation).
 func (a *app) startSession(w http.ResponseWriter, r *http.Request, principal store.Principal) {
-	a.startSessionAt(w, r, principal, a.takeNext(w, r, "/ui/inbox"))
+	a.startSessionAt(w, r, principal, a.takeNext(w, r, "/ui/"))
 }
 
 func (a *app) startSessionAt(w http.ResponseWriter, r *http.Request, principal store.Principal, next string) {
@@ -502,17 +504,20 @@ func (a *app) startSessionAt(w http.ResponseWriter, r *http.Request, principal s
 
 func (a *app) startSessionLink(w http.ResponseWriter, r *http.Request, principal store.Principal, next string, link bool) {
 	if old, err := a.sessionCookieOf(r); err == nil {
-		a.sessions.remove(old.Value)
+		// The old session must end before a new cookie is given out; if it
+		// cannot, it would stay valid next to the new one.
+		if err := a.sessions.remove(old.Value); err != nil {
+			slog.Warn("session_remove_failed", "error", err)
+			http.Error(w, "could not end the previous session", http.StatusInternalServerError)
+			return
+		}
 	}
-	id, err := a.sessions.create(principal)
+	id, err := a.sessions.createWith(principal, link)
 	if err != nil {
 		http.Error(w, "could not create secure session", http.StatusInternalServerError)
 		return
 	}
-	if link {
-		a.sessions.markLink(id)
-	}
-	maxAge := 30 * 24 * 60 * 60
+	maxAge := int(sessionMaxAge.Seconds())
 	if link {
 		maxAge = int(linkSessionMaxAge.Seconds())
 	}
@@ -716,11 +721,11 @@ func (a *app) codeSubmit(w http.ResponseWriter, r *http.Request) {
 	if kind == store.CodeLogin && device.TokenID != 0 {
 		// ctx web: the session has the rights of the device token that asked for
 		// the link (reading and ordinary work), never those of a person signing in.
-		a.startSessionLink(w, r, device, a.takeNext(w, r, "/ui/inbox"), true)
+		a.startSessionLink(w, r, device, a.takeNext(w, r, "/ui/"), true)
 		return
 	}
 	if kind == store.CodeLogin && restrictedLink {
-		a.startSessionLink(w, r, store.Principal{ID: account.ID, Label: account.Name, TokenKind: store.WebSessionKind}, a.takeNext(w, r, "/ui/inbox"), true)
+		a.startSessionLink(w, r, store.Principal{ID: account.ID, Label: account.Name, TokenKind: store.WebSessionKind}, a.takeNext(w, r, "/ui/"), true)
 		return
 	}
 	a.finishLogin(w, r, account)
@@ -753,7 +758,10 @@ func (a *app) inviteNameRejected(l lang, w http.ResponseWriter, r *http.Request,
 
 func (a *app) logout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := a.sessionCookieOf(r); err == nil {
-		a.sessions.remove(cookie.Value)
+		if err := a.sessions.remove(cookie.Value); err != nil {
+			http.Error(w, "could not end the session", http.StatusInternalServerError)
+			return
+		}
 	}
 	http.SetCookie(w, a.sessionCookieFor(r, "", -1))
 	http.SetCookie(w, a.projectCookieFor(r, "", -1))

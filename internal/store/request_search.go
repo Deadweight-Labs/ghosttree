@@ -166,7 +166,7 @@ func requestHitSelect(filter requestdomain.SearchFilter) string {
 	if filter.FullDescription {
 		description = "r.description"
 	}
-	return `SELECT r.id,r.type,r.title,` + description + `,r.state,r.priority,r.project,r.branch,r.machine,r.origin,r.person,r.session_ref,r.created_at,r.updated_at,
+	return `SELECT r.id,r.type,r.title,` + description + `,r.state,r.priority,r.project,r.branch,r.machine,r.origin,r.person,r.session_ref,r.created_at,r.updated_at,r.done_at,r.dropped_at,
 		(SELECT COUNT(*) FROM request_criteria c WHERE c.request_id=r.id AND c.state='open'),
 		COALESCE((SELECT w.summary FROM request_work w WHERE w.request_id=r.id AND w.summary!='' ORDER BY w.id DESC LIMIT 1),''),
 		(SELECT COUNT(DISTINCT g.session_id) FROM request_sightings g WHERE g.request_id=r.id)
@@ -179,7 +179,7 @@ func (s *Store) scanRequestHits(ctx context.Context, rows *sql.Rows) ([]requestd
 	for rows.Next() {
 		var hit requestdomain.SearchHit
 		r := &hit.Request
-		if err := rows.Scan(&r.ID, &r.Type, &r.Title, &r.Description, &r.State, &r.Priority, &r.Scope.Project, &r.Scope.Branch, &r.Scope.Machine, &r.Origin, &r.Person, &r.SessionRef, &r.CreatedAt, &r.UpdatedAt, &hit.OpenCriteria, &hit.LatestHandoff, &hit.Sightings); err != nil {
+		if err := rows.Scan(&r.ID, &r.Type, &r.Title, &r.Description, &r.State, &r.Priority, &r.Scope.Project, &r.Scope.Branch, &r.Scope.Machine, &r.Origin, &r.Person, &r.SessionRef, &r.CreatedAt, &r.UpdatedAt, &r.DoneAt, &r.DroppedAt, &hit.OpenCriteria, &hit.LatestHandoff, &hit.Sightings); err != nil {
 			return nil, err
 		}
 		out = append(out, hit)

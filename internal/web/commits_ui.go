@@ -244,7 +244,7 @@ func (a *app) commitDetail(w http.ResponseWriter, r *http.Request, remote, sha s
 	v.Sess = commitSessionBlock(l, pa, remote, d.SHA)
 	v.Title = firstNonEmpty(d.Title, l.msg("commit.untitled", row.Short))
 	if t := parseTime(d.At); !t.IsZero() {
-		v.At, v.AtTitle = shortAgo(l, now, t), l.dateTime(t.Local())
+		v.At, v.AtTitle = longAge(l, now, t), fullStamp(l, t)
 	}
 	if view.External != "" {
 		v.GitHub, v.GitHubTip = view.External+"/commit/"+d.SHA, l.msg("commit.gh", row.Short)
@@ -322,7 +322,7 @@ func diffBar(add, del int) []string {
 func commitItem(l lang, e store.CommitEntry, href string, now time.Time) tlItem {
 	it := tlItem{Act: "commit." + e.Kind, Who: e.Person, Icon: commitKindIcons[e.Kind], Tone: commitKindTones[e.Kind]}
 	if t := parseTime(e.At); !t.IsZero() {
-		it.Age = shortAgo(l, now, t)
+		it.Age = longAge(l, now, t)
 	}
 	switch e.Kind {
 	case store.CommitKindRequest, store.CommitKindPain, store.CommitKindIdea:

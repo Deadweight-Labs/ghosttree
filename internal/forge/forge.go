@@ -59,6 +59,12 @@ type RepoLister interface {
 	InstallationRepos(ctx context.Context, installationID int64) ([]string, error)
 }
 
+// MemberLister liest die Mitglieder einer GitHub-Organisation über die
+// Installation der App (Organization permission "Members: read").
+type MemberLister interface {
+	OrgMembers(ctx context.Context, installationID int64, org string) ([]OrgMember, error)
+}
+
 // RepoVisibilityLister ist RepoLister mit der Sichtbarkeit je Repo.
 type RepoVisibilityLister interface {
 	InstallationRepoInfos(ctx context.Context, installationID int64) ([]RepoInfo, error)
@@ -179,6 +185,7 @@ func (g *GitHub) Prove(ctx context.Context, code, redirectURI string) ([]Account
 	if err != nil {
 		return nil, err
 	}
+	defer g.revoke(ctx, token)
 	var memberships []struct {
 		State string `json:"state"`
 		Role  string `json:"role"`
@@ -230,6 +237,7 @@ func (g *GitHub) Identify(ctx context.Context, code, redirectURI string) (Identi
 	if err != nil {
 		return Identity{}, err
 	}
+	defer g.revoke(ctx, token)
 	var u struct {
 		Login string `json:"login"`
 		ID    int64  `json:"id"`
