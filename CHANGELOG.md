@@ -1354,6 +1354,20 @@ the pull request titles in `git log v0.1.0-rc.3..HEAD` name every change.
 
 ### Changed
 
+- The session distiller no longer puts every title of the project into each
+  prompt (about 35,000 tokens per session at 1,220 entries, growing with the
+  stock). It shows the 30 existing entries most like the session
+  (`--candidates`), each with its title and the start of its text, chosen by
+  the embedding similarity of the session to the stored vectors; entries
+  without a vector yet and the whole selection, when no embedding server
+  answers or none is configured (`--embed-url`), come from the word filter.
+  Only entries the session's account may read are shown (no unaccepted finding
+  of another account's private session, no gardener note), their text is made
+  one inert line, and `same_as` still names the number shown. Prompt version
+  v6; nothing is reprocessed unless you ask with `--reprocess-version v5`.
+  `ctx distill-sessions --submit --dry-run` prints the lines and tokens of the
+  lists against the full title list, and `ctx db knowledge-stats` shows the new
+  length next to the old one.
 - A merge is one ordered run. The steps that hang on a merge run in a fixed
   order: merge close, branch knowledge, knowledge after a merge, intake,
   chronicle. A later step reads what the earlier ones proposed (the input
