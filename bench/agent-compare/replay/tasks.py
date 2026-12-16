@@ -14,7 +14,7 @@ def main(argv=None):
         p.add_argument("--since", default=c.SINCE_DEFAULT)
         p.add_argument("--scope", choices=["mainline", "reachable"], default="mainline")
         p.add_argument("--branch", help="Zielbranch der PRs (Standard: Standardbranch des Spiegels)")
-        p.add_argument("--ref", help="Tag, Branch oder SHA, dessen Erster-Elternteil-Linie die Kette bildet (Alt-Linie)")
+        p.add_argument("--ref", help="Tag, Branch oder SHA (mehrere durch Komma) der Alt-Linie; @prs: die Merge-Commits der PRs im Zeitraum")
         p.add_argument("--until", help="nur PRs bis zu diesem Datum (JJJJ-MM-TT)")
         p.add_argument("--layer-rule", default="dir", help="Schichtregel: dir (Standard), file oder recent:N")
         p.add_argument("--no-refresh", action="store_true", help="Spiegel nicht aktualisieren")
@@ -23,6 +23,12 @@ def main(argv=None):
                        help="Klasse II darf neue nicht exportierte Bezeichner im Vertrag haben (Tests im selben Paket)")
         p.add_argument("--allow-module-bump", action="store_true",
                        help="go.mod/go.sum-Änderung des PRs gehört zum Gerüst (statt Klasse III)")
+        p.add_argument("--ts", action="store_true",
+                       help="TypeScript-Tests (vitest) werden gewertet: Klasse und Vertrag aus dem Deklarationsdiff, Läufe im Node-Container; "
+                            "die Variante heißt dann strict-ts, relaxed-ts, ...")
+        p.add_argument("--sibling", action="append", metavar="VERZEICHNIS=<besitzer>/<name>",
+                       help="Nachbarrepo für `replace ../verzeichnis` in go.mod: der passende frühere Stand liegt dann im Container "
+                            "an diesem Pfad (Spiegel muss vorhanden sein; mehrfach angebbar)")
         p.add_argument("--sample", type=int, default=0, help="f2p nur für so viele zufällige Kandidaten, Bericht rechnet hoch")
         p.add_argument("--seed", type=int, default=1)
         p.add_argument("--only", type=int, nargs="*", help="nur diese PR-Nummern")

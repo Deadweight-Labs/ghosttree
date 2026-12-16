@@ -13,6 +13,7 @@ den `warm_modules` auf dem Host füllt (die einzige Stelle mit Netz); im Contain
 """
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -87,7 +88,7 @@ class Runner:
         self.modcache = c.shared_dir(slug) / "gomodcache"
         self.work = c.private_root() / "work"
 
-    def phase(self, tree, pkgs, label, slot, tags=()):
+    def phase(self, tree, pkgs, label, slot, tags=(), cwd="/work", extra=()):
         cache = c.private_root() / "gocache" / f"slot{slot}"
         cache.mkdir(parents=True, exist_ok=True)
         self.modcache.mkdir(parents=True, exist_ok=True)
@@ -96,22 +97,99 @@ class Runner:
         spec = sbx.SandboxSpec(
             run_id=run_id, host_home=str(Path.home()), allowed_roots=[str(c.private_root())],
             mounts=[sbx.Mount(str(tree), "/work", True), sbx.Mount(str(self.modcache), "/gomod"),
-                    sbx.Mount(str(cache), "/gocache", True)],
+                    sbx.Mount(str(cache), "/gocache", True), *(sbx.Mount(str(src), dst) for src, dst in extra)],
             env={"PATH": GO_ENV["PATH"], "HOME": "/tmp"}, forwards=[], uid=os.getuid(), gid=os.getgid(),
             workdir="/work", limits={"cpus": 2, "memory": "6g", "pids": 4096})
         t0 = time.time()
         try:
             with sbx.make_sandbox("container", spec, in_dir, image=self.image) as box:
                 tagargs = ["-tags", ",".join(tags)] if tags else []
-                r = box.exec(["go", "test", "-json", "-count=1", "-timeout", "20m", *tagargs, *pkgs], env=GO_ENV, cwd="/work",
+                r = box.exec(["go", "test", "-json", "-count=1", "-timeout", "20m", *tagargs, *pkgs], env=GO_ENV, cwd=cwd,
                              timeout=PHASE_TIMEOUT)
                 facts = {**box.facts_summary(), "fingerprint": box.fingerprint}
         finally:
             shutil.rmtree(in_dir, ignore_errors=True)
         out = parse_go_json(r.stdout)
+        if r.rc != 0 and not r.timed_out and not out["pkgs"] and not out["passed"] and not out["failed"]:
+            # Kein einziges Ereignis (zum Beispiel „cannot find main module“ oder ein Verzeichnis, das es in diesem Stand
+            # nicht gibt): das ist kein leerer Lauf, sondern ein Aufbaufehler.
+            out["build_failed"] = ["(aufbau)"]
+            out["output_tail"] = (r.stdout + r.stderr)[-1500:]
         out.update({"label": label, "rc": r.rc, "timed_out": r.timed_out, "seconds": round(time.time() - t0, 1),
                     "sandbox": facts, "stderr_tail": r.stderr[-500:]})
         return out
+
+
+def merge_phases(parts, label):
+    """Fasst die Läufe je Modul zu einem Ergebnis zusammen (gleiche Form wie `Runner.phase`)."""
+    if len(parts) == 1:
+        return parts[0]
+    out = {"label": label, "passed": set(), "failed": set(), "skipped": set(), "pkgs": {}, "build_failed": [],
+           "output_tail": "", "rc": 0, "timed_out": False, "seconds": 0.0, "sandbox": parts[0]["sandbox"], "stderr_tail": ""}
+    for x in parts:
+        for k in ("passed", "failed", "skipped"):
+            out[k] |= x[k]
+        out["pkgs"].update(x["pkgs"])
+        out["build_failed"] = sorted(set(out["build_failed"]) | set(x["build_failed"]))
+        out["output_tail"] = (out["output_tail"] + x["output_tail"])[-1500:]
+        out["rc"] = out["rc"] or x["rc"]
+        out["timed_out"] = out["timed_out"] or x["timed_out"]
+        out["seconds"] = round(out["seconds"] + x["seconds"], 1)
+    return out
+
+
+def module_root(mods, directory):
+    """Verzeichnis der go.mod, zu der `directory` gehört (längstes Präfix; "" heißt Wurzel)."""
+    for root, _ in mods:
+        if root == "" or directory == root or directory.startswith(root + "/"):
+            return root
+    return ""
+
+
+def run_phase(runner, tree, dirs, label, slot, tags, mods, extra=()):
+    """`go test` je Modul: Repos mit mehreren go.mod (zum Beispiel ein Werkzeug in einem Unterordner) brauchen je Modul einen Lauf
+    im Verzeichnis des Moduls. `dirs` sind Paketverzeichnisse relativ zur Wurzel."""
+    groups = {}
+    for d in dirs:
+        root = module_root(mods, d)
+        rel = d[len(root):].lstrip("/") if root else d
+        groups.setdefault(root, []).append(f"./{rel}" if rel else ".")
+    parts = [runner.phase(tree, pk, label, slot, tags, cwd=f"/work/{root}" if root else "/work", extra=extra)
+             for root, pk in sorted(groups.items())]
+    return merge_phases(parts, label)
+
+
+REPLACE_LINE = re.compile(r"^\s*(?:replace\s+)?(\S+)(?:\s+v\S+)?\s*=>\s*(\.{1,2}/\S*)\s*$", re.M)
+
+
+def sibling_needs(mirror, sha):
+    """[(Modulpfad, Zielpfad im Container)] der `replace`-Zeilen auf Verzeichnisse außerhalb des Baums (zum Beispiel
+    `../nachbar`): offline nur ladbar, wenn dort der passende Stand des Nachbarrepos liegt."""
+    needs = []
+    for p in c.git(mirror, "ls-tree", "-r", "--name-only", sha).splitlines():
+        if not (p == "go.mod" or p.endswith("/go.mod")):
+            continue
+        body = (c.cat_file(mirror, sha, p) or b"").decode(errors="replace")
+        for mod, rel in REPLACE_LINE.findall(body):
+            target = posixpath.normpath("/work/" + posix_dir(p) + "/" + rel)
+            if not target.startswith("/work/") and target != "/work":
+                needs.append((mod, target))
+    return sorted(set(needs))
+
+
+def sibling_state(sib_mirror, mod, when):
+    """Jüngster Stand des Nachbarrepos vor `when` (ISO-Zeit), dessen go.mod den Modulpfad `mod` trägt; None, wenn es keinen gibt."""
+    shas = c.git(sib_mirror, "rev-list", "--all", f"--before={when}", "-n", "400", check=False).split()
+    for sha in shas:
+        body = (c.cat_file(sib_mirror, sha, "go.mod") or b"").decode(errors="replace")
+        m = re.search(r"^module\s+(\S+)", body, re.M)
+        if m and m.group(1).strip('"') == mod:
+            return sha
+    return None
+
+
+def commit_date(mirror, sha):
+    return c.git(mirror, "show", "-s", "--format=%cI", sha).strip()
 
 
 def summarize(ph):
@@ -269,7 +347,27 @@ def bump_contract_md(entries_md, mirror, cand):
     return head + "\n\n## Modulversionen\n\nDie Tests brauchen diese Änderung an go.mod (go.sum entsprechend):\n\n" + "\n\n".join(diffs) + "\n"
 
 
-def check_candidate(slug, cand, cls_res, entries, slot, runner=None, allow_bump=False):
+def sibling_mounts(mirror, cand, wroot, siblings):
+    """Legt für `replace`-Nachbarverzeichnisse den passenden Stand des Nachbarrepos (`siblings`: Verzeichnisname -> Repo) bereit.
+    Gibt [(Host-Pfad, Containerpfad)] zurück; fehlt ein Nachbar oder ein passender Stand, bleibt es beim Ladefehler."""
+    extra = []
+    when = commit_date(mirror, cand["merge_sha"])
+    for mod, target in sibling_needs(mirror, cand["merge_sha"]):
+        name = target.rsplit("/", 1)[-1]
+        sib = siblings.get(name)
+        if not sib:
+            continue
+        sm = c.mirror_path(sib)
+        sha = sibling_state(sm, mod, when)
+        if sha is None:
+            continue
+        dest = wroot / "sibling" / name
+        goscan.export_tree(sm, sha, dest)
+        extra.append((dest, target))
+    return extra
+
+
+def check_candidate(slug, cand, cls_res, entries, slot, runner=None, allow_bump=False, siblings=None):
     """Alle Läufe eines Kandidaten. `cls_res` ist das Ergebnis von classify, `entries` der Vertrag."""
     mirror = c.mirror_path(slug)
     runner = runner or Runner(slug)
@@ -277,20 +375,21 @@ def check_candidate(slug, cand, cls_res, entries, slot, runner=None, allow_bump=
     try:
         hidden = cl.hidden_files(mirror, cand)
         pkgs, owners = test_packages(mirror, cand, hidden)
-        dirs_args = [f"./{p}" if p else "." for p in pkgs]
         mods = cl.module_map(mirror, cand["merge_sha"])
         owner_tests = [p for p in hidden["tree"] if p.endswith("_test.go") and posix_dir(p) in owners]
         tags = build_tags(mirror, cand["merge_sha"], sorted(set(hidden["go_test"]) | set(owner_tests)))
         pr_names = pr_test_set(mirror, cand, hidden, wroot / "uses", mods)
         pkg_all = {cl.import_path(mods, d) for d in owners}
+        extra = sibling_mounts(mirror, cand, wroot, siblings or {})
+        pkg_dirs = sorted(pkgs)
         # merge
         goscan.export_tree(mirror, cand["merge_sha"], wroot / "merge")
-        m = runner.phase(wroot / "merge", dirs_args, f"pr{cand['pr']}-merge", slot, tags)
+        m = run_phase(runner, wroot / "merge", pkg_dirs, f"pr{cand['pr']}-merge", slot, tags, mods, extra)
         shutil.rmtree(wroot / "merge", ignore_errors=True)
         # base plus Testdateien
         goscan.export_tree(mirror, cand["base_sha"], wroot / "base")
         overlay(mirror, cand["merge_sha"], wroot / "base", hidden["all"])
-        b = runner.phase(wroot / "base", dirs_args, f"pr{cand['pr']}-base", slot, tags)
+        b = run_phase(runner, wroot / "base", pkg_dirs, f"pr{cand['pr']}-base", slot, tags, mods, extra)
         shutil.rmtree(wroot / "base", ignore_errors=True)
         s = None
         gomod_changed = any(p == "go.mod" or p.endswith("/go.mod") for p in cand["paths"])
@@ -304,7 +403,7 @@ def check_candidate(slug, cand, cls_res, entries, slot, runner=None, allow_bump=
             if bump:
                 overlay(mirror, cand["merge_sha"], wroot / "scaf", module_files(cand))
             overlay(mirror, cand["merge_sha"], wroot / "scaf", hidden["all"])
-            s = runner.phase(wroot / "scaf", dirs_args, f"pr{cand['pr']}-scaf", slot, tags)
+            s = run_phase(runner, wroot / "scaf", pkg_dirs, f"pr{cand['pr']}-scaf", slot, tags, mods, extra)
         res = decide(cls_res["class"], m, b, s, pr_names, {p for p in pkg_all if p}, gomod_changed, allow_bump)
         if res.get("module_bump_in_contract") and res["class"] == "II":
             res["contract_md"] = bump_contract_md(cls_res.get("contract_md_text"), mirror, cand)
@@ -318,7 +417,7 @@ def check_candidate(slug, cand, cls_res, entries, slot, runner=None, allow_bump=
 
 # ---------- Abhängigkeiten (Host, mit Netz) ----------
 
-def warm_modules(slug, cands, log=c.log):
+def warm_modules(slug, cands, log=c.log, siblings=None):
     """Füllt den Modulcache für alle go.mod-Stände von base und merge. Läuft auf dem Host (private Module brauchen die
     Anmeldung des Hosts); der Container sieht den Cache nur lesend und hat kein Netz."""
     mirror = c.mirror_path(slug)
@@ -329,26 +428,45 @@ def warm_modules(slug, cands, log=c.log):
     env = {**os.environ, "GOMODCACHE": str(cache), "GOFLAGS": "-mod=mod -modcacherw", "GOTOOLCHAIN": "local",
            "GOSUMDB": "off", "GOPRIVATE": os.environ.get("GOPRIVATE", f"github.com/{slug.split('/')[0]}/*"),
            "GIT_TERMINAL_PROMPT": "0"}
-    for sha in sorted({s for cd in cands for s in (cd["base_sha"], cd["merge_sha"])}):
+    states = {}  # (SHA, Zeit für den Nachbarstand) -> eindeutig je Stand; die Zeit ist die des Merge-Commits des Kandidaten
+    for cd in cands:
+        when = commit_date(mirror, cd["merge_sha"])
+        for sha in (cd["base_sha"], cd["merge_sha"]):
+            states[(sha, when if siblings else "")] = None
+    for sha, when in sorted(states):
         for p in c.git(mirror, "ls-tree", "-r", "--name-only", sha).splitlines():
             if not (p == "go.mod" or p.endswith("/go.mod")):
                 continue
             gm = c.cat_file(mirror, sha, p) or b""
             gs = c.cat_file(mirror, sha, p[:-3] + "sum") or b""
-            key = c.sha256_text(gm.decode(errors="replace") + "\0" + gs.decode(errors="replace"))
+            body = gm.decode(errors="replace")
+            laid = []  # (Nachbarverzeichnis, Pfad relativ zum Arbeitsordner) der replace-Ziele außerhalb des Baums
+            for mod, rel in REPLACE_LINE.findall(body):
+                target = posixpath.normpath("/work/" + posix_dir(p) + "/" + rel)
+                sib = (siblings or {}).get(target.rsplit("/", 1)[-1])
+                if sib and not target.startswith("/work"):
+                    ssha = sibling_state(c.mirror_path(sib), mod, when)
+                    if ssha:
+                        laid.append((c.mirror_path(sib), ssha, target))
+            key = c.sha256_text(body + "\0" + gs.decode(errors="replace") + "\0" + ",".join(x[1] for x in laid))
             if key in done:
                 continue
             with tempfile.TemporaryDirectory() as t:
-                (Path(t) / "go.mod").write_bytes(gm)
-                (Path(t) / "go.sum").write_bytes(gs)
-                r = subprocess.run(["nice", "-n", "10", "go", "mod", "download"], cwd=t, env=env, capture_output=True, text=True)
+                moddir = Path(t) / "work" / posix_dir(p)
+                moddir.mkdir(parents=True)
+                (moddir / "go.mod").write_bytes(gm)
+                (moddir / "go.sum").write_bytes(gs)
+                for smirror, ssha, target in laid:
+                    goscan.export_tree(smirror, ssha, Path(t) / target.lstrip("/"))
+                r = subprocess.run(["nice", "-n", "10", "go", "mod", "download"], cwd=moddir, env=env, capture_output=True, text=True)
             done[key] = {"ok": r.returncode == 0, "path": p, "err": "" if r.returncode == 0 else r.stderr[-300:]}
             log(f"  Abhängigkeiten {sha[:8]}:{p} {'ok' if r.returncode == 0 else 'FEHLER ' + r.stderr[-150:]}")
             done_file.write_text(json.dumps(done, indent=1))
     return done
 
 
-def run(slug, cands, classified, variant="strict", allow_bump=False, jobs=4, sample=0, seed=1, reuse=None, keep_prev=False, log=c.log):
+def run(slug, cands, classified, variant="strict", allow_bump=False, jobs=4, sample=0, seed=1, reuse=None, keep_prev=False, log=c.log,
+        siblings=None, reuse_from="strict", known=None):
     """Prüft alle Kandidaten, deren Klasse I oder II ist (Vertragsrohstoff: contracts/<variant>/). Schreibt f2p.<variant>.jsonl.
 
     `reuse` ({pr: Ergebnis einer anderen Variante}) erspart Läufe, deren Ergebnis sich nicht ändern kann. Mit `sample`
@@ -365,10 +483,15 @@ def run(slug, cands, classified, variant="strict", allow_bump=False, jobs=4, sam
         old = (reuse or {}).get(cd["pr"])
         if old and old["class_static"] == classified[cd["pr"]]["class"] and not (allow_bump and any(
                 p == "go.mod" or p.endswith("/go.mod") for p in cd["paths"])) and old.get("repo") == slug \
-                and "infrastruktur" not in " ".join(old["reasons"]):
-            reused[cd["pr"]] = {**old, "reused_from": "strict"}
+                and "infrastruktur" not in " ".join(old["reasons"]) \
+                and not (siblings and "merge_abhängigkeit_nicht_ladbar" in old["reasons"]):
+            reused[cd["pr"]] = {**old, "reused_from": reuse_from}
     todo_run = [cd for cd in todo if cd["pr"] not in reused]
-    warm_modules(slug, todo_run, log)
+    warm_modules(slug, [cd for cd in todo_run if classified[cd["pr"]].get("lang") != "ts"], log, siblings)
+    ts_run = [cd for cd in todo_run if classified[cd["pr"]].get("lang") == "ts"]
+    if ts_run:
+        from . import tsf2p
+        tsf2p.warm_node(slug, ts_run, classified, log)
     cdir = c.contract_dir(slug, variant)
 
     def one(args):
@@ -379,7 +502,11 @@ def run(slug, cands, classified, variant="strict", allow_bump=False, jobs=4, sam
             cres = {**cres, "contract_md_text": (cdir / f"pr{cd['pr']}.md").read_text()}
         t0 = time.time()
         try:
-            r = check_candidate(slug, cd, cres, entries, i % jobs, allow_bump=allow_bump)
+            if cres.get("lang") == "ts":
+                from . import tsf2p
+                r = tsf2p.check_candidate(slug, cd, cres, entries, i % jobs)
+            else:
+                r = check_candidate(slug, cd, cres, entries, i % jobs, allow_bump=allow_bump, siblings=siblings)
         except Exception as ex:  # ein Fehler eines Kandidaten stoppt nicht die anderen
             r = {"repo": slug, "pr": cd["pr"], "class_static": cres["class"], "class": "III", "f2p_ok": False,
                  "reasons": ["infrastruktur: " + repr(ex)[:300]], "seconds": round(time.time() - t0, 1)}
@@ -396,7 +523,7 @@ def run(slug, cands, classified, variant="strict", allow_bump=False, jobs=4, sam
     meta = {"sample": sample, "seed": seed, "geprüft": len(todo), "kandidaten_i_ii": sum(
         1 for cd in cands if classified[cd["pr"]]["class"] in ("I", "II"))}
     if keep_prev:  # Teilmenge (--only): die übrigen Ergebnisse bleiben stehen
-        results = {**{r["pr"]: r for r in c.read_jsonl(c.vfile(slug, "f2p", variant))}, **results}
+        results = {**{r["pr"]: r for r in c.read_jsonl(c.vfile(slug, "f2p", variant)) if known is None or r["pr"] in known}, **results}
     c.write_jsonl(c.vfile(slug, "f2p", variant), [results[k] for k in sorted(results)])
     (out / f"f2p.{variant}.meta.json").write_text(json.dumps(meta))
     return results

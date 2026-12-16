@@ -152,17 +152,21 @@ def hidden_files(mirror, cand):
     }
 
 
-def classify_candidate(mirror, cand, work, allow_unexported=False):
+def classify_candidate(mirror, cand, work, allow_unexported=False, allow_ts=False):
     """Gibt (Ergebnis, Vertrag-Einträge) zurück. `work` ist ein leeres Verzeichnis für die Baumausschnitte.
 
     Mit `allow_unexported` darf der Vertrag auch neue oder geänderte nicht exportierte Bezeichner enthalten, wenn die Tests im
-    selben Paket liegen (Testdatei im Verzeichnis der Deklaration, nicht im externen `_test`-Paket)."""
+    selben Paket liegen (Testdatei im Verzeichnis der Deklaration, nicht im externen `_test`-Paket). Mit `allow_ts` werden
+    Kandidaten ohne Go-Tests, aber mit vitest-Tests, über `tsclass` eingeordnet (statt Klasse III `ts_zurückgestellt`)."""
     base, merge = cand["base_sha"], cand["merge_sha"]
     h = hidden_files(mirror, cand)
     res = {"repo": cand["repo"], "pr": cand["pr"], "hidden_files": h["all"], "hidden_go": h["go"],
            "hidden_ts": h["ts_test"], "reasons": [], "used": []}
     entries = []
     if not h["go_test"] and not [p for p in h["go"] if p.startswith("features/")]:
+        if allow_ts and h["ts_test"]:
+            from . import tsclass
+            return tsclass.classify(mirror, cand, work, h)
         res["class"] = "III"
         res["reasons"].append(TS_REASON if h["ts_test"] else "keine_go_tests")
         return res, entries

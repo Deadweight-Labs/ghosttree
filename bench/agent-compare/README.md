@@ -84,6 +84,7 @@ Zielrepos erscheinen nur als Argument `--repo <besitzer>/<name>`.
 ```bash
 cd bench/agent-compare
 replay/images/build.sh                       # einmal: Image replay-go:local (Go-Toolchain, ohne Netz benutzt)
+replay/images/build.sh node                  # für --ts: Image replay-node:local (Node 22, ohne Netz benutzt)
 python -m replay all --repo <besitzer>/<name> --jobs 4     # oder je Schritt:
 python -m replay candidates --repo <besitzer>/<name>       # 1. Kandidaten (gh + nackter Spiegel)
 python -m replay classify   --repo <besitzer>/<name>       # 2. Klasse I/II/III und Vertrag
@@ -108,7 +109,11 @@ Ein gemergter PR ist Kandidat, wenn alle Punkte gelten (Konstanten in `replay/co
 4. der Diff enthält mindestens eine Testdatei (Go `_test.go`, JS/TS `*.test.*`/`*.spec.*`);
 5. die geänderten Zeilen (hinzugefügt plus entfernt) in Nicht-Test-Dateien, ohne erzeugte Dateien und Sperrdateien,
    liegen zwischen **50 und 1.500**;
-6. der Diff berührt **2 bis 30** Dateien.
+6. der Diff berührt **2 bis 30** Dateien;
+7. er ist kein Freigabe-PR (Kopfbranch `dev`/`develop` in `main`/`master`: der sammelt nur, was als eigene PRs schon im
+   Entwicklungszweig lag) und
+8. sein Diff ist nicht schon der eines früheren Kandidaten (gleiche Patch-ID: dieselbe Änderung auf zwei Linien, zum Beispiel
+   per Cherry-Pick oder in einem Sammel-Repo mit übernommener Historie).
 
 Testpfade sind `_test.go`, `*.test.*`, `*.spec.*` und alles unter `testdata/`, `__tests__/`, `e2e/`, `features/`. `base_sha` ist der erste
 Elternteil des Merge-Commits, der Diff der Aufgabe immer `git diff base_sha merge_sha`. Jede Zeile nennt Repo, PR, `merge_sha`,
@@ -129,8 +134,8 @@ auf `merge` so steht; geschnitten mit den Bezeichnern der Testdateien des PRs er
 | III | nicht exportierte Bezeichner, Testhelfer aus Nicht-Test-Dateien, zu großer Vertrag, keine Go-Tests |
 
 Der Vertrag enthält nur Signaturen (Paket, Funktion, Methode, Typ mit Feldern), keine Rümpfe. TypeScript-Tests sind
-zurückgestellt: Aufgaben ohne Go-Test sind Klasse III mit Grund `ts_zurückgestellt`; hat ein PR Go- und TS-Tests, zählen nur
-die Go-Tests (`scope: go_only`).
+zurückgestellt, solange `--ts` fehlt: Aufgaben ohne Go-Test sind Klasse III mit Grund `ts_zurückgestellt`; hat ein PR Go- und TS-Tests,
+zählen nur die Go-Tests (`scope: go_only`). Mit `--ts` siehe Abschnitt „TypeScript“.
 
 ### 3. Fail-to-Pass und Vertragsproben (`f2p.<v>.jsonl`)
 
@@ -152,12 +157,51 @@ haben das letzte Wort über die statische Klasse: baut `base` mit den Tests scho
 
 ### Alt-Linie (`--ref`, Linie `@alt`)
 
+`--ref @prs` nimmt die Merge-Commits der PRs im Zeitraum selbst als Spitzen: das passt auf eine Historie, die kein Branch und kein
+Tag mehr erreicht (nach einer Umstellung). Fehlende Commits holt `candidates` per SHA vom Server nach; mehrere Refs gehen durch
+Komma getrennt.
+
 Hat ein Repo vor einem Stichtag eine eigene, vom Zielbranch nicht mehr erreichbare Historie, gibt `--ref <tag-oder-sha>` deren Spitze an.
 PRs gelten, wenn ihr Merge-Commit ein Vorfahr der Spitze ist (nicht nur auf der Erster-Elternteil-Linie: dort liegen die
 Integrations-Merges, nicht die PRs); die Reihenfolge ist die topologische der Historie, `--since`/`--until` grenzen den Zeitraum ein.
 Die Linie geht als Suffix an den Repo-Namen (`--repo <besitzer>/<name>@alt`): Ausgaben liegen dann unter `<name>-alt/`, Spiegel und
 Modulcache bleiben gemeinsam. Alt-Linien sehen manchmal `replace`-Zeilen auf Nachbarverzeichnisse in go.mod; solche Stände lassen
 sich offline nicht laden (Grund `merge_abhängigkeit_nicht_ladbar`).
+
+### Nachbarmodule und mehrere go.mod
+
+Zeigt ein `replace` in go.mod auf ein Verzeichnis neben dem Repo (`../nachbar`), lässt sich der Stand offline nicht laden.
+`--sibling nachbar=<besitzer>/<name>` (Spiegel muss vorhanden sein) legt den jüngsten Stand des Nachbarrepos vor dem Merge, dessen
+go.mod den ersetzten Modulpfad trägt, im Container an den erwarteten Pfad (nur lesbar); `f2p` füllt den Modulcache dafür mit.
+Repos mit mehreren go.mod (ein Werkzeug in einem Unterordner) laufen je Modul im Verzeichnis des Moduls; ein Lauf ganz ohne
+Ereignisse gilt als Aufbaufehler, nicht als leerer Lauf.
+
+### TypeScript (`--ts`)
+
+Mit `--ts` (bei `classify`, `f2p`, `layer`, `tasks` gleich anzugeben; Variante `strict-ts`, `relaxed-ts`, ...) werden Kandidaten
+ohne Go-Test, aber mit vitest-Tests eingeordnet (`replay/tsclass.py`, `replay/tsscan/tsscan.mjs`, der TypeScript-Compiler liegt
+beim ersten Gebrauch unter `$BENCH_PRIVATE/tsscan-node`; das ist neben `go mod download` die einzige Stelle mit Netz). Der
+Deklarationsdiff nimmt die exportierten Deklarationen der geänderten Quelldateien auf `base` und `merge` (Signatur ohne Rumpf) und
+schneidet sie mit den Importen der Tests (Aliase aus tsconfig, namentliche, Standard-, Namensraum- und dynamische Importe):
+
+| Klasse | Bedingung |
+|---|---|
+| I | die Tests benutzen keinen neuen oder geänderten Wert-Export |
+| II | benutzt werden nur Wert-Exporte (Funktion, Klasse, Konstante, Enum), höchstens 40; neue Typen aus deren Signaturen gehören dazu |
+| III | Testhelfer in Nicht-Test-Dateien, zu großer Vertrag, nur Ende-zu-Ende-Tests (playwright), kein vitest im Projekt |
+
+`f2p` installiert `node_modules` je Stand von package.json, package-lock.json und .npmrc mit `npm ci --ignore-scripts` (Container mit
+Netz) und hängt sie nur lesbar ein; die Läufe selbst (`vitest run <Testdateien des PRs> --reporter=json`) haben kein Netz. Dieselben
+drei Läufe und dieselbe Entscheidung wie bei Go, aber ein Test heißt `<Datei>::<Name>`, und „baut nicht“ heißt: eine Testdatei lässt
+sich nicht laden (fehlendes Modul, Syntaxfehler). Ein fehlender benannter Export ist zur Laufzeit nur `undefined` und lässt den Test
+scheitern, ohne die Datei zu stören; Klasse II ist deshalb vor allem der Fall „neue Datei“. Das Gerüst legt für neue Wert-Exporte
+Stücke an, die beim Aufruf abbrechen (geänderte Signaturen bleiben auf dem Stand von `base`).
+
+### Nicht gebaut: Shell-Tests (bats)
+
+PRs, deren einzige Tests `*.bats` oder Shell-Skripte sind, fallen schon bei den Kandidaten durch (`keine_testdatei`), weil die
+Testpfad-Regel nur Go und JS/TS kennt. Das Image wäre billig (bats, Bash, Mocks statt docker); teuer ist die Pipeline (Testpfad-Regel
+nur für diese Variante, eigener Läufer und eigene Auswertung), und Klasse II gibt es nicht (keine Deklarationen).
 
 ### Schichtregel (`--layer-rule`)
 

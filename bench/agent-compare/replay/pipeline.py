@@ -21,7 +21,7 @@ def _cands(a):
 
 def variant_of(a):
     return getattr(a, "variant", None) or c.variant_name(getattr(a, "allow_unexported", False),
-                                                         getattr(a, "allow_module_bump", False))
+                                                         getattr(a, "allow_module_bump", False), getattr(a, "ts", False))
 
 
 def classify(a):
@@ -31,7 +31,8 @@ def classify(a):
     for cd in _cands(a):
         with tempfile.TemporaryDirectory(dir=_work()) as t:
             try:
-                res, entries = cl.classify_candidate(mirror, cd, t, allow_unexported=getattr(a, "allow_unexported", False))
+                res, entries = cl.classify_candidate(mirror, cd, t, allow_unexported=getattr(a, "allow_unexported", False),
+                                                     allow_ts=getattr(a, "ts", False))
             except Exception as ex:
                 res, entries = {"repo": a.repo, "pr": cd["pr"], "class": "III", "reasons": ["infrastruktur: " + repr(ex)[:300]],
                                 "used": []}, []
@@ -41,7 +42,8 @@ def classify(a):
         rows.append(res)
         c.log(f"  PR {cd['pr']}: Klasse {res['class']} {res['reasons']} {len(entries) or ''}")
     path = c.vfile(a.repo, "classified", v)
-    prev = {r["pr"]: r for r in c.read_jsonl(path)}
+    known = {x["pr"] for x in c.read_jsonl(c.repo_dir(a.repo) / "candidates.jsonl")}
+    prev = {r["pr"]: r for r in c.read_jsonl(path) if r["pr"] in known}  # Zeilen früherer Kandidatenläufe fallen weg
     prev.update({r["pr"]: r for r in rows})
     c.write_jsonl(path, [prev[k] for k in sorted(prev)])
     c.log(f"{a.repo} [{v}]: {dict(Counter(r['class'] for r in rows))}")
@@ -61,10 +63,13 @@ def f2p(a):
     if missing:
         raise SystemExit(f"erst `classify` ausführen, es fehlen: {missing}")
     reuse = None
-    if v != "strict":
-        reuse = {r["pr"]: r for r in c.read_jsonl(c.vfile(a.repo, "f2p", "strict"))}
+    src = c.base_variant(v) if v.endswith("-ts") else "strict"  # Läufe für Go-Kandidaten ändern sich mit dem TS-Schalter nicht
+    if v != src:
+        reuse = {r["pr"]: r for r in c.read_jsonl(c.vfile(a.repo, "f2p", src))}
     f2pmod.run(a.repo, cands, classified, variant=v, allow_bump=getattr(a, "allow_module_bump", False), jobs=a.jobs,
-               sample=getattr(a, "sample", 0), seed=getattr(a, "seed", 1), reuse=reuse, keep_prev=bool(a.only))
+               sample=getattr(a, "sample", 0), seed=getattr(a, "seed", 1), reuse=reuse, keep_prev=bool(a.only), reuse_from=src,
+               known={x["pr"] for x in c.read_jsonl(c.repo_dir(a.repo) / "candidates.jsonl")},
+               siblings=dict(x.split("=", 1) for x in getattr(a, "sibling", None) or []))
 
 
 def layer(a):
@@ -121,6 +126,7 @@ def tasks(a):
             "unexported_in_contract": f["static"].get("unexported_in_contract", 0),
             "f2p_tests": len(f["f2p"]["f2p"]) if "f2p" in f and "f2p" in f["f2p"] else None,
             "merged_at": cd["merged_at"],
+            "lang": f["static"].get("lang", "go"),
         })
     c.write_jsonl(c.vfile(a.repo, "tasks", v), rows)
     meta_path = out / f"f2p.{v}.meta.json"
