@@ -8,25 +8,59 @@ Nicht Teil dieses Schritts: der zweite Teil der Regel (Review-Kommentare, die au
 mit fester Rubrik) und die Entschärfung des Aufgabentexts. Das Feld `rubrik` bleibt `offen`.
 """
 import posixpath
+import re
+
+from . import common as c
+
+HOT_FILES = re.compile(r"(^|/)(go\.mod|CHANGELOG[^/]*)$")  # ändern fast alle PRs, sagen nichts über Wissen
+
+
+RULES_DOC = {
+    "dir": "ein unmittelbares Verzeichnis geänderter Nicht-Test-Dateien wurde von einem früheren Kandidaten der Kette berührt (Standard)",
+    "file": "mindestens eine geänderte Nicht-Test-Datei (ohne erzeugte Dateien, go.mod, CHANGELOG) wurde von einem früheren Kandidaten der Kette geändert",
+    "files:N": "mindestens N geänderte Nicht-Test-Dateien wurden schon von früheren Kandidaten der Kette geändert (zum Beispiel files:2)",
+    "recent:N": "wie dir, aber nur Berührungen in den letzten N Aufgaben der Kette zählen (zum Beispiel recent:10)",
+}
 
 
 def dirs_of(paths):
     return {posixpath.dirname(p) or "." for p in paths}
 
 
-def assign(chain):
-    """chain: Kandidaten in Reihenfolge der Historie. Gibt {pr: {layer, shared_dirs, earlier}} zurück."""
-    seen = {}
+def parse_rule(rule):
+    if rule in ("dir", "file"):
+        return rule, 0
+    for name in ("recent", "files"):
+        if rule.startswith(name + ":") and rule[len(name) + 1:].isdigit() and int(rule[len(name) + 1:]) > 0:
+            return name, int(rule[len(name) + 1:])
+    raise SystemExit(f"unbekannte Schichtregel {rule!r}: dir, file, files:N oder recent:N")
+
+
+def assign(chain, rule="dir"):
+    """chain: Kandidaten in Reihenfolge der Historie. Gibt {pr: {layer, shared, earlier_prs, rule}} zurück.
+
+    Die Kette sind die Aufgaben (Klasse I/II, Fail-to-Pass bestanden); `recent:N` zählt nur die letzten N davon."""
+    kind, n = parse_rule(rule)
+    seen = {}  # Schlüssel (Verzeichnis oder Datei) -> PRs, die ihn berührt haben, in Kettenreihenfolge
+    pos = {}
     out = {}
-    for cand in chain:
-        mine = dirs_of(cand["paths"])
-        shared = sorted(d for d in mine if d in seen)
+    for i, cand in enumerate(chain):
+        pos[cand["pr"]] = i
+        keys = ({p for p in cand["paths"] if not c.is_generated(p) and not HOT_FILES.search(p)}
+                    if kind in ("file", "files") else dirs_of(cand["paths"]))
+        shared = {}
+        for k in keys:
+            prs = [pr for pr in seen.get(k, []) if kind != "recent" or i - pos[pr] <= n]
+            if prs:
+                shared[k] = prs
+        hit = len(shared) >= (n if kind == "files" else 1)
         out[cand["pr"]] = {
-            "layer": "wissensabhängig" if shared else "lokal",
-            "shared_dirs": shared,
-            "earlier_prs": sorted({pr for d in shared for pr in seen[d]}),
+            "layer": "wissensabhängig" if hit else "lokal",
+            "shared_dirs": sorted(shared),
+            "earlier_prs": sorted({pr for prs in shared.values() for pr in prs}),
+            "rule": rule,
             "rubrik": "offen",
         }
-        for d in mine:
-            seen.setdefault(d, []).append(cand["pr"])
+        for k in keys:
+            seen.setdefault(k, []).append(cand["pr"])
     return out
