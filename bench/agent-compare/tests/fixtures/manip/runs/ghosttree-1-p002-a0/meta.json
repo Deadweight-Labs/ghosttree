@@ -1,0 +1,42 @@
+{
+ "version": 1,
+ "run_id": "ghosttree-1-p002-a0",
+ "status": "ok",
+ "repo": "example/tally",
+ "arm": "ghosttree",
+ "rep": 1,
+ "chain": "ghosttree-1",
+ "index": 2,
+ "position": 3,
+ "pr": 3,
+ "klasse": "II",
+ "schicht": "wissensabhängig",
+ "outcome": "gelöst",
+ "attempt": 0,
+ "usage": {
+  "session": {
+   "cost_usd": 0.004572,
+   "input_tokens": 16,
+   "output_tokens": 2187,
+   "cache_tokens": 224510,
+   "requests": 7,
+   "cache_creation_tokens": 10712,
+   "cache_read_tokens": 213798
+  },
+  "background": {
+   "cost_usd": 0.000716,
+   "input_tokens": 2,
+   "output_tokens": 358,
+   "cache_tokens": 4294,
+   "requests": 1,
+   "cache_creation_tokens": 4294,
+   "cache_read_tokens": 0
+  },
+  "wall_s": 16.619
+ },
+ "isolation_sha256": "5b39a0824a5f32c6429e63791869afdd3b39481cc184fc6a09c212da8b9d0c87",
+ "started": 1797434204.764554,
+ "agent_notes": {
+  "session_id": "sess-0000"
+ }
+}

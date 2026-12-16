@@ -1,0 +1,40 @@
+{
+ "version": 1,
+ "run_id": "md-1-p002-a0",
+ "status": "ok",
+ "repo": "example/tally",
+ "arm": "md",
+ "rep": 1,
+ "chain": "md-1",
+ "index": 2,
+ "position": 3,
+ "pr": 3,
+ "klasse": "II",
+ "schicht": "wissensabhängig",
+ "outcome": "gelöst",
+ "attempt": 0,
+ "usage": {
+  "session": {
+   "cost_usd": 0.004134,
+   "input_tokens": 10,
+   "output_tokens": 3985,
+   "cache_tokens": 92969,
+   "requests": 5,
+   "cache_creation_tokens": 10526,
+   "cache_read_tokens": 82443
+  },
+  "background": {
+   "cost_usd": null,
+   "input_tokens": null,
+   "output_tokens": null,
+   "cache_tokens": null,
+   "requests": null
+  },
+  "wall_s": 19.331
+ },
+ "isolation_sha256": "bed240b59e73345b4c6d4ae5bb6a4d63ed9f3d50ea70e5d14165b905ea506d52",
+ "started": 1797431936.308352,
+ "agent_notes": {
+  "session_id": "sess-0002"
+ }
+}

@@ -1,0 +1,40 @@
+{
+ "version": 1,
+ "run_id": "vanilla-1-p002-a0",
+ "status": "ok",
+ "repo": "example/tally",
+ "arm": "vanilla",
+ "rep": 1,
+ "chain": "vanilla-1",
+ "index": 2,
+ "position": 3,
+ "pr": 3,
+ "klasse": "II",
+ "schicht": "wissensabhängig",
+ "outcome": "gelöst",
+ "attempt": 0,
+ "usage": {
+  "session": {
+   "cost_usd": 0.00295,
+   "input_tokens": 12,
+   "output_tokens": 2234,
+   "cache_tokens": 98145,
+   "requests": 6,
+   "cache_creation_tokens": 7391,
+   "cache_read_tokens": 90754
+  },
+  "background": {
+   "cost_usd": null,
+   "input_tokens": null,
+   "output_tokens": null,
+   "cache_tokens": null,
+   "requests": null
+  },
+  "wall_s": 14.843
+ },
+ "isolation_sha256": "ef135725ca90e9d6592d7a43e619968615a5398cb096691d95aeae737acf6315",
+ "started": 1797431292.2777238,
+ "agent_notes": {
+  "session_id": "sess-0004"
+ }
+}
