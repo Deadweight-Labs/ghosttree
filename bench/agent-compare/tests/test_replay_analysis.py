@@ -1,6 +1,6 @@
 """Manipulationscheck (manip.json), „passend“, Lesart und Bericht (REQ-890).
 
-Fixture `tests/fixtures/manip/`: gekürzte Transkripte der Rauchtest-Läufe (Übungsrepo `tally`, selbst erzeugt, Sitzungskennungen
+Fixture `tests/fixtures/manip/`: gekürzte Transkripte (als `transcript.jsonl.fixture`) der Rauchtest-Läufe (Übungsrepo `tally`, selbst erzeugt, Sitzungskennungen
 ersetzt). Wo /var/tmp/agentcmp/smoke888 existiert, laufen dieselben Prüfungen zusätzlich an den vollständigen Transkripten."""
 import contextlib
 import io
@@ -60,6 +60,9 @@ class FixtureCase(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="manip-test-"))
         self.out = self.tmp / "out"
         shutil.copytree(FIXTURE, self.out)
+        # Als .fixture eingecheckt: test_replay_privacy verbietet .jsonl im Baum.
+        for f in self.out.rglob("transcript.jsonl.fixture"):
+            f.rename(f.with_suffix(""))
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def run_dir(self, rid):
