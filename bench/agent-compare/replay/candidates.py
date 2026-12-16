@@ -54,11 +54,45 @@ def default_branch(mirror):
     return ref.removeprefix("refs/heads/")
 
 
-def history_index(mirror, tip):
-    """(Position in der Historie ab `tip`, Menge der Commits auf der Erster-Elternteil-Linie). `tip` ist ein Ref oder SHA."""
-    allc = c.git(mirror, "rev-list", "--topo-order", "--reverse", tip).split()
-    first = set(c.git(mirror, "rev-list", "--first-parent", tip).split())
+PROMOTION_HEADS = {"dev", "develop", "development"}
+PROMOTION_BASES = {"main", "master"}
+
+
+def history_index(mirror, tips):
+    """(Position in der Historie ab `tips`, Menge der Commits auf der Erster-Elternteil-Linie). `tips` ist ein Ref, eine SHA
+    oder eine Liste davon (die Historie ist dann die Vereinigung)."""
+    tips = [tips] if isinstance(tips, str) else list(tips)
+    allc = c.git(mirror, "rev-list", "--topo-order", "--reverse", *tips).split()
+    first = set(c.git(mirror, "rev-list", "--first-parent", *tips).split())
     return {s: i for i, s in enumerate(allc)}, first
+
+
+def merge_shas(prs, since, until=None):
+    """Merge-Commits der PRs im Zeitraum (jeder ist selbst eine Spitze der Alt-Linie)."""
+    return sorted({(p.get("mergeCommit") or {}).get("oid") for p in prs
+                   if (p.get("mergeCommit") or {}).get("oid") and (p.get("mergedAt") or "")[:10] >= since
+                   and not (until and (p.get("mergedAt") or "")[:10] > until)})
+
+
+def fetch_missing(mirror, shas, runner=subprocess.run):
+    """Holt Commits, die ein Spiegel nicht hat (die Historie vor einer Umstellung ist von keinem Branch mehr erreichbar, GitHub
+    liefert sie aber auf Anfrage nach SHA). Gibt die Zahl der geholten Commits zurück."""
+    have = set(c.git(mirror, "cat-file", "--batch-check=%(objectname) %(objecttype)", check=False, input="\n".join(shas) + "\n")
+               .replace(" commit", "").split())
+    got = 0
+    for sha in shas:
+        if sha in have:
+            continue
+        r = runner(["git", "-C", str(mirror), "fetch", "-q", "origin", sha], capture_output=True, text=True)
+        got += r.returncode == 0
+    return got
+
+
+def patch_id(mirror, base, merge):
+    """Stabile Patch-ID des Diffs base..merge; zwei PRs mit gleichem Diff sind dieselbe Änderung auf zwei Linien."""
+    diff = c.git(mirror, "diff", "--no-renames", base, merge)
+    out = subprocess.run(["git", "patch-id", "--stable"], input=diff, capture_output=True, text=True).stdout.split()
+    return out[0] if out else None
 
 
 def size_of(files):
@@ -89,6 +123,7 @@ def build_candidates(prs, mirror, since, slug="", scope="mainline", branch=None,
     index, first = history_index(mirror, ref if ref else f"refs/heads/{branch}")
     if ref:
         scope = "ref"
+    seen_patch = {}
     by_merge = {}
     for p in prs:
         sha = (p.get("mergeCommit") or {}).get("oid")
@@ -99,11 +134,13 @@ def build_candidates(prs, mirror, since, slug="", scope="mainline", branch=None,
     def reject(p, why, **extra):
         rejected.append({"repo": slug, "pr": p["number"], "grund": why, **extra})
 
-    for p in sorted(prs, key=lambda x: x["number"]):
+    for p in sorted(prs, key=lambda x: (index.get((x.get("mergeCommit") or {}).get("oid"), 1 << 60), x["number"])):
         merged = p.get("mergedAt") or ""
         sha = (p.get("mergeCommit") or {}).get("oid")
         if merged[:10] < since or (until and merged[:10] > until):
             reject(p, "ausserhalb_zeitraum")
+        elif p.get("headRefName") in PROMOTION_HEADS and p.get("baseRefName") in PROMOTION_BASES:
+            reject(p, "freigabe_promotion")  # sammelt nur, was als eigene PRs schon im Entwicklungszweig lag
         elif scope == "mainline" and p.get("baseRefName") != branch:
             reject(p, "anderer_zielbranch", ziel=p.get("baseRefName"))
         elif not sha or sha not in index:
@@ -131,7 +168,10 @@ def build_candidates(prs, mirror, since, slug="", scope="mainline", branch=None,
                 reject(p, "groesse_zeilen", zeilen=lines)
             elif not (c.MIN_FILES <= len(files) <= c.MAX_FILES):
                 reject(p, "groesse_dateien", dateien=len(files))
+            elif (pid := patch_id(mirror, base, sha)) in seen_patch:
+                reject(p, "diff_dublette", andere=[seen_patch[pid]])
             else:
+                seen_patch[pid] = p["number"]
                 cands.append({
                     "repo": slug, "pr": p["number"], "merge_sha": sha, "base_sha": base, "merged_at": merged,
                     "position": index[sha], "paths": sorted(nontest), "test_files": sorted(tests),
@@ -147,6 +187,14 @@ def run(slug, since=c.SINCE_DEFAULT, refresh=True, scope="mainline", branch=None
     out.mkdir(parents=True, exist_ok=True)
     mirror = ensure_mirror(slug) if refresh or not c.mirror_path(slug).exists() else c.mirror_path(slug)
     prs = fetch_prs(slug, since, until)
+    if ref:
+        shas = merge_shas(prs, since, until)
+        if refresh:
+            fetch_missing(mirror, shas)
+        # `@prs`: die Merge-Commits der PRs im Zeitraum sind selbst die Spitzen (Historie ohne Branch, zum Beispiel vor einer
+        # Umstellung); sonst eine oder mehrere durch Komma getrennte Refs.
+        ref = [s for s in shas if c.git(mirror, "cat-file", "-t", s, check=False).strip() == "commit"] if ref == "@prs" \
+            else ref.split(",")
     # Der Text der PRs (Beschreibung) ist Rohstoff für den späteren Schritt „Aufgabentext entschärfen“; er bleibt privat.
     texts = out / "texts"
     texts.mkdir(exist_ok=True)

@@ -450,7 +450,7 @@ class RelaxedVariantsTest(unittest.TestCase):
         strict = {1: {"repo": "o/r", "pr": 1, "class_static": "I", "class": "I", "f2p_ok": True, "reasons": [], "seconds": 5}}
         calls = []
 
-        def fake(slug, cd, cres, entries, slot, runner=None, allow_bump=False):
+        def fake(slug, cd, cres, entries, slot, runner=None, allow_bump=False, siblings=None):
             calls.append(cd["pr"])
             return {"repo": slug, "pr": cd["pr"], "class_static": "I", "class": "I", "f2p_ok": True, "reasons": [], "seconds": 1}
 

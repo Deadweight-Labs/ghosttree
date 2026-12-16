@@ -133,11 +133,19 @@ def log(msg):
     print(msg, flush=True)
 
 
-def variant_name(allow_unexported=False, allow_bump=False):
-    """Name der Variante: strict (Standardregel), unexported, bump oder relaxed (beide Schalter)."""
+def variant_name(allow_unexported=False, allow_bump=False, ts=False):
+    """Name der Variante: strict (Standardregel), unexported, bump oder relaxed (beide Schalter); `-ts` hängt an, wenn
+    TypeScript-Tests gewertet werden."""
     if allow_unexported and allow_bump:
-        return "relaxed"
-    return "unexported" if allow_unexported else "bump" if allow_bump else "strict"
+        name = "relaxed"
+    else:
+        name = "unexported" if allow_unexported else "bump" if allow_bump else "strict"
+    return name + ("-ts" if ts else "")
+
+
+def base_variant(variant):
+    """Variante ohne TypeScript (deren Läufe für Go-Kandidaten dieselben sind)."""
+    return variant.removesuffix("-ts")
 
 
 def vfile(slug, stem, variant, ext="jsonl"):
