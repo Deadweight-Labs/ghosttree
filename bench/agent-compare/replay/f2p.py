@@ -84,7 +84,7 @@ class Runner:
 
     def __init__(self, slug, image=IMAGE):
         self.slug, self.image = slug, image
-        self.modcache = c.repo_dir(slug) / "gomodcache"
+        self.modcache = c.shared_dir(slug) / "gomodcache"
         self.work = c.private_root() / "work"
 
     def phase(self, tree, pkgs, label, slot, tags=()):
@@ -191,7 +191,12 @@ def decide(cls, merge, base, scaffold, pr_names, pkg_all, gomod_changed=False, a
     bump = allow_bump and gomod_changed
     res = {"class_static": cls, "class": cls, "reasons": [], "f2p_ok": False, "probes": {}}
     if merge["timed_out"] or merge["build_failed"] or not merge["passed"]:
-        res["reasons"].append("merge_nicht_bestanden" if not merge["timed_out"] else "merge_zeitgrenze")
+        if merge["timed_out"]:
+            res["reasons"].append("merge_zeitgrenze")
+        elif merge["build_failed"] and re.search(r"replaced by|replacement directory|reading \.\./|/go\.mod: no such file", merge["output_tail"]):
+            res["reasons"].append("merge_abhängigkeit_nicht_ladbar")  # go.mod verweist per replace auf ein lokales Nachbarverzeichnis
+        else:
+            res["reasons"].append("merge_nicht_bestanden")
         res["class"] = "III"
         return res
 
@@ -317,9 +322,9 @@ def warm_modules(slug, cands, log=c.log):
     """Füllt den Modulcache für alle go.mod-Stände von base und merge. Läuft auf dem Host (private Module brauchen die
     Anmeldung des Hosts); der Container sieht den Cache nur lesend und hat kein Netz."""
     mirror = c.mirror_path(slug)
-    cache = c.repo_dir(slug) / "gomodcache"
+    cache = c.shared_dir(slug) / "gomodcache"
     cache.mkdir(parents=True, exist_ok=True)
-    done_file = c.repo_dir(slug) / "warm.json"
+    done_file = c.shared_dir(slug) / "warm.json"
     done = json.loads(done_file.read_text()) if done_file.exists() else {}
     env = {**os.environ, "GOMODCACHE": str(cache), "GOFLAGS": "-mod=mod -modcacherw", "GOTOOLCHAIN": "local",
            "GOSUMDB": "off", "GOPRIVATE": os.environ.get("GOPRIVATE", f"github.com/{slug.split('/')[0]}/*"),

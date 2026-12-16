@@ -10,10 +10,13 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="step", required=True)
     for name in ("candidates", "classify", "f2p", "layer", "tasks", "all"):
         p = sub.add_parser(name)
-        p.add_argument("--repo", required=True, help="<besitzer>/<name>")
+        p.add_argument("--repo", required=True, help="<besitzer>/<name>[@linie], die Linie trennt die Ausgaben")
         p.add_argument("--since", default=c.SINCE_DEFAULT)
         p.add_argument("--scope", choices=["mainline", "reachable"], default="mainline")
         p.add_argument("--branch", help="Zielbranch der PRs (Standard: Standardbranch des Spiegels)")
+        p.add_argument("--ref", help="Tag, Branch oder SHA, dessen Erster-Elternteil-Linie die Kette bildet (Alt-Linie)")
+        p.add_argument("--until", help="nur PRs bis zu diesem Datum (JJJJ-MM-TT)")
+        p.add_argument("--layer-rule", default="dir", help="Schichtregel: dir (Standard), file oder recent:N")
         p.add_argument("--no-refresh", action="store_true", help="Spiegel nicht aktualisieren")
         p.add_argument("--jobs", type=int, default=4, help="Container parallel (höchstens 4)")
         p.add_argument("--allow-unexported", action="store_true",
@@ -30,7 +33,7 @@ def main(argv=None):
     for s in steps:
         if s == "candidates":
             from . import candidates
-            candidates.run(a.repo, a.since, refresh=not a.no_refresh, scope=a.scope, branch=a.branch)
+            candidates.run(a.repo, a.since, refresh=not a.no_refresh, scope=a.scope, branch=a.branch, ref=a.ref, until=a.until)
         else:
             from . import pipeline
             getattr(pipeline, s)(a)
