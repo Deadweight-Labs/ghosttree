@@ -244,3 +244,89 @@ und je Folgesession der Patch gegen den Schnappschuss.
 - **Modellidentität:** Ein Aufruf zählt nur, wenn das Hauptmodell in
   `modelUsage` ein `canonicalModel` mit Präfix `claude-opus-5-5` hat.
   Helfer sind nur Haiku 4.5/5.5 und Sonnet 5.5.
+
+## PR-Replay-Runner
+
+`replay/` fährt eine Kette des sequenziellen PR-Replays (Arm × Wiederholung × Repo) über eine Aufgabenliste. Konzept:
+ghosttree-Dokument `konzept-benchmark-umbau-sequenzielles-replay` (Abschnitte 1, 3, 4, 6, Arbeitspakete B3/B4). Der Runner startet
+kein Modell und keine Container selbst; Agent, Bewerter und Hintergrundarbeit sind Schnittstellen (`replay/interfaces.py`), die B4
+mit der Sandbox verdrahtet. Tests und Trockenläufe nutzen Schein-Agent und Schein-Bewerter (`replay/mocks.py`).
+
+```bash
+python3 -m unittest discover -s tests -p 'test_replay_runner*.py'     # offline, wenige Sekunden
+python3 -m replay.cli dry --tasks tasks.jsonl --mirror spiegel.git --out /var/tmp/replay-dry --arms vanilla,md --block 5
+```
+
+**Je Aufgabe k:** Klon nur bis `base_k` (`git init`, `git fetch <spiegel> <base>`, keine Tags, nur `refs/heads/main`; `FETCH_HEAD`
+mit dem Spiegelpfad wird entfernt) → Prüfung (`git cat-file -e` scheitert für den Merge dieser und aller späteren Aufgaben,
+`for-each-ref` zeigt nur `main` auf `base_k`; sonst bricht die Kette mit `ReplayIntegrityError` ab) → Gedächtnis aus k−1 einsetzen →
+Rate-Gate → Sitzung → Arbeitsstand als Patch (`git add -A`, `git diff --binary --cached base_k`, Repo-Konfiguration vorher durch
+`reset_git_config` ersetzt) → Hintergrundarbeit abwarten → Gedächtnis sichern → bewerten → Klon verwerfen.
+
+### tasks.jsonl
+
+Eine Zeile je Aufgabe, ein JSON-Objekt (`replay/schema.py`, `load_tasks`):
+
+| Feld | Pflicht | Bedeutung |
+|---|---|---|
+| `repo` | ja | Repo-Name; eine Kette gehört zu genau einem Repo |
+| `pr` | ja | PR-Nummer (ganze Zahl, je Repo eindeutig) |
+| `base` | ja | volle Commit-Kennung (Eltern-Commit des Merges), Kleinbuchstaben-Hex, 40 oder 64 Zeichen |
+| `merge` | ja | volle Kennung des Merge-Commits; fehlt im Klon |
+| `position` | ja | Reihenfolge in der Kette (ganze Zahl, je Repo eindeutig, aufsteigend nach Merge-Zeit) |
+| `klasse` | ja | `I` oder `II` (Klasse III fällt vorher heraus) |
+| `schicht` | ja | `wissensabhängig` oder `lokal` |
+| `prompt` oder `prompt_file` | eines | Aufgabentext; `prompt_file` relativ zur tasks.jsonl, nur darunter |
+| `contract` oder `contract_file` | bei Klasse II | Schnittstellenvertrag; wird an den Aufgabentext gehängt |
+| `prompt_hash` | nein | sha256 über den Text, den der Agent bekommt (`Task.agent_text()`: Auftrag, bei Klasse II mit Vertrag); stimmt er nicht, bricht das Laden ab |
+| `files` | nein | Dateiliste des echten PRs für den Arm `orakel`; fehlt sie, zieht der Runner `git diff --name-only base merge` aus dem Spiegel |
+
+Weitere Felder bleiben in `Task.extra`. Die Datei enthält Aufgabentexte und Hashes privater Repos und gehört nie ins Repo.
+
+### Arme (`replay/arms.py`)
+
+| Arm | Gedächtnispfade (feste Liste) | HOME | Zusatz |
+|---|---|---|---|
+| `vanilla` | keine | je Aufgabe frisch, das alte ins Archiv | Auto-Memory aus |
+| `native` | `home:.claude/projects/*/memory`, `home:.claude/CLAUDE.md` | bleibt | Auto-Memory an |
+| `md` | `work:CLAUDE.md`, `work:docs/agent-notes.md` | bleibt | Auto-Memory aus, fester Zusatz im Aufgabentext |
+| `ghosttree` | `aux:gt` (Datenverzeichnis des Servers der Kette) | bleibt | Auto-Memory aus, danach `ctx watch --once` |
+| `ghosttree+native` | beide Listen | bleibt | Auto-Memory an, `ctx watch --once` |
+| `orakel` | keine | frisch | Dateiliste des echten PRs im Aufgabentext |
+
+Wurzeln: `home` (HOME des Agenten), `work` (Klon), `aux` (Hilfsverzeichnis der Kette). Unter `home` und `aux` ersetzt das Einsetzen den
+Bestand genau; im Repo (`work`) legt es nur die Dateien des Schnappschusses darüber, andere Dateien des Repos bleiben stehen. Was
+überschrieben wird, geht vorher nach `runs/<lauf>/discarded/`. Symlinks in Gedächtnispfaden werden nie gefolgt und nicht gesichert; beim Einsetzen und Archivieren muss jede Pfadkomponente unter der Wurzel ein echtes Verzeichnis sein (`require_real_dirs`, zusätzlich realpath-Prüfung), sonst bricht die Kette mit `IsolationError` ab.
+
+### Ausgabeverzeichnis
+
+```text
+<out>/chains/<arm>-<r>/state.json     Position, Schritte, Schnappschüsse, Lauf-IDs (je Repo ein eigenes <out>)
+<out>/chains/<arm>-<r>/{home,work,aux}
+<out>/runs/<arm>-<r>-p<NNN>-a<n>/     meta.json, patch.diff, memory/ (manifest.json + files/), discarded/, home/, aborted.patch
+```
+
+`meta.json` trägt Arm, Aufgabe, Versuch, `outcome` (`gelöst`, `gescheitert`, `vertragsbruch`, `infrastruktur`), `counts_as_failed`,
+bei Infrastruktur `infra.reason`, die Prüfung des Klons (`git_check`), Hashes von Patch, Prompt und Gedächtnis und die Verbrauchsfelder
+`usage.session` und `usage.background` (Platzhalter `null`, bis der Proxy sie füllt). `status` ist `ok`, `infra` oder `aborted`.
+
+**Wiederaufnahme:** `state.json` wird nach jedem Schritt atomar geschrieben. Ein Abbruch mitten im Schritt (Ausnahme oder hart beendet)
+sichert den Klon als `aborted.patch`, markiert den Lauf `aborted` und lässt die Position stehen; der nächste Aufruf beginnt diesen Schritt mit
+einem neuen Lauf. Eine Kette lässt sich nur mit derselben Aufgabenliste fortsetzen (Hash in `state.json`).
+**Infrastruktur:** Läufe mit Ausgang `infrastruktur` (Fehler des Agenten oder der Hintergrundarbeit als `InfraError`, `infra_error` im
+Ergebnis) werden bis `max_infra_retries` Mal wiederholt, nie bewertet und nie als `gescheitert` gezählt; danach steht die Kette auf
+`infra_blocked` an derselben Position. Zeitüberschreitung der Sitzung selbst zählt inhaltlich (präregistriert).
+
+### Planer und Rate-Gate
+
+`replay/campaign.py`: Blöcke von `block_size` Aufgaben je Kette werden runderweise verschränkt, die Reihenfolge der Ketten rotiert je
+Runde; Ketten einer Runde dürfen parallel laufen (`max_par`). `replay/rategate.py`: Mindestabstand, Sitzungen je Minute und
+Abkühlzeit nach Infrastrukturfehlern; der Runner ruft `gate.acquire()` vor jeder Sitzung.
+
+### Anschluss des echten Agenten (B4)
+
+Ein Agent ist ein Objekt mit `run(ctx) -> AgentResult` (`SessionContext`: Host-Pfade `work`, `home`, `aux`, Prompt, Umgebungshinweise). Er
+hängt `work` und `home` in eine Sandbox aus `sandbox.make_sandbox` ein, ruft `box.guarded(...)` und meldet Verbrauch und Infrastrukturfehler zurück.
+Optional `prepare_chain(chain_dir, roots)` (Server und `ctx setup` des ghosttree-Arms) und `finish_chain`. `CtxWatchBackground(execute=...)` bekommt
+die Ausführung in der Sandbox von außen und verlangt sie (ohne `execute` ValueError; Host-Lauf nur mit `allow_host=True`, leere Umgebung, fremdes cwd); für den Arm ghosttree muss der Server vor dem Schnappschuss ruhen (`aux/gt` wird kopiert).
+Für Patch und Git auf dem Stand des Agenten gibt es `SandboxGit(kind, scratch)` (Sandbox ohne Netz); `HostGit` ist nur für Probeläufe.
