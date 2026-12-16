@@ -206,12 +206,14 @@ class ServerSpecTest(unittest.TestCase):
         chain.mkdir(parents=True)
         self.cfg = real.RealConfig(ctx_bin=self.dir / "ctx-bin")
         self.inf = real.ChainInfra(self.cfg, get_arm("ghosttree"), chain)
-        for d in (self.inf.sock, self.inf.gt_dir, self.inf.gt_home):
+        for d in (self.inf.sock, self.inf.gt_dir, self.inf.gt_home, self.inf.cfg_dir):
             d.mkdir(parents=True)
 
     def server_box(self):
-        mounts = [sbx.Mount(str(self.inf.gt_dir), real.GT_DATA, True), sbx.Mount(str(self.inf.gt_home), sbx.SANDBOX_HOME, True),
-                  self.inf.ctx_mount()]
+        return self.server_box_with_config()
+
+    def server_box_with_config(self):
+        mounts = [sbx.Mount(str(self.inf.gt_dir), real.GT_DATA, True), *self.inf.server_side_mounts(), self.inf.ctx_mount()]
         return self.inf.box("server", mounts, env={}, workdir=sbx.SANDBOX_HOME, model=False, role="server")
 
     def test_the_server_container_has_no_network_a_read_only_root_and_only_the_chain_directories(self):
@@ -256,12 +258,67 @@ class ServerSpecTest(unittest.TestCase):
     def test_llm_json_gives_the_server_the_background_token_and_the_configured_model(self):
         self.cfg.model = "claude-sonnet-5-5"
         self.inf.write_llm_config()
-        d = self.inf.gt_home / ".config" / "ghosttree"
+        d = self.inf.cfg_dir / "ghosttree"
         cfg = json.loads((d / "llm.json").read_text())
         self.assertEqual((cfg["model"], cfg["garden"]["model"]), ("claude-sonnet-5-5",) * 2)
         self.assertEqual((d / "key").read_text(), self.inf.bg_token)
+        self.assertEqual((d / "key").stat().st_mode & 0o777, 0o600)
         self.assertEqual(cfg["base_url"], f"http://127.0.0.1:{sbx.PROXY_PORT}")
         self.assertNotIn(self.inf.token, (d / "llm.json").read_text())
+        self.assertEqual(list(self.inf.gt_home.iterdir()), [], "nichts in dem Bereich, den der Server beschreibt")
+
+    def test_a_symlink_planted_in_the_server_home_does_not_redirect_the_config_files(self):
+        """Sicherheit: der Server beschreibt gt-home; ein Symlink dort darf kein Schreiben auf dem Host umlenken."""
+        victim = self.dir / "victim"
+        victim.mkdir()
+        (self.inf.gt_home / ".config").symlink_to(victim)
+        self.inf.write_llm_config()
+        self.assertEqual(list(victim.iterdir()), [])
+
+    def test_a_symlinked_config_directory_aborts_instead_of_being_followed(self):
+        victim = self.dir / "victim"
+        victim.mkdir()
+        (self.inf.cfg_dir / "ghosttree").symlink_to(victim)
+        with self.assertRaises(sbx.IsolationError):
+            self.inf.write_llm_config()
+        self.assertEqual(list(victim.iterdir()), [])
+
+    def test_write_private_replaces_a_symlink_at_the_target_and_never_writes_through_it(self):
+        victim = self.dir / "victim.txt"
+        victim.write_text("unberührt")
+        (self.inf.cfg_dir / "ghosttree").mkdir()
+        (self.inf.cfg_dir / "ghosttree" / "key").symlink_to(victim)
+        real.write_private(self.inf.cfg_dir, "ghosttree/key", "neu")
+        self.assertEqual(victim.read_text(), "unberührt")
+        self.assertFalse((self.inf.cfg_dir / "ghosttree" / "key").is_symlink())
+        self.assertEqual((self.inf.cfg_dir / "ghosttree" / "key").read_text(), "neu")
+        self.assertEqual([p.name for p in (self.inf.cfg_dir / "ghosttree").iterdir()], ["key"])  # keine Reste
+
+    def test_write_private_refuses_a_symlinked_parent_anywhere_below_the_root(self):
+        victim = self.dir / "victim"
+        victim.mkdir()
+        (self.inf.cfg_dir / "a").symlink_to(victim)
+        with self.assertRaises(sbx.IsolationError):
+            real.write_private(self.inf.cfg_dir, "a/b/c.txt", "x")
+        self.assertEqual(list(victim.iterdir()), [])
+
+    def test_the_server_sees_its_configuration_read_only_and_reads_it_from_there(self):
+        box = self.server_box_with_config()
+        rw = {m.dst: m.rw for m in box.all_mounts()}
+        self.assertFalse(rw[real.GT_CONFIG])
+        self.assertTrue(rw[sbx.SANDBOX_HOME])
+        self.assertIn(f"XDG_CONFIG_HOME={real.GT_CONFIG}", box.run_args())
+        self.assertTrue({m.dst: m.rw for m in self.inf.server_side_mounts(cfg_rw=True)}[real.GT_CONFIG])
+        self.assertIn("XDG_CONFIG_HOME", sbx.ALLOWED_ENV_NAMES)
+        self.assertEqual(self.inf.tool_env(server_side=True)["XDG_CONFIG_HOME"], real.GT_CONFIG)
+        self.assertNotIn("XDG_CONFIG_HOME", self.inf.tool_env())
+
+    def test_the_dev_token_is_kept_outside_every_mounted_directory(self):
+        mounted = {self.inf.gt_home, self.inf.gt_dir, self.inf.sock, self.inf.cfg_dir}
+        tok = self.inf.dir / ".dev-token"
+        self.assertNotIn(tok.parent, mounted)
+        real.write_private(self.inf.dir, ".dev-token", "gtk_x")
+        self.assertEqual(tok.stat().st_mode & 0o777, 0o600)
 
 
 # ---------------------------------------------------------------- mit Docker

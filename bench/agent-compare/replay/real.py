@@ -3,7 +3,8 @@
 Je Kette (Arm x Wiederholung) gibt es unter `chains/<arm>-<r>/`:
   home, work, aux   vom Runner (replay/runner.py)
   sock/             Unix-Sockets: `model.sock` (Modell-Proxy des Harness) und `gt.sock` (ghosttree-Server der Kette)
-  gt-home/          HOME des Servers und der Werkzeugschritte auf seiner Datenbank (llm.json mit dem Hintergrund-Kennzeichen)
+  gt-config/        llm.json, key und Konfiguration des Clients des Servers; vom Harness geschrieben, für Container nur lesbar
+  gt-home/          HOME des Servers und der Werkzeugschritte auf seiner Datenbank (serve.log; die Konfiguration liegt davon getrennt in gt-config)
   in/               Beschreibungen der Sandboxen (sandbox.py)
   gocache-warm/     vorgewärmter Go-Cache, nur vom Host befüllt und nie in einen Agenten eingehängt
 
@@ -31,7 +32,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ._harness import IsolationError, bench, rm_tree, safe_walk, sbx
+from ._harness import IsolationError, bench, require_real_dirs, rm_tree, safe_walk, sbx
 from .gitstate import SandboxGit, prepare_clone
 from .interfaces import AgentResult, CtxWatchBackground, InfraError, NullBackground
 from .runner import init_home
@@ -46,6 +47,7 @@ CTX_DIR = "/opt/bench/ctx-bin"
 GOCACHE_DIR = "/var/cache/gocache"
 GOWARM = "/opt/gowarm/cache"
 GT_DATA = "/gt"
+GT_CONFIG = "/gt-config"  # XDG_CONFIG_HOME der Dienstseite: llm.json, key und die Konfiguration des Clients
 GT_DB = f"{GT_DATA}/ghosttree.db"
 SERVER_LISTEN = "127.0.0.1:8474"
 PHASE_SESSION, PHASE_BACKGROUND = modelproxy.PHASE_SESSION, "background"
@@ -135,6 +137,41 @@ def usage_delta(now, then, price=None):
             "cache_creation_tokens": cc, "cache_read_tokens": cr, "requests": d["requests"]}
 
 
+def write_private(root, rel, text, mode=0o600):
+    """Schreibt root/rel, ohne einem Symlink zu folgen: jede Elternkomponente unter root muss ein echtes Verzeichnis sein
+    (require_real_dirs), die Datei entsteht unter einem neuen Namen (O_EXCL, O_NOFOLLOW), bekommt ihre Rechte auf dem
+    Deskriptor und ersetzt das Ziel per rename (ein Symlink als Ziel wird ersetzt, nie durchschrieben)."""
+    root = Path(root)
+    parent = os.path.dirname(rel)
+    if parent:
+        require_real_dirs(root, parent)
+        cur = root
+        for part in Path(parent).parts:
+            cur = cur / part
+            try:
+                os.mkdir(cur, 0o700)
+            except FileExistsError:
+                pass
+        require_real_dirs(root, parent)
+    target = root / rel
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "w") as f:
+            fd = -1
+            f.write(text)
+        os.replace(tmp, target)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 class _UnixHTTP(http.client.HTTPConnection):
     def __init__(self, path, timeout=5):
         super().__init__("localhost", timeout=timeout)
@@ -166,7 +203,7 @@ class ServerContainer(sbx.ContainerSandbox):
 
     def entry(self):
         path = ":".join(TRUSTED_PATH)
-        return "env", ["-i", f"PATH={path}", f"HOME={sbx.SANDBOX_HOME}", "LANG=C.UTF-8", "TMPDIR=/tmp", "/bin/bash",
+        return "env", ["-i", f"PATH={path}", f"HOME={sbx.SANDBOX_HOME}", f"XDG_CONFIG_HOME={GT_CONFIG}", "LANG=C.UTF-8", "TMPDIR=/tmp", "/bin/bash",
                        f"{sbx.IN_DIR}/serve.sh"]
 
     def run_args(self):
@@ -200,6 +237,7 @@ class ChainInfra:
         if not bench.valid_id(self.chain_id):
             raise ValueError(f"ungültige Kette {self.chain_id!r}")
         self.sock, self.gt_home, self.ins = self.dir / "sock", self.dir / "gt-home", self.dir / "in"
+        self.cfg_dir = self.dir / "gt-config"  # vom Harness angelegt, für Server und Werkzeugschritte nur lesbar (außer bei ctx setup)
         self.warm = self.dir / "gocache-warm"
         self.gt_dir = self.dir / "aux" / "gt"
         self.repo_dir = self.dir / "gt-repo"
@@ -214,8 +252,8 @@ class ChainInfra:
     # ---------- Aufbau ----------
     def ensure(self):
         """Verzeichnisse, Proxy, warmer Go-Cache und (ghosttree) Konto und Zugang des Agenten. Idempotent; nach einem
-        Neustart des Harness bekommt die Kette neue Laufkennzeichen (sie stehen nur im Prozess und in gt-home/llm.json)."""
-        for d in (self.sock, self.gt_home, self.ins, self.dir / "aux"):
+        Neustart des Harness bekommt die Kette neue Laufkennzeichen (sie stehen nur im Prozess und in gt-config/ghosttree)."""
+        for d in (self.sock, self.gt_home, self.cfg_dir, self.ins, self.dir / "aux"):
             d.mkdir(parents=True, exist_ok=True)
         if self.proxy is None:
             proxy = modelproxy.ModelProxy(
@@ -244,18 +282,20 @@ class ChainInfra:
         os.replace(tmp, self.warm)
 
     def write_llm_config(self):
-        """llm.json des Servers: Modell-Proxy auf Loopback, das Hintergrund-Kennzeichen als Schlüssel, einheitliches Modell."""
-        d = self.gt_home / ".config" / "ghosttree"
-        d.mkdir(parents=True, exist_ok=True)
-        key = d / "key"
-        key.write_text(self.bg_token)
-        key.chmod(0o600)
+        """llm.json und key des Servers: Modell-Proxy auf Loopback, das Hintergrund-Kennzeichen als Schlüssel, einheitliches Modell.
+        Sie liegen im Verzeichnis gt-config des Harness (nie in einem Bereich, den ein Server oder Agent beschreibt) und werden
+        ohne Symlink-Folgen geschrieben; die Container sehen es nur lesbar."""
+        write_private(self.cfg_dir, "ghosttree/key", self.bg_token)
         entry = {"format": "anthropic", "base_url": f"http://127.0.0.1:{sbx.PROXY_PORT}", "model": self.cfg.model,
                  "api_key_file": "key"}
         if self.cfg.price:
             entry.update(input_usd_per_mtok=self.cfg.price[0], output_usd_per_mtok=self.cfg.price[1],
                          cache_read_usd_per_mtok=self.cfg.price[2], cache_write_usd_per_mtok=self.cfg.price[3])
-        (d / "llm.json").write_text(json.dumps({**entry, "garden": dict(entry)}, indent=2))
+        write_private(self.cfg_dir, "ghosttree/llm.json", json.dumps({**entry, "garden": dict(entry)}, indent=2))
+
+    def server_side_mounts(self, cfg_rw=False):
+        """HOME des Servers (beschreibbar) und sein Konfigurationsverzeichnis (nur lesbar, außer für ctx setup)."""
+        return [sbx.Mount(str(self.gt_home), sbx.SANDBOX_HOME, True), sbx.Mount(str(self.cfg_dir), GT_CONFIG, cfg_rw)]
 
     # ---------- Sandboxen ----------
     def box(self, tag, mounts, env=None, workdir="/", model=True, gt=False, limits=None, role="tool"):
@@ -282,11 +322,15 @@ class ChainInfra:
         return sbx.Mount(str(self.cfg.ctx_bin), CTX_DIR)
 
     @staticmethod
-    def tool_env():
-        """Umgebung der Werkzeugschritte (ctx, cp): PATH ohne Einträge im beschreibbaren HOME des Agenten."""
-        return {"PATH": ":".join(TRUSTED_PATH), "HOME": sbx.SANDBOX_HOME, "USER": "agent", "LOGNAME": "agent",
+    def tool_env(server_side=False):
+        """Umgebung der Werkzeugschritte (ctx, cp): PATH ohne Einträge im beschreibbaren HOME des Agenten.
+        server_side: die Konfiguration kommt aus gt-config statt aus dem HOME."""
+        e = {"PATH": ":".join(TRUSTED_PATH), "HOME": sbx.SANDBOX_HOME, "USER": "agent", "LOGNAME": "agent",
                 "LANG": "C.UTF-8", "TERM": "dumb", "SHELL": "/bin/bash", "TMPDIR": "/tmp", "GIT_CONFIG_NOSYSTEM": "1",
                 "GIT_CONFIG_GLOBAL": "/dev/null"}
+        if server_side:
+            e["XDG_CONFIG_HOME"] = GT_CONFIG
+        return e
 
     def agent_env(self, ctx):
         bindirs = [f"{sbx.SANDBOX_HOME}/.local/bin", "/opt/bench/bin"] + ([CTX_DIR] if self.ghosttree else [])
@@ -305,27 +349,31 @@ class ChainInfra:
             mounts.append(self.ctx_mount())
         return self.box(f"{ctx.run_id}-session", mounts, env=self.agent_env(ctx), workdir=WORK_DIR, gt=self.ghosttree)
 
-    def home_tool(self, home, argv, tag, timeout=None):
-        """Ein Werkzeugschritt mit dem HOME der Kette (ctx setup, install, watch): eigene Sandbox. Ist `gt-repo` da (der saubere
-        Klon der Hintergrundarbeit), liegt er nur lesbar als /work darin: der Collector findet daran das Projekt (origin)."""
+    def home_tool(self, home, argv, tag, timeout=None, server_side=False, cfg_rw=False):
+        """Ein Werkzeugschritt mit einem HOME (ctx setup, install, watch, project claim): eigene Sandbox. Ist `gt-repo` da (der
+        saubere Klon der Hintergrundarbeit), liegt er nur lesbar als /work darin: der Collector findet daran das Projekt (origin).
+        server_side: HOME des Servers; seine Konfiguration liegt in gt-config (nur lesbar, bei ctx setup beschreibbar)."""
         mounts = [sbx.Mount(str(home), sbx.SANDBOX_HOME, True), self.ctx_mount()]
+        if server_side:
+            mounts.append(sbx.Mount(str(self.cfg_dir), GT_CONFIG, cfg_rw))
         if self.repo_dir.is_dir():
             mounts.append(sbx.Mount(str(self.repo_dir), WORK_DIR))
-        with self.box(tag, mounts, env=self.tool_env(), workdir=sbx.SANDBOX_HOME, gt=True) as box:
-            return box.exec(argv, env=self.tool_env(), cwd=WORK_DIR if self.repo_dir.is_dir() else sbx.SANDBOX_HOME,
+        env = self.tool_env(server_side)
+        with self.box(tag, mounts, env=env, workdir=sbx.SANDBOX_HOME, gt=True) as box:
+            return box.exec(argv, env=env, cwd=WORK_DIR if self.repo_dir.is_dir() else sbx.SANDBOX_HOME,
                             timeout=timeout or self.cfg.tool_timeout)
 
     def server_tool(self, argv, tag, timeout=None, repo=False, gt=False):
         """Ein Befehl von ctx auf der Datenbank des Servers (person add, distill-sessions, garden), in einer Sandbox ohne Netz,
-        mit dem Modell-Proxy als 127.0.0.1 und dem Schlüssel des Hintergrunds aus gt-home. repo: der saubere Klon als /work (nur lesbar).
-        gt: Weiterleitung zum laufenden Server (der Gärtner liest und schreibt über dessen Schnittstelle, mit der Konfiguration in gt-home)."""
-        mounts = [sbx.Mount(str(self.gt_dir), GT_DATA, True), sbx.Mount(str(self.gt_home), sbx.SANDBOX_HOME, True),
-                  self.ctx_mount()]
+        mit dem Modell-Proxy als 127.0.0.1 und dem Schlüssel des Hintergrunds aus gt-config. repo: der saubere Klon als /work (nur lesbar).
+        gt: Weiterleitung zum laufenden Server (der Gärtner liest und schreibt über dessen Schnittstelle, mit der Konfiguration in gt-config)."""
+        mounts = [sbx.Mount(str(self.gt_dir), GT_DATA, True), *self.server_side_mounts(), self.ctx_mount()]
         if repo:
             mounts.append(sbx.Mount(str(self.repo_dir), WORK_DIR))
         cwd = WORK_DIR if repo else sbx.SANDBOX_HOME
-        with self.box(tag, mounts, env=self.tool_env(), workdir=cwd, limits=self.cfg.server_limits, gt=gt) as box:
-            return box.exec(argv, env=self.tool_env(), cwd=cwd, timeout=timeout or self.cfg.tool_timeout)
+        env = self.tool_env(server_side=True)
+        with self.box(tag, mounts, env=env, workdir=cwd, limits=self.cfg.server_limits, gt=gt) as box:
+            return box.exec(argv, env=env, cwd=cwd, timeout=timeout or self.cfg.tool_timeout)
 
     def prepare_repo(self, ctx):
         """Sauberer Klon bei base_k aus dem Spiegel (nicht der Klon des Agenten) mit origin, für Collector und Gärtner."""
@@ -341,7 +389,7 @@ class ChainInfra:
         if not home.exists():
             home.mkdir()
             init_home(home, self.arm)
-        tokfile = self.gt_home / ".dev-token"
+        tokfile = self.dir / ".dev-token"  # im Kettenverzeichnis, das in keine Sandbox eingehängt wird
         if not tokfile.exists():
             # Ein Konto (kein „person“ der alten Art): nur ein Konto ordnet beim ersten Schreiben ein Projekt zu, und ohne
             # Projekt bleiben die Sitzungen projektlos, die der Destiller und der Gärtner dann nie ansehen.
@@ -353,8 +401,7 @@ class ChainInfra:
             m = re.search(r"token:\s*(\S+)", r.stdout)
             if r.rc != 0 or not m:
                 raise InfraError(f"ctx account token create: rc={r.rc} {r.stderr[-300:]}")
-            tokfile.write_text(m.group(1))
-            tokfile.chmod(0o600)
+            write_private(self.dir, ".dev-token", m.group(1))
             (self.dir / "gt-account.log").write_text((ra.stdout + r.stdout).replace(m.group(1), "<token>"))
         token = tokfile.read_text().strip()
         self.server_start()
@@ -362,7 +409,8 @@ class ChainInfra:
             r1 = self.home_tool(home, [f"{CTX_DIR}/ctx", "setup", "--server", GT_URL, "--token", token], "gt-setup")
             r2 = self.home_tool(home, [f"{CTX_DIR}/ctx", "install", "claude"], "gt-install")
             # derselbe Zugang im HOME des Servers: der Gärtner ist ein Client und liest und schreibt über die Schnittstelle
-            r3 = self.home_tool(self.gt_home, [f"{CTX_DIR}/ctx", "setup", "--server", GT_URL, "--token", token], "gt-setup-server")
+            r3 = self.home_tool(self.gt_home, [f"{CTX_DIR}/ctx", "setup", "--server", GT_URL, "--token", token], "gt-setup-server",
+                                server_side=True, cfg_rw=True)
         finally:
             self.server_stop()
         log = (r1.stdout + r1.stderr + "\n---\n" + r2.stdout + r2.stderr + "\n---\n" + r3.stdout + r3.stderr).replace(token, "<token>")
@@ -378,7 +426,7 @@ class ChainInfra:
         marker = self.dir / "gt-project"
         if remote is None or (marker.is_file() and marker.read_text() == remote):
             return
-        r = self.home_tool(self.gt_home, [f"{CTX_DIR}/ctx", "project", "claim", remote], "gt-claim")
+        r = self.home_tool(self.gt_home, [f"{CTX_DIR}/ctx", "project", "claim", remote], "gt-claim", server_side=True)
         if r.rc != 0:
             raise InfraError(f"ctx project claim {remote}: rc={r.rc} {(r.stdout + r.stderr)[-300:]}")
         (self.dir / "gt-claim.log").write_text(r.stdout + r.stderr)
@@ -388,8 +436,7 @@ class ChainInfra:
         if self.server is not None:
             return
         (self.sock / "gt.sock").unlink(missing_ok=True)
-        mounts = [sbx.Mount(str(self.gt_dir), GT_DATA, True), sbx.Mount(str(self.gt_home), sbx.SANDBOX_HOME, True),
-                  self.ctx_mount()]
+        mounts = [sbx.Mount(str(self.gt_dir), GT_DATA, True), *self.server_side_mounts(), self.ctx_mount()]
         box = self.box("server", mounts, env={}, workdir=sbx.SANDBOX_HOME, model=False, limits=self.cfg.server_limits,
                        role="server")
         box.start()

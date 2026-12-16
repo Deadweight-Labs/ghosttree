@@ -474,7 +474,7 @@ in der Sandbox, `/work` ist dort ein sauberer Klon bei `base_k` aus dem Spiegel 
 (ein Client des Servers, Zustand in `aux/gt/garden-state.json`), dann wird der Server geordnet beendet (SIGTERM, danach `docker stop`) und der Destiller `ctx distill-sessions`
 läuft direkt auf der Datenbank. Erst dann ruft der Runner `quiesce` (der Server ist weg, sonst `IsolationError`) und kopiert das Gedächtnis. Nach einem Abbruch stoppt der Runner ihn ebenfalls.
 
-**Kosten.** Der Proxy kennt zwei Laufkennzeichen je Kette: das des Agenten (Phase `session`) und das des Servers (Phase `background`, als Schlüssel in `gt-home/.config/ghosttree/llm.json`).
+**Kosten.** Der Proxy kennt zwei Laufkennzeichen je Kette: das des Agenten (Phase `session`) und das des Servers (Phase `background`, als Schlüssel in `gt-config/ghosttree/llm.json`, einem vom Harness geschriebenen Verzeichnis, das Server und Werkzeugschritte nur lesbar sehen (`XDG_CONFIG_HOME`; geschrieben ohne Symlink-Folgen, `real.write_private`)).
 Der Server erreicht den Proxy über denselben Unix-Socket. `meta.json` trägt `usage.session` (Verbrauch der Sitzung) und `usage.background` (alles, was das Hintergrundkennzeichen seit Beginn
 der Sitzung verbraucht hat: Destiller, Gärtner, auch ein Aufruf des Servers während der Sitzung), je mit `requests`, `input_tokens`, `output_tokens`, `cache_tokens` (und getrennt
 `cache_creation_tokens`/`cache_read_tokens`) und `cost_usd`. Die Aufschlüsselung je Anfrage steht in `chains/<kette>/proxy-usage.jsonl` (Feld `phase`). Der Server startet mit `--explain off`
