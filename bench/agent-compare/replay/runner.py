@@ -226,7 +226,16 @@ class ChainRunner:
             try:
                 graded = strip_paths(patch, self.arm.ignore_in_grading)
                 meta["graded_patch_sha256"] = hashlib.sha256(graded.encode()).hexdigest()
-                outcome = self.grader.grade(task, graded)
+                detail_fn = getattr(self.grader, "grade_detail", None)
+                if detail_fn is None:
+                    outcome = self.grader.grade(task, graded)
+                else:  # echter Bewerter: Grund und Zahlen ins Protokoll (Namen der verdeckten Tests und Ausgaben nur in grading.json)
+                    verdict = detail_fn(task, graded)
+                    outcome = verdict.outcome
+                    (run_dir / "grading.json").write_text(json.dumps({"outcome": outcome, "reason": verdict.reason, **verdict.detail},
+                                                                     indent=1, ensure_ascii=False, default=str))
+                    meta["grading"] = {"reason": verdict.reason, **{k: v for k, v in verdict.detail.items()
+                                                                    if isinstance(v, (int, float, bool))}}
             except InfraError as ex:
                 outcome, meta["infra"] = INFRA, {"reason": f"Bewertung: {ex}"}
         if outcome not in OUTCOMES:

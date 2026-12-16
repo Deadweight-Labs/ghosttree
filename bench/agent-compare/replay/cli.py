@@ -46,8 +46,11 @@ def run_real(a):
     if a.grader == "exercise":
         from .exercise import ExerciseGrader
         grader = ExerciseGrader(a.mirror, scratch, cfg)
+    elif a.grader == "repo":
+        from .repograder import RepoGrader
+        grader = RepoGrader(mirror=a.mirror, hidden_root=a.hidden, cfg=cfg)
     else:
-        raise SystemExit(f"--grader {a.grader!r}: unbekannt (die Bewertung der Zielrepos liefert B3)")
+        raise SystemExit(f"--grader {a.grader!r}: unbekannt (exercise oder repo)")
     gate = RateGate(per_minute=a.per_minute)
 
     def make(k):
@@ -100,7 +103,9 @@ def main(argv=None):
     r.add_argument("--max-turns", type=int, default=80)
     r.add_argument("--session-timeout", type=int, default=1800)
     r.add_argument("--steps", default="watch,distill,garden", help="Hintergrundarbeit des ghosttree-Arms")
-    r.add_argument("--grader", default="exercise")
+    r.add_argument("--grader", default="exercise", choices=("exercise", "repo"),
+                   help="exercise: Übungsrepo; repo: echter Bewerter mit verdeckten Tests (replay/repograder.py), die Aufgaben aus tasks.jsonl")
+    r.add_argument("--hidden", help="--grader repo: Ordner mit pr<N>/manifest.json (Standard: <Repo>/hidden/<Variante> unter $BENCH_PRIVATE)")
     cli_report.add_parsers(sub)
     a = ap.parse_args(argv)
     if a.cmd in ("manip", "report"):
