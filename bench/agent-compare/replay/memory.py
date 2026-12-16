@@ -11,7 +11,7 @@ import os
 import shutil
 from pathlib import Path
 
-from ._harness import safe_file, safe_walk
+from ._harness import IsolationError, require_real_dirs, safe_file, safe_walk
 
 # Unter diesen Wurzeln ersetzt das Einsetzen den Bestand genau (Dateien, die im Schnappschuss fehlen, wandern ins Archiv).
 # Im Repo (work) wird nur darübergelegt: eine CLAUDE.md des Repos, die der Arm nie angefasst hat, bleibt stehen.
@@ -31,6 +31,23 @@ def digest_of(files):
     for key in sorted(files):
         h.update(f"{key}\0{files[key]}\n".encode())
     return h.hexdigest()
+
+
+def checked_target(root, rel):
+    """Ziel `root/rel` für Schreiben oder Verschieben. Jede Komponente unter root muss ein echtes Verzeichnis sein (kein Symlink,
+    keine Datei; require_real_dirs des Harness), und das Elternverzeichnis muss auch real unter dem echten root liegen.
+    Ein Verstoß wirft IsolationError: die Kette bricht ab, nichts wird still übersprungen. Das Blatt selbst darf ein Symlink sein
+    (es wird als Symlink archiviert, nie gefolgt)."""
+    root = Path(root)
+    parent_rel = os.path.dirname(rel)
+    if parent_rel:
+        require_real_dirs(root, parent_rel)
+    target = root / rel
+    real_root = os.path.realpath(root)
+    real_parent = os.path.realpath(target.parent)
+    if real_parent != real_root and not real_parent.startswith(real_root + os.sep):
+        raise IsolationError(f"Gedächtnispfad {rel} führt aus {root} hinaus ({real_parent})")
+    return target
 
 
 class MemoryStore:
@@ -87,6 +104,8 @@ class MemoryStore:
         archived, written = [], []
 
         def archive(key, src):
+            root, rel = key.split("/", 1)
+            checked_target(roots[root], rel)  # nie etwas von außerhalb der Wurzel verschieben
             target = archive_dir / key
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(src), target)
@@ -101,7 +120,7 @@ class MemoryStore:
                 archive(key, src)
         for key, sha in wanted.items():
             root, rel = key.split("/", 1)
-            target = Path(roots[root]) / rel
+            target = checked_target(roots[root], rel)
             if target.is_symlink() or (target.exists() and not safe_file(target, roots[root])):
                 archive(key, target)
             if not target.exists():

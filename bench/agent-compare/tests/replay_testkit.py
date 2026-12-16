@@ -67,7 +67,11 @@ class ReplayCase(unittest.TestCase):
 
     def runner(self, arm, agent, grader=None, rep=1, tasks=None, **kw):
         from replay.mocks import MockGrader
+        from replay.arms import get_arm
+        from replay.interfaces import NullBackground
         from replay.runner import ChainRunner
+        if "background" not in kw and get_arm(arm).background:
+            kw["background"] = NullBackground()  # ohne Sandbox-Verdrahtung gibt es kein ctx watch
         return ChainRunner(tasks or self.tasks, self.mirror, self.out, arm, rep, agent, grader or MockGrader(), **kw)
 
     def metas(self):

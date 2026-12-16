@@ -296,7 +296,7 @@ Weitere Felder bleiben in `Task.extra`. Die Datei enthält Aufgabentexte und Has
 
 Wurzeln: `home` (HOME des Agenten), `work` (Klon), `aux` (Hilfsverzeichnis der Kette). Unter `home` und `aux` ersetzt das Einsetzen den
 Bestand genau; im Repo (`work`) legt es nur die Dateien des Schnappschusses darüber, andere Dateien des Repos bleiben stehen. Was
-überschrieben wird, geht vorher nach `runs/<lauf>/discarded/`. Symlinks in Gedächtnispfaden werden nie gefolgt und nicht gesichert.
+überschrieben wird, geht vorher nach `runs/<lauf>/discarded/`. Symlinks in Gedächtnispfaden werden nie gefolgt und nicht gesichert; beim Einsetzen und Archivieren muss jede Pfadkomponente unter der Wurzel ein echtes Verzeichnis sein (`require_real_dirs`, zusätzlich realpath-Prüfung), sonst bricht die Kette mit `IsolationError` ab.
 
 ### Ausgabeverzeichnis
 
@@ -328,5 +328,5 @@ Abkühlzeit nach Infrastrukturfehlern; der Runner ruft `gate.acquire()` vor jede
 Ein Agent ist ein Objekt mit `run(ctx) -> AgentResult` (`SessionContext`: Host-Pfade `work`, `home`, `aux`, Prompt, Umgebungshinweise). Er
 hängt `work` und `home` in eine Sandbox aus `sandbox.make_sandbox` ein, ruft `box.guarded(...)` und meldet Verbrauch und Infrastrukturfehler zurück.
 Optional `prepare_chain(chain_dir, roots)` (Server und `ctx setup` des ghosttree-Arms) und `finish_chain`. `CtxWatchBackground(execute=...)` bekommt
-die Ausführung in der Sandbox von außen; für den Arm ghosttree muss der Server vor dem Schnappschuss ruhen (`aux/gt` wird kopiert).
+die Ausführung in der Sandbox von außen und verlangt sie (ohne `execute` ValueError; Host-Lauf nur mit `allow_host=True`, leere Umgebung, fremdes cwd); für den Arm ghosttree muss der Server vor dem Schnappschuss ruhen (`aux/gt` wird kopiert).
 Für Patch und Git auf dem Stand des Agenten gibt es `SandboxGit(kind, scratch)` (Sandbox ohne Netz); `HostGit` ist nur für Probeläufe.

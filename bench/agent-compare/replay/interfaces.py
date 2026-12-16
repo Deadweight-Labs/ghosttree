@@ -6,6 +6,7 @@ der Agent-Adapter in die Sandbox einhängt (work, home) und beim ghosttree-Arm u
 from __future__ import annotations
 
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional, Protocol
@@ -60,22 +61,29 @@ class NullBackground:
 
 class CtxWatchBackground:
     """ghosttree-Arm: `ctx watch --once` holt den Stop-Hook im Kopflos-Modus nach (README, Audit der ersten Messung).
-    `execute(argv, ctx)` ist die Schnittstelle zur echten Verdrahtung: sie startet den Befehl in der Sandbox der Kette und
-    liefert (rc, ausgabe). Der Standard läuft ohne Sandbox und ist nur für Probeläufe gedacht."""
+    `execute(argv, ctx)` ist Pflicht: die echte Verdrahtung startet den Befehl in der Sandbox der Kette und liefert (rc, ausgabe).
+    Ein Lauf auf dem Host geht nur mit ausdrücklichem `allow_host=True` (Tests und Probeläufe): dann mit leerer Umgebung bis auf
+    PATH und in einem frischen Verzeichnis außerhalb des Agentenbaums, nie im Klon des Agenten."""
 
-    def __init__(self, execute: Optional[Callable] = None, argv=("ctx", "watch", "--once"), timeout=600):
-        self.execute, self.argv, self.timeout = execute, list(argv), timeout
+    def __init__(self, execute: Optional[Callable] = None, argv=("ctx", "watch", "--once"), timeout=600, allow_host=False):
+        if execute is None and not allow_host:
+            raise ValueError("CtxWatchBackground braucht execute (Ausführung in der Sandbox); "
+                             "ein Lauf auf dem Host nur mit allow_host=True")
+        self.execute, self.argv, self.timeout, self.allow_host = execute, list(argv), timeout, allow_host
 
     def settle(self, ctx):
         if self.execute:
             rc, out = self.execute(self.argv, ctx)
         else:
-            r = subprocess.run(self.argv, cwd=ctx.work, capture_output=True, text=True, timeout=self.timeout)
+            with tempfile.TemporaryDirectory(prefix="ctx-watch-") as cwd:
+                r = subprocess.run(self.argv, cwd=cwd, env={"PATH": "/usr/local/bin:/usr/bin:/bin"}, capture_output=True,
+                                   text=True, timeout=self.timeout, stdin=subprocess.DEVNULL)
             rc, out = r.returncode, r.stdout + r.stderr
         if rc != 0:
             raise InfraError(f"{' '.join(self.argv)} endete mit {rc}: {out[-300:]}")
         return {"watch_rc": rc}
 
 
-def default_background(arm):
-    return CtxWatchBackground() if arm.background == "ctx-watch-once" else NullBackground()
+def default_background(arm, execute=None):
+    """Hintergrundarbeit des Arms. Beim ghosttree-Arm ist `execute` (Ausführung in der Sandbox) Pflicht, sonst ValueError."""
+    return CtxWatchBackground(execute=execute) if arm.background == "ctx-watch-once" else NullBackground()

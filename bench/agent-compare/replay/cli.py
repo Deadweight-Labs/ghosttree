@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from .campaign import Campaign, ChainKey
+from .interfaces import NullBackground
 from .mocks import MockAgent, MockGrader
 from .rategate import RateGate
 from .runner import ChainRunner
@@ -33,7 +34,8 @@ def main(argv=None):
     repo = tasks[0].repo
     gate = RateGate(per_minute=a.per_minute)
     keys = [ChainKey(repo, arm, r) for r in range(1, a.reps + 1) for arm in a.arms.split(",")]
-    camp = Campaign(lambda k: ChainRunner(tasks, a.mirror, Path(a.out), k.arm, k.rep, MockAgent(), MockGrader(), gate=gate),
+    camp = Campaign(lambda k: ChainRunner(tasks, a.mirror, Path(a.out), k.arm, k.rep, MockAgent(), MockGrader(), gate=gate,
+                                         background=NullBackground()),
                     keys, {repo: len(tasks)}, a.block, a.max_par)
     print(json.dumps(camp.run(), indent=2, ensure_ascii=False))
 
