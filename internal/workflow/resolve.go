@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
-	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -61,11 +61,23 @@ type DefResolver struct {
 	// MergeBudgetUSD is what the steps of one merge may spend together
 	// (REQ-846); 0 means DefaultMergeBudgetUSD.
 	MergeBudgetUSD float64
+	// Now is the clock of the daily look at unassigned turns; nil is time.Now.
+	Now func() time.Time
+	// Turns keeps the turns of sessions between runs (turns.go); nil gives each
+	// run its own.
+	Turns *TurnCache
+}
+
+func (r DefResolver) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
 }
 
 // NewDefResolver is the resolver of a server with the default catalogue.
 func NewDefResolver(st *store.Store) DefResolver {
-	return DefResolver{Store: st, Catalog: DefaultCatalog()}
+	return DefResolver{Store: st, Catalog: DefaultCatalog(), Turns: NewTurnCache()}
 }
 
 func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block, string, error) {
@@ -116,7 +128,8 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 	// gate. A schedule of the intake looks at several open packages, each in its
 	// own pass; they share what counts against the caps of the run (used) and
 	// hand their tallies on (balances) instead of each writing its own.
-	once := func(ctx context.Context, in Input, pkg *requestdomain.Package, used map[string]int, balances *[]store.WorkflowBalance) (store.WorkflowRunOutcome, error) {
+	once := func(ctx context.Context, in Input, pass intakePass, used map[string]int, balances *[]store.WorkflowBalance) (store.WorkflowRunOutcome, error) {
+		pkg := pass.pkg
 		// The inputs of the run: what the definition declares and what the
 		// block always reads, assembled with the rights of the account the
 		// run acts for.
@@ -142,11 +155,23 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		in.Budget = callBudget(r.Store, run, &d, spentBefore, budget)
 		asm := newAssembler(r.Store, run, in.Event, r.Store.WorkflowRunActor(run), r.PRDiff)
 		asm.pkg = pkg
-		// A look at an open pull request or package reads what came after the last one.
+		asm.unassigned, asm.owner, asm.notBefore = pass.unassigned, pass.owner, pass.notBefore
+		asm.turnCache = r.Turns
+		// A look at an open pull request or package reads what came after the last
+		// one, and so does the merge (REQ-881): what a run about the same subject
+		// examined is not read again.
 		subjectKind, subjectID := checkinSubject(in.Event, pkg)
-		checkin := isIntake && subjectID != "" && (in.Event.Kind == store.EventPRPushed || in.Event.Kind == store.EventSchedule)
-		if checkin {
-			asm.seen = r.Store.WorkflowCheckinSeen(run.Project, subjectKind, subjectID)
+		if pass.unassigned {
+			subjectKind, subjectID = store.CheckinUnassigned, unassignedSubject
+		}
+		checkin := isIntake && subjectID != "" && !pass.unassigned && (in.Event.Kind == store.EventPRPushed || in.Event.Kind == store.EventSchedule)
+		remember := isIntake && subjectID != "" && !checkin
+		// A merge started by hand (a trial, a dry run against a merged pull
+		// request) reads every assigned message again: it is how a person checks
+		// what the workflow sees. What it proposes is still not proposed twice
+		// (Proposed). A check-in and the daily look always go on from the last.
+		if isIntake && subjectID != "" && (checkin || pass.unassigned || !run.Manual()) {
+			asm.seenSeq = r.Store.WorkflowSeenSeq(run.Project, subjectKind, subjectID)
 		}
 		if d.Research && spec.Research && r.Research != nil {
 			if q := researchQuery(asm); q != "" {
@@ -251,6 +276,14 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 					return cerr
 				}
 			}
+			if remember && len(asm.data.Sessions) > 0 {
+				if cerr := r.Store.RecordWorkflowSeen(run.Project, subjectKind, subjectID, seenOf(asm.data.Sessions)); cerr != nil {
+					return cerr
+				}
+			}
+			if cerr := recordUnassigned(r.Store, run.Project, asm); cerr != nil {
+				return cerr
+			}
 			if spec.After == nil {
 				return nil
 			}
@@ -305,10 +338,13 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		return out, after()
 	}
 	return BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOutcome, error) {
+		if isIntake && in.Event.Kind == store.EventSchedule && in.Event.SubjectKind == store.CheckinUnassigned {
+			return r.unassignedIntake(ctx, in, run, once)
+		}
 		if isIntake && in.Event.Kind == store.EventSchedule {
 			return r.dailyIntake(ctx, in, run, once)
 		}
-		return once(ctx, in, nil, nil, nil)
+		return once(ctx, in, intakePass{}, nil, nil)
 	}), version, nil
 }
 
@@ -320,13 +356,10 @@ const maxDailyPackages = 5
 // the sessions' messages since the last look. A project without an open
 // package has nothing to look at, and the run is skipped without a model call.
 func (r DefResolver) dailyIntake(ctx context.Context, in Input, run store.WorkflowRun,
-	once func(context.Context, Input, *requestdomain.Package, map[string]int, *[]store.WorkflowBalance) (store.WorkflowRunOutcome, error)) (store.WorkflowRunOutcome, error) {
+	once func(context.Context, Input, intakePass, map[string]int, *[]store.WorkflowBalance) (store.WorkflowRunOutcome, error)) (store.WorkflowRunOutcome, error) {
 	pkgs, err := r.Store.OpenWorkPackages(run.Project)
 	if err != nil {
 		return store.WorkflowRunOutcome{}, err
-	}
-	if len(pkgs) == 0 {
-		return store.WorkflowRunOutcome{State: store.RunSkipped, Reason: "no_open_package"}, nil
 	}
 	if len(pkgs) > maxDailyPackages {
 		pkgs = pkgs[:maxDailyPackages]
@@ -342,7 +375,7 @@ func (r DefResolver) dailyIntake(ctx context.Context, in Input, run store.Workfl
 		ev.Data = map[string]string{"title": p.Name, "head": p.Branch, "pr": strconv.FormatInt(p.PR, 10)}
 		sub := in
 		sub.Event = ev
-		out, err := once(ctx, sub, &p, used, &balances)
+		out, err := once(ctx, sub, intakePass{pkg: &p}, used, &balances)
 		total.Inputs += out.Inputs + "\n"
 		total.Output += out.Output + "\n"
 		if out.Result != "" {
@@ -353,6 +386,21 @@ func (r DefResolver) dailyIntake(ctx context.Context, in Input, run store.Workfl
 			total.State, total.Reason = store.RunFailed, err.Error()
 			return total, err
 		}
+	}
+	// The turns that nothing with an intake ahead carries are looked at once, in
+	// a run of their own per owner (REQ-881, AC-881.9): one private session hides
+	// only its owner's run, not the packages of the day.
+	queued, err := r.queueUnassigned(run, in.Event)
+	if err != nil {
+		total.Result = strings.Join(parts, "; ")
+		total.State, total.Reason = store.RunFailed, err.Error()
+		return total, err
+	}
+	if len(pkgs) == 0 && queued == 0 {
+		return store.WorkflowRunOutcome{State: store.RunSkipped, Reason: "no_open_package"}, nil
+	}
+	if queued > 0 {
+		parts = append(parts, fmt.Sprintf("unassigned turns: %d runs queued", queued))
 	}
 	if len(balances) > 0 {
 		// A session that belongs to two packages has one row.
@@ -461,4 +509,117 @@ func inputsText(d *Def, values map[string]string) string {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// maxUnassignedRuns bounds the runs per owner one daily look queues; the
+// sessions of further owners are owed to the next day.
+const maxUnassignedRuns = 10
+
+// notBeforeKey carries the window of the daily look to its runs per owner.
+const notBeforeKey = "not_before"
+
+// queueUnassigned queues the daily look at the unassigned turns, one run per
+// owner group with sessions to look at: the shared sessions (owner 0) and each
+// owner's private ones. A private session whose owner is unknown is read by
+// nobody and gets no run.
+func (r DefResolver) queueUnassigned(run store.WorkflowRun, ev store.WorkflowEvent) (int, error) {
+	notBefore := r.now().Add(-unassignedLookBack)
+	asm := newAssembler(r.Store, run, ev, r.Store.WorkflowRunActor(run), nil)
+	asm.unassigned, asm.notBefore = true, notBefore
+	if asm.pa == nil {
+		return 0, nil
+	}
+	ids, bounds, err := asm.unassignedCandidates()
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	sessions, err := r.Store.SessionsWithOwners(ids)
+	if err != nil {
+		return 0, err
+	}
+	var groups []int64
+	var later []store.PendingSession
+	for _, id := range ids {
+		sess, ok := sessions[id]
+		if !ok || sess.Scope.Project != run.Project || !asm.pa.Allow(sess.Scope.Project, store.ResTranscript, store.ActRead, store.Object{Shared: true}) {
+			continue
+		}
+		g := sessionGroup(SessionText{Private: !sharedWithProject(sess), Owner: r.Store.SessionOwnerID(sess)})
+		switch {
+		case g < 0 || slices.Contains(groups, g):
+		case len(groups) < maxUnassignedRuns:
+			groups = append(groups, g)
+		default:
+			b, ok := bounds[id]
+			if !ok {
+				b = notBefore
+			}
+			later = append(later, store.PendingSession{SessionID: id, NotBefore: formatBound(b)})
+		}
+	}
+	if len(later) > 0 && !run.DryRun {
+		if err := r.Store.SetUnassignedPending(run.Project, later, nil); err != nil {
+			return 0, err
+		}
+	}
+	slices.Sort(groups)
+	for _, g := range groups {
+		if _, _, err := r.Store.QueueWorkflowPartRun(run.ID, store.CheckinUnassigned, strconv.FormatInt(g, 10), map[string]string{notBeforeKey: notBefore.UTC().Format(time.RFC3339)}); err != nil {
+			return 0, err
+		}
+	}
+	return len(groups), nil
+}
+
+// unassignedIntake is one run of the daily look at the unassigned turns: the
+// sessions of the owner group its subject names.
+func (r DefResolver) unassignedIntake(ctx context.Context, in Input, run store.WorkflowRun,
+	once func(context.Context, Input, intakePass, map[string]int, *[]store.WorkflowBalance) (store.WorkflowRunOutcome, error)) (store.WorkflowRunOutcome, error) {
+	owner, err := strconv.ParseInt(in.Event.SubjectID, 10, 64)
+	if err != nil {
+		return store.WorkflowRunOutcome{State: store.RunSkipped, Reason: "unknown_owner"}, nil
+	}
+	notBefore, err := time.Parse(time.RFC3339, in.Event.Data[notBeforeKey])
+	if err != nil {
+		notBefore = r.now().Add(-unassignedLookBack)
+	}
+	out, err := once(ctx, in, intakePass{unassigned: true, owner: owner, notBefore: notBefore}, nil, nil)
+	if err != nil {
+		out.State, out.Reason = store.RunFailed, err.Error()
+		return out, err
+	}
+	switch {
+	case (out.State == "" || out.State == store.RunDone) && strings.TrimSpace(out.Inputs) == "":
+		// Nothing new: the run asked no model.
+		out.State, out.Reason = store.RunSkipped, "nothing_unassigned"
+	case out.State == "":
+		out.State = store.RunDone
+	}
+	return out, nil
+}
+
+// recordUnassigned writes what the daily look owes and read (assembler.owe):
+// the sessions left for the next look, those read whole, and of the turns of
+// closed pull requests and packages it read, the subject they belong to, so
+// that it does not read them again.
+func recordUnassigned(st *store.Store, project string, asm *assembler) error {
+	if len(asm.pendingAdd) > 0 || len(asm.pendingDone) > 0 {
+		var add []store.PendingSession
+		for id, nb := range asm.pendingAdd {
+			add = append(add, store.PendingSession{SessionID: id, NotBefore: nb})
+		}
+		if err := st.SetUnassignedPending(project, add, asm.pendingDone); err != nil {
+			return err
+		}
+	}
+	for key, seen := range asm.subjectSeen {
+		kind, id, ok := strings.Cut(key, ":")
+		if !ok {
+			continue
+		}
+		if err := st.RecordWorkflowSeen(project, kind, id, seen); err != nil {
+			return err
+		}
+	}
+	return nil
 }

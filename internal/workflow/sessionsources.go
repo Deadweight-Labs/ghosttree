@@ -20,24 +20,37 @@ import (
 
 // Limits of the lines a session contributes.
 const (
-	maxChangeLines   = 80
-	maxChangeChars   = 200
+	maxChangeLines = 80
+	maxChangeChars = 200
+	// maxRunLines and maxRunChars bound the commands among the changes: the
+	// files show the work, a command line is mostly how it was checked (REQ-881).
+	maxRunLines      = 20
+	maxRunChars      = 120
 	maxAgentReports  = 12
 	maxAgentChars    = 600
 	changeEditPrefix = "edit "
 	changeRunPrefix  = "run "
 )
 
-// sessionChanges lists, in the order they happened and without repeats, the
-// files the agent wrote or edited ("edit <path>") and the commands it ran
+// sessionChanges lists, without repeats, the files the agent wrote or edited
+// ("edit <path>") in the order they happened, then the first commands it ran
 // ("run <command>").
 func sessionChanges(harness string, chunks []store.Chunk) []string {
-	var out []string
+	var edits, runs []string
 	seen := map[string]bool{}
 	add := func(line string) {
-		if line != "" && !seen[line] && len(out) < maxChangeLines {
-			seen[line] = true
-			out = append(out, line)
+		if line == "" || seen[line] {
+			return
+		}
+		seen[line] = true
+		if strings.HasPrefix(line, changeRunPrefix) {
+			if len(runs) < maxRunLines {
+				runs = append(runs, line)
+			}
+			return
+		}
+		if len(edits) < maxChangeLines-maxRunLines {
+			edits = append(edits, line)
 		}
 	}
 	for _, c := range chunks {
@@ -54,11 +67,11 @@ func sessionChanges(harness string, chunks []store.Chunk) []string {
 					add(changeEditPrefix + cut(oneLine(d.Path), maxChangeChars))
 				}
 			case b.Tool == "Bash" || b.Tool == "shell" || b.Tool == "exec_command" || b.Tool == "local_shell":
-				add(changeRunPrefix + cut(oneLine(redact.Redact(b.Input)), maxChangeChars))
+				add(changeRunPrefix + cut(oneLine(redact.Redact(b.Input)), maxRunChars))
 			}
 		}
 	}
-	return out
+	return append(edits, runs...)
 }
 
 var (

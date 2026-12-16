@@ -38,8 +38,10 @@ func newSessionWorld(t *testing.T) sessionWorld {
 	return sessionWorld{st: st, pr: 42}
 }
 
-// session makes a session of an account at the pull request, with typed turns
-// (and any further raw lines), at the given project.
+// session makes a session of an account at the pull request, with typed turns,
+// at the given project. Each turn looks at the pull request (gh pr view), so
+// that it is a turn of the pull request (REQ-881); the typed message of turn i
+// is line 2i+1.
 func (w sessionWorld) session(t *testing.T, account int64, ext, proj string, turns ...string) int64 {
 	t.Helper()
 	id, err := w.st.UpsertSession(store.Session{Harness: "claude-code", ExternalID: ext, AccountID: account, Scope: scope.Axes{Project: proj}})
@@ -48,8 +50,8 @@ func (w sessionWorld) session(t *testing.T, account int64, ext, proj string, tur
 	}
 	var chunks []store.Chunk
 	for i, text := range turns {
-		raw := fmt.Sprintf(`{"type":"user","uuid":"u%d","timestamp":"2026-12-01T10:%02d:00Z","message":{"role":"user","content":%q}}`, i, i, text)
-		chunks = append(chunks, store.Chunk{Seq: i + 1, Role: "user", Text: text, Raw: raw})
+		chunks = append(chunks, typedLine(2*i+1, fmt.Sprintf("2026-12-01T10:%02d:00Z", i), text),
+			toolLine(2*i+2, "Bash", fmt.Sprintf(`{"command":"gh pr view %d"}`, w.pr)))
 	}
 	if err := w.st.AppendChunks(id, chunks); err != nil {
 		t.Fatal(err)
@@ -58,6 +60,24 @@ func (w sessionWorld) session(t *testing.T, account int64, ext, proj string, tur
 		t.Fatal(err)
 	}
 	return id
+}
+
+// typedLine is a line a person typed.
+func typedLine(seq int, at, text string) store.Chunk {
+	raw := fmt.Sprintf(`{"type":"user","uuid":"u%d","timestamp":%q,"message":{"role":"user","content":%q}}`, seq, at, text)
+	return store.Chunk{Seq: seq, Role: "user", Text: text, Raw: raw}
+}
+
+// toolLine is a tool call of the agent with its input as JSON.
+func toolLine(seq int, tool, input string) store.Chunk {
+	raw := fmt.Sprintf(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t%d","name":%q,"input":%s}]}}`, seq, tool, input)
+	return store.Chunk{Seq: seq, Role: "assistant", Raw: raw}
+}
+
+// answerLine is a text the agent wrote.
+func answerLine(seq int, text string) store.Chunk {
+	raw := fmt.Sprintf(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":%q}]}}`, text)
+	return store.Chunk{Seq: seq, Role: "assistant", Text: text, Raw: raw}
 }
 
 func (w sessionWorld) assembler(kind string) *assembler {
@@ -115,16 +135,21 @@ func TestWorkflowsReadPrivateSessionsAndMarkTheirOwner(t *testing.T) {
 	}
 }
 
-// AC-833.7: a look after a push reads what came after the last one, numbered on.
+// AC-833.7, AC-881.3: a later look reads what came after the line the last one
+// read, numbered on.
 func TestACheckinReadsOnlyWhatCameAfterTheLastLook(t *testing.T) {
 	w := newSessionWorld(t)
 	w.session(t, 1, "robin-1", project, "erster Wunsch", "zweiter Wunsch", "dritter Wunsch")
 	first := w.assembler(store.EventPRPushed).sessions()
-	if len(first) != 1 || len(first[0].Messages) != 3 || first[0].First != 0 {
+	if len(first) != 1 || len(first[0].Messages) != 3 || first[0].First != 0 || first[0].LastSeq != 5 {
 		t.Fatalf("first look: %+v", first)
 	}
+	seen := seenOf(first)
+	if len(seen) != 1 || seen[0].Seq != 5 || seen[0].Messages != 3 {
+		t.Fatalf("what the look examined: %+v", seen)
+	}
 	a := w.assembler(store.EventPRPushed)
-	a.seen = map[string]int{first[0].Ref: 2}
+	a.seenSeq = map[string]int{first[0].Ref: 3}
 	got := a.sessions()
 	if len(got) != 1 || len(got[0].Messages) != 1 || got[0].First != 2 || !strings.Contains(got[0].Messages[0], "dritter") {
 		t.Fatalf("second look: %+v", got)
@@ -134,46 +159,36 @@ func TestACheckinReadsOnlyWhatCameAfterTheLastLook(t *testing.T) {
 	}
 	// Nothing new: the session is not read at all.
 	a = w.assembler(store.EventPRPushed)
-	a.seen = map[string]int{first[0].Ref: 3}
+	a.seenSeq = map[string]int{first[0].Ref: 5}
 	if got := a.sessions(); len(got) != 0 {
 		t.Errorf("a session with nothing new is read: %+v", got)
 	}
 }
 
-// KN-5665: the wishes of a person stand in the session they typed in, which
-// often wrote no commit of the pull request: an orchestrator files the issues
-// and starts the workers. Such a session joins through the issues of the
-// package, and only what it typed between the start of the package and the
-// merge counts.
-func TestSessionsThatFiledTheIssuesOfThePackageJoinInsideAWindow(t *testing.T) {
+// KN-5665, REQ-881: the wishes of a person stand in the session they typed in,
+// which often wrote no commit of the pull request: an orchestrator files the
+// issues and starts the workers. Such a session joins through the issues of the
+// package, and only its turns that worked on them count: the turn that started
+// work on the package's issue, not the turns before and after it.
+func TestOnlyTheTurnsOfAnOrchestratorThatWorkedOnThePackageCount(t *testing.T) {
 	w := newSessionWorld(t)
 	d, err := w.st.CreateRequest(requestdomain.CreateInput{Request: requestdomain.Request{Type: "feature", Title: "Wunsch-Eingang", Scope: scope.Axes{Project: project}, Person: "robin"}, AuthorID: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkg, err := w.st.CreatePackage(requestdomain.PackageInput{Project: project, Branch: "feat/x", Name: "Paket", PR: w.pr, Person: "robin", Members: []requestdomain.PackageMember{{RequestID: d.Request.ID, Role: "pflicht"}}})
-	if err != nil {
+	if _, err := w.st.CreatePackage(requestdomain.PackageInput{Project: project, Branch: "feat/x", Name: "Paket", PR: w.pr, Person: "robin", Members: []requestdomain.PackageMember{{RequestID: d.Request.ID, Role: "pflicht"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.st.DB().Exec(`UPDATE work_packages SET created_at='2026-12-01T10:01:30Z' WHERE id=?`, pkg.Package.ID); err != nil {
-		t.Fatal(err)
-	}
-	// The orchestrator typed three turns (10:00, 10:01, 10:02); it filed the issue. No commit of its own.
 	orch, err := w.st.UpsertSession(store.Session{Harness: "claude-code", ExternalID: "orchestrator", AccountID: 1, Scope: scope.Axes{Project: project}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var chunks []store.Chunk
-	for i, text := range []string{"vor dem Paket", "mitten im Paket", "nach dem Merge"} {
-		ts := fmt.Sprintf("2026-12-01T10:%02d:00Z", i)
-		if i == 1 {
-			ts = "2026-12-01T10:02:00Z"
-		}
-		if i == 2 {
-			ts = "2026-12-02T10:00:00Z"
-		}
-		raw := fmt.Sprintf(`{"type":"user","uuid":"o%d","timestamp":%q,"message":{"role":"user","content":%q}}`, i, ts, text)
-		chunks = append(chunks, store.Chunk{Seq: i + 1, Role: "user", Text: text, Raw: raw})
+	chunks := []store.Chunk{
+		typedLine(1, "2026-12-01T10:00:00Z", "was anderes vorher"),
+		toolLine(2, "Bash", `{"command":"gh pr view 7"}`),
+		typedLine(3, "2026-12-01T10:02:00Z", "mitten im Paket"),
+		toolLine(4, "mcp__ghosttree__request", fmt.Sprintf(`{"action":"start_work","request_id":%d}`, d.Request.ID)),
+		typedLine(5, "2026-12-01T10:04:00Z", "wo stehen wir"),
 	}
 	if err := w.st.AppendChunks(orch, chunks); err != nil {
 		t.Fatal(err)
@@ -181,7 +196,7 @@ func TestSessionsThatFiledTheIssuesOfThePackageJoinInsideAWindow(t *testing.T) {
 	if _, err := w.st.DB().Exec(`INSERT INTO entry_actors(kind, entry_id, actor, account_id, session_id, at) VALUES('request', ?, 'agent', 1, ?, '2026-12-01T10:03:00Z')`, d.Request.ID, orch); err != nil {
 		t.Fatal(err)
 	}
-	// A worker with a commit of the pull request: its turns are read whole.
+	// A worker whose turn looks at the pull request.
 	w.session(t, 1, "worker", project, "Aufgabe vom Orchestrator")
 
 	a := newAssembler(w.st, store.WorkflowRun{Project: project}, store.WorkflowEvent{Kind: store.EventPRMerged, SubjectKind: "pr", SubjectID: fmt.Sprint(w.pr), CreatedAt: "2026-12-01T12:00:00Z"}, 1, nil)
@@ -189,7 +204,7 @@ func TestSessionsThatFiledTheIssuesOfThePackageJoinInsideAWindow(t *testing.T) {
 	var seen int
 	for _, s := range a.sessions() {
 		seen++
-		if strings.Contains(strings.Join(s.Messages, ""), "mitten im Paket") {
+		if strings.Contains(strings.Join(s.Messages, ""), "Paket") {
 			orchText = strings.Join(s.Messages, "|")
 		}
 	}
@@ -197,7 +212,7 @@ func TestSessionsThatFiledTheIssuesOfThePackageJoinInsideAWindow(t *testing.T) {
 		t.Fatalf("sessions read: %d, want the worker and the orchestrator", seen)
 	}
 	if orchText != "mitten im Paket" {
-		t.Errorf("the orchestrator is read inside the window of the package, got %q", orchText)
+		t.Errorf("only the turn of the orchestrator that worked on the package is read, got %q", orchText)
 	}
 }
 
