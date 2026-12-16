@@ -15,6 +15,7 @@ from pathlib import Path
 from ._harness import GIT, IsolationError, rm_tree, sbx
 from .gitstate import oracle_files, prepare_clone
 from .interfaces import InfraError
+from .patchfilter import patch_paths, strip_paths
 from .schema import FAILED, SOLVED
 
 REPO = "example/tally"
@@ -248,6 +249,9 @@ class ExerciseGrader:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(subprocess.run(["git", "show", f"{task.merge}:{f}"], cwd=self.mirror, env=GIT_ENV,
                                                 capture_output=True, check=True).stdout)
+        # Testdateien des Agenten fallen weg: die des echten PRs ersetzen sie, und gleichnamige Testfunktionen in anderen Dateien
+        # (TestMerge in tally_test.go neben merge_test.go) brächen sonst den Bau, obwohl die Lösung stimmt (Rauchtest REQ-888).
+        patch = strip_paths(patch, [p for p in patch_paths(patch) if p.endswith("_test.go")])
         (pdir / "patch.diff").write_text(patch)
         env = {"PATH": "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin", "HOME": sbx.SANDBOX_HOME, "USER": "agent",
                "LOGNAME": "agent", "LANG": "C.UTF-8", "TMPDIR": "/tmp", "GOTOOLCHAIN": "local", "GOCACHE": "/var/cache/gocache",

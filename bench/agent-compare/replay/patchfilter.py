@@ -48,3 +48,12 @@ def strip_paths(patch, paths):
             continue
         kept.append("".join(blk))
     return "".join(kept)
+
+
+def patch_paths(patch):
+    """Alle Pfade (alt und neu), die der Patch in seinen Kopfzeilen nennt."""
+    out = set()
+    for line in patch.splitlines():
+        if line.startswith(HEADER):
+            out.update(block_paths(line))
+    return out

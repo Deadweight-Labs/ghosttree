@@ -2,8 +2,10 @@
 
 Er ersetzt nur das Modell hinter dem Proxy des Harness; Claude Code, ctx und der Container laufen echt. Ein Lauf des Agenten ist
 ein festes Drehbuch: eine Datei schreiben (Write), bei ghosttree eine Notiz ablegen (context_remember), dann Schluss. Anfragen des
-Destillierers (System-Text „Extract only durable knowledge“) bekommen `{"items":[]}`, alles andere Text."""
+Destillierers (System-Text „Extract only durable knowledge“) bekommen einen Eintrag mit `distill_marker` im Titel, zitiert aus dem
+ersten Abschnitt des Textes (so kommt ein destillierter Eintrag zustande), alles andere Text."""
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -24,9 +26,10 @@ def _system(req):
 
 
 class Fake:
-    def __init__(self, marker="MERKE-ES"):
+    def __init__(self, marker="MERKE-ES", distill_marker="DESTILLAT-MARKE"):
         self.requests = []
         self.marker = marker
+        self.distill_marker = distill_marker
         self.lock = threading.Lock()
         self.server = None
 
@@ -39,7 +42,13 @@ class Fake:
                     if isinstance(b, dict) and b.get("type") == "tool_result")
         sysmsg = _system(req)
         if "Extract only durable knowledge" in sysmsg:
-            return [{"type": "text", "text": '{"items":[]}'}], "end_turn"
+            m = re.search(r"\[chunk (\d+), \w+\]\n([^\n]{20,})", _text(req))
+            items = []
+            if m:
+                items.append({"type": "pitfall", "title": f"{self.distill_marker} {m.group(2)[:40]}",
+                              "body": f"{self.distill_marker}: Beobachtung zur Aufgabe „{m.group(2)[:40]}“, nicht aus dem Code ablesbar.",
+                              "chunk_seq": int(m.group(1)), "quote": m.group(2)[:40]})
+            return [{"type": "text", "text": json.dumps({"items": items})}], "end_turn"
         if not tools or "Write" not in tools:
             return [{"type": "text", "text": "ok"}], "end_turn"
         task = "Aufgabe"

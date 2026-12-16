@@ -604,6 +604,20 @@ class SandboxAgent:
         return {"gocache_files": n, "gocache_bytes": size, "gocache_foreign": foreign[:50]}
 
 
+def project_of(remote):
+    """Projektname des Servers zu einem Remote: https://github.com/o/r.git -> github.com/o/r."""
+    if not remote:
+        return None
+    m = re.fullmatch(r"https://([^/\s]+/[^\s]+?)(?:\.git)?/?", remote)
+    return m.group(1) if m else None
+
+
+def approved_count(out):
+    """Zahl der freigegebenen Einträge aus der Ausgabe von `ctx review approve --all` (0 bei „nothing awaiting review“)."""
+    m = re.search(r"^approving (\d+) entries", out, re.M)
+    return int(m.group(1)) if m else 0
+
+
 class GhosttreeBackground:
     """Hintergrundarbeit des ghosttree-Arms nach jeder Sitzung: `ctx watch --once` (Collector, bei laufendem Server), dann
     Gärtner (`ctx garden check-knowledge --mode api`, ein Client des laufenden Servers); dann ruht der Server, und der Destiller
@@ -614,6 +628,22 @@ class GhosttreeBackground:
         self.agent, self.cfg = agent, cfg
         self.watch = CtxWatchBackground(execute=agent.execute, argv=(f"{CTX_DIR}/ctx", "watch", "--once"),
                                         timeout=cfg.tool_timeout)
+
+    def approve(self, ctx, inf):
+        """Annahme des Benchmarks (DEC-72): alle neuen Einträge der Kette gelten als von einem Menschen angenommen. Nur gegen den Server der
+        Kette (Konfiguration und Token aus gt-config, nie prod); er läuft dafür kurz wieder und ruht danach vor dem Schnappschuss."""
+        project = project_of(ctx.remote)
+        if not project:
+            raise InfraError("Freigabe: kein Projekt der Kette (ctx.remote fehlt)")
+        inf.server_start()
+        try:
+            r = inf.server_tool([f"{CTX_DIR}/ctx", "review", "approve", "--all", "--project", project], f"{ctx.run_id}-approve", gt=True)
+        finally:
+            inf.server_stop()
+        (ctx.run_dir / "approve.log").write_text(r.stdout + r.stderr)
+        if r.rc != 0:
+            raise InfraError(f"ctx review approve endete mit {r.rc}: {(r.stdout + r.stderr)[-300:]}")
+        return {"approve_rc": r.rc, "approved": approved_count(r.stdout)}
 
     def settle(self, ctx):
         inf = self.agent.infra(ctx.aux.parent)
@@ -638,6 +668,8 @@ class GhosttreeBackground:
             info["distill_rc"] = r.rc
             if r.rc != 0:
                 raise InfraError(f"ctx distill-sessions endete mit {r.rc}: {(r.stdout + r.stderr)[-300:]}")
+        if self.agent.arm.approve_distilled:
+            info.update(self.approve(ctx, inf))
         info["usage"] = usage_delta(inf.proxy.phase_usage(PHASE_BACKGROUND), inf.background_mark or {}, self.cfg.price)
         return info
 
