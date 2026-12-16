@@ -300,7 +300,7 @@ Bestand genau; im Repo (`work`) legt es nur die Dateien des Schnappschusses dar√
 
 ### Ausgabeverzeichnis
 
-```
+```text
 <out>/chains/<arm>-<r>/state.json     Position, Schritte, Schnappsch√ºsse, Lauf-IDs (je Repo ein eigenes <out>)
 <out>/chains/<arm>-<r>/{home,work,aux}
 <out>/runs/<arm>-<r>-p<NNN>-a<n>/     meta.json, patch.diff, memory/ (manifest.json + files/), discarded/, home/, aborted.patch
