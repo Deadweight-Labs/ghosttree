@@ -338,6 +338,12 @@ func (e *Engine) execute(ctx context.Context, run store.WorkflowRun, ev store.Wo
 			out = store.WorkflowRunOutcome{State: store.RunFailed, Reason: fmt.Sprintf("panic: %v", p), WorkflowVersion: version}
 		}
 	}()
+	// A run that was queued before the month's budget of its workflow ran out,
+	// or one started by hand after, does not start (REQ-881, AC-881.8).
+	if c := e.Store.WorkflowMonthCap(run.OrgID, run.Project, run.Workflow); c.Used {
+		return store.WorkflowRunOutcome{State: store.RunBudget, Reason: store.AICapWorkflow,
+			Result: fmt.Sprintf("monthly budget of the workflow used up: %.2f of %.2f USD spent this month", c.Spent, c.Limit)}
+	}
 	block, version, err := e.Resolver.Resolve(ctx, run)
 	if errors.Is(err, ErrUnknownWorkflow) {
 		return store.WorkflowRunOutcome{State: store.RunSkipped, Reason: "unknown_workflow"}

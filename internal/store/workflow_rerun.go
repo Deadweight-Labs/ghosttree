@@ -64,8 +64,8 @@ func (s *Store) RerunWorkflowRun(actorPrincipal string, id int64) (WorkflowRun, 
 		}
 		var started int
 		hourAgo := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM workflow_runs WHERE trigger_id=? AND created_at>? AND reason NOT IN (?,?,?)`,
-			old.TriggerID, hourAgo, SkipChain, SkipChainDepth, SkipRate).Scan(&started); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM workflow_runs WHERE trigger_id=? AND created_at>? AND reason NOT IN (?,?,?,?)`,
+			old.TriggerID, hourAgo, SkipChain, SkipChainDepth, SkipRate, SkipRelease).Scan(&started); err != nil {
 			return WorkflowRun{}, err
 		}
 		if started >= WorkflowTriggerHourlyCap {
