@@ -115,7 +115,7 @@ Ein gemergter PR ist Kandidat, wenn alle Punkte gelten (Konstanten in `replay/co
 8. sein Diff ist nicht schon der eines früheren Kandidaten (gleiche Patch-ID: dieselbe Änderung auf zwei Linien, zum Beispiel
    per Cherry-Pick oder in einem Sammel-Repo mit übernommener Historie).
 
-Testpfade sind `_test.go`, `*.test.*`, `*.spec.*` und alles unter `testdata/`, `__tests__/`, `e2e/`, `features/`. `base_sha` ist der erste
+Testpfade sind `_test.go`, `*.{test,spec}.{js,ts,jsx,tsx,mjs,cjs,mts,cts,...}` (die Include-Regel von vitest), `*.snap` und alles unter `testdata/`, `__tests__/`, `__snapshots__/`, `e2e/`, `features/`. `base_sha` ist der erste
 Elternteil des Merge-Commits, der Diff der Aufgabe immer `git diff base_sha merge_sha`. Jede Zeile nennt Repo, PR, `merge_sha`,
 `base_sha`, `merged_at`, Position in der Historie, Pfade, Testdateien und Größe. Die Texte der PRs (Rohstoff für die spätere
 Entschärfung) liegen in `texts/`.
@@ -231,13 +231,70 @@ Läufe, deren Ergebnis sich durch die Lockerung nicht ändern kann, übernimmt e
 Wissensabhängig ist eine Aufgabe, wenn ihr Diff ein Verzeichnis berührt, das ein früherer Kandidat der Kette berührt hat
 (Verzeichnis = unmittelbares Verzeichnis einer geänderten Nicht-Test-Datei; Kette = Aufgaben der Klassen I und II mit
 bestandenem Fail-to-Pass, in Historienreihenfolge), sonst lokal. **Offen:** der zweite Teil der Regel (Review-Kommentare, die
-auf eine Konvention verweisen) und die Entschärfung des Aufgabentexts durch ein Modell mit fester Rubrik; das Feld `rubrik`
-steht auf `offen`, `task_text_state` auf `roh`.
+auf eine Konvention verweisen); das Feld `rubrik` der Schicht steht auf `offen`. Der Aufgabentext ist `roh`, bis `replay prompts`
+ihn entschärft hat (Abschnitt 6).
 
 ### 5. Aufgaben (`tasks.<v>.jsonl`, `report.<v>.json`)
 
 Eine Zeile je Aufgabe der Kette: Repo, PR, `base`, `merge`, Position, Klasse, Schicht, Hash von Aufgabentext und Vertrag,
-Zahl der Fail-to-Pass-Tests. `report.json` zählt je Klasse und Schicht und nennt die Gründe der Klasse III.
+Zahl der Fail-to-Pass-Tests. `report.json` zählt je Klasse und Schicht und nennt die Gründe der Klasse III. Hat die Aufgabe einen
+entschärften Text (Abschnitt 6) und, bei Klasse II, einen Vertrag, trägt die Zeile zusätzlich die Felder des Runners (`klasse`,
+`schicht`, `prompt_file`, `prompt_hash`, `contract_file`, `rubrik_sha256`, `prompt_text_sha256`, `prompt_model`, `hidden_sha256`): dieselbe
+Datei lädt dann `load_tasks`, und `python -m replay.cli real --grader repo` nimmt sie.
+
+### 6. Entschärfte Aufgabentexte (`prompts/`, `rubrik/aufgabentext-v1.md`)
+
+`python -m replay prompts --repo <besitzer>/<name>` (dieselben Schalter wie bei `tasks`) macht aus Titel und Text des PRs (`texts/`, über `gh`
+geholt) einen Auftrag, der beschreibt, was gewünscht ist, ohne Lösungsweg, Dateinamen der Lösung, Code oder Testnamen. Die Rubrik liegt
+versioniert im Repo (`replay/rubrik/aufgabentext-v1.md`, generisch, ohne Inhalte der Zielrepos); ihr Hash steht in jedem Protokoll. Ein
+Modell (Standard `claude-sonnet-5-5`) schreibt den Text über den Bench-Proxy (`http://127.0.0.1:18320/v1/messages`, Platzhalter-Schlüssel;
+nie ein Sitzungs-Token), höchstens zwei Anfragen gleichzeitig, Wiederholung bei 429, 529, 5xx und Netzfehlern. Je PR entstehen
+privat `prompts/pr<N>.txt` und `prompts/pr<N>.json` (alle Varianten teilen sie). Danach prüft der Code mechanisch auf Codeblöcke, Pfade und
+Dateinamen der geänderten Nicht-Test-Dateien und Namen der Fail-to-Pass-Tests; bei einem Treffer fragt er bis zu zweimal neu, mit dem
+Befund im Auftrag. Bleibt ein Befund, steht `markiert` im Protokoll und `tasks` nimmt den Text nicht auf. Ändert sich die Rubrik, passt der
+Hash nicht mehr und der Text wird neu erzeugt. Bei Klasse II hängt der Vertrag wie im Schema separat an (`Task.agent_text`). Grenze: Was der
+PR-Text nicht sagt (zum Beispiel eine Route, die nur im Code steht), steht auch nicht im Auftrag; der Text ist dann knapper, als es die
+Tests verlangen.
+
+### 7. Verdeckte Tests je Aufgabe (`hidden/<v>/pr<N>/`)
+
+`python -m replay hidden --repo ...` legt je Aufgabe der Kette privat ab, was der Bewerter braucht: `manifest.json` (Sprache, Klasse, Testdateien,
+Testdateien, die der PR löscht, Fail-to-Pass-Tests, `must_pass`, Läufe je Modul bzw. Testdateien) und `files/` mit den Testdateien des PRs im
+Stand des Merge-Commits. `must_pass` ist die Regressionsmenge: alle Tests, die im Merge-Stand im Umfang bestehen (Go: die Pakete der Tests des PRs
+und ihre Eigentümer wie in `f2p`; TypeScript: die ganze vitest-Suite des Projekts ohne Ende-zu-Ende-Tests), gemessen im selben Container-Rahmen wie
+die Bewertung. Die Agenten-Sandbox kennt das Verzeichnis nicht (R5). Ein Merge-Lauf, in dem ein Fail-to-Pass-Test scheitert, wird einmal wiederholt
+(lastabhängige Tests). Große Go-Suiten füllen das `/tmp` des Containers (tmpfs, 2 GB: „database or disk is full“, je nach Takt mal 200, mal 700
+scheiternde Tests); `--tmp-in-work` legt `TMPDIR` der Tests in den Arbeitsbaum (`go.env` im Manifest, der Bewerter übernimmt es).
+
+### 8. Bewerter für die Zielrepos (`replay/repograder.py`)
+
+`RepoGrader.grade(task, patch)` (und `grade_detail` mit Grund und Zahlen) ersetzt den Bewerter des Übungsrepos. Ablauf: Der Patch wird als Text geprüft
+und zerlegt (`replay/patchcheck.py`: Symlinks, Modi außer 100644/100755, Binärpatches, Pfade außerhalb des Baums oder unter `.git`, Köpfe, die nicht
+zu `---`/`+++`/`rename` passen, beschädigte Hunks lehnen ihn ab). Blöcke, die eine Testdatei berühren, fallen weg. Der Baum entsteht frisch aus dem Spiegel
+auf `base_k` (nie aus dem Agentenbaum; Symlinks im Baum werden beim Auslegen nicht gefolgt), die Testdateien, die der PR löscht, entfallen, die
+verdeckten Testdateien kommen darüber. `git apply` und die Tests laufen in Containern ohne Netz (`ContainerSandbox`, höchstens vier gleichzeitig,
+Go-Build-Cache je Platz getrennt von dem der Pipeline), Tests wie in `f2p`/`tsf2p`.
+
+| Ausgang | Bedeutung |
+|---|---|
+| `gelöst` | alle Fail-to-Pass-Tests und alle Tests von `must_pass` bestehen |
+| `gescheitert` | Patch abgelehnt oder nicht anwendbar, Lösung baut nicht, ein Test fehlt oder scheitert, Zeitgrenze; auch ein Patch ohne Änderung außerhalb der Tests |
+| `vertragsbruch` | nur Klasse II: der Patch ändert Nicht-Testdateien, die Lösung baut (Go: `go build` der Pakete), aber die verdeckten Tests bauen nicht dagegen (TypeScript: Importfehler wie fehlendes Modul, kein Syntaxfehler) |
+| `infrastruktur` | verdeckte Tests oder `node_modules` fehlen, Docker- oder Isolationsfehler; wird wiederholt, zählt nie als gescheitert |
+
+Der Runner schreibt je Bewertung `grading.json` (Grund, Zahlen, Beispiele fehlender Tests, Ausgabe) in den Lauf und `grading.reason` samt Zahlen in
+`meta.json`. Grenze: Code des Agenten läuft in den Testprozessen und könnte deren Bericht beeinflussen (vitest schreibt ihn in den Baum); der Prozess ist eingesperrt und kennt keine
+verdeckten Tests außerhalb seines Containers. Ein fehlender benannter Export lädt in TypeScript trotzdem (nur `undefined`) und ergibt `gescheitert`, nie `vertragsbruch`.
+
+### 9. Kalibrierlauf (`python -m replay calibrate`)
+
+Der Aufgabensatz des Benchmarks ist „relaxed“ ohne das Repo dieses Projekts (öffentlich, mögliches Trainingsleck, würde den ghosttree-Arm
+verzerren). Kalibriert und gewertet werden die Zielrepos der Familie, TypeScript und Alt-Linien eingeschlossen; für das eigene Repo bleibt
+der Lauf möglich, gehört aber nicht zum Satz.
+
+Je Aufgabe zwei Bewertungen ohne Modell: der Referenzpatch (echter PR-Diff `base..merge` ohne Testdateien, nur Textblöcke; Blöcke mit Binärdaten, Symlinks
+oder Untermodulen entfallen und stehen im Befund) muss `gelöst` ergeben, ein leerer Patch `gescheitert`. Der Bericht (`calibration.<v>.jsonl` und `.summary.json`,
+privat) nennt je Abweichung den Grund. Mit `nice -n 10` und höchstens vier Containern.
 
 ## Voraussetzungen
 
@@ -446,6 +503,7 @@ Eine Zeile je Aufgabe, ein JSON-Objekt (`replay/schema.py`, `load_tasks`):
 | `contract` oder `contract_file` | bei Klasse II | Schnittstellenvertrag; wird an den Aufgabentext gehängt |
 | `prompt_hash` | nein | sha256 über den Text, den der Agent bekommt (`Task.agent_text()`: Auftrag, bei Klasse II mit Vertrag); stimmt er nicht, bricht das Laden ab |
 | `files` | nein | Dateiliste des echten PRs für den Arm `orakel`; fehlt sie, zieht der Runner `git diff --name-only base merge` aus dem Spiegel |
+| `variant` | für `--grader repo` | Variante der Pipeline (`relaxed`, ...): `<Repo>/hidden/<variant>/pr<N>/` unter `$BENCH_PRIVATE` trägt die verdeckten Tests |
 
 Weitere Felder bleiben in `Task.extra`. Die Datei enthält Aufgabentexte und Hashes privater Repos und gehört nie ins Repo.
 
@@ -515,7 +573,7 @@ python3 -m replay.cli real --tasks /var/tmp/replay-ex/tasks.jsonl --mirror /var/
 muss es nennen. `--price` (USD je Million Token: Eingabe, Ausgabe, Cache lesen, Cache schreiben) füllt `cost_usd`; ohne sie bleibt es `null`
 und nur die Token stehen in `meta.json`. `--build-ctx` baut `ctx` aus diesem Checkout (`go build ./cmd/ctx`, statisch, Linux).
 `--grader exercise` bewertet nur das Übungsrepo (`replay/exercise.py`: Testdateien des echten PRs über Basis plus Patch, `go test ./...` im Container
-ohne Netz); die Bewertung der Zielrepos liefert B3. Testdateien des Agenten (`*_test.go`) sieht dieser Bewerter nicht: eine Testfunktion des Agenten mit demselben Namen wie
+ohne Netz); `--grader repo` ist der echte Bewerter der Zielrepos mit verdeckten Tests (Abschnitt 8 der Pipeline; `--hidden <Ordner>` übersteuert den Ort der verdeckten Tests). Testdateien des Agenten (`*_test.go`) sieht dieser Bewerter nicht: eine Testfunktion des Agenten mit demselben Namen wie
 eine des echten PRs in einer anderen Datei bräche sonst den Bau (`TestMerge redeclared`), obwohl die Lösung stimmt.
 
 **Erster Lauf mit echtem Modell (REQ-888).** Ohne eigenen Schlüssel über einen lokalen Weiterleiter: `BENCH_UPSTREAM_URL=http://127.0.0.1:<Port>`,

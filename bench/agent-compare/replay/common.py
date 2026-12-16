@@ -20,9 +20,11 @@ MIN_FILES = 2  # Dateien im ganzen Diff (Test und Nicht-Test)
 MAX_FILES = 30
 MAX_CONTRACT_SIGNATURES = 40  # Konzept, Abschnitt 2: mehr Signaturen heißt Klasse III
 
+# Testpfade: Go-Tests und alles, was vitest nach seinen Include-Regeln (`**/*.{test,spec}.?(c|m)[jt]s?(x)`) ausführt, dazu
+# Snapshots (`__snapshots__/`, `*.snap`), die Tests lesen und die ein Agent nicht mitbringen darf.
 TEST_PATH = re.compile(
-    r"(^|/)(testdata|__tests__|e2e|features)/|_test\.go$|\.(test|spec)\.(ts|tsx|js|jsx|mjs|cjs)$")
-TEST_CODE = re.compile(r"_test\.go$|\.(test|spec)\.(ts|tsx|js|jsx|mjs|cjs)$")
+    r"(^|/)(testdata|__tests__|__snapshots__|e2e|features)/|_test\.go$|\.(test|spec)\.[cm]?[jt]sx?$|\.snap$")
+TEST_CODE = re.compile(r"_test\.go$|\.(test|spec)\.[cm]?[jt]sx?$")
 GENERATED_PATH = re.compile(
     r"(^|/)(go\.sum|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|vendor/|node_modules/|dist/)|\.pb\.go$|_gen\.go$|\.generated\.")
 
@@ -76,7 +78,7 @@ def is_generated(path):
 def lang_of(path):
     if path.endswith(".go"):
         return "go"
-    if re.search(r"\.(ts|tsx|js|jsx|mjs|cjs)$", path):
+    if re.search(r"\.([cm]?[jt]sx?)$", path):
         return "ts"
     return "other"
 

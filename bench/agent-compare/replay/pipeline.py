@@ -8,6 +8,7 @@ from . import classify as cl
 from . import common as c
 from . import f2p as f2pmod
 from . import layer as layermod
+from . import prompts as promptsmod
 
 
 def _cands(a):
@@ -117,7 +118,7 @@ def tasks(a):
         contract = None
         if f["class"] == "II":
             contract = f.get("f2p", {}).get("contract_sha256") or f["static"].get("contract_sha256")
-        rows.append({
+        row = {
             "repo": a.repo, "pr": cd["pr"], "base": cd["base_sha"], "merge": cd["merge_sha"], "position": pos,
             "history_index": cd["position"], "class": f["class"], "layer": layers[cd["pr"]]["layer"],
             "task_text_sha256": c.sha256_text(text), "task_text_state": "roh", "layer_rule": rule,
@@ -127,7 +128,9 @@ def tasks(a):
             "f2p_tests": len(f["f2p"]["f2p"]) if "f2p" in f and "f2p" in f["f2p"] else None,
             "merged_at": cd["merged_at"],
             "lang": f["static"].get("lang", "go"),
-        })
+        }
+        row.update(runner_fields(a.repo, v, row))
+        rows.append(row)
     c.write_jsonl(c.vfile(a.repo, "tasks", v), rows)
     meta_path = out / f"f2p.{v}.meta.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
@@ -137,6 +140,100 @@ def tasks(a):
     report["schichtregel"] = rule
     c.vfile(a.repo, "report", v, "json").write_text(json.dumps(report, indent=1, ensure_ascii=False))
     c.log(format_report(report))
+
+
+def runner_fields(repo, v, row):
+    """Felder, mit denen dieselbe Zeile für `load_tasks` und den Runner taugt: klasse/schicht, bei vorhandenem entschärftem Text
+    `prompt_file` (relativ zur Datei) samt Hashes, bei Klasse II `contract_file`; `hidden_sha256` bindet die verdeckten Tests."""
+    from .schema import Task
+    out_dir = c.repo_dir(repo)
+    fields = {"klasse": row["class"], "schicht": row["layer"]}
+    man = out_dir / "hidden" / v / f"pr{row['pr']}" / "manifest.json"
+    if man.is_file():
+        fields["hidden_sha256"] = c.sha256_text(man.read_text())
+    meta_f, txt_f = out_dir / "prompts" / f"pr{row['pr']}.json", out_dir / "prompts" / f"pr{row['pr']}.txt"
+    if not (meta_f.is_file() and txt_f.is_file()):
+        return fields
+    meta, text = json.loads(meta_f.read_text()), txt_f.read_text()
+    if meta.get("state") != "entschärft" or meta.get("rubrik_sha256") != promptsmod.rubrik_sha() or meta.get("text_sha256") != c.sha256_text(text):
+        return fields
+    contract = ""
+    if row["class"] == "II":
+        cf = out_dir / "contracts" / v / f"pr{row['pr']}.md"
+        if not cf.is_file():
+            return fields
+        contract = cf.read_text()
+        fields["contract_file"] = f"contracts/{v}/pr{row['pr']}.md"
+    task = Task(repo=row["repo"], pr=row["pr"], base=row["base"], merge=row["merge"], position=row["position"], klasse=row["class"],
+                schicht=row["layer"], prompt=text, contract=contract)
+    fields.update(prompt_file=f"prompts/pr{row['pr']}.txt", prompt_hash=task.text_hash(), rubrik_sha256=meta["rubrik_sha256"],
+                  prompt_text_sha256=meta["text_sha256"], prompt_model=meta["model"], task_text_state="entschärft",
+                  task_text_sha256=meta["text_sha256"])
+    return fields
+
+
+def _final_chain(a):
+    v = variant_of(a)
+    chain = _chain(a.repo, v)
+    if getattr(a, "only", None):
+        chain = [x for x in chain if x["pr"] in set(a.only)]
+    if getattr(a, "limit", 0):
+        chain = chain[: a.limit]
+    return v, chain, _final(a.repo, v)
+
+
+def hidden(a):
+    """Schritt `hidden`: verdeckte Tests je Aufgabe privat ablegen (replay/hidden.py)."""
+    from . import hidden as hidmod
+    v, chain, final = _final_chain(a)
+    classified = {r["pr"]: r for r in c.read_jsonl(c.vfile(a.repo, "classified", v))}
+    f2p_rows = {r["pr"]: r for r in c.read_jsonl(c.vfile(a.repo, "f2p", v))}
+    res = hidmod.run(a.repo, v, chain, classified, f2p_rows, jobs=a.jobs,
+                     siblings=dict(x.split("=", 1) for x in getattr(a, "sibling", None) or []),
+                     tmp_in_work=getattr(a, "tmp_in_work", False))
+    rep = {str(pr): (r if isinstance(r, str) else "ok") for pr, r in res.items()}
+    (c.repo_dir(a.repo) / "hidden" / v).mkdir(parents=True, exist_ok=True)
+    prev = c.repo_dir(a.repo) / "hidden" / v / "report.json"
+    if getattr(a, "only", None) and prev.is_file():  # Teilmenge: die übrigen Ergebnisse bleiben stehen
+        rep = {**json.loads(prev.read_text()), **rep}
+    (c.repo_dir(a.repo) / "hidden" / v / "report.json").write_text(json.dumps(rep, indent=1, ensure_ascii=False))
+    bad = {pr: r for pr, r in rep.items() if r != "ok"}
+    c.log(f"{a.repo} [{v}]: verdeckte Tests {len(rep) - len(bad)}/{len(rep)} ok" + (f"; Fehler: {bad}" if bad else ""))
+
+
+def prompts(a):
+    """Schritt `prompts`: entschärfte Aufgabentexte über den Bench-Proxy (replay/prompts.py)."""
+    v, chain, final = _final_chain(a)
+    classes = {pr: f["class"] for pr, f in final.items()}
+    f2p = {pr: f.get("f2p", {}).get("f2p", []) for pr, f in final.items()}
+    kw = {}
+    if getattr(a, "model", None):
+        kw["model"] = a.model
+    if getattr(a, "proxy_url", None):
+        kw["url"] = a.proxy_url
+    recs = promptsmod.run(a.repo, chain, classes, f2p, **kw)
+    tot = promptsmod.totals(recs.values())
+    states = Counter(r["state"] for r in recs.values())
+    (c.repo_dir(a.repo) / "prompts").mkdir(parents=True, exist_ok=True)
+    (c.repo_dir(a.repo) / "prompts" / f"report.{v}.json").write_text(json.dumps(
+        {"zustand": dict(states), "verbrauch_neu": tot, "markiert": {str(k): r.get("befund") for k, r in recs.items() if r["state"] != "entschärft"}},
+        indent=1, ensure_ascii=False))
+    c.log(f"{a.repo} [{v}]: Texte {dict(states)}; neu erzeugt: {tot}")
+
+
+def calibrate(a):
+    """Schritt `calibrate`: Referenzpatch gelöst, leerer Patch gescheitert (replay/calibrate.py)."""
+    from . import calibrate as cal
+    from .repograder import RepoGrader
+    v = variant_of(a)
+    rows = c.read_jsonl(c.vfile(a.repo, "tasks", v))
+    if getattr(a, "only", None):
+        rows = [r for r in rows if r["pr"] in set(a.only)]
+    if getattr(a, "limit", 0):
+        rows = rows[: a.limit]
+    summary = cal.run(a.repo, v, cal.tasks_from_rows(rows, v), RepoGrader(), jobs=a.jobs, redo=getattr(a, "redo", False))
+    c.log(f"{a.repo} [{v}]: Referenz gelöst {summary['referenz_geloest']}/{summary['aufgaben']}, leer gescheitert "
+          f"{summary['leer_gescheitert']}/{summary['aufgaben']}, Abweichungen {summary['abweichungen']}")
 
 
 def count_report(repo, cands, final, rows, variant="strict", meta=None):
@@ -167,7 +264,9 @@ def count_report(repo, cands, final, rows, variant="strict", meta=None):
         "gründe_klasse_iii": dict(reasons),
         "ziel_aufgaben_klasse_i_ii": 90,
         "ziel_erreicht": len(rows) >= 90,
-        "offen": ["Rubrik (Review-Kommentare) für die Schicht", "Entschärfung des Aufgabentexts durch ein Modell"],
+        "offen": ["Rubrik (Review-Kommentare) für die Schicht"]
+                 + (["Entschärfung des Aufgabentexts durch ein Modell (`replay prompts`, danach `tasks` noch einmal)"]
+                    if any(r.get("task_text_state") != "entschärft" for r in rows) else []),
     }
     n, tot = meta.get("geprüft"), meta.get("kandidaten_i_ii")
     if meta.get("sample") and n and tot and n < tot:
