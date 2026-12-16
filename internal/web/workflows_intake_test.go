@@ -59,6 +59,30 @@ func intakeChunks(turns []intakeTurn) []store.Chunk {
 	return chunks
 }
 
+// intakeChunksOfPR is the fixture as a session whose turns worked on a pull
+// request (REQ-881): each fixture line i is line 2i, and after every message a
+// person typed the agent looks at the pull request (line 2i+1); in the first
+// turn it also starts work on the issue req.
+func intakeChunksOfPR(turns []intakeTurn, pr, req int64) []store.Chunk {
+	var chunks []store.Chunk
+	first := true
+	for i, c := range intakeChunks(turns) {
+		c.Seq = 2 * i
+		chunks = append(chunks, c)
+		if k := turns[i].Kind; !strings.HasPrefix(k, "typed") && k != "citation" {
+			continue
+		}
+		calls := []any{map[string]any{"type": "tool_use", "id": fmt.Sprint("t", i), "name": "Bash", "input": map[string]any{"command": fmt.Sprintf("gh pr view %d", pr)}}}
+		if first && req > 0 {
+			calls = append(calls, map[string]any{"type": "tool_use", "id": fmt.Sprint("g", i), "name": "mcp__ghosttree__request", "input": map[string]any{"action": "start_work", "request_id": req}})
+		}
+		first = false
+		raw := jsonText(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": calls}})
+		chunks = append(chunks, store.Chunk{Seq: 2*i + 1, Role: "assistant", Raw: raw})
+	}
+	return chunks
+}
+
 // intakeAnswer is the recorded answer with the placeholders of the run filled in.
 func intakeAnswer(t *testing.T, session string, req, ideaID, painID int64) string {
 	t.Helper()
@@ -91,7 +115,7 @@ func newIntakeWorld(t *testing.T, e e3Env, pr int64, turns []intakeTurn) intakeW
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.St.AppendChunks(sid, intakeChunks(turns)); err != nil {
+	if err := e.St.AppendChunks(sid, intakeChunksOfPR(turns, pr, d.Request.ID)); err != nil {
 		t.Fatal(err)
 	}
 	pa := e.St.Access(store.Principal{ID: "person:1", Label: "alice"})
@@ -117,7 +141,7 @@ func newIntakeWorld(t *testing.T, e e3Env, pr int64, turns []intakeTurn) intakeW
 	}
 	w.session, _ = e.St.SessionByID(sid)
 	e.merge(t, pr, "feat: intake", "Liest die Sessions.", store.PullCommit{SHA: w.sha, Title: "feat: intake", CommittedAt: "2026-11-17T09:10:00Z"})
-	if _, err := e.St.RecordSessionGitEvents(1, "", []store.SessionGitEvent{{Harness: "claude-code", SessionExternalID: w.session.ExternalID, Seq: 4, Kind: store.GitEventCommit, Op: "commit",
+	if _, err := e.St.RecordSessionGitEvents(1, "", []store.SessionGitEvent{{Harness: "claude-code", SessionExternalID: w.session.ExternalID, Seq: 8, Kind: store.GitEventCommit, Op: "commit",
 		StartedAt: "2026-11-17T09:10:00Z", EndedAt: "2026-11-17T09:10:01Z", OK: true, Branch: fmt.Sprintf("feat/e3-%d", pr), SHAs: []string{w.sha}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -173,16 +197,21 @@ func TestIntakeJudgesEveryTypedWishOfAnAnonymisedSession(t *testing.T) {
 			t.Errorf("text that nobody typed reached the wishes: %q", mustNot)
 		}
 	}
-	// The agent's own records and its answers are separate inputs: context, never wishes.
-	writes := intakeInput(prompt, "pr.sessions.writes")
-	if !strings.Contains(writes, fmt.Sprintf("IDEA-%d Kennzahlen", w.ideaID)) || !strings.Contains(writes, fmt.Sprintf("PAIN-%d Profil", w.painID)) {
-		t.Errorf("what the session recorded: %q", writes)
+	// What the session recorded in these turns and the issue they worked on are
+	// the candidates a wish is compared with (REQ-881, AC-881.4); the agent's
+	// answer before a message is a separate input: context, never a wish.
+	related := intakeInput(prompt, workflow.WishesRelatedInput)
+	if !strings.Contains(related, fmt.Sprintf("IDEA-%d Kennzahlen", w.ideaID)) || !strings.Contains(related, fmt.Sprintf("PAIN-%d Profil", w.painID)) {
+		t.Errorf("what the session recorded: %q", related)
 	}
 	if !strings.Contains(intakeInput(prompt, "pr.sessions.assistant"), "Ich schlage vor, den Tracker komplett neu zu schreiben") {
-		t.Error("the answers of the agent are missing as context")
+		t.Error("the answer of the agent before a message is missing as context")
 	}
-	if crit := intakeInput(prompt, "requests.criteria"); !strings.Contains(crit, fmt.Sprintf("AC-%d.2 [open] Jede Anfrage", w.req)) {
-		t.Errorf("open issues with criteria: %q", crit)
+	if !strings.Contains(related, fmt.Sprintf("AC-%d.2 [open] Jede Anfrage", w.req)) {
+		t.Errorf("the issue the turns worked on, with its criteria: %q", related)
+	}
+	if intakeInput(prompt, "requests.criteria") != "" || intakeInput(prompt, "pr.sessions.writes") != "" {
+		t.Error("the intake still reads every open criterion or every write of the session")
 	}
 
 	run := e.lastRunOf(t, "wuensche-im-pr")

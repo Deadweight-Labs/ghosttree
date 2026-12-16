@@ -250,6 +250,7 @@ var wfReasonKeys = map[string]string{
 	"interrupted":         "wf.reason.interrupted",
 	"timeout":             "wf.reason.timeout",
 	store.SkipRate:        "wf.reason.rate_limit",
+	store.SkipRelease:     "wf.reason.release_promotion",
 	store.AICapRun:        "wf.reason.cap.run",
 	store.AICapWorkflow:   "wf.reason.cap.workflow",
 	store.AICapOwner:      "wf.reason.cap.owner",

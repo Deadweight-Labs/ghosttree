@@ -77,6 +77,7 @@ func init() {
 		{"wf.in.pr.sessions.writes", "What the agents recorded", "Was die Agenten erfasst haben"},
 		{"wf.in.pr.sessions.assistant", "Answers of the agents", "Antworten der Agenten"},
 		{"wf.in.requests.criteria", "Open issues with criteria", "Offene Issues mit Kriterien"},
+		{"wf.in.wishes.related", "Issues, ideas and pains the search finds for each wish", "Issues, Ideen und Pains, die die Suche zu jedem Wunsch findet"},
 		{"wf.in.knowledge.related", "Related knowledge", "Verwandtes Wissen"},
 		{"wf.in.requests.open", "Open issues", "Offene Issues"},
 		{"wf.in.idea.text", "Text of the idea", "Text der Idee"},

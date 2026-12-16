@@ -753,10 +753,14 @@ func (s *Store) DispatchWorkflowEvents(limit int) (WorkflowDispatchReport, error
 			}
 			depth, skip := chainVerdict(t, ev)
 			if skip == "" {
+				// A release promotion or back-merge starts only the chronicle.
+				skip = releaseSkipFor(workflowUsesTx(tx, t.Project, t.Workflow), ev)
+			}
+			if skip == "" {
 				// Runs the guards stopped did not run; only the others count.
 				var started int
-				if err := tx.QueryRow(`SELECT COUNT(*) FROM workflow_runs WHERE trigger_id=? AND created_at>? AND reason NOT IN (?,?,?)`,
-					t.ID, hourAgo, SkipChain, SkipChainDepth, SkipRate).Scan(&started); err != nil {
+				if err := tx.QueryRow(`SELECT COUNT(*) FROM workflow_runs WHERE trigger_id=? AND created_at>? AND reason NOT IN (?,?,?,?)`,
+					t.ID, hourAgo, SkipChain, SkipChainDepth, SkipRate, SkipRelease).Scan(&started); err != nil {
 					return rep, err
 				}
 				if started >= WorkflowTriggerHourlyCap {
@@ -764,8 +768,14 @@ func (s *Store) DispatchWorkflowEvents(limit int) (WorkflowDispatchReport, error
 				}
 			}
 			state, finished := RunQueued, ""
-			if skip != "" {
+			switch {
+			case skip != "":
 				state, finished = RunSkipped, ts
+			case workflowMonthCapOf(tx, ev.OrgID, ev.Project, t.Workflow).Used:
+				// The month's budget of the workflow is gone: no run, so that the
+				// run list says so (state budget) instead of a run that fails at
+				// its first model call (REQ-881, AC-881.8).
+				state, finished, skip = RunBudget, ts, AICapWorkflow
 			}
 			res, err := tx.Exec(`INSERT INTO workflow_runs(org_id,project,workflow,trigger_id,event_id,chain_depth,state,reason,created_at,finished_at)
 				VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id,workflow) DO NOTHING`,

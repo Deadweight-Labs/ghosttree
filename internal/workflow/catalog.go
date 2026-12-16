@@ -83,7 +83,7 @@ var Inputs = []InputSpec{
 	{Name: "pr.knowledge", Events: prEvents, Summary: "the knowledge entries written on its commits", Assembled: true},
 	{Name: "pr.sessions.user_messages", Events: prEvents, Summary: "what people typed in the sessions of its commits, nothing the agents wrote", Assembled: true},
 	{Name: "pr.sessions.writes", Events: prEvents, Summary: "what the agents recorded in those sessions: ideas, pains, issues, knowledge, met criteria", Assembled: true, Foreign: true},
-	{Name: "pr.sessions.assistant", Events: prEvents, Summary: "what the agents answered in those sessions, shortened: the context of a wish, never a wish", Assembled: true, Foreign: true},
+	{Name: "pr.sessions.assistant", Events: prEvents, Summary: "what the agent wrote just before each typed message read, shortened: the context of a wish, never a wish", Assembled: true, Foreign: true},
 	{Name: "pr.review_scope", Events: reviewEvents, Summary: "the requests the pull request touches (its package, REQ-n in its texts and commits, the work of its sessions) with their criteria as AC-<issue>.<number>", Assembled: true, Foreign: true},
 	{Name: "branch.knowledge", Events: []string{store.EventPRMerged}, Summary: "the entries that applied to the merged branch only, as far as every member reads them", Assembled: true, Foreign: true},
 	{Name: "pr.sessions.changes", Events: prEvents, Summary: "the files the agents edited and the commands they ran in those sessions: evidence of what was done, never a wish", Assembled: true, Foreign: true},
@@ -92,6 +92,7 @@ var Inputs = []InputSpec{
 	{Name: "knowledge.related", Events: prEvents, Summary: "knowledge of the project its title finds", Assembled: true},
 	{Name: "pr.package", Events: []string{store.EventPRMerged}, Summary: "the work package of the pull request with its issues, open criteria and their proofs", Assembled: true},
 	{Name: "requests.open", Summary: "the open issues of the project", Assembled: true},
+	{Name: WishesRelatedInput, Events: prEvents, Summary: "per typed message, the issues with their criteria, ideas and pains the project's search finds for it, and the issues of the package and of the turns read", Assembled: true},
 	{Name: "requests.criteria", Summary: "the open issues of the project with their criteria, as AC-<issue>.<number>", Assembled: true},
 	{Name: "idea.text", Events: ideaEvents, Summary: "title, text and summary of the idea", Assembled: true},
 	{Name: "idea.concept", Events: ideaEvents, Summary: "the concept of the idea with its requirements", Assembled: true},
@@ -207,8 +208,12 @@ func DefaultCatalog() Catalog {
 		// The intake (REQ-833): every wish a person typed is judged once, against
 		// what the session recorded itself, what is open and what the diff did.
 		{Name: IntakeName, Version: "v1", Summary: "after a merge or a push: every wish people typed in the sessions is captured, done or new, with a quote; new ones become an idea, pain, issue or criterion",
-			Events:  prEvents,
-			Inputs:  []string{"pr.sessions.user_messages", "pr.sessions.writes", "pr.sessions.assistant", "pr.sessions.changes", "pr.sessions.agents", "requests.criteria", "knowledge.related", "pr.text", "pr.commits", "pr.diff", MergeEarlierInput},
+			Events: prEvents,
+			// Only the typed messages of the turns that worked on the pull request
+			// (each with the agent's answer before it), what the search finds for
+			// them, and what the change is (REQ-881): not every open criterion of
+			// the project, not the whole session.
+			Inputs:  []string{"pr.sessions.user_messages", "pr.sessions.assistant", WishesRelatedInput, "pr.sessions.changes", "pr.text", "pr.commits", "pr.files", MergeEarlierInput},
 			Results: []string{ResultIssue, ResultIdea, ResultPain, ResultCriterion}, Model: true, Instruction: true, Run: Intake},
 		// pr-wishes is the intake under its old name: definitions that name it
 		// run unchanged, and propose only the kinds they declare.
