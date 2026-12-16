@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
-	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -61,6 +61,15 @@ type DefResolver struct {
 	// MergeBudgetUSD is what the steps of one merge may spend together
 	// (REQ-846); 0 means DefaultMergeBudgetUSD.
 	MergeBudgetUSD float64
+	// Now is the clock of the daily look at unassigned turns; nil is time.Now.
+	Now func() time.Time
+}
+
+func (r DefResolver) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
 }
 
 // NewDefResolver is the resolver of a server with the default catalogue.
@@ -116,7 +125,8 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 	// gate. A schedule of the intake looks at several open packages, each in its
 	// own pass; they share what counts against the caps of the run (used) and
 	// hand their tallies on (balances) instead of each writing its own.
-	once := func(ctx context.Context, in Input, pkg *requestdomain.Package, used map[string]int, balances *[]store.WorkflowBalance) (store.WorkflowRunOutcome, error) {
+	once := func(ctx context.Context, in Input, pass intakePass, used map[string]int, balances *[]store.WorkflowBalance) (store.WorkflowRunOutcome, error) {
+		pkg := pass.pkg
 		// The inputs of the run: what the definition declares and what the
 		// block always reads, assembled with the rights of the account the
 		// run acts for.
@@ -142,11 +152,22 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		in.Budget = callBudget(r.Store, run, &d, spentBefore, budget)
 		asm := newAssembler(r.Store, run, in.Event, r.Store.WorkflowRunActor(run), r.PRDiff)
 		asm.pkg = pkg
-		// A look at an open pull request or package reads what came after the last one.
+		asm.unassigned, asm.notBefore = pass.unassigned, pass.notBefore
+		// A look at an open pull request or package reads what came after the last
+		// one, and so does the merge (REQ-881): what a run about the same subject
+		// examined is not read again.
 		subjectKind, subjectID := checkinSubject(in.Event, pkg)
-		checkin := isIntake && subjectID != "" && (in.Event.Kind == store.EventPRPushed || in.Event.Kind == store.EventSchedule)
-		if checkin {
-			asm.seen = r.Store.WorkflowCheckinSeen(run.Project, subjectKind, subjectID)
+		if pass.unassigned {
+			subjectKind, subjectID = store.CheckinUnassigned, unassignedSubject
+		}
+		checkin := isIntake && subjectID != "" && !pass.unassigned && (in.Event.Kind == store.EventPRPushed || in.Event.Kind == store.EventSchedule)
+		remember := isIntake && subjectID != "" && !checkin
+		// A merge started by hand (a trial, a dry run against a merged pull
+		// request) reads every assigned message again: it is how a person checks
+		// what the workflow sees. What it proposes is still not proposed twice
+		// (Proposed). A check-in and the daily look always go on from the last.
+		if isIntake && subjectID != "" && (checkin || pass.unassigned || !run.Manual()) {
+			asm.seenSeq = r.Store.WorkflowSeenSeq(run.Project, subjectKind, subjectID)
 		}
 		if d.Research && spec.Research && r.Research != nil {
 			if q := researchQuery(asm); q != "" {
@@ -251,6 +272,11 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 					return cerr
 				}
 			}
+			if remember && len(asm.data.Sessions) > 0 {
+				if cerr := r.Store.RecordWorkflowSeen(run.Project, subjectKind, subjectID, seenOf(asm.data.Sessions)); cerr != nil {
+					return cerr
+				}
+			}
 			if spec.After == nil {
 				return nil
 			}
@@ -308,7 +334,7 @@ func (r DefResolver) Resolve(ctx context.Context, run store.WorkflowRun) (Block,
 		if isIntake && in.Event.Kind == store.EventSchedule {
 			return r.dailyIntake(ctx, in, run, once)
 		}
-		return once(ctx, in, nil, nil, nil)
+		return once(ctx, in, intakePass{}, nil, nil)
 	}), version, nil
 }
 
@@ -320,13 +346,10 @@ const maxDailyPackages = 5
 // the sessions' messages since the last look. A project without an open
 // package has nothing to look at, and the run is skipped without a model call.
 func (r DefResolver) dailyIntake(ctx context.Context, in Input, run store.WorkflowRun,
-	once func(context.Context, Input, *requestdomain.Package, map[string]int, *[]store.WorkflowBalance) (store.WorkflowRunOutcome, error)) (store.WorkflowRunOutcome, error) {
+	once func(context.Context, Input, intakePass, map[string]int, *[]store.WorkflowBalance) (store.WorkflowRunOutcome, error)) (store.WorkflowRunOutcome, error) {
 	pkgs, err := r.Store.OpenWorkPackages(run.Project)
 	if err != nil {
 		return store.WorkflowRunOutcome{}, err
-	}
-	if len(pkgs) == 0 {
-		return store.WorkflowRunOutcome{State: store.RunSkipped, Reason: "no_open_package"}, nil
 	}
 	if len(pkgs) > maxDailyPackages {
 		pkgs = pkgs[:maxDailyPackages]
@@ -342,7 +365,7 @@ func (r DefResolver) dailyIntake(ctx context.Context, in Input, run store.Workfl
 		ev.Data = map[string]string{"title": p.Name, "head": p.Branch, "pr": strconv.FormatInt(p.PR, 10)}
 		sub := in
 		sub.Event = ev
-		out, err := once(ctx, sub, &p, used, &balances)
+		out, err := once(ctx, sub, intakePass{pkg: &p}, used, &balances)
 		total.Inputs += out.Inputs + "\n"
 		total.Output += out.Output + "\n"
 		if out.Result != "" {
@@ -353,6 +376,26 @@ func (r DefResolver) dailyIntake(ctx context.Context, in Input, run store.Workfl
 			total.State, total.Reason = store.RunFailed, err.Error()
 			return total, err
 		}
+	}
+	// The turns that no pull request, package or issue carries are looked at
+	// once, by the project (REQ-881, AC-881.9).
+	ev := in.Event
+	ev.SubjectKind, ev.SubjectID = "project", run.Project
+	sub := in
+	sub.Event = ev
+	out, err := once(ctx, sub, intakePass{unassigned: true, notBefore: r.now().Add(-unassignedLookBack)}, used, &balances)
+	total.Inputs += out.Inputs
+	total.Output += out.Output
+	if err != nil {
+		total.Result = strings.Join(append(parts, "unassigned: "+out.Result), "; ")
+		total.State, total.Reason = store.RunFailed, err.Error()
+		return total, err
+	}
+	if len(pkgs) == 0 && strings.TrimSpace(out.Inputs) == "" {
+		return store.WorkflowRunOutcome{State: store.RunSkipped, Reason: "no_open_package_and_nothing_unassigned"}, nil
+	}
+	if out.Result != "" {
+		parts = append(parts, "unassigned: "+out.Result)
 	}
 	if len(balances) > 0 {
 		// A session that belongs to two packages has one row.

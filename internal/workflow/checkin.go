@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"strconv"
+	"time"
 
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -26,6 +27,38 @@ func checkinSubject(ev store.WorkflowEvent, pkg *requestdomain.Package) (kind, i
 	return "", ""
 }
 
+// intakePass is what one pass of the intake looks at: a merge or a push of a pull
+// request (zero), an open package of the daily look (pkg), or the turns of the
+// project's recent sessions that no pull request, package or issue carries
+// (unassigned, REQ-881, AC-881.9), active since notBefore.
+type intakePass struct {
+	pkg        *requestdomain.Package
+	unassigned bool
+	notBefore  time.Time
+}
+
+// unassignedSubject is the subject the daily look at unassigned turns keeps
+// what it read under: one per project.
+const unassignedSubject = "project"
+
+// unassignedLookBack is how far back the daily look reads a session it never
+// read before: a day and a half, so that a daily schedule that runs late loses
+// nothing and the first look after the update does not read weeks.
+const unassignedLookBack = 36 * time.Hour
+
+// seenOf is what a run examined of each session: the number and the line of the
+// last typed message it read.
+func seenOf(sessions []SessionText) []store.CheckinSeen {
+	var out []store.CheckinSeen
+	for _, s := range sessions {
+		if len(s.Messages) == 0 {
+			continue
+		}
+		out = append(out, store.CheckinSeen{Session: s.Ref, Messages: s.number(len(s.Messages) - 1), Seq: s.LastSeq})
+	}
+	return out
+}
+
 // privateOwners are the sessions that were not shared, with their owners
 // (-1 for a private session whose owner is unknown: nobody reads it).
 func privateOwners(sessions []SessionText) map[string]int64 {
@@ -46,10 +79,7 @@ func privateOwners(sessions []SessionText) map[string]int64 {
 // look: what it examined of each session, and what it found, summed per owner
 // of the private sessions so that a viewer is told only what they may read.
 func recordCheckin(st *store.Store, run store.WorkflowRun, kind, id string, data *Data) error {
-	var seen []store.CheckinSeen
-	for _, s := range data.Sessions {
-		seen = append(seen, store.CheckinSeen{Session: s.Ref, Messages: s.First + len(s.Messages)})
-	}
+	seen := seenOf(data.Sessions)
 	totals := map[int64]*store.WorkflowBalance{}
 	for _, b := range data.Balances {
 		if totals[b.Owner] == nil {

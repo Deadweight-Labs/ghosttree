@@ -15,8 +15,8 @@ import (
 
 // The requests a pull request touches (REQ-838): the ones its work package
 // carries, the ones its texts and commit messages name (REQ-n, AC-n.m), and the
-// ones the sessions of its commits worked on (request_start_work) or met a
-// criterion of. The text of the pull request and its commits come from GitHub
+// ones the sessions of its commits created, started or met a criterion of in
+// the turns that worked on the pull request (REQ-881). The text of the pull request and its commits come from GitHub
 // and may name anything, so a request counts only where the run's account may
 // read it (membersReadRequest), and only the package makes its criteria
 // mandatory.
@@ -121,30 +121,27 @@ func (a *assembler) reviewScope() []store.ReviewItem {
 	for _, id := range named {
 		add(id, scopeText, false)
 	}
-	// What the sessions of the commits worked on, as far as they are shared
-	// with the project, like every other input made from sessions.
+	// What the sessions of the pull request worked on in the turns that worked on
+	// it (REQ-881, AC-881.5): the issues a turn created, started or met a
+	// criterion of. A session that worked on many pull requests over days brings
+	// only those turns, not every issue of its days. As with every other input
+	// made from sessions, only those shared with the project count.
 	if len(pr.Sessions) > 0 {
 		if owners, err := a.st.SessionsWithOwners(pr.Sessions); err != nil {
 			a.data.ScopeErr = "sessions: " + err.Error()
 		} else {
-			var shared []int64
 			for _, id := range pr.Sessions {
-				if sess, ok := owners[id]; ok && sess.Scope.Project == a.run.Project && sharedWithProject(sess) && a.pa.CanSeeTranscript(sess) {
-					shared = append(shared, id)
-					if res, err := a.st.SessionResults(sess); err != nil {
-						a.data.ScopeErr = "session results: " + err.Error()
-					} else {
-						for _, c := range res.Criteria {
-							add(c.RequestID, scopeSession, false)
-						}
-					}
+				sess, ok := owners[id]
+				if !ok || sess.Scope.Project != a.run.Project || !sharedWithProject(sess) || !a.pa.CanSeeTranscript(sess) {
+					continue
 				}
-			}
-			if worked, err := a.st.RequestsWorkedBy(shared); err != nil {
-				a.data.ScopeErr = "work of the sessions: " + err.Error()
-			} else {
-				for _, id := range worked {
-					add(id, scopeSession, false)
+				var worked []int64
+				for _, t := range a.turnsWith(a.turnsOf(sess)) {
+					worked = append(worked, t.Requests()...)
+				}
+				sort.Slice(worked, func(i, j int) bool { return worked[i] < worked[j] })
+				for _, req := range worked {
+					add(req, scopeSession, false)
 				}
 			}
 		}

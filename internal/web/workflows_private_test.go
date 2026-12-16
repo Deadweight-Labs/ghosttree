@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
@@ -25,7 +26,7 @@ func wishSession(t *testing.T, e e3Env, account int64, ext, sha string, pr int64
 	if err != nil {
 		t.Fatal(err)
 	}
-	appendTurns(t, e, id, 0, turns...)
+	appendTurns(t, e, id, pr, 0, turns...)
 	if shared {
 		pa := e.St.Access(store.Principal{ID: fmt.Sprintf("person:%d", account), Label: "x"})
 		if err := e.St.SetSessionVisibility(id, pa, store.VisProject); err != nil {
@@ -40,13 +41,18 @@ func wishSession(t *testing.T, e e3Env, account int64, ext, sha string, pr int64
 	return s
 }
 
-func appendTurns(t *testing.T, e e3Env, id int64, from int, turns ...string) {
+// appendTurns adds typed turns after the first from ones; in each the agent
+// looks at the pull request, so that it is a turn of it (REQ-881). Turn k is
+// line 2k+1, its look line 2k+2.
+func appendTurns(t *testing.T, e e3Env, id, pr int64, from int, turns ...string) {
 	t.Helper()
 	var chunks []store.Chunk
 	for i, text := range turns {
-		seq := from + i + 1
+		seq := 2*(from+i) + 1
 		raw := jsonText(map[string]any{"type": "user", "uuid": fmt.Sprint("w", id, "-", seq), "timestamp": "2026-11-17T09:00:00Z", "message": map[string]any{"role": "user", "content": text}})
 		chunks = append(chunks, store.Chunk{Seq: seq, Role: "user", Text: text, Raw: raw})
+		look := jsonText(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "tool_use", "id": fmt.Sprint("t", seq), "name": "Bash", "input": map[string]any{"command": fmt.Sprintf("gh pr view %d", pr)}}}}})
+		chunks = append(chunks, store.Chunk{Seq: seq + 1, Role: "assistant", Raw: look})
 	}
 	if err := e.St.AppendChunks(id, chunks); err != nil {
 		t.Fatal(err)
@@ -205,7 +211,7 @@ func TestACheckinReadsOnlyNewMessagesCarriesOneNoteAndProposesNothingTwice(t *te
 		t.Fatalf("first check-in: %+v", got)
 	}
 	// Two new typed turns arrive; the next push is a check-in on them alone.
-	appendTurns(t, e, s.ID, 2, "Dazu eine Sortierung nach Datum im Reiter.")
+	appendTurns(t, e, s.ID, 52, 2, "Dazu eine Sortierung nach Datum im Reiter.")
 	second := start()
 	if len(prompts) != 2 {
 		t.Fatalf("model calls: %d", len(prompts))
@@ -238,8 +244,8 @@ func TestACheckinReadsOnlyNewMessagesCarriesOneNoteAndProposesNothingTwice(t *te
 	}
 }
 
-// AC-833.8: the daily look needs an open package, reads what is new in each and
-// calls no model otherwise.
+// AC-833.8, AC-881.9: the daily look reads what is new in each open package and
+// in the turns no pull request carries, and calls no model when there is nothing.
 func TestTheDailyLookNeedsAnOpenPackage(t *testing.T) {
 	e := e3Web(t)
 	e.fromTemplate(t, "wunsch-taeglich")
@@ -261,7 +267,7 @@ func TestTheDailyLookNeedsAnOpenPackage(t *testing.T) {
 		}
 		return got
 	}
-	if run := daily(); run.State != store.RunSkipped || run.Reason != "no_open_package" || calls != 0 {
+	if run := daily(); run.State != store.RunSkipped || run.Reason != "no_open_package_and_nothing_unassigned" || calls != 0 {
 		t.Fatalf("without an open package: %+v, %d calls", run, calls)
 	}
 
@@ -285,6 +291,64 @@ func TestTheDailyLookNeedsAnOpenPackage(t *testing.T) {
 	}
 	if c, ok := e.St.WorkflowCheckinOf(shellProject, store.CheckinPR, "53", 1); !ok || c.Checkins != 1 || c.New != 1 {
 		t.Fatalf("the note of the package's pull request: %+v %v", c, ok)
+	}
+}
+
+// AC-881.9: a message typed in a turn that no pull request, package or issue
+// carries is judged by the project's daily look, exactly once; turns of a pull
+// request are left to its own runs.
+func TestTheDailyLookJudgesUnassignedMessagesExactlyOnce(t *testing.T) {
+	e := e3Web(t)
+	e.fromTemplate(t, "wunsch-taeglich")
+	id, err := e.St.UpsertSession(store.Session{Harness: "claude-code", ExternalID: "alice-loose", AccountID: 1, Scope: scope.Axes{Project: shellProject}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	typed := func(seq int, at time.Time, text string) store.Chunk {
+		return store.Chunk{Seq: seq, Role: "user", Text: text, Raw: jsonText(map[string]any{"type": "user", "uuid": fmt.Sprint("l", seq), "timestamp": at.Format(time.RFC3339), "message": map[string]any{"role": "user", "content": text}})}
+	}
+	look := store.Chunk{Seq: 2, Role: "assistant", Raw: jsonText(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "tool_use", "id": "t2", "name": "Bash", "input": map[string]any{"command": "gh pr view 99"}}}}})}
+	if err := e.St.AppendChunks(id, []store.Chunk{
+		typed(1, now.Add(-2*time.Hour), "Im PR bitte noch die Tests ergänzen."), look,
+		typed(3, now.Add(-time.Hour), "Eigentlich hätte ich gern eine Suche über alle Läufe."),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.St.SetSessionVisibility(id, e.St.Access(store.Principal{ID: "person:1", Label: "alice"}), store.VisProject); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := e.St.SessionByID(id)
+	var prompts []string
+	e.provider.answer = func(system, user string) string {
+		prompts = append(prompts, user)
+		return jsonText(map[string]any{"wishes": []map[string]any{newIdeaWish(s.PublicID, "eine Suche über alle Läufe", "Suche über alle Läufe")}})
+	}
+	daily := func() store.WorkflowRun {
+		run, err := e.St.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: shellProject, Workflow: "wunsch-taeglich"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.tick(t)
+		got, _, err := e.St.WorkflowRunByID(run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	run := daily()
+	if run.State != store.RunDone || len(prompts) != 1 {
+		t.Fatalf("first daily look: %+v, %d calls", run, len(prompts))
+	}
+	got := intakeInput(prompts[0], "pr.sessions.user_messages")
+	if !strings.Contains(got, "[2] Eigentlich hätte ich gern eine Suche") || strings.Contains(got, "Tests ergänzen") {
+		t.Fatalf("the daily look read: %q", got)
+	}
+	if res := e.resultsOf(t, run); countResults(res, "idea", store.ResultProposed) != 1 {
+		t.Fatalf("results: %+v", res)
+	}
+	if run := daily(); len(prompts) != 1 || run.State != store.RunSkipped {
+		t.Fatalf("the message was judged twice: %+v, %d calls", run, len(prompts))
 	}
 }
 

@@ -189,6 +189,7 @@ var wfInputTexts = []string{
 	"wf.in.pr.sessions.agents",
 	"wf.in.pr.package",
 	"wf.in.requests.criteria",
+	"wf.in.wishes.related",
 	"wf.in.branch.knowledge",
 	"wf.in.knowledge.related",
 	"wf.in.requests.open",

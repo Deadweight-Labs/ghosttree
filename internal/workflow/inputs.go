@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -16,7 +15,6 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/idea"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
-	"github.com/Deadweight-Labs/ghosttree/internal/sessiondistill"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -102,8 +100,19 @@ type SessionText struct {
 	Owner   int64
 	Private bool
 	// First is how many typed messages an earlier check-in already examined;
-	// Messages holds the ones after them, numbered from First+1.
-	First int
+	// Messages holds the ones after them, numbered from First+1, unless Numbers
+	// holds the number of each message in its session (REQ-881: the messages of
+	// the turns that worked on the pull request are not consecutive).
+	First   int
+	Numbers []int
+	// Previous is, per message, what the agent wrote last before it, shortened:
+	// a confirmation ("machen") means nothing without the proposal it confirms.
+	Previous []string
+	// LastSeq is the line of the last message read: a later run reads after it.
+	LastSeq int
+	// Worked are the issues the turns read created, started or met a criterion
+	// of: the first candidates a wish is compared with (wishsearch.go).
+	Worked []int64
 	// Changes are the files the session's agent edited and the commands it ran
 	// (the tool calls of the transcript), Agents what sub-agents reported back
 	// (task notifications). Both are the agent's word, never a person's and
@@ -127,19 +136,22 @@ type assembler struct {
 	data   Data
 	loaded map[string]bool
 	errs   []string
-	// seen is, per session, how many typed messages earlier check-ins of the
-	// same pull request examined; nil reads everything (a merge, a first look).
-	seen map[string]int
 	// pkg is the package whose sessions and branch stand in for a pull request
 	// when the daily schedule looks at an open package (REQ-833).
 	pkg *requestdomain.Package
-	// indirect are the sessions that did not write a commit of the pull request
-	// but worked on the issues of its package (an orchestrator that started the
-	// workers). They are read inside a window, from the start of the package to
-	// the merge, so that a long session does not carry its whole day into
-	// every pull request (REQ-833, KN-5665).
-	indirect    map[int64]bool
-	from, until time.Time
+	// seenSeq is, per session, the line of the last typed message an earlier
+	// run about the same subject examined; the intake reads after it (REQ-881).
+	seenSeq map[string]int
+	// unassigned: the run is the daily look at the turns that no pull request,
+	// package or issue carries, in the sessions active since notBefore
+	// (REQ-881, AC-881.9).
+	unassigned bool
+	notBefore  time.Time
+	// turnCache, turnTarget: the turns of the sessions read, and what a turn has
+	// to have worked on to belong to the run (turns.go).
+	turnCache  map[int64]*sessionTurns
+	turnTarget turnTarget
+	targetSet  bool
 }
 
 func newAssembler(st *store.Store, run store.WorkflowRun, ev store.WorkflowEvent, account int64, prDiff func(context.Context, string, int64) (string, error)) *assembler {
@@ -210,46 +222,17 @@ func (a *assembler) pr() *store.WorkflowPR {
 }
 
 // addPackageSessions adds to the sessions of a pull request those of its
-// package: the ones that worked on its issues, and, for a package without a
-// pull request, those on its branch. What they typed counts from the start of
-// the package until the merge, when the run is about one.
+// package: the ones that worked on its issues (an orchestrator that started the
+// workers, REQ-833, KN-5665), and, for a package without a pull request, those
+// on its branch. Of each, only the turns that worked on the pull request, the
+// package or its issues are read (REQ-881, turns.go), so that a long session
+// does not carry its whole day into every pull request.
 func (a *assembler) addPackageSessions(pr *store.WorkflowPR, p requestdomain.Package) {
-	a.indirect = map[int64]bool{}
 	for _, id := range a.st.PackageSessionIDs(a.run.Project, p) {
 		if !slices.Contains(pr.Sessions, id) {
 			pr.Sessions = append(pr.Sessions, id)
-			a.indirect[id] = true
 		}
 	}
-	a.from = parseRFC3339(a.st.PackageEarliest(p.ID, p.CreatedAt))
-	if a.ev.Kind == store.EventPRMerged {
-		a.until = parseRFC3339(a.ev.CreatedAt)
-	}
-}
-
-func parseRFC3339(s string) time.Time {
-	t, _ := time.Parse(time.RFC3339, s)
-	return t
-}
-
-// typedInWindow keeps the typed turns of a session that were written inside
-// the window; a turn without a readable time is outside it.
-func typedInWindow(typed []store.Chunk, from, until time.Time) []store.Chunk {
-	out := typed[:0:0]
-	for _, c := range typed {
-		var line struct {
-			Timestamp string `json:"timestamp"`
-		}
-		if json.Unmarshal([]byte(c.Raw), &line) != nil {
-			continue
-		}
-		at := parseRFC3339(line.Timestamp)
-		if at.IsZero() || (!from.IsZero() && at.Before(from)) || (!until.IsZero() && at.After(until)) {
-			continue
-		}
-		out = append(out, c)
-	}
-	return out
 }
 
 func (a *assembler) workshop() *store.IdeaWorkshop {
@@ -274,34 +257,49 @@ func (a *assembler) workshop() *store.IdeaWorkshop {
 }
 
 // sessions reads what a person typed in the sessions of the pull request that
-// the run's account may read; the agent's turns, tool output and what a harness
-// put in a person's turn are left out (sessiondistill.UserChunks).
+// the run's account may read: the typed messages of the turns that worked on the
+// pull request, its package or one of the package's issues (REQ-881), each with
+// the agent's answer before it. The agent's turns, tool output and what a
+// harness put in a person's turn are left out (sessiondistill.ClassifyUserTurn).
 func (a *assembler) sessions() []SessionText {
 	if a.loaded["sessions"] {
 		return a.data.Sessions
 	}
 	a.loaded["sessions"] = true
-	pr := a.pr()
-	if pr == nil || a.pa == nil || len(pr.Sessions) == 0 {
+	if a.pa == nil {
 		return nil
 	}
-	owners, err := a.st.SessionsWithOwners(pr.Sessions)
+	var ids []int64
+	if a.unassigned {
+		since := a.notBefore.UTC().Format(time.RFC3339)
+		var err error
+		if ids, err = a.st.ProjectSessionsSeenSince(a.run.Project, since, maxUnassignedSessions); err != nil {
+			a.errs = append(a.errs, "sessions: "+err.Error())
+			return nil
+		}
+	} else {
+		pr := a.pr()
+		if pr == nil {
+			return nil
+		}
+		ids = pr.Sessions
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	owners, err := a.st.SessionsWithOwners(ids)
 	if err != nil {
 		a.errs = append(a.errs, "sessions: "+err.Error())
 		return nil
 	}
 	total := 0
-	for _, id := range pr.Sessions {
+	for _, id := range ids {
 		sess, ok := owners[id]
 		// Workflows read every session of the project, shared or not (REQ-833,
 		// KN-5650): the account of the run needs the right to read the project's
 		// transcripts, nothing more. What comes out of a private session is
 		// marked with its owner, and only the owner reads it (Gate.Owners).
 		if !ok || sess.Scope.Project != a.run.Project || !a.pa.Allow(sess.Scope.Project, store.ResTranscript, store.ActRead, store.Object{Shared: true}) {
-			continue
-		}
-		chunks, err := a.st.ReadSession(id, 0, 5000)
-		if err != nil {
 			continue
 		}
 		st := SessionText{Ref: sess.PublicID, Person: sess.Owner, Private: !sharedWithProject(sess), Owner: a.st.SessionOwnerID(sess)}
@@ -311,32 +309,55 @@ func (a *assembler) sessions() []SessionText {
 		if len(sess.StartedAt) >= 10 {
 			st.Date = sess.StartedAt[:10]
 		}
-		typed := sessiondistill.UserChunks(chunks)
-		if a.indirect[id] {
-			typed = typedInWindow(typed, a.from, a.until)
+		after, known := a.seenSeq[st.Ref]
+		if !known {
+			after = -1
 		}
-		// A check-in looks at what came after the last one.
-		st.First = a.seen[st.Ref]
-		if st.First > len(typed) {
-			st.First = len(typed)
-		}
-		for _, c := range typed[st.First:] {
-			text := neutralizeText(cut(strings.TrimSpace(c.Text), maxMessageChars))
+		turns := a.turnsOf(sess)
+		picked := a.assignedTurns(turns, after, a.notBefore)
+		for _, t := range picked {
+			text := neutralizeText(cut(strings.TrimSpace(t.Message), maxMessageChars))
 			if total+len(text) > maxMessagesChars {
 				break
 			}
 			total += len(text)
 			st.Messages = append(st.Messages, text)
+			st.Numbers = append(st.Numbers, t.N)
+			st.Previous = append(st.Previous, neutralizeText(cut(t.Previous, maxAssistantChars)))
+			st.LastSeq = t.Seq
+			st.Worked = append(st.Worked, t.Requests()...)
+			if t.Previous != "" {
+				st.Assistant = append(st.Assistant, fmt.Sprintf("(before [%d]) %s", t.N, neutralizeText(cut(t.Previous, maxAssistantChars))))
+			}
 		}
 		if len(st.Messages) > 0 {
-			st.Assistant = a.assistantLines(chunks, st.First)
-			st.Writes = a.sessionWrites(sess)
-			st.Changes = sessionChanges(sess.Harness, chunks)
-			st.Agents = subAgentReports(chunks)
+			st.First = st.Numbers[0] - 1
+			read := turns.chunksOf(picked[:len(st.Messages)])
+			// What the session recorded counts only from the turns that worked on
+			// what the run is about (REQ-881): a session of several days recorded
+			// much else.
+			all := a.turnsWith(turns)
+			st.Writes = a.sessionWrites(sess, func(at string) bool {
+				t, err := time.Parse(time.RFC3339Nano, at)
+				return err == nil && inTurns(turns.turns, all, t)
+			})
+			st.Changes = sessionChanges(sess.Harness, read)
+			st.Agents = subAgentReports(read)
 			a.data.Sessions = append(a.data.Sessions, st)
 		}
 	}
 	return a.data.Sessions
+}
+
+// maxUnassignedSessions bounds the sessions the daily look at unassigned turns reads.
+const maxUnassignedSessions = 30
+
+// number is how a message of a session is numbered in the inputs.
+func (s SessionText) number(i int) int {
+	if i < len(s.Numbers) {
+		return s.Numbers[i]
+	}
+	return s.First + i + 1
 }
 
 // Limits of what the agents said, in characters: it is context, not input.
@@ -346,45 +367,10 @@ const (
 	maxSessionWrites  = 300
 )
 
-// assistantLines are the answers of the agent in a session, shortened, each
-// marked with the number of the typed message it follows, so that the model
-// sees whether a question was answered. The numbers are those of
-// sessiondistill.UserChunks, which also drops the turns nobody typed.
-func (a *assembler) assistantLines(chunks []store.Chunk, from int) []string {
-	typed := map[int]bool{}
-	for _, c := range sessiondistill.UserChunks(chunks) {
-		typed[c.Seq] = true
-	}
-	var out []string
-	n, total := 0, 0
-	for _, c := range chunks {
-		if typed[c.Seq] {
-			n++
-			continue
-		}
-		if c.Role != "assistant" {
-			continue
-		}
-		text := neutralizeText(cut(oneLine(c.Text), maxAssistantChars))
-		if text == "" {
-			continue
-		}
-		if total+len(text) > maxAssistantTotal {
-			break
-		}
-		total += len(text)
-		if n < from {
-			continue
-		}
-		out = append(out, fmt.Sprintf("(after [%d]) %s", n, text))
-	}
-	return out
-}
-
 // sessionWrites are the entries a session recorded, as far as every member of
 // the project reads them (audience.go): the author stamps of the store say
 // which session wrote what, so no transcript has to be parsed for it.
-func (a *assembler) sessionWrites(sess store.Session) []string {
+func (a *assembler) sessionWrites(sess store.Session, keep func(at string) bool) []string {
 	res, err := a.st.SessionResults(sess)
 	if err != nil {
 		a.errs = append(a.errs, "session writes: "+err.Error())
@@ -392,27 +378,33 @@ func (a *assembler) sessionWrites(sess store.Session) []string {
 	}
 	var out []string
 	for _, i := range res.Ideas {
+		if !keep(i.At) {
+			continue
+		}
 		if o, err := a.st.IdeaByID(i.ID); err == nil && a.membersReadIdea(o) {
 			out = append(out, fmt.Sprintf("IDEA-%d %s", o.ID, cut(oneLine(o.Title), 200)))
 		}
 	}
 	for _, p := range res.Pains {
+		if !keep(p.At) {
+			continue
+		}
 		if o, err := a.st.PainByID(p.ID); err == nil && a.membersReadPain(o) {
 			out = append(out, fmt.Sprintf("PAIN-%d %s", o.ID, cut(oneLine(o.Title), 200)))
 		}
 	}
 	for _, r := range res.Requests {
-		if a.membersReadRequest(r.ID) {
+		if keep(r.At) && a.membersReadRequest(r.ID) {
 			out = append(out, fmt.Sprintf("REQ-%d %s", r.ID, cut(oneLine(r.Title), 200)))
 		}
 	}
 	for _, k := range res.Knowledge {
-		if a.membersReadKnowledge(k.Knowledge) {
+		if keep(k.At) && a.membersReadKnowledge(k.Knowledge) {
 			out = append(out, fmt.Sprintf("KN-%d [%s] %s", k.ID, k.Type, cut(oneLine(k.Title), 200)))
 		}
 	}
 	for _, c := range res.Criteria {
-		if a.membersReadRequest(c.RequestID) {
+		if keep(c.At) && a.membersReadRequest(c.RequestID) {
 			out = append(out, fmt.Sprintf("AC-%d.%d %s: %s", c.RequestID, c.Number, c.State, cut(oneLine(c.Text), 200)))
 		}
 	}
@@ -477,7 +469,7 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 		}
 		return "(no diff available; changed files)\n" + strings.Join(files, "\n"), true
 	case "pr.knowledge":
-		if pr := a.pr(); pr != nil {
+		if pr := a.prKnowledge(); pr != nil {
 			var lines []string
 			for _, k := range pr.Knowledge {
 				lines = append(lines, fmt.Sprintf("KN-%d [%s] %s", k.ID, k.Type, k.Title))
@@ -485,20 +477,20 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 			return strings.Join(lines, "\n"), true
 		}
 	case "pr.sessions.user_messages":
-		if a.pr() == nil {
+		if a.pr() == nil && !a.unassigned {
 			return "", false
 		}
 		var b strings.Builder
 		for _, s := range a.sessions() {
 			fmt.Fprintf(&b, "<session ref=%q person=%q date=%q>\n", s.Ref, s.Person, s.Date)
 			for n, m := range s.Messages {
-				fmt.Fprintf(&b, "[%d] %s\n", s.First+n+1, m)
+				fmt.Fprintf(&b, "[%d] %s\n", s.number(n), m)
 			}
 			b.WriteString("</session>\n")
 		}
 		return strings.TrimSpace(b.String()), true
 	case "pr.sessions.writes", "pr.sessions.assistant":
-		if a.pr() == nil {
+		if a.pr() == nil && !a.unassigned {
 			return "", false
 		}
 		var b strings.Builder
@@ -515,7 +507,7 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 		}
 		return strings.TrimSpace(b.String()), true
 	case "pr.sessions.changes", "pr.sessions.agents":
-		if a.pr() == nil {
+		if a.pr() == nil && !a.unassigned {
 			return "", false
 		}
 		var b strings.Builder
@@ -543,6 +535,11 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 			return p.Text(), true
 		}
 		return "", a.pr() != nil
+	case WishesRelatedInput:
+		if a.pr() == nil && !a.unassigned {
+			return "", false
+		}
+		return a.wishesRelated(ctx), true
 	case "requests.criteria":
 		list, err := a.st.OpenRequestCriteria(a.run.Project, 4*maxListLines)
 		if err != nil {
