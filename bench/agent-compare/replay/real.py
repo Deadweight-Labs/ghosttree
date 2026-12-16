@@ -470,7 +470,8 @@ class ChainInfra:
     def server_running(self):
         """True, wenn ein Dienst-Container dieser Kette existiert (nach Label, nie nach einem Muster in Prozessen)."""
         r = subprocess.run([self.docker, "ps", "-a", "--filter", "label=bench.sandbox=1", "--filter", "label=bench.role=server",
-                            "--filter", f"label=bench.run={self.chain_id}", "--format", "{{.Names}}"],
+                            "--filter", f"label=bench.run={self.chain_id}", "--filter", f"label=bench.pid={os.getpid()}",
+                            "--format", "{{.Names}}"],
                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
         if r.returncode != 0:
             raise IsolationError(f"docker ps gescheitert: {r.stderr.strip()[:200]}")
@@ -487,7 +488,8 @@ class ChainInfra:
             if self.proxy:
                 self.proxy.stop()
                 self.proxy = None
-            sbx.remove_containers(self.chain_id, docker=self.docker)
+            # Nur Container dieses Prozesses: parallele Prozesse anderer Repos haben Ketten mit derselben Kennung.
+            sbx.remove_containers(self.chain_id, docker=self.docker, pid=os.getpid())
 
 
 class SandboxAgent:
