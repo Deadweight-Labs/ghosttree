@@ -29,6 +29,7 @@ import secrets
 import shutil
 import struct
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -464,17 +465,27 @@ class ContainerSandbox(Sandbox):
             bad.append("Grenzen für Speicher oder Prozesse fehlen")
         return bad
 
+    REMOVE_WAIT_S = 15  # how long stop() waits for a removal that docker reports as already in progress
+
     def stop(self):
         if self.started or self.facts:
             r = subprocess.run([self.docker, "rm", "-f", self.name], capture_output=True, text=True,
                                stdin=subprocess.DEVNULL)
             # A container that survives keeps the agent's background processes running: then neither
             # "the session instance has ended" nor "no concurrent writer before mounting" holds.
-            gone = subprocess.run([self.docker, "inspect", "--format", "{{.Id}}", self.name], capture_output=True,
-                                  text=True, stdin=subprocess.DEVNULL)
-            # Fail closed: only docker's own "no such container" proves it is gone; any other
-            # failure of inspect (daemon unreachable, wrapper error) proves nothing.
-            proven_gone = gone.returncode != 0 and "no such" in (gone.stderr or "").lower()
+            # `--rm` removes the container on its own as soon as the process ends; `docker rm -f` then fails with
+            # "removal ... already in progress" while the daemon is still cleaning up. That is not a survivor: wait
+            # until docker itself says "no such container" (first real run, REQ-888).
+            deadline = time.monotonic() + self.REMOVE_WAIT_S
+            while True:
+                gone = subprocess.run([self.docker, "inspect", "--format", "{{.Id}}", self.name], capture_output=True,
+                                      text=True, stdin=subprocess.DEVNULL)
+                # Fail closed: only docker's own "no such container" proves it is gone; any other
+                # failure of inspect (daemon unreachable, wrapper error) proves nothing.
+                proven_gone = gone.returncode != 0 and "no such" in (gone.stderr or "").lower()
+                if proven_gone or time.monotonic() >= deadline or "in progress" not in (r.stderr or "").lower():
+                    break
+                time.sleep(0.3)
             if not proven_gone:
                 raise IsolationError(f"Container {self.name} ließ sich nicht entfernen: "
                                      f"{(r.stderr or gone.stderr).strip()[:200]}")

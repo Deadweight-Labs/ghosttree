@@ -21,12 +21,12 @@ from replay_testkit import ReplayCase, git  # noqa: E402,F401  (setzt sys.path u
 from fake_anthropic import Fake  # noqa: E402
 
 from replay import real  # noqa: E402
-from replay.arms import get_arm  # noqa: E402
+from replay.arms import ARMS, get_arm  # noqa: E402
 from replay.exercise import ExerciseGrader, make_exercise  # noqa: E402
 from replay.gitstate import HostGit, SandboxGit, extract_patch, prepare_clone  # noqa: E402
 from replay.interfaces import AgentResult, NullBackground  # noqa: E402
 from replay.mocks import MockAgent, MockGrader  # noqa: E402
-from replay.patchfilter import strip_paths  # noqa: E402
+from replay.patchfilter import patch_paths, strip_paths  # noqa: E402
 from replay.runner import ChainRunner  # noqa: E402
 from replay.schema import load_tasks  # noqa: E402
 
@@ -119,6 +119,17 @@ class PatchFilterTest(unittest.TestCase):
         out = strip_paths(patch, ("CLAUDE.md",))
         self.assertNotIn("rename", out)
         self.assertIn("a b.go", out)
+
+
+class ExerciseGraderPatchTest(unittest.TestCase):
+    def test_test_files_of_the_agent_are_dropped_before_grading(self):
+        """Die Testfunktion des Agenten (TestMerge in tally_test.go) darf neben der des echten PRs (merge_test.go) nicht den Bau brechen."""
+        patch = ("diff --git a/tally.go b/tally.go\n+x\ndiff --git a/tally_test.go b/tally_test.go\n+func TestMerge\n"
+                 "diff --git a/dir/new_test.go b/dir/new_test.go\nnew file mode 100644\n+y\n")
+        out = strip_paths(patch, [p for p in patch_paths(patch) if p.endswith("_test.go")])
+        self.assertIn("tally.go", out)
+        self.assertNotIn("_test.go", out)
+        self.assertEqual(patch_paths("diff --git a/a b/a\ndiff --git a/o.go b/n.go\n"), {"a", "o.go", "n.go"})
 
 
 class HookedAgent(MockAgent):
@@ -410,9 +421,11 @@ class SandboxGitTest(DockerCase):
 
 class LiveChainTest(DockerCase):
     """Eine Kette über die drei Aufgaben des Übungsrepos je Arm, mit echtem Claude Code und ctx hinter dem Proxy, Schein-Upstream."""
+    runs = 0
 
     def run_chain(self, arm_name):
-        base = self.tmp / f"chain-{arm_name.replace('+', '-')}"
+        LiveChainTest.runs += 1
+        base = self.tmp / f"chain-{arm_name.replace('+', '-')}-{LiveChainTest.runs}"
         mirror, tasks_file = make_exercise(base / "ex")
         tasks = load_tasks(str(tasks_file))
         cfg = self.cfg()
@@ -473,7 +486,7 @@ class LiveChainTest(DockerCase):
         self.assertEqual(sum(m["usage"]["background"]["requests"] for m in metas.values()), len(by_phase["background"]))
         for run_id, meta in metas.items():
             self.assertGreater(meta["usage"]["background"]["requests"], 0, f"{run_id}: Destiller-Aufruf fehlt im Hintergrund")
-            self.assertEqual({"watch_rc": 0, "distill_rc": 0, "garden_rc": 0}, meta["background"])
+            self.assertEqual({"watch_rc": 0, "distill_rc": 0, "garden_rc": 0, "approve_rc": 0}, {k: v for k, v in meta["background"].items() if k != "approved"})
             self.assertEqual(meta["usage"]["background"]["input_tokens"], 100 * meta["usage"]["background"]["requests"])
         # Zustellung: im Transkript der zweiten Sitzung steht die Notiz der ersten vor dem ersten Zug des Agenten
         def delivered_before_first_turn(run):
@@ -494,6 +507,42 @@ class LiveChainTest(DockerCase):
         self.assertEqual(len(metas), 3)
         self.assertFalse(subprocess.run(["docker", "ps", "-aq", "--filter", "label=bench.run=ghosttree-1"], capture_output=True,
                                         text=True).stdout.strip(), "Container der Kette sind noch da")
+
+    def test_distilled_entries_are_approved_after_the_distiller_and_reach_the_next_session(self):
+        """DEC-72: der Harness gibt destillierte Einträge frei; der aus Aufgabe k steht beim Start von k+1 im SessionStart-Kontext."""
+        st, out, metas = self.run_chain("ghosttree")
+        marker = self.fake.distill_marker
+        for run_id, meta in metas.items():
+            self.assertEqual(meta["background"]["approve_rc"], 0, run_id)
+            self.assertGreaterEqual(meta["background"]["approved"], 1, run_id)
+            self.assertIn("approving", (out / "runs" / run_id / "approve.log").read_text())
+
+        def session_start_context(run):
+            for line in (out / "runs" / run / "transcript.jsonl").read_text().splitlines():
+                d = json.loads(line)
+                att = d.get("attachment") or {}
+                if att.get("hookEvent") == "SessionStart" and att.get("type") == "hook_success":
+                    return json.loads(att["stdout"])["hookSpecificOutput"]["additionalContext"]
+            return None
+        self.assertNotIn(marker, session_start_context("ghosttree-1-p000-a0") or "")
+        for run in ("ghosttree-1-p001-a0", "ghosttree-1-p002-a0"):
+            self.assertIn(marker, session_start_context(run) or "", run)
+        self.assertFalse(subprocess.run(["docker", "ps", "-aq", "--filter", "label=bench.run=ghosttree-1"], capture_output=True,
+                                        text=True).stdout.strip(), "Container der Kette sind noch da")
+
+
+class ApproveHelpersTest(unittest.TestCase):
+    def test_project_of_the_remote_and_the_count_of_approved_entries(self):
+        self.assertEqual(real.project_of("https://github.com/example/tally.git"), "github.com/example/tally")
+        self.assertIsNone(real.project_of(None))
+        self.assertIsNone(real.project_of("file:///etc/passwd"))
+        self.assertEqual(real.approved_count("approving 3 entries of github.com/x/y as trusted\nKN-1 approved\n"), 3)
+        self.assertEqual(real.approved_count("nothing awaiting review\n"), 0)
+        self.assertEqual(real.approved_count("KN-9 approved\napproving 99 entries of x\n"), 99)
+
+    def test_only_the_ghosttree_arms_approve(self):
+        self.assertEqual({n: a.approve_distilled for n, a in ARMS.items()},
+                         {"vanilla": False, "native": False, "md": False, "ghosttree": True, "ghosttree+native": True, "orakel": False})
 
 
 if __name__ == "__main__":

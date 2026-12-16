@@ -29,6 +29,9 @@ class ArmSpec:
     prompt_suffix: str = ""
     oracle: bool = False
     background: str | None = None  # None oder "ctx-watch-once"
+    # Annahme des Benchmarks (DEC-72): ein Mensch nähme jeden Vorschlag an. Nach dem Destiller gibt der Harness alle neuen Einträge der Kette frei
+    # (`ctx review approve --all`), sonst blieben sie `quarantined` und kämen nie bei Sitzung k+1 an.
+    approve_distilled: bool = False
     ignore_in_grading: tuple = ()  # Pfade, die der Bewerter im Patch nicht sieht (Notizdateien sind Gedächtnis, nicht Lösung)
 
     def env_hints(self):
@@ -44,9 +47,9 @@ ARMS = {
     "vanilla": ArmSpec("vanilla", fresh_home_per_task=True),
     "native": ArmSpec("native", memory_paths=NATIVE_MEMORY, auto_memory=True),
     "md": ArmSpec("md", memory_paths=MD_MEMORY, prompt_suffix=MD_SUFFIX, ignore_in_grading=("CLAUDE.md", "docs/agent-notes.md")),
-    "ghosttree": ArmSpec("ghosttree", memory_paths=GHOSTTREE_MEMORY, background="ctx-watch-once"),
+    "ghosttree": ArmSpec("ghosttree", memory_paths=GHOSTTREE_MEMORY, background="ctx-watch-once", approve_distilled=True),
     "ghosttree+native": ArmSpec("ghosttree+native", memory_paths=GHOSTTREE_MEMORY + NATIVE_MEMORY, auto_memory=True,
-                                background="ctx-watch-once"),
+                                background="ctx-watch-once", approve_distilled=True),
     "orakel": ArmSpec("orakel", fresh_home_per_task=True, oracle=True),
 }
 
