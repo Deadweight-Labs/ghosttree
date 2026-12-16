@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS workflow_checkin_seen(
 const (
 	CheckinPR      = "pr"
 	CheckinPackage = "package"
+	// CheckinUnassigned keeps, per project, what the daily look at the turns no
+	// pull request or issue carries has read (REQ-881, AC-881.9).
+	CheckinUnassigned = "unassigned"
 )
 
 // WorkflowCheckin is the note of a pull request or package: what the intake
@@ -71,10 +74,13 @@ type WorkflowCheckinInput struct {
 	Captured, Done, New int
 }
 
-// CheckinSeen is how many typed messages of a session a check-in examined.
+// CheckinSeen is how many typed messages of a session a check-in examined, and
+// the line of the last one (REQ-881: a run reads the turns of a session that
+// came after it; -1 when unknown).
 type CheckinSeen struct {
 	Session  string
 	Messages int
+	Seq      int
 }
 
 // WorkflowCheckinSeen is, per session, how many typed messages earlier
@@ -99,6 +105,67 @@ func (s *Store) WorkflowCheckinSeen(project, kind, id string) map[string]int {
 	return out
 }
 
+// WorkflowSeenSeq is, per session, the line of the last typed message earlier
+// runs about the subject examined (REQ-881). Sessions only a run before turns
+// were read looked at have no line and are left out: their messages are read
+// again, and what was proposed from them is not proposed twice
+// (WorkflowProposedWishes).
+func (s *Store) WorkflowSeenSeq(project, kind, id string) map[string]int {
+	if s.reader != nil {
+		return s.reader.WorkflowSeenSeq(project, kind, id)
+	}
+	out := map[string]int{}
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT session, seq FROM workflow_checkin_seen WHERE project=? AND subject_kind=? AND subject_id=? AND seq>=0`, scopeNormalize(project), kind, id)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ses string
+		var n int
+		if rows.Scan(&ses, &n) == nil {
+			out[ses] = n
+		}
+	}
+	return out
+}
+
+// RecordWorkflowSeen remembers what a run examined of each session without a
+// note: a merge reads what came after the check-ins of its pull request, and
+// the daily look at what no pull request carries reads every message once
+// (REQ-881). The line only grows.
+func (s *Store) RecordWorkflowSeen(project, kind, id string, seen []CheckinSeen) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{project, kind, id, seen}, func(d *Store, p []any) error {
+			return d.RecordWorkflowSeen(p[0].(string), p[1].(string), p[2].(string), p[3].([]CheckinSeen))
+		})
+	}
+	project = scopeNormalize(project)
+	if project == "" || kind == "" || id == "" {
+		return ErrInvalidInput
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := putSeen(tx, project, kind, id, seen, now()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func putSeen(tx *sql.Tx, project, kind, id string, seen []CheckinSeen, ts string) error {
+	for _, v := range seen {
+		if _, err := tx.Exec(`INSERT INTO workflow_checkin_seen(project,subject_kind,subject_id,session,messages,seq,at) VALUES(?,?,?,?,?,?,?)
+			ON CONFLICT(project,subject_kind,subject_id,session) DO UPDATE SET messages=MAX(messages, excluded.messages), seq=MAX(seq, excluded.seq), at=excluded.at`,
+			project, kind, id, v.Session, v.Messages, v.Seq, ts); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RecordWorkflowCheckin carries the note of a subject forward by one check-in.
 // What was examined only grows: a session never goes back to a smaller count.
 func (s *Store) RecordWorkflowCheckin(in WorkflowCheckinInput) error {
@@ -121,12 +188,8 @@ func (s *Store) RecordWorkflowCheckin(in WorkflowCheckinInput) error {
 		project, in.SubjectKind, in.SubjectID, in.Owner, in.Captured, in.Done, in.New, in.RunID, ts); err != nil {
 		return err
 	}
-	for _, seen := range in.Seen {
-		if _, err := tx.Exec(`INSERT INTO workflow_checkin_seen(project,subject_kind,subject_id,session,messages,at) VALUES(?,?,?,?,?,?)
-			ON CONFLICT(project,subject_kind,subject_id,session) DO UPDATE SET messages=MAX(messages, excluded.messages), at=excluded.at`,
-			project, in.SubjectKind, in.SubjectID, seen.Session, seen.Messages, ts); err != nil {
-			return err
-		}
+	if err := putSeen(tx, project, in.SubjectKind, in.SubjectID, in.Seen, ts); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

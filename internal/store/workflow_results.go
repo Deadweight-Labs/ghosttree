@@ -143,6 +143,11 @@ func ensureWorkflowResults(db *sql.DB) error {
 	if err := addColumnIfMissing(db, "workflow_settings", "policy", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	// The line of the last typed message a run examined (REQ-881); -1 for a row
+	// written before turns were read, which knew only a count.
+	if err := addColumnIfMissing(db, "workflow_checkin_seen", "seq", "INTEGER NOT NULL DEFAULT -1"); err != nil {
+		return err
+	}
 	if err := ensureWorkflowPrivate(db); err != nil {
 		return err
 	}

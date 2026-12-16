@@ -56,6 +56,11 @@ func ClassifyPrompt(s string) string {
 		return "compaction-summary"
 	case strings.HasPrefix(t, "Stop hook feedback"), strings.HasPrefix(t, "UserPromptSubmit hook"):
 		return "hook-feedback"
+	case strings.HasPrefix(t, "Update on pull request #"):
+		// The notice a client sends when a watched pull request changes (REQ-881).
+		return "pr-watch"
+	case strings.HasPrefix(t, "Another Claude session sent a message"):
+		return "peer-message"
 	case strings.HasPrefix(t, "Base directory for this skill:"):
 		// The body of a skill the harness loads into the conversation: text of the
 		// skill, not of the person (REQ-688).

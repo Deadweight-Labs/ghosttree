@@ -515,7 +515,22 @@ type PRKnowledge struct {
 	Status  string `json:"status"`
 	Person  string `json:"person,omitempty"`
 	Machine string `json:"-"`
+	// Via says how the entry came to the pull request: anchor (its anchor names
+	// it), branch (written on its head branch) or session (written by a session
+	// linked to it, SessionID). CreatedAt is when it was written. A workflow
+	// keeps an entry that came only through a session when it was written in a
+	// turn of that session that worked on the pull request (REQ-881).
+	Via       string `json:"-"`
+	SessionID int64  `json:"-"`
+	CreatedAt string `json:"-"`
 }
+
+// Ways an entry comes to a pull request (PRKnowledge.Via).
+const (
+	PRKnowledgeAnchor  = "anchor"
+	PRKnowledgeBranch  = "branch"
+	PRKnowledgeSession = "session"
+)
 
 // maxBriefCollect begrenzt, wie viele Einträge der Brief eines PRs einsammelt, bevor
 // die Sichtprüfung je Eintrag (KnowledgeByID) läuft: ein Branch mit tausenden
@@ -544,15 +559,15 @@ func (s *Store) PullRequestBriefOf(project string, pr int64) (PullRequestBrief, 
 	// darum zählt der Weg über die Session. Wer es lesen darf, entscheidet der
 	// Aufrufer je Eintrag (PullRequestBriefView).
 	seen := map[int64]bool{}
-	collect := func(query string, args ...any) error {
+	collect := func(via string, session int64, query string, args ...any) error {
 		rows, err := s.db.Query(query, args...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var k PRKnowledge
-			if err := rows.Scan(&k.ID, &k.Type, &k.Title, &k.Branch, &k.Status, &k.Person, &k.Machine); err != nil {
+			k := PRKnowledge{Via: via, SessionID: session}
+			if err := rows.Scan(&k.ID, &k.Type, &k.Title, &k.Branch, &k.Status, &k.Person, &k.Machine, &k.CreatedAt); err != nil {
 				return err
 			}
 			if !seen[k.ID] && len(b.Knowledge) < maxBriefCollect {
@@ -562,7 +577,7 @@ func (s *Store) PullRequestBriefOf(project string, pr int64) (PullRequestBrief, 
 		}
 		return rows.Err()
 	}
-	if err := collect(`SELECT k.id,k.type,k.title,k.branch,k.status,k.person,k.machine FROM knowledge k JOIN git_anchors a ON a.id=k.anchor_id
+	if err := collect(PRKnowledgeAnchor, 0, `SELECT k.id,k.type,k.title,k.branch,k.status,k.person,k.machine,k.created_at FROM knowledge k JOIN git_anchors a ON a.id=k.anchor_id
 		WHERE k.project=? AND a.pr=? ORDER BY k.id`, project, pr); err != nil {
 		return b, err
 	}
@@ -575,7 +590,7 @@ func (s *Store) PullRequestBriefOf(project string, pr int64) (PullRequestBrief, 
 		}
 	}
 	if b.Head != "" && reused == 0 {
-		if err := collect(`SELECT k.id,k.type,k.title,k.branch,k.status,k.person,k.machine FROM knowledge k
+		if err := collect(PRKnowledgeBranch, 0, `SELECT k.id,k.type,k.title,k.branch,k.status,k.person,k.machine,k.created_at FROM knowledge k
 			WHERE k.project=? AND k.branch=? ORDER BY k.id LIMIT ?`, project, b.Head, maxBriefCollect); err != nil {
 			return b, err
 		}
@@ -591,7 +606,7 @@ func (s *Store) PullRequestBriefOf(project string, pr int64) (PullRequestBrief, 
 		if l.Weak {
 			continue
 		}
-		if err := collect(`SELECT k.id,k.type,k.title,k.branch,k.status,k.person,k.machine FROM knowledge k
+		if err := collect(PRKnowledgeSession, l.SessionID, `SELECT k.id,k.type,k.title,k.branch,k.status,k.person,k.machine,k.created_at FROM knowledge k
 			JOIN sessions s ON s.external_id=k.session_ref
 			WHERE s.id=? AND s.project=? AND k.project=? AND k.session_ref!='' ORDER BY k.id LIMIT ?`, l.SessionID, project, project, maxBriefCollect); err != nil {
 			return b, err

@@ -68,33 +68,15 @@ type requestWire struct {
 
 // UserChunks keeps only what a person typed. Everything else in a transcript is
 // the agent's own voice, and mining it would turn the agent's suggestions into
-// the person's requirements.
+// the person's requirements. ClassifyUserTurn says what each user turn is; the
+// text of a kept turn is what is left of it once the blocks of harnesses and
+// hooks are cut out.
 func UserChunks(chunks []store.Chunk) []store.Chunk {
 	launched := commandLaunches(chunks)
 	out := make([]store.Chunk, 0, len(chunks))
 	for _, c := range chunks {
-		if c.Role != "user" {
-			continue
-		}
-		// A command or skill expands into a plain user turn with no marker of
-		// its own. REQ-128 was filed as a person's wish from the /init
-		// boilerplate — "Please analyze this codebase and create a CLAUDE.md
-		// file" — which nobody typed. The turn is recognisable by its parent:
-		// it hangs off the tool result that launched the command.
-		if parent := parentTurn(c.Raw); parent != "" && launched[parent] {
-			continue
-		}
-		// A turn of a sub-agent's own thread (isSidechain) is an agent's task
-		// from another agent: the orchestrator wrote it, nobody typed it
-		// (REQ-833: the wishes of a person stand in the session they typed in).
-		if sidechainTurn(c.Raw) {
-			continue
-		}
-		// Harness plumbing arrives as a user turn but nobody typed it: task
-		// notifications, plugin listings, the echo of a slash command, the
-		// text a skill expands to.
-		text, ok := HumanText(c.Text)
-		if !ok {
+		kind, text := ClassifyUserTurn(c, launched)
+		if kind != TurnTyped {
 			continue
 		}
 		c.Text = text
@@ -102,6 +84,139 @@ func UserChunks(chunks []store.Chunk) []store.Chunk {
 	}
 	return out
 }
+
+// TurnKind is what a user turn of a transcript is: typed by a person, or one of
+// the kinds of text a harness, a hook or another agent puts in the user's role.
+// The label is safe to print: a fixed word, never content.
+type TurnKind string
+
+// Kinds of user turns (REQ-881, AC-881.1). Only TurnTyped is a person's word.
+const (
+	TurnTyped TurnKind = "typed"
+	// TurnNotUser: the line is no user turn (the agent, a tool result).
+	TurnNotUser TurnKind = "not-user"
+	// TurnPRWatch: the notice a client sends when a watched pull request
+	// changes ("Update on pull request #N ..."). It arrives as a plain user
+	// turn with no marker but its wording.
+	TurnPRWatch TurnKind = "pr-watch"
+	// TurnTaskNotification: a background agent or job reports back.
+	TurnTaskNotification TurnKind = "task-notification"
+	// TurnCompaction: the summary a continued conversation starts with.
+	TurnCompaction TurnKind = "compaction-summary"
+	// TurnSkill: the body of a skill or another text the harness loads into
+	// the conversation (isMeta).
+	TurnSkill TurnKind = "skill-body"
+	// TurnCommand: the echo of a slash command, or the text a command expands to.
+	TurnCommand TurnKind = "command"
+	// TurnSubagent: the task an agent wrote for a sub-agent, in the sub-agent's
+	// own thread (isSidechain).
+	TurnSubagent TurnKind = "subagent-prompt"
+	// TurnPeer: a message another agent session sent to this one.
+	TurnPeer TurnKind = "peer-message"
+	// TurnHarness: everything else a harness or a hook injects (system
+	// reminders, hook feedback, the notice of an interrupted turn).
+	TurnHarness TurnKind = "harness"
+)
+
+// userLineMeta is what a harness writes beside the text of a user line that
+// tells who wrote it.
+type userLineMeta struct {
+	ParentUUID       string `json:"parentUuid"`
+	IsSidechain      bool   `json:"isSidechain"`
+	IsMeta           bool   `json:"isMeta"`
+	IsCompactSummary bool   `json:"isCompactSummary"`
+	PromptSource     string `json:"promptSource"`
+	Origin           *struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+}
+
+// ClassifyUserTurn says what a user turn is and, for a typed one, what the
+// person typed. launched are the turns that started a command or a skill
+// (commandLaunches); nil when the caller has none. The marks of the line come
+// first (they are what the harness itself says), the wording second (a pull
+// request notice and a peer message carry no mark).
+func ClassifyUserTurn(c store.Chunk, launched map[string]bool) (TurnKind, string) {
+	if c.Role != "user" {
+		return TurnNotUser, ""
+	}
+	var meta userLineMeta
+	if strings.HasPrefix(strings.TrimSpace(c.Raw), "{") {
+		_ = json.Unmarshal([]byte(c.Raw), &meta)
+	}
+	// A command or skill expands into a plain user turn with no marker of
+	// its own. REQ-128 was filed as a person's wish from the /init
+	// boilerplate — "Please analyze this codebase and create a CLAUDE.md
+	// file" — which nobody typed. The turn is recognisable by its parent:
+	// it hangs off the tool result that launched the command.
+	if meta.ParentUUID != "" && launched[meta.ParentUUID] {
+		return TurnCommand, ""
+	}
+	switch {
+	case meta.IsSidechain:
+		// A turn of a sub-agent's own thread is an agent's task from another
+		// agent: the orchestrator wrote it, nobody typed it (REQ-833: the
+		// wishes of a person stand in the session they typed in).
+		return TurnSubagent, ""
+	case meta.IsCompactSummary:
+		return TurnCompaction, ""
+	case meta.Origin != nil && meta.Origin.Kind == "task-notification":
+		return TurnTaskNotification, ""
+	case meta.Origin != nil && meta.Origin.Kind == "peer":
+		return TurnPeer, ""
+	}
+	if kind := injectedKind(c.Text); kind != "" {
+		return kind, ""
+	}
+	if meta.IsMeta {
+		// isMeta: the harness loaded the text (a skill, a caveat, a reminder).
+		return TurnSkill, ""
+	}
+	if meta.PromptSource == "system" {
+		return TurnHarness, ""
+	}
+	// Harness plumbing arrives as a user turn but nobody typed it: task
+	// notifications, plugin listings, the echo of a slash command, the
+	// text a skill expands to.
+	text, ok := HumanText(c.Text)
+	if !ok {
+		return TurnHarness, ""
+	}
+	return TurnTyped, text
+}
+
+// injectedKind names the kind of an injected turn from its wording alone; ""
+// when the wording says nothing. A text that holds typed words beside an
+// injected block is left to HumanText, which cuts the block out.
+func injectedKind(text string) TurnKind {
+	t := strings.TrimSpace(text)
+	switch {
+	case t == "":
+		return ""
+	case strings.HasPrefix(t, prWatchOpening):
+		return TurnPRWatch
+	case strings.HasPrefix(t, peerOpening), strings.HasPrefix(t, "<cross-session-message"):
+		return TurnPeer
+	case strings.HasPrefix(t, "<task-notification"):
+		if rest := strings.TrimSpace(injectedBlock.ReplaceAllString(t, "")); rest == "" || strings.HasPrefix(rest, "<") {
+			return TurnTaskNotification
+		}
+	case strings.HasPrefix(t, "This session is being continued from a previous conversation"):
+		return TurnCompaction
+	case strings.HasPrefix(t, "Base directory for this skill:"):
+		return TurnSkill
+	case strings.HasPrefix(t, "<command-name>"), strings.HasPrefix(t, "<command-message>"), strings.HasPrefix(t, "<local-command-"):
+		return TurnCommand
+	}
+	return ""
+}
+
+// prWatchOpening and peerOpening are how a pull request notice and a message of
+// another agent session begin. Both are plain user turns without a mark.
+const (
+	prWatchOpening = "Update on pull request #"
+	peerOpening    = "Another Claude session sent a message"
+)
 
 var (
 	// injectedBlock: a block a harness or a hook puts into a user turn. It is
@@ -122,6 +237,8 @@ var harnessOpenings = []string{
 	"[Request interrupted by user",
 	"This session is being continued from a previous conversation",
 	"Stop hook feedback:",
+	prWatchOpening,
+	peerOpening,
 }
 
 // HumanText says what a person typed in a user turn: the text without the
@@ -151,6 +268,10 @@ func HumanText(raw string) (string, bool) {
 	return text, true
 }
 
+// CommandLaunches is commandLaunches for a caller that classifies turns itself
+// (ClassifyUserTurn).
+func CommandLaunches(chunks []store.Chunk) map[string]bool { return commandLaunches(chunks) }
+
 // commandLaunches collects the turns that started a command or a skill. Their
 // own text is empty, so they never reach the prompt themselves; what matters is
 // that everything hanging off them is machine-written.
@@ -173,26 +294,6 @@ func commandLaunches(chunks []store.Chunk) map[string]bool {
 		}
 	}
 	return launched
-}
-
-func sidechainTurn(raw string) bool {
-	if !strings.Contains(raw, "isSidechain") {
-		return false
-	}
-	var turn struct {
-		Sidechain bool `json:"isSidechain"`
-	}
-	return json.Unmarshal([]byte(raw), &turn) == nil && turn.Sidechain
-}
-
-func parentTurn(raw string) string {
-	var turn struct {
-		ParentUUID string `json:"parentUuid"`
-	}
-	if json.Unmarshal([]byte(raw), &turn) != nil {
-		return ""
-	}
-	return turn.ParentUUID
 }
 
 func RequestSystemPrompt() string { return requestSystem }
