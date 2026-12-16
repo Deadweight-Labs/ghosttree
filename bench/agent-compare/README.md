@@ -452,3 +452,55 @@ hängt `work` und `home` in eine Sandbox aus `sandbox.make_sandbox` ein, ruft `b
 Optional `prepare_chain(chain_dir, roots)` (Server und `ctx setup` des ghosttree-Arms) und `finish_chain`. `CtxWatchBackground(execute=...)` bekommt
 die Ausführung in der Sandbox von außen und verlangt sie (ohne `execute` ValueError; Host-Lauf nur mit `allow_host=True`, leere Umgebung, fremdes cwd); für den Arm ghosttree muss der Server vor dem Schnappschuss ruhen (`aux/gt` wird kopiert).
 Für Patch und Git auf dem Stand des Agenten gibt es `SandboxGit(kind, scratch)` (Sandbox ohne Netz); `HostGit` ist nur für Probeläufe.
+
+### Echte Arme in der Sandbox (B4)
+
+`replay/real.py` verdrahtet die sechs Arme mit der Container-Sandbox (nur `container`; bwrap ist hier nicht vorgesehen). Voraussetzungen
+wie oben (Docker, Image, `go`) und der Schlüssel des Modell-Proxys. Ohne Schlüssel startet keine Kette (`ModelProxy.require_key`).
+
+```bash
+cd bench/agent-compare
+python3 -m replay.cli exercise --dest /var/tmp/replay-ex            # Übungsrepo mit drei PRs, Spiegel, tasks.jsonl
+export ANTHROPIC_API_KEY=...                                         # nur der Proxy liest ihn
+python3 -m replay.cli real --tasks /var/tmp/replay-ex/tasks.jsonl --mirror /var/tmp/replay-ex/mirror.git \
+    --out /var/tmp/replay-out --ctx-bin /var/tmp/replay-ctx --build-ctx --model claude-haiku-5-5 \
+    --price 1.0,5.0,0.1,1.25 --arms vanilla,native,md,ghosttree,ghosttree+native,orakel --block 5 --max-par 2
+```
+
+`--model` ist das Modell der Sitzungen und der Hintergrundarbeit (`RealConfig.model`); die Erlaubnisliste des Proxys (`BENCH_PROXY_MODELS`)
+muss es nennen. `--price` (USD je Million Token: Eingabe, Ausgabe, Cache lesen, Cache schreiben) füllt `cost_usd`; ohne sie bleibt es `null`
+und nur die Token stehen in `meta.json`. `--build-ctx` baut `ctx` aus diesem Checkout (`go build ./cmd/ctx`, statisch, Linux).
+`--grader exercise` bewertet nur das Übungsrepo (`replay/exercise.py`: Testdateien des echten PRs über Basis plus Patch, `go test ./...` im Container
+ohne Netz); die Bewertung der Zielrepos liefert B3.
+
+**Sitzung.** Je Aufgabe ein frischer Container (`guarded`: Probe, Agent, Probe in frischer Instanz). `home` liegt als `/home/agent`, `work` als
+`/work` (Arbeitsverzeichnis, daher bleibt der Pfad des Auto-Memory `~/.claude/projects/-work/memory` gleich), der Ordner `sock/` nur lesbar als `/run/bench`.
+Der Agent trägt ein Laufkennzeichen, keinen Schlüssel. `isolation.json` liegt im Lauf, sein Hash in `meta.json` (`isolation_sha256`). Weitere Belege im Lauf:
+`stdout.json`, `stderr.txt`, `transcript.jsonl`. Der Go-Cache ist je Sitzung frisch (Kopie eines vom Host vorgewärmten Caches) und danach weg: Er wäre sonst ein
+Kanal für Notizen über Aufgaben hinweg. Dateien darin, die nicht wie Cache-Einträge heißen, gehen als `gocache-foreign/` in den Lauf (Befund in `agent_notes`).
+Git auf dem Stand des Agenten läuft über `SandboxGit` (Container ohne Netz).
+
+**ghosttree-Arm.** Der Server der Kette läuft in einem zweiten Container (`ServerContainer`) mit denselben Regeln wie eine Sitzung (kein Netz, nur lesbare Wurzel,
+keine Capabilities, kein root, Grenzen). `ctx serve` lauscht dort auf Loopback, davor ein `socat` mit Unix-Socket `sock/gt.sock`; die Sitzung erreicht ihn über
+eine Weiterleitung auf `127.0.0.1:18474`. Die Datenbank liegt unter `aux/gt`, das Datenverzeichnis des Gedächtnisses. Ein Konto `dev` (`ctx account add`, ein Token)
+wird beim Aufbau der Kette angelegt, `ctx setup` und `ctx install claude` laufen im HOME des Agenten, und beim ersten Schritt macht `ctx project claim` das Repo zum Projekt
+des Servers (ohne Projekt blanken Server die Sitzungen, und Destiller und Gärtner sähen nichts). Alle Arme bekommen im Klon denselben `origin` (`https://github.com/<repo>.git`,
+nie geholt, ein reservierter Host wie `example.invalid` zählte dort als Wegwerf-Remote).
+
+Der Server läuft nur während der Sitzung und der Hintergrundarbeit. Nach jeder Sitzung: `ctx watch --once` (Collector, bei laufendem Server; `CtxWatchBackground` mit `execute`
+in der Sandbox, `/work` ist dort ein sauberer Klon bei `base_k` aus dem Spiegel mit `origin`, nicht der Klon des Agenten), der Gärtner `ctx garden check-knowledge --mode api`
+(ein Client des Servers, Zustand in `aux/gt/garden-state.json`), dann wird der Server geordnet beendet (SIGTERM, danach `docker stop`) und der Destiller `ctx distill-sessions`
+läuft direkt auf der Datenbank. Erst dann ruft der Runner `quiesce` (der Server ist weg, sonst `IsolationError`) und kopiert das Gedächtnis. Nach einem Abbruch stoppt der Runner ihn ebenfalls.
+
+**Kosten.** Der Proxy kennt zwei Laufkennzeichen je Kette: das des Agenten (Phase `session`) und das des Servers (Phase `background`, als Schlüssel in `gt-config/ghosttree/llm.json`, einem vom Harness geschriebenen Verzeichnis, das Server und Werkzeugschritte nur lesbar sehen (`XDG_CONFIG_HOME`; geschrieben ohne Symlink-Folgen, `real.write_private`)).
+Der Server erreicht den Proxy über denselben Unix-Socket. `meta.json` trägt `usage.session` (Verbrauch der Sitzung) und `usage.background` (alles, was das Hintergrundkennzeichen seit Beginn
+der Sitzung verbraucht hat: Destiller, Gärtner, auch ein Aufruf des Servers während der Sitzung), je mit `requests`, `input_tokens`, `output_tokens`, `cache_tokens` (und getrennt
+`cache_creation_tokens`/`cache_read_tokens`) und `cost_usd`. Die Aufschlüsselung je Anfrage steht in `chains/<kette>/proxy-usage.jsonl` (Feld `phase`). Der Server startet mit `--explain off`
+(die „Kurz erklärt“-Notizen sind für Leser gedacht und kein Teil des Arms).
+
+**Notizdateien des md-Arms.** `CLAUDE.md` und `docs/agent-notes.md` sind Gedächtnis, nicht Lösung: der Runner reicht dem Bewerter den Patch ohne diese Pfade (`ArmSpec.ignore_in_grading`,
+`replay/patchfilter.py`); `patch.diff` im Lauf bleibt vollständig, `meta.json` trägt beide Hashes (`patch_sha256`, `graded_patch_sha256`).
+
+**Tests.** `tests/test_replay_real.py`: ohne Docker (Phasen im Proxy, Hooks des Runners, Beschreibung des Dienst-Containers) und mit Docker und `go` (Dienst-Container ohne Netz, ruht vor dem
+Schnappschuss; `SandboxGit` gegen Docker; je eine Kette über drei Aufgaben für `vanilla` und `ghosttree`). Hinter dem Proxy steht dabei ein Schein-Upstream (`tests/fake_anthropic.py`) auf Loopback:
+Claude Code, `ctx`, Server und Container laufen echt, nur das Modell fehlt. Das belegt den Aufbau, nicht die Wirkung des Gedächtnisses; die Wirkung zeigt nur ein Lauf mit echtem Modell.

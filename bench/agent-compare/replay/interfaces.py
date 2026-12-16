@@ -30,6 +30,8 @@ class SessionContext:
     aux: Path
     run_dir: Path
     env: dict = field(default_factory=dict)
+    mirror: Optional[Path] = None  # Spiegel des Repos (vertrauenswürdig); der ghosttree-Arm baut daraus einen sauberen Klon für Collector und Gärtner
+    remote: Optional[str] = None  # URL, die der Klon als origin trägt (nie geholt)
 
 
 @dataclass

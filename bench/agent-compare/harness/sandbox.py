@@ -43,7 +43,7 @@ TOKEN_ENV = "ANTHROPIC_AUTH_TOKEN"
 # Nur diese Namen darf die Umgebung des Agenten tragen. Nichts wird vom Harness geerbt.
 ALLOWED_ENV_NAMES = frozenset({
     "PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "SHELL", "TMPDIR",
-    "GOTOOLCHAIN", "GOCACHE", "GOMODCACHE", "GOPROXY", "GOFLAGS", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL",
+    "XDG_CONFIG_HOME", "GOTOOLCHAIN", "GOCACHE", "GOMODCACHE", "GOPROXY", "GOFLAGS", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "ANTHROPIC_BASE_URL", TOKEN_ENV,
 })
@@ -390,18 +390,24 @@ class ContainerSandbox(Sandbox):
     def facts_summary(self):
         return {k: self.facts.get(k) for k in ("image", "image_id", "container", "network_mode") if k in self.facts}
 
+    def entry(self):
+        """(Entrypoint, Argumente) des Containers. Eine Sitzung läuft per exec in einem Container, der nur wartet;
+        ein Dienst (der ghosttree-Server der Kette, replay/real.py) überschreibt das."""
+        return "sleep", ["infinity"]
+
     def run_args(self):
         s = self.spec
+        entrypoint, entry_args = self.entry()
         args = [self.docker, "run", "-d", "--init", "--name", self.name, "--label", "bench.sandbox=1",
                 "--label", f"bench.run={s.run_id}", "--label", f"bench.owner={os.getuid()}",
                 "--label", f"bench.pid={os.getpid()}", "--network", s.network, "--read-only", "--cap-drop", "ALL",
                 "--security-opt", "no-new-privileges", "--user", f"{s.uid}:{s.gid}",
                 "--cpus", str(s.limits["cpus"]), "--memory", s.limits["memory"], "--memory-swap", s.limits["memory"],
                 "--pids-limit", str(s.limits["pids"]), "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777",
-                "--entrypoint", "sleep"]
+                "--entrypoint", entrypoint]
         for m in self.all_mounts():
             args += ["--mount", f"type=bind,src={m.src},dst={m.dst}" + ("" if m.rw else ",readonly")]
-        return args + [self.image, "infinity"]
+        return args + [self.image, *entry_args]
 
     def _docker(self, *args, check=True):
         r = subprocess.run([self.docker, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)

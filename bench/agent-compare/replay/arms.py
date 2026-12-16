@@ -29,6 +29,7 @@ class ArmSpec:
     prompt_suffix: str = ""
     oracle: bool = False
     background: str | None = None  # None oder "ctx-watch-once"
+    ignore_in_grading: tuple = ()  # Pfade, die der Bewerter im Patch nicht sieht (Notizdateien sind Gedächtnis, nicht Lösung)
 
     def env_hints(self):
         """Umgebungsvariablen, die der echte Agent bekommen soll (der Runner setzt sie nicht selbst)."""
@@ -42,7 +43,7 @@ MD_MEMORY = (MemoryPath("work", "CLAUDE.md"), MemoryPath("work", "docs/agent-not
 ARMS = {
     "vanilla": ArmSpec("vanilla", fresh_home_per_task=True),
     "native": ArmSpec("native", memory_paths=NATIVE_MEMORY, auto_memory=True),
-    "md": ArmSpec("md", memory_paths=MD_MEMORY, prompt_suffix=MD_SUFFIX),
+    "md": ArmSpec("md", memory_paths=MD_MEMORY, prompt_suffix=MD_SUFFIX, ignore_in_grading=("CLAUDE.md", "docs/agent-notes.md")),
     "ghosttree": ArmSpec("ghosttree", memory_paths=GHOSTTREE_MEMORY, background="ctx-watch-once"),
     "ghosttree+native": ArmSpec("ghosttree+native", memory_paths=GHOSTTREE_MEMORY + NATIVE_MEMORY, auto_memory=True,
                                 background="ctx-watch-once"),

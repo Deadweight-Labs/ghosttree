@@ -31,6 +31,7 @@ from .arms import build_prompt, get_arm
 from .gitstate import (HostGit, PatchError, extract_patch, oracle_files, prepare_clone, verify_clone)
 from .interfaces import AgentResult, InfraError, SessionContext, default_background
 from .memory import MemoryStore
+from .patchfilter import strip_paths
 from .rategate import NoGate
 from .schema import FAILED, INFRA, OUTCOMES, tasks_digest
 
@@ -54,7 +55,7 @@ def init_home(home, arm):
 
 class ChainRunner:
     def __init__(self, tasks, mirror, out, arm, rep, agent, grader, background=None, gate=None, git=None,
-                 max_infra_retries=3):
+                 max_infra_retries=3, remote="auto"):
         self.tasks = list(tasks)
         self.repos = {t.repo for t in self.tasks}
         if len(self.repos) != 1:
@@ -70,6 +71,9 @@ class ChainRunner:
         self.gate = gate or NoGate()
         self.git = git or HostGit()
         self.max_infra_retries = max_infra_retries
+        # Remote des Klons (nie geholt): bei allen Armen gleich, damit ghosttree ein Projekt erkennt (ein reservierter Host wie
+        # example.invalid zählt dort als Wegwerf-Remote und ergäbe kein Projekt). None: keiner.
+        self.remote = f"https://github.com/{self.repo}.git" if remote == "auto" else remote
         self.store = MemoryStore(self.arm.memory_paths)
         self.dir = self.out / "chains" / self.chain_id
         self.state_path = self.dir / "state.json"
@@ -170,7 +174,7 @@ class ChainRunner:
             self.home.mkdir(parents=True)
             init_home(self.home, self.arm)
         self.aux.mkdir(exist_ok=True)
-        prepare_clone(self.mirror, task, self.work)
+        prepare_clone(self.mirror, task, self.work, self.remote)
         meta["git_check"] = verify_clone(self.work, task, self.tasks)
         if st["memory_snapshot"]:
             meta["memory_restore"] = self.store.restore(self._roots(), self.out / st["memory_snapshot"], run_dir / "discarded")
@@ -178,7 +182,7 @@ class ChainRunner:
         prompt = build_prompt(self.arm, task, files)
         meta["prompt_sha256"] = hashlib.sha256(prompt.encode()).hexdigest()
         ctx = SessionContext(run_id=run_id, arm=self.arm, task=task, index=idx, attempt=meta["attempt"], prompt=prompt,
-                             work=self.work, home=self.home, aux=self.aux, run_dir=run_dir, env=self.arm.env_hints())
+                             work=self.work, home=self.home, aux=self.aux, run_dir=run_dir, env=self.arm.env_hints(), mirror=self.mirror, remote=self.remote)
         self.gate.acquire()
         t0 = time.time()
         infra_reason = None
@@ -190,6 +194,8 @@ class ChainRunner:
         if result.usage:
             meta["usage"]["session"].update(result.usage)
         meta["timed_out"] = result.timed_out
+        meta["isolation_sha256"] = result.notes.get("isolation_sha256")
+        meta["agent_notes"] = result.notes
         infra_reason = result.infra_error
         patch_error = None
         try:
@@ -203,8 +209,10 @@ class ChainRunner:
         meta["patch_error"] = patch_error
         try:
             meta["background"] = self.background.settle(ctx)
+            meta["usage"]["background"].update(meta["background"].pop("usage", None) or {})
         except InfraError as ex:
             infra_reason = infra_reason or str(ex)
+        self._quiesce(ctx)
         manifest = self.store.snapshot(self._roots(), run_dir / "memory")
         meta["memory_snapshot"] = self._rel(run_dir / "memory")
         meta["memory_digest"] = manifest["digest"]
@@ -216,7 +224,9 @@ class ChainRunner:
             outcome = FAILED
         else:
             try:
-                outcome = self.grader.grade(task, patch)
+                graded = strip_paths(patch, self.arm.ignore_in_grading)
+                meta["graded_patch_sha256"] = hashlib.sha256(graded.encode()).hexdigest()
+                outcome = self.grader.grade(task, graded)
             except InfraError as ex:
                 outcome, meta["infra"] = INFRA, {"reason": f"Bewertung: {ex}"}
         if outcome not in OUTCOMES:
@@ -243,11 +253,21 @@ class ChainRunner:
         self._save()
         return outcome
 
+    def _quiesce(self, ctx):
+        """Dienste des Agenten (der ghosttree-Server der Kette) ruhen lassen, bevor das Gedächtnis kopiert wird."""
+        hook = getattr(self.agent, "quiesce", None)
+        if hook:
+            hook(ctx)
+
     # ---------- Abbruch ----------
     def _abort(self, run_dir, meta, ex):
         """Ausnahme mitten im Schritt: Arbeitsstand als aborted.patch festhalten, Lauf als abgebrochen markieren.
         Der Schritt zählt nicht; die Position bleibt, die Kette setzt dort fort."""
         self._salvage_patch(run_dir)
+        try:
+            self._quiesce(None)
+        except Exception:  # noqa: BLE001 - die ursprüngliche Ausnahme bleibt die Meldung
+            pass
         meta.update(status="aborted", finished=time.time(), error=f"{type(ex).__name__}: {ex}")
         self._write_meta(run_dir, meta)
         self.state["aborted_runs"].append(meta["run_id"])

@@ -42,6 +42,7 @@ DEFAULT_MAX_TOKENS = 600_000_000
 DEFAULT_READ_TIMEOUT = 60
 DEFAULT_MAX_CONNECTIONS = 64
 LOOPBACK_NAMES = ("localhost",)
+PHASE_SESSION = "session"
 ALLOWED_POST = ("/v1/messages", "/v1/messages/count_tokens")
 PING_PATH = "/_bench/ping"
 MAX_BODY = 32 * 1024 * 1024
@@ -148,10 +149,18 @@ class Usage:
 class ModelProxy:
     def __init__(self, sock_path, run_id, token, upstream=None, key_env=None, usage_log=None,
                  models=None, max_requests=None, max_tokens=None, max_concurrent=4, auth_style=None,
-                 read_timeout=DEFAULT_READ_TIMEOUT, max_connections=DEFAULT_MAX_CONNECTIONS):
+                 read_timeout=DEFAULT_READ_TIMEOUT, max_connections=DEFAULT_MAX_CONNECTIONS, extra_tokens=None):
         self.sock_path = str(sock_path)
         self.run_id = run_id
         self.token = token
+        # Weitere Laufkennzeichen und die Phase, der ihre Anfragen zählen (der ghosttree-Server der Kette nimmt das seine
+        # für Destiller und Gärtner: Hintergrund). Das Kennzeichen des Agenten ist die Phase "session".
+        self.phase_tokens = {token: PHASE_SESSION}
+        for tok, phase in (extra_tokens or {}).items():
+            if not tok or tok in self.phase_tokens:
+                raise ValueError("Laufkennzeichen leer oder doppelt")
+            self.phase_tokens[tok] = phase
+        self.by_phase = {}
         self.upstream = urllib.parse.urlsplit(upstream or os.environ.get("BENCH_UPSTREAM_URL") or DEFAULT_UPSTREAM)
         if self.upstream.scheme not in ("http", "https") or not self.upstream.hostname:
             raise ValueError(f"Upstream {self.upstream.geturl()!r}: erlaubt sind https://… und http:// nur zu Loopback")
@@ -208,12 +217,18 @@ class ModelProxy:
 
     # ---------- Prüfung einer Anfrage ----------
     def authorize(self, headers):
+        """Liefert die Phase des Laufkennzeichens ("session" für den Agenten) oder wirft 401."""
         auth = headers.get("authorization") or ""
         offered = [headers.get("x-api-key") or ""]
         if auth.lower().startswith("bearer "):
             offered.append(auth[7:].strip())
-        if not any(c and hmac.compare_digest(c.encode(), self.token.encode()) for c in offered):
+        phase = None
+        for tok, name in self.phase_tokens.items():  # alle prüfen: gleiche Laufzeit, egal welches passt
+            if any(c and hmac.compare_digest(c.encode(), tok.encode()) for c in offered):
+                phase = name
+        if phase is None:
             raise ProxyError(401, "authentication_error", "unbekanntes Laufkennzeichen")
+        return phase
 
     def check_post(self, path, body):
         if path not in ALLOWED_POST:
@@ -247,6 +262,10 @@ class ModelProxy:
     def record(self, entry):
         with self._lock:
             self.tokens += entry.get("tokens", 0)
+            acc = self.by_phase.setdefault(entry.get("phase", PHASE_SESSION), dict.fromkeys(("requests", *Usage.FIELDS), 0))
+            acc["requests"] += 1
+            for k in Usage.FIELDS:
+                acc[k] += entry.get(k, 0)
         if self.usage_log:
             line = json.dumps({"run_id": self.run_id, "ts": round(time.time(), 3), **entry}, ensure_ascii=False)
             with self._lock, open(self.usage_log, "a") as f:
@@ -255,6 +274,11 @@ class ModelProxy:
     def summary(self):
         with self._lock:
             return {"requests": self.requests, "tokens": self.tokens}
+
+    def phase_usage(self, phase):
+        """Verbrauch einer Phase seit dem Start: Anfragen und die vier Token-Felder (auch Fehlschläge, die den Upstream erreichten)."""
+        with self._lock:
+            return dict(self.by_phase.get(phase) or dict.fromkeys(("requests", *Usage.FIELDS), 0))
 
     # ---------- Weiterleitung ----------
     def upstream_headers(self, headers):
@@ -368,7 +392,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         o = self.owner
         try:
-            o.authorize(self.headers)
+            phase = o.authorize(self.headers)
             path = self.path.split("?")[0]
             try:
                 length = int(self.headers.get("content-length") or 0)
@@ -426,7 +450,7 @@ class _Handler(BaseHTTPRequestHandler):
             finally:
                 if conn is not None:
                     conn.close()
-        o.record({"path": path, "model": req.get("model"), "status": status, "duration_s": round(time.time() - t0, 2),
+        o.record({"phase": phase, "path": path, "model": req.get("model"), "status": status, "duration_s": round(time.time() - t0, 2),
                   "tokens": usage.total, **usage.totals})
 
 
