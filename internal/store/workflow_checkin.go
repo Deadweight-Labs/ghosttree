@@ -157,9 +157,10 @@ func (s *Store) RecordWorkflowSeen(project, kind, id string, seen []CheckinSeen)
 
 func putSeen(tx *sql.Tx, project, kind, id string, seen []CheckinSeen, ts string) error {
 	for _, v := range seen {
-		if _, err := tx.Exec(`INSERT INTO workflow_checkin_seen(project,subject_kind,subject_id,session,messages,seq,at) VALUES(?,?,?,?,?,?,?)
-			ON CONFLICT(project,subject_kind,subject_id,session) DO UPDATE SET messages=MAX(messages, excluded.messages), seq=MAX(seq, excluded.seq), at=excluded.at`,
-			project, kind, id, v.Session, v.Messages, v.Seq, ts); err != nil {
+		if _, err := tx.Exec(`INSERT INTO workflow_checkin_seen(project,subject_kind,subject_id,session,messages,seq,at,first_at) VALUES(?,?,?,?,?,?,?,?)
+			ON CONFLICT(project,subject_kind,subject_id,session) DO UPDATE SET messages=MAX(messages, excluded.messages), seq=MAX(seq, excluded.seq), at=excluded.at,
+			first_at=CASE WHEN first_at='' THEN excluded.first_at ELSE first_at END`,
+			project, kind, id, v.Session, v.Messages, v.Seq, ts, ts); err != nil {
 			return err
 		}
 	}

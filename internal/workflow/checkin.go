@@ -29,11 +29,12 @@ func checkinSubject(ev store.WorkflowEvent, pkg *requestdomain.Package) (kind, i
 
 // intakePass is what one pass of the intake looks at: a merge or a push of a pull
 // request (zero), an open package of the daily look (pkg), or the turns of the
-// project's recent sessions that no pull request, package or issue carries
-// (unassigned, REQ-881, AC-881.9), active since notBefore.
+// project's recent sessions that nothing with an intake ahead carries, of one
+// owner group (unassigned and owner, REQ-881, AC-881.9), active since notBefore.
 type intakePass struct {
 	pkg        *requestdomain.Package
 	unassigned bool
+	owner      int64
 	notBefore  time.Time
 }
 

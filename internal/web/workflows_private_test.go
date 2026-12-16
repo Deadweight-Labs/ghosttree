@@ -267,7 +267,7 @@ func TestTheDailyLookNeedsAnOpenPackage(t *testing.T) {
 		}
 		return got
 	}
-	if run := daily(); run.State != store.RunSkipped || run.Reason != "no_open_package_and_nothing_unassigned" || calls != 0 {
+	if run := daily(); run.State != store.RunSkipped || run.Reason != "no_open_package" || calls != 0 {
 		t.Fatalf("without an open package: %+v, %d calls", run, calls)
 	}
 
@@ -318,6 +318,11 @@ func TestTheDailyLookJudgesUnassignedMessagesExactlyOnce(t *testing.T) {
 	if err := e.St.SetSessionVisibility(id, e.St.Access(store.Principal{ID: "person:1", Label: "alice"}), store.VisProject); err != nil {
 		t.Fatal(err)
 	}
+	// Pull request 99 is open: its own runs read its turn.
+	if _, err := e.St.RecordPullRequest(store.PullRequestChange{InstallationID: 77, Remote: shellProject, HeadRemote: shellProject, Number: 99, Action: "opened",
+		Title: "offen", Head: "feat/offen", Base: "main", DefaultBranch: "main", State: "open"}); err != nil {
+		t.Fatal(err)
+	}
 	s, _ := e.St.SessionByID(id)
 	var prompts []string
 	e.provider.answer = func(system, user string) string {
@@ -337,18 +342,85 @@ func TestTheDailyLookJudgesUnassignedMessagesExactlyOnce(t *testing.T) {
 		return got
 	}
 	run := daily()
-	if run.State != store.RunDone || len(prompts) != 1 {
-		t.Fatalf("first daily look: %+v, %d calls", run, len(prompts))
+	part := e.lastRunOf(t, "wunsch-taeglich")
+	if run.State != store.RunDone || part.ID == run.ID || part.SubjectKind != store.CheckinUnassigned || part.State != store.RunDone || len(prompts) != 1 {
+		t.Fatalf("first daily look: %+v, its run of the shared sessions %+v, %d calls", run, part, len(prompts))
 	}
 	got := intakeInput(prompts[0], "pr.sessions.user_messages")
 	if !strings.Contains(got, "[2] Eigentlich hätte ich gern eine Suche") || strings.Contains(got, "Tests ergänzen") {
 		t.Fatalf("the daily look read: %q", got)
 	}
-	if res := e.resultsOf(t, run); countResults(res, "idea", store.ResultProposed) != 1 {
+	if res := e.resultsOf(t, part); countResults(res, "idea", store.ResultProposed) != 1 {
 		t.Fatalf("results: %+v", res)
 	}
-	if run := daily(); len(prompts) != 1 || run.State != store.RunSkipped {
-		t.Fatalf("the message was judged twice: %+v, %d calls", run, len(prompts))
+	daily()
+	if part := e.lastRunOf(t, "wunsch-taeglich"); len(prompts) != 1 || part.State != store.RunSkipped {
+		t.Fatalf("the message was judged twice: %+v, %d calls", part, len(prompts))
+	}
+}
+
+// Review of PR #377, finding 5: the daily look reads the unassigned turns of each
+// owner's private sessions in a run of its own. A private session hides its
+// owner's run only, never the packages of the day or the shared sessions.
+func TestThePrivateSessionsOfTheDailyLookHideOnlyTheirOwnersRun(t *testing.T) {
+	e := e3Web(t)
+	e.fromTemplate(t, "wunsch-taeglich")
+	now := time.Now().UTC()
+	loose := func(ext string, account int64, shared bool, text string) store.Session {
+		id, err := e.St.UpsertSession(store.Session{Harness: "claude-code", ExternalID: ext, AccountID: account, Scope: scope.Axes{Project: shellProject}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := jsonText(map[string]any{"type": "user", "uuid": ext, "timestamp": now.Add(-time.Hour).Format(time.RFC3339), "message": map[string]any{"role": "user", "content": text}})
+		if err := e.St.AppendChunks(id, []store.Chunk{{Seq: 1, Role: "user", Text: text, Raw: raw}}); err != nil {
+			t.Fatal(err)
+		}
+		if shared {
+			if err := e.St.SetSessionVisibility(id, e.St.Access(store.Principal{ID: fmt.Sprintf("person:%d", account), Label: "x"}), store.VisProject); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, _ := e.St.SessionByID(id)
+		return s
+	}
+	shared := loose("alice-shared", 1, true, "Ich hätte gern eine Suche über alle Läufe.")
+	private := loose("anna-private", 2, false, "Ich hätte gern einen Dark Mode.")
+	e.provider.answer = func(system, user string) string {
+		ref, quote := shared.PublicID, "eine Suche über alle Läufe"
+		if strings.Contains(user, private.PublicID) {
+			ref, quote = private.PublicID, "einen Dark Mode"
+		}
+		return jsonText(map[string]any{"wishes": []map[string]any{newIdeaWish(ref, quote, quote)}})
+	}
+	parent, err := e.St.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: shellProject, Workflow: "wunsch-taeglich"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.tick(t)
+	runs, err := e.St.WorkflowRunsIn(shellProject, store.WorkflowRunFilter{Workflow: "wunsch-taeglich", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := map[string]store.WorkflowRun{}
+	for _, r := range runs {
+		if r.ID != parent.ID {
+			parts[r.SubjectKind+":"+r.SubjectID] = r
+		}
+	}
+	if len(parts) != 2 || parts["unassigned:0"].ID == 0 || parts["unassigned:2"].ID == 0 {
+		t.Fatalf("runs of the daily look: %+v", runs)
+	}
+	if owners := e.St.WorkflowRunPrivateOwners(parent.ID); len(owners) != 0 {
+		t.Errorf("the daily run is private: %v", owners)
+	}
+	if owners := e.St.WorkflowRunPrivateOwners(parts["unassigned:0"].ID); len(owners) != 0 {
+		t.Errorf("the run of the shared sessions is private: %v", owners)
+	}
+	if owners := e.St.WorkflowRunPrivateOwners(parts["unassigned:2"].ID); len(owners) != 1 || owners[0] != 2 {
+		t.Errorf("the run of anna's private session: %v", owners)
+	}
+	if res := e.resultsOf(t, parts["unassigned:0"]); countResults(res, "idea", store.ResultProposed) != 1 {
+		t.Errorf("results of the shared run: %+v", res)
 	}
 }
 
@@ -438,4 +510,51 @@ func TestVerdictTextOfARunThatReadPrivateSessionsIsHiddenFromOthers(t *testing.T
 	mustNotContain(t, "verdicts for another member", other, "Gehaltsliste wird gezeigt", "abcdef123456")
 	_, mine := fetchPage(t, e.Member, page)
 	mustContain(t, "verdicts for the owner of the private session", mine, "Gehaltsliste wird gezeigt", "abcdef123456")
+}
+
+// Review of PR #377, finding 6: a dry run keeps no line, so the next live run
+// reads the same messages; a merge started by hand reads every assigned
+// message again, a real merge only what came after the check-ins; the stored
+// line never goes back.
+func TestDryAndManualRunsAndTheStoredLine(t *testing.T) {
+	e := e3Web(t)
+	e.fromTemplate(t, "wunsch-checkin")
+	e.fromTemplate(t, "wuensche-im-pr")
+	sha := strings.Repeat("f6", 20)
+	e.merge(t, 54, "feat: export", "Baut den Export.", store.PullCommit{SHA: sha, Title: "feat: export", CommittedAt: "2026-11-17T09:10:00Z"})
+	s := wishSession(t, e, 1, "alice-lines", sha, 54, true, "Bitte einen CSV-Export der Läufe.", "Und eine Suche im Reiter.")
+	var prompts []string
+	e.provider.answer = func(system, user string) string {
+		prompts = append(prompts, user)
+		return jsonText(map[string]any{"wishes": []map[string]any{newIdeaWish(s.PublicID, "einen CSV-Export der Läufe", "CSV-Export der Läufe")}})
+	}
+	start := func(workflow string, dry bool) {
+		t.Helper()
+		if _, err := e.St.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: shellProject, Workflow: workflow, PR: 54, DryRun: dry}); err != nil {
+			t.Fatal(err)
+		}
+		e.tick(t)
+	}
+	line := func() int { return e.St.WorkflowSeenSeq(shellProject, store.CheckinPR, "54")[s.PublicID] }
+	start("wunsch-checkin", true)
+	if len(prompts) != 1 || line() != 0 {
+		t.Fatalf("dry check-in: %d calls, line %d", len(prompts), line())
+	}
+	start("wunsch-checkin", false)
+	if len(prompts) != 2 || !strings.Contains(intakeInput(prompts[1], "pr.sessions.user_messages"), "CSV-Export") || line() != 3 {
+		t.Fatalf("live check-in after a dry one: %d calls, line %d", len(prompts), line())
+	}
+	// The real merge reads after the check-in: nothing new, no call.
+	e.close(t, 54, "feat: export")
+	e.tick(t)
+	if merge := e.lastRunOf(t, "wuensche-im-pr"); len(prompts) != 2 || merge.Manual() || !strings.Contains(merge.Result, "no model call") {
+		t.Fatalf("the real merge read again: %d calls, %+v", len(prompts), merge)
+	}
+	// A merge started by hand, dry or not, reads every assigned message again;
+	// the line stays.
+	start("wuensche-im-pr", true)
+	start("wuensche-im-pr", false)
+	if len(prompts) != 4 || !strings.Contains(intakeInput(prompts[3], "pr.sessions.user_messages"), "[1] Bitte einen CSV-Export") || line() != 3 {
+		t.Fatalf("merges by hand: %d calls, line %d", len(prompts), line())
+	}
 }

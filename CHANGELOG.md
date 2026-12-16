@@ -14,10 +14,15 @@ Versioning, with pre-1.0 compatibility rules described in
   request's work package). The wish intake reads only those messages, each with
   the agent's answer before it, makes no model call without a new message, and
   compares wishes with what the search finds instead of every open criterion.
-  Messages of turns without evidence go to the project's daily wish check once.
-  Knowledge after a merge and the review scope take a session's work only from
-  its turns of the pull request. Pull request notices and messages of other
-  sessions no longer count as typed.
+  Messages of turns that nothing with an intake ahead carries (no evidence, an
+  issue in no package, a merged, closed or unknown pull request no run read) go
+  to the project's daily wish check once, in a run per owner, so that a private
+  session hides only its owner's run. Sessions its caps left and messages that
+  did not fit into a merge are owed to the next daily check. Knowledge after a
+  merge and the review scope take a session's work only from its turns of the
+  pull request. Pull request notices and messages of other sessions no longer
+  count as typed. A long session is read from its newest end, and the turns of
+  a session are kept between runs while it has no new line.
 
 ### Added
 

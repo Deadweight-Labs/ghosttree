@@ -137,7 +137,7 @@ func ensureWorkflowResults(db *sql.DB) error {
 	if err := parkOldCheckins(db); err != nil {
 		return err
 	}
-	if _, err := db.Exec(workflowResultSchema + workflowDryResultSchema + workflowBalanceSchema + workflowVerdictSchema + workflowPrivateSchema + workflowCheckinSchema + workflowResultNoteTriggers); err != nil {
+	if _, err := db.Exec(workflowResultSchema + workflowDryResultSchema + workflowBalanceSchema + workflowVerdictSchema + workflowPrivateSchema + workflowCheckinSchema + workflowUnassignedSchema + workflowResultNoteTriggers); err != nil {
 		return err
 	}
 	if err := addColumnIfMissing(db, "workflow_settings", "policy", "TEXT NOT NULL DEFAULT ''"); err != nil {
@@ -146,6 +146,11 @@ func ensureWorkflowResults(db *sql.DB) error {
 	// The line of the last typed message a run examined (REQ-881); -1 for a row
 	// written before turns were read, which knew only a count.
 	if err := addColumnIfMissing(db, "workflow_checkin_seen", "seq", "INTEGER NOT NULL DEFAULT -1"); err != nil {
+		return err
+	}
+	// When a subject first examined a session: the daily look reads a turn of a
+	// merged pull request only back to its first look at the session (REQ-881).
+	if err := addColumnIfMissing(db, "workflow_checkin_seen", "first_at", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if err := ensureWorkflowPrivate(db); err != nil {

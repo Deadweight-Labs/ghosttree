@@ -15,6 +15,7 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/idea"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
+	"github.com/Deadweight-Labs/ghosttree/internal/sessionturns"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -150,16 +151,30 @@ type assembler struct {
 	// seenSeq is, per session, the line of the last typed message an earlier
 	// run about the same subject examined; the intake reads after it (REQ-881).
 	seenSeq map[string]int
-	// unassigned: the run is the daily look at the turns that no pull request,
-	// package or issue carries, in the sessions active since notBefore
-	// (REQ-881, AC-881.9).
+	// unassigned: the run is the daily look at the turns that nothing with an
+	// intake ahead carries, in the sessions of one owner (owner; 0 for the
+	// shared ones) active since notBefore or owed a look (REQ-881, AC-881.9).
 	unassigned bool
+	owner      int64
 	notBefore  time.Time
-	// turnCache, turnTarget: the turns of the sessions read, and what a turn has
-	// to have worked on to belong to the run (turns.go).
-	turnCache  map[int64]*sessionTurns
-	turnTarget turnTarget
-	targetSet  bool
+	// pendingAdd and pendingDone are the sessions the daily look still owes a
+	// look after this run (with the bound to read back to) and those it read
+	// whole; subjectSeen what the daily look read of turns of closed pull
+	// requests and packages, by subject (store.SeenKey). Written after the run,
+	// never for a dry run.
+	pendingAdd  map[int64]string
+	pendingDone []int64
+	subjectSeen map[string][]store.CheckinSeen
+	// turnCache, turnMemo, turnTarget: the turns of the sessions read (the
+	// server's cache and this run's copies with the git events), and what a
+	// turn has to have worked on to belong to the run (turns.go).
+	turnCache   *TurnCache
+	turnMemo    map[int64]*sessionTurns
+	turnTarget  turnTarget
+	targetSet   bool
+	prStates    map[int64]string
+	reqPackages map[int64][]int64
+	packages    map[int64]packageState
 }
 
 func newAssembler(st *store.Store, run store.WorkflowRun, ev store.WorkflowEvent, account int64, prDiff func(context.Context, string, int64) (string, error)) *assembler {
@@ -278,10 +293,10 @@ func (a *assembler) sessions() []SessionText {
 		return nil
 	}
 	var ids []int64
+	bounds := map[int64]time.Time{}
 	if a.unassigned {
-		since := a.notBefore.UTC().Format(time.RFC3339)
 		var err error
-		if ids, err = a.st.ProjectSessionsSeenSince(a.run.Project, since, maxUnassignedSessions); err != nil {
+		if ids, bounds, err = a.unassignedCandidates(); err != nil {
 			a.errs = append(a.errs, "sessions: "+err.Error())
 			return nil
 		}
@@ -300,7 +315,7 @@ func (a *assembler) sessions() []SessionText {
 		a.errs = append(a.errs, "sessions: "+err.Error())
 		return nil
 	}
-	total := 0
+	total, looked := 0, 0
 	for _, id := range ids {
 		sess, ok := owners[id]
 		// Workflows read every session of the project, shared or not (REQ-833,
@@ -311,6 +326,23 @@ func (a *assembler) sessions() []SessionText {
 			continue
 		}
 		st := SessionText{Ref: sess.PublicID, Person: sess.Owner, Private: !sharedWithProject(sess), Owner: a.st.SessionOwnerID(sess)}
+		notBefore := a.notBefore
+		if a.unassigned {
+			// The daily look reads the sessions of one owner per run (REQ-881):
+			// one private session hides only its owner's run.
+			if sessionGroup(st) != a.owner {
+				continue
+			}
+			if b, ok := bounds[id]; ok {
+				notBefore = b
+			}
+			if looked >= maxUnassignedSessions {
+				// Left for the caps: the next look reads it, active or not.
+				a.owe(id, notBefore)
+				continue
+			}
+			looked++
+		}
 		if st.Ref == "" {
 			st.Ref = "s" + strconv.FormatInt(id, 10)
 		}
@@ -322,13 +354,17 @@ func (a *assembler) sessions() []SessionText {
 			after = -1
 		}
 		turns := a.turnsOf(sess)
-		picked := a.assignedTurns(turns, after, a.notBefore)
+		picked := a.assignedTurns(turns, st.Ref, after, notBefore)
+		var read []sessionturns.Turn
+		capped := false
 		for _, t := range picked {
 			text := neutralizeText(cut(strings.TrimSpace(t.Message), maxMessageChars))
 			if total+len(text) > maxMessagesChars {
+				capped = true
 				break
 			}
 			total += len(text)
+			read = append(read, t.Turn)
 			st.Messages = append(st.Messages, text)
 			st.Numbers = append(st.Numbers, t.N)
 			st.Previous = append(st.Previous, neutralizeText(cut(t.Previous, maxAssistantChars)))
@@ -337,28 +373,118 @@ func (a *assembler) sessions() []SessionText {
 			if t.Previous != "" {
 				st.Assistant = append(st.Assistant, fmt.Sprintf("(before [%d]) %s", t.N, neutralizeText(cut(t.Previous, maxAssistantChars))))
 			}
+			for _, key := range t.subjects {
+				if a.subjectSeen == nil {
+					a.subjectSeen = map[string][]store.CheckinSeen{}
+				}
+				a.subjectSeen[key] = append(a.subjectSeen[key], store.CheckinSeen{Session: st.Ref, Messages: t.N, Seq: t.Seq})
+			}
+		}
+		switch {
+		case capped && a.unassigned:
+			a.owe(id, notBefore)
+		case capped && a.ev.Kind == store.EventPRMerged:
+			// What does not fit into the merge goes to the daily look: the pull
+			// request has no intake ahead, and its turns after the last one read
+			// count as unread (dailyTurn).
+			a.owe(id, picked[len(read)].At)
+		case a.unassigned:
+			a.pendingDone = append(a.pendingDone, id)
 		}
 		if len(st.Messages) > 0 {
 			st.First = st.Numbers[0] - 1
-			read := turns.chunksOf(picked[:len(st.Messages)])
+			chunks := a.chunksOf(turns, read)
 			// What the session recorded counts only from the turns that worked on
 			// what the run is about (REQ-881): a session of several days recorded
-			// much else.
+			// much else. The daily look has no subject: the turns it read.
 			all := a.turnsWith(turns)
+			if a.unassigned {
+				all = read
+			}
 			st.Writes = a.sessionWrites(sess, func(at string) bool {
 				t, err := time.Parse(time.RFC3339Nano, at)
 				return err == nil && inTurns(turns.turns, all, t)
 			})
-			st.Changes = sessionChanges(sess.Harness, read)
-			st.Agents = subAgentReports(read)
+			st.Changes = sessionChanges(sess.Harness, chunks)
+			st.Agents = subAgentReports(chunks)
 			a.data.Sessions = append(a.data.Sessions, st)
 		}
 	}
 	return a.data.Sessions
 }
 
-// maxUnassignedSessions bounds the sessions the daily look at unassigned turns reads.
-const maxUnassignedSessions = 30
+// owe notes a session the daily look still has to read, back to a bound.
+func (a *assembler) owe(id int64, notBefore time.Time) {
+	if a.pendingAdd == nil {
+		a.pendingAdd = map[int64]string{}
+	}
+	a.pendingAdd[id] = formatBound(notBefore)
+}
+
+// formatBound writes a bound of the daily look; the zero time is no bound.
+func formatBound(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// sessionGroup is the owner group a session's text belongs to: 0 for a shared
+// session, the owner for a private one (-1 when the owner is unknown).
+func sessionGroup(st SessionText) int64 {
+	if !st.Private {
+		return 0
+	}
+	if st.Owner <= 0 {
+		return -1
+	}
+	return st.Owner
+}
+
+// unassignedCandidates are the sessions the daily look considers: first those
+// it owes a look (with the bound each keeps), then those active since its
+// window opened, most recent first.
+func (a *assembler) unassignedCandidates() ([]int64, map[int64]time.Time, error) {
+	pending, err := a.st.UnassignedPending(a.run.Project)
+	if err != nil {
+		return nil, nil, err
+	}
+	var ids []int64
+	bounds := map[int64]time.Time{}
+	for id, nb := range pending {
+		ids = append(ids, id)
+		if t, err := time.Parse(time.RFC3339, nb); err == nil {
+			bounds[id] = t
+		} else {
+			bounds[id] = time.Time{}
+		}
+	}
+	slices.SortFunc(ids, func(x, y int64) int {
+		if c := bounds[x].Compare(bounds[y]); c != 0 {
+			return c
+		}
+		return int(x - y)
+	})
+	active, err := a.st.ProjectSessionsSeenSince(a.run.Project, a.notBefore.UTC().Format(time.RFC3339), maxUnassignedListed)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, id := range active {
+		if _, ok := pending[id]; !ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids, bounds, nil
+}
+
+// maxUnassignedSessions bounds the sessions one run of the daily look reads;
+// maxUnassignedListed the active sessions it considers. What it leaves is owed
+// to the next look (owe), so no session falls out of its window unread.
+// Variables so that a test can lower them.
+var (
+	maxUnassignedSessions = 30
+	maxUnassignedListed   = 500
+)
 
 // number is how a message of a session is numbered in the inputs.
 func (s SessionText) number(i int) int {

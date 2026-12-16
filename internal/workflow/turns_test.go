@@ -104,6 +104,9 @@ func TestTheDailyLookReadsUnassignedTurnsOnce(t *testing.T) {
 	if _, err := w.st.DB().Exec(`UPDATE sessions SET last_seen_at='2026-12-01T14:00:00Z' WHERE external_id='long'`); err != nil {
 		t.Fatal(err)
 	}
+	// Both pull requests are open: their own runs read their turns.
+	prState(t, w.st, 42, "open")
+	prState(t, w.st, 43, "open")
 	daily := func(seen map[string]int) *assembler {
 		a := newAssembler(w.st, store.WorkflowRun{Project: project}, store.WorkflowEvent{Kind: store.EventSchedule, SubjectKind: "project", SubjectID: project}, 1, nil)
 		a.unassigned, a.notBefore, a.seenSeq = true, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), seen
