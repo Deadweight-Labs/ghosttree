@@ -183,8 +183,12 @@ def overlay(mirror, sha, tree, files):
         dest.write_bytes(data)
 
 
-def decide(cls, merge, base, scaffold, pr_names, pkg_all, gomod_changed=False):
-    """Wertet die Läufe aus. Gibt das Ergebnis mit endgültiger Klasse und Begründung zurück."""
+def decide(cls, merge, base, scaffold, pr_names, pkg_all, gomod_changed=False, allow_bump=False):
+    """Wertet die Läufe aus. Gibt das Ergebnis mit endgültiger Klasse und Begründung zurück.
+
+    Mit `allow_bump` gehört die go.mod/go.sum-Änderung des PRs zum Gerüst: Aufgaben, die nur an einer neuen Modulversion
+    scheitern, werden Klasse II (auch wenn die Statik I sagte und kein Bezeichner im Vertrag steht)."""
+    bump = allow_bump and gomod_changed
     res = {"class_static": cls, "class": cls, "reasons": [], "f2p_ok": False, "probes": {}}
     if merge["timed_out"] or merge["build_failed"] or not merge["passed"]:
         res["reasons"].append("merge_nicht_bestanden" if not merge["timed_out"] else "merge_zeitgrenze")
@@ -207,41 +211,60 @@ def decide(cls, merge, base, scaffold, pr_names, pkg_all, gomod_changed=False):
         res["class"] = "III"
         return res
     res["f2p_ok"] = True
-    if cls == "I":
-        if not base_builds:
-            res["class"] = "III"
-            res["reasons"].append("abhängigkeit_fehlt" if DEP_ERROR.search(base["output_tail"]) or gomod_changed
-                                  else "baut_nicht_ohne_erkannten_vertrag")
-        return res
-    if cls == "II":
-        if base_builds:
+    if base_builds:
+        if cls == "II":
             res["class"] = "I"
             res["reasons"].append("vertrag_unnötig_baut_ohne_gerüst")
-            return res
-        if DEP_ERROR.search(base["output_tail"]):
-            res["class"] = "III"
-            res["reasons"].append("abhängigkeit_fehlt")
-            return res
-        res["probes"]["ohne_gerüst_baut_nicht"] = True
-        if scaffold is None:
-            res["reasons"].append("gerüst_nicht_geprüft")
-            res["class"] = "III"
-            return res
-        sbuilds = not scaffold["build_failed"] and not scaffold["timed_out"]
-        res["probes"]["gerüst_baut"] = sbuilds
-        still = f2p & scaffold["passed"]
-        res["probes"]["gerüst_scheitert"] = sbuilds and len(still) < len(f2p)
-        res["scaffold_still_passing"] = len(still)
-        if not (res["probes"]["gerüst_baut"] and res["probes"]["gerüst_scheitert"]):
-            res["class"] = "III"
-            if gomod_changed and not sbuilds:
-                res["reasons"].append("abhängigkeit_geändert")  # die Tests brauchen eine neue Modulversion, kein Vertrag ersetzt sie
-            else:
-                res["reasons"].append("vertragsprobe_gerüst_baut_nicht" if not sbuilds else "vertragsprobe_gerüst_scheitert_nicht")
+        return res
+    dep = bool(DEP_ERROR.search(base["output_tail"])) or gomod_changed
+    if cls == "I" and not bump:
+        res["class"] = "III"
+        res["reasons"].append("abhängigkeit_fehlt" if dep else "baut_nicht_ohne_erkannten_vertrag")
+        return res
+    if DEP_ERROR.search(base["output_tail"]) and not bump:
+        res["class"] = "III"
+        res["reasons"].append("abhängigkeit_fehlt")
+        return res
+    res["probes"]["ohne_gerüst_baut_nicht"] = True
+    if scaffold is None:
+        res["class"] = "III"
+        res["reasons"].append("gerüst_nicht_geprüft")
+        return res
+    sbuilds = not scaffold["build_failed"] and not scaffold["timed_out"]
+    res["probes"]["gerüst_baut"] = sbuilds
+    still = f2p & scaffold["passed"]
+    res["probes"]["gerüst_scheitert"] = sbuilds and len(still) < len(f2p)
+    res["scaffold_still_passing"] = len(still)
+    if bump:
+        res["module_bump_in_contract"] = True
+    if res["probes"]["gerüst_baut"] and res["probes"]["gerüst_scheitert"]:
+        if cls == "I":
+            res["class"] = "II"
+            res["reasons"].append("vertrag_nur_modulversion")
+        return res
+    res["class"] = "III"
+    if gomod_changed and not sbuilds and not bump:
+        res["reasons"].append("abhängigkeit_geändert")  # die Tests brauchen eine neue Modulversion, kein Vertrag ersetzt sie
+    else:
+        res["reasons"].append("vertragsprobe_gerüst_baut_nicht" if not sbuilds else "vertragsprobe_gerüst_scheitert_nicht")
     return res
 
 
-def check_candidate(slug, cand, cls_res, entries, slot, runner=None):
+def module_files(cand):
+    return [p for p in cand["paths"] if p == "go.mod" or p.endswith("/go.mod") or p == "go.sum" or p.endswith("/go.sum")]
+
+
+def bump_contract_md(entries_md, mirror, cand):
+    """Vertrag mit Modulteil: die Zeilen der go.mod-Änderung des PRs (go.sum folgt daraus)."""
+    diffs = []
+    for p in module_files(cand):
+        if p.endswith("go.mod"):
+            diffs.append(f"```diff\n{c.git(mirror, 'diff', '-U0', cand['base_sha'], cand['merge_sha'], '--', p).strip()}\n```")
+    head = entries_md or "# Schnittstellenvertrag\n\nDiese Aufgabe verlangt keine neuen Bezeichner."
+    return head + "\n\n## Modulversionen\n\nDie Tests brauchen diese Änderung an go.mod (go.sum entsprechend):\n\n" + "\n\n".join(diffs) + "\n"
+
+
+def check_candidate(slug, cand, cls_res, entries, slot, runner=None, allow_bump=False):
     """Alle Läufe eines Kandidaten. `cls_res` ist das Ergebnis von classify, `entries` der Vertrag."""
     mirror = c.mirror_path(slug)
     runner = runner or Runner(slug)
@@ -265,15 +288,24 @@ def check_candidate(slug, cand, cls_res, entries, slot, runner=None):
         b = runner.phase(wroot / "base", dirs_args, f"pr{cand['pr']}-base", slot, tags)
         shutil.rmtree(wroot / "base", ignore_errors=True)
         s = None
-        if cls_res["class"] == "II" and not b["timed_out"] and b["build_failed"] and not DEP_ERROR.search(b["output_tail"]):
+        gomod_changed = any(p == "go.mod" or p.endswith("/go.mod") for p in cand["paths"])
+        bump = allow_bump and gomod_changed
+        dep_block = bool(DEP_ERROR.search(b["output_tail"])) and not bump
+        if (cls_res["class"] == "II" or (cls_res["class"] == "I" and bump)) and not b["timed_out"] and b["build_failed"] \
+                and not dep_block:
             goscan.export_tree(mirror, cand["base_sha"], wroot / "scaf")
-            goscan.scaffold(wroot / "scaf", entries)
+            if entries:
+                goscan.scaffold(wroot / "scaf", entries)
+            if bump:
+                overlay(mirror, cand["merge_sha"], wroot / "scaf", module_files(cand))
             overlay(mirror, cand["merge_sha"], wroot / "scaf", hidden["all"])
             s = runner.phase(wroot / "scaf", dirs_args, f"pr{cand['pr']}-scaf", slot, tags)
-        gomod_changed = any(p == "go.mod" or p.endswith("/go.mod") for p in cand["paths"])
-        res = decide(cls_res["class"], m, b, s, pr_names, {p for p in pkg_all if p}, gomod_changed)
+        res = decide(cls_res["class"], m, b, s, pr_names, {p for p in pkg_all if p}, gomod_changed, allow_bump)
+        if res.get("module_bump_in_contract") and res["class"] == "II":
+            res["contract_md"] = bump_contract_md(cls_res.get("contract_md_text"), mirror, cand)
         res.update({"repo": slug, "pr": cand["pr"], "packages": pkgs, "tags": tags,
                     "phases": [summarize(x) for x in (m, b, s) if x is not None]})
+        res["seconds"] = round(sum(x["seconds"] for x in (m, b, s) if x is not None), 1)
         return res
     finally:
         shutil.rmtree(wroot, ignore_errors=True)
@@ -311,31 +343,59 @@ def warm_modules(slug, cands, log=c.log):
     return done
 
 
-def run(slug, cands, classified, jobs=4, log=c.log):
-    """Prüft alle Kandidaten, deren Klasse I oder II ist. Gibt die Ergebnisse zurück und schreibt f2p.jsonl."""
+def run(slug, cands, classified, variant="strict", allow_bump=False, jobs=4, sample=0, seed=1, reuse=None, keep_prev=False, log=c.log):
+    """Prüft alle Kandidaten, deren Klasse I oder II ist (Vertragsrohstoff: contracts/<variant>/). Schreibt f2p.<variant>.jsonl.
+
+    `reuse` ({pr: Ergebnis einer anderen Variante}) erspart Läufe, deren Ergebnis sich nicht ändern kann. Mit `sample`
+    werden nur so viele zufällig (fester Seed) gewählte Kandidaten geprüft; der Bericht rechnet dann hoch."""
+    import random
     out = c.repo_dir(slug)
     (c.private_root() / "work").mkdir(parents=True, exist_ok=True)
     todo = [cd for cd in cands if classified[cd["pr"]]["class"] in ("I", "II")]
-    warm_modules(slug, todo, log)
+    if sample and len(todo) > sample:
+        todo = sorted(random.Random(seed).sample(todo, sample), key=lambda x: x["position"])
     results = {}
-    prev = {r["pr"]: r for r in c.read_jsonl(out / "f2p.jsonl")}
+    reused = {}
+    for cd in todo:
+        old = (reuse or {}).get(cd["pr"])
+        if old and old["class_static"] == classified[cd["pr"]]["class"] and not (allow_bump and any(
+                p == "go.mod" or p.endswith("/go.mod") for p in cd["paths"])) and old.get("repo") == slug \
+                and "infrastruktur" not in " ".join(old["reasons"]):
+            reused[cd["pr"]] = {**old, "reused_from": "strict"}
+    todo_run = [cd for cd in todo if cd["pr"] not in reused]
+    warm_modules(slug, todo_run, log)
+    cdir = c.contract_dir(slug, variant)
 
     def one(args):
         i, cd = args
         cres = classified[cd["pr"]]
-        entries = json.loads((out / "contracts" / f"pr{cd['pr']}.json").read_text()) if cres["class"] == "II" else []
+        entries = json.loads((cdir / f"pr{cd['pr']}.json").read_text()) if cres["class"] == "II" else []
+        if cres["class"] == "II":
+            cres = {**cres, "contract_md_text": (cdir / f"pr{cd['pr']}.md").read_text()}
         t0 = time.time()
         try:
-            r = check_candidate(slug, cd, cres, entries, i % jobs)
+            r = check_candidate(slug, cd, cres, entries, i % jobs, allow_bump=allow_bump)
         except Exception as ex:  # ein Fehler eines Kandidaten stoppt nicht die anderen
             r = {"repo": slug, "pr": cd["pr"], "class_static": cres["class"], "class": "III", "f2p_ok": False,
-                 "reasons": ["infrastruktur: " + repr(ex)[:300]]}
+                 "reasons": ["infrastruktur: " + repr(ex)[:300]], "seconds": round(time.time() - t0, 1)}
+        md = r.pop("contract_md", None)
+        if md:
+            r["contract_sha256"] = write_contract_text(slug, cd["pr"], md, entries, variant)
         log(f"  PR {cd['pr']}: statisch {cres['class']} -> {r['class']} f2p={r['f2p_ok']} {r['reasons']} ({time.time() - t0:.0f}s)")
         return r
 
     with ThreadPoolExecutor(max_workers=jobs) as ex:
-        for r in ex.map(one, list(enumerate(todo))):
+        for r in ex.map(one, list(enumerate(todo_run))):
             results[r["pr"]] = r
-    merged = {**prev, **results}
-    c.write_jsonl(out / "f2p.jsonl", [merged[k] for k in sorted(merged)])
+    results.update(reused)
+    meta = {"sample": sample, "seed": seed, "geprüft": len(todo), "kandidaten_i_ii": sum(
+        1 for cd in cands if classified[cd["pr"]]["class"] in ("I", "II"))}
+    if keep_prev:  # Teilmenge (--only): die übrigen Ergebnisse bleiben stehen
+        results = {**{r["pr"]: r for r in c.read_jsonl(c.vfile(slug, "f2p", variant))}, **results}
+    c.write_jsonl(c.vfile(slug, "f2p", variant), [results[k] for k in sorted(results)])
+    (out / f"f2p.{variant}.meta.json").write_text(json.dumps(meta))
     return results
+
+
+def write_contract_text(slug, pr, md, entries, variant):
+    return cl.write_contract(slug, pr, md, entries, variant)

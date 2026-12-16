@@ -92,7 +92,8 @@ python -m replay layer      --repo <besitzer>/<name>       # 4. Schicht
 python -m replay tasks      --repo <besitzer>/<name>       # 5. tasks.jsonl und Zählbericht
 ```
 
-Jeder Schritt liest die Datei des vorigen und schreibt unter `$BENCH_PRIVATE/<name>/`; `--only <pr>…` und `--limit`
+Jeder Schritt liest die Datei des vorigen und schreibt unter `$BENCH_PRIVATE/<name>/` (Dateien je Variante: `classified.<v>.jsonl`,
+`f2p.<v>.jsonl`, `layers.<v>.jsonl`, `tasks.<v>.jsonl`, `report.<v>.json`, `contracts/<v>/`; Kandidaten und Texte gehören allen Varianten); `--only <pr>…` und `--limit`
 beschränken auf eine Stichprobe. Die Container laufen mit `nice -n 10`-Last gedacht, höchstens 4 gleichzeitig.
 
 ### 1. Kandidaten (`candidates.jsonl`, `rejected.jsonl`)
@@ -114,7 +115,7 @@ Elternteil des Merge-Commits, der Diff der Aufgabe immer `git diff base_sha merg
 `base_sha`, `merged_at`, Position in der Historie, Pfade, Testdateien und Größe. Die Texte der PRs (Rohstoff für die spätere
 Entschärfung) liegen in `texts/`.
 
-### 2. Klasse und Vertrag (`classified.jsonl`, `contracts/`)
+### 2. Klasse und Vertrag (`classified.<v>.jsonl`, `contracts/<v>/`)
 
 Klassen laut Konzept, Abschnitt 2. Für Go liest `replay/goscan/` (eigenes `go.mod`, nicht Teil des Repo-Builds) mit
 `go/ast` die Deklarationen der geänderten Pakete auf `base` und `merge`. Neu oder in der Signatur geändert ist, was nur
@@ -131,7 +132,7 @@ Der Vertrag enthält nur Signaturen (Paket, Funktion, Methode, Typ mit Feldern),
 zurückgestellt: Aufgaben ohne Go-Test sind Klasse III mit Grund `ts_zurückgestellt`; hat ein PR Go- und TS-Tests, zählen nur
 die Go-Tests (`scope: go_only`).
 
-### 3. Fail-to-Pass und Vertragsproben (`f2p.jsonl`)
+### 3. Fail-to-Pass und Vertragsproben (`f2p.<v>.jsonl`)
 
 Je Kandidat der Klasse I oder II laufen die Tests der berührten Pakete in einem Container ohne Netz
 (`ContainerSandbox` aus `harness/sandbox.py`: `--network none`, nur lesbare Wurzel, keine Capabilities, nach dem Start per
@@ -149,6 +150,20 @@ Daraus folgen die drei Vertragsproben: Gerüst baut und scheitert; der echte PR 
 haben das letzte Wort über die statische Klasse: baut `base` mit den Tests schon, braucht die Aufgabe keinen Vertrag
 (II wird I); baut sie nicht und der Vertrag behebt es nicht (zum Beispiel neue Modulversion, `go.mod` geändert), ist es III.
 
+### Varianten und Schalter
+
+Die Standardregel heißt Variante `strict`. Zwei Schalter lockern sie, bei `classify`, `f2p`, `layer` und `tasks` gleich anzugeben; die
+Variante heißt dann `unexported`, `bump` oder (beide) `relaxed`:
+
+- `--allow-unexported`: Klasse II darf auch neue oder geänderte nicht exportierte Bezeichner im Vertrag haben, wenn die Tests im
+  selben Paket liegen. Der Vertrag bleibt eine Liste von Signaturen ohne Rümpfe, die Vertragsproben sind unverändert.
+- `--allow-module-bump`: eine Aufgabe, die nur an einer neuen Modulversion scheitert, bekommt die Änderung von go.mod/go.sum des PRs
+  als Teil von Vertrag und Gerüst (Abschnitt „Modulversionen“ im Vertrag) und wird Klasse II.
+
+Weitere Optionen: `--branch` (Zielbranch der PRs, wenn er nicht der Standardbranch des Spiegels ist), `--sample N --seed S` (`f2p` nur
+für N zufällig gezogene Kandidaten der Klassen I/II; der Bericht rechnet dann linear hoch und kennzeichnet es als Hochrechnung).
+Läufe, deren Ergebnis sich durch die Lockerung nicht ändern kann, übernimmt eine lockere Variante aus `f2p.strict.jsonl`.
+
 ### 4. Schicht (`layers.jsonl`)
 
 Wissensabhängig ist eine Aufgabe, wenn ihr Diff ein Verzeichnis berührt, das ein früherer Kandidat der Kette berührt hat
@@ -157,7 +172,7 @@ bestandenem Fail-to-Pass, in Historienreihenfolge), sonst lokal. **Offen:** der 
 auf eine Konvention verweisen) und die Entschärfung des Aufgabentexts durch ein Modell mit fester Rubrik; das Feld `rubrik`
 steht auf `offen`, `task_text_state` auf `roh`.
 
-### 5. Aufgaben (`tasks.jsonl`, `report.json`)
+### 5. Aufgaben (`tasks.<v>.jsonl`, `report.<v>.json`)
 
 Eine Zeile je Aufgabe der Kette: Repo, PR, `base`, `merge`, Position, Klasse, Schicht, Hash von Aufgabentext und Vertrag,
 Zahl der Fail-to-Pass-Tests. `report.json` zählt je Klasse und Schicht und nennt die Gründe der Klasse III.

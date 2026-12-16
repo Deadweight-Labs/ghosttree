@@ -5,6 +5,7 @@ Elternteil des Merge- oder Squash-Commits auf dem Zielbranch, `merge_sha` der Co
 immer `git diff base_sha merge_sha`.
 
 Auswahlregel (feststehend, im README wiederholt). Ein PR ist Kandidat, wenn
+  (Zielbranch: `--branch`, sonst der Standardbranch des Spiegels)
   1. er nach `--since` (Standard 2026-07-01) in den Standardbranch des Repos gemergt wurde,
   2. er in den Standardbranch ging, sein Merge-Commit auf dessen Erster-Elternteil-Linie liegt (Option
      `--scope reachable` lockert das auf „vom Standardbranch erreichbar“) und kein anderer PR denselben Commit hat (sonst ist `base_sha` nicht der Stand vor genau diesem PR),
@@ -73,13 +74,13 @@ def size_of(files):
     return nontest_lines, test_lines, nontest, tests
 
 
-def build_candidates(prs, mirror, since, slug="", scope="mainline"):
+def build_candidates(prs, mirror, since, slug="", scope="mainline", branch=None):
     """Wendet die Auswahlregel an. Gibt (Kandidaten, abgelehnte [{pr, grund}]) zurück.
 
     scope "mainline" (Standard): Ziel ist der Standardbranch und der Merge liegt auf seiner Erster-Elternteil-Linie.
     scope "reachable": jeder PR, dessen Merge-Commit vom Standardbranch erreichbar ist (auch gestapelte PRs, die in
     einen Integrationsbranch gingen); `base_sha` bleibt der erste Elternteil, aber die Kette ist dann nicht linear."""
-    branch = default_branch(mirror)
+    branch = branch or default_branch(mirror)
     index, first = history_index(mirror, branch)
     by_merge = {}
     for p in prs:
@@ -134,7 +135,7 @@ def build_candidates(prs, mirror, since, slug="", scope="mainline"):
     return cands, rejected
 
 
-def run(slug, since=c.SINCE_DEFAULT, refresh=True, scope="mainline"):
+def run(slug, since=c.SINCE_DEFAULT, refresh=True, scope="mainline", branch=None):
     out = c.repo_dir(slug)
     out.mkdir(parents=True, exist_ok=True)
     mirror = ensure_mirror(slug) if refresh or not c.mirror_path(slug).exists() else c.mirror_path(slug)
@@ -145,7 +146,7 @@ def run(slug, since=c.SINCE_DEFAULT, refresh=True, scope="mainline"):
     for p in prs:
         (texts / f"{p['number']}.json").write_text(json.dumps({"title": p.get("title", ""), "body": p.get("body", "")},
                                                               ensure_ascii=False, indent=1))
-    cands, rejected = build_candidates(prs, mirror, since, slug, scope)
+    cands, rejected = build_candidates(prs, mirror, since, slug, scope, branch)
     c.write_jsonl(out / "candidates.jsonl", cands)
     c.write_jsonl(out / "rejected.jsonl", rejected)
     reasons = {}

@@ -345,6 +345,115 @@ class GoScanTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)  # der unbenutzte Import time wurde zu _
 
 
+class RelaxedVariantsTest(unittest.TestCase):
+    """--allow-unexported und --allow-module-bump."""
+
+    def phase(self, passed=(), build_failed=(), tail=""):
+        return {"passed": set(passed), "failed": set(), "build_failed": list(build_failed), "output_tail": tail,
+                "timed_out": False}
+
+    def test_variantennamen(self):
+        self.assertEqual([c.variant_name(), c.variant_name(True), c.variant_name(False, True), c.variant_name(True, True)],
+                         ["strict", "unexported", "bump", "relaxed"])
+
+    def test_bump_macht_klasse_i_zu_ii_nur_mit_schalter(self):
+        names = {("m/a", "TestNew")}
+        merge = self.phase(["m/a::TestNew"])
+        base = self.phase(build_failed=["m/a"], tail="no required module provides package x")
+        r = f2p.decide("I", merge, base, None, names, set(), gomod_changed=True)
+        self.assertEqual((r["class"], r["reasons"]), ("III", ["abhängigkeit_fehlt"]))
+        r = f2p.decide("I", merge, base, self.phase(build_failed=["m/a"]), names, set(), True, allow_bump=True)
+        self.assertEqual(r["reasons"], ["vertragsprobe_gerüst_baut_nicht"])
+        r = f2p.decide("I", merge, base, self.phase(["m/a::Other"]), names, set(), True, allow_bump=True)
+        self.assertEqual((r["class"], r["reasons"], r["module_bump_in_contract"]), ("II", ["vertrag_nur_modulversion"], True))
+        r = f2p.decide("II", merge, base, self.phase(["m/a::Other"]), names, set(), True, allow_bump=True)
+        self.assertEqual((r["class"], r["f2p_ok"]), ("II", True))
+        # ohne Änderung an go.mod hilft der Schalter nicht
+        r = f2p.decide("I", merge, base, None, names, set(), False, allow_bump=True)
+        self.assertEqual(r["class"], "III")
+
+    def test_bump_vertrag_nennt_go_mod_aenderung(self):
+        with tempfile.TemporaryDirectory() as t:
+            repo = Repo(Path(t) / "src")
+            base = repo.git("rev-parse", "HEAD")
+            merge = repo.pr("b", {"go.mod": MOD + "\nrequire example.org/dep v1.2.3\n", "go.sum": "x\n"})
+            cand = {"base_sha": base, "merge_sha": merge, "paths": ["go.mod", "go.sum"]}
+            self.assertEqual(f2p.module_files(cand), ["go.mod", "go.sum"])
+            md = f2p.bump_contract_md(None, repo.root / ".git", cand)
+            self.assertIn("+require example.org/dep v1.2.3", md)
+            self.assertIn("## Modulversionen", md)
+
+    def test_stichprobe_und_wiederverwendung(self):
+        classified = {n: {"class": "I", "reasons": []} for n in range(1, 11)}
+        cands = [{"pr": n, "position": n, "base_sha": "b", "merge_sha": "m", "paths": []} for n in range(1, 11)]
+        strict = {1: {"repo": "o/r", "pr": 1, "class_static": "I", "class": "I", "f2p_ok": True, "reasons": [], "seconds": 5}}
+        calls = []
+
+        def fake(slug, cd, cres, entries, slot, runner=None, allow_bump=False):
+            calls.append(cd["pr"])
+            return {"repo": slug, "pr": cd["pr"], "class_static": "I", "class": "I", "f2p_ok": True, "reasons": [], "seconds": 1}
+
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {"BENCH_PRIVATE": t}), \
+                mock.patch.object(f2p, "check_candidate", fake), mock.patch.object(f2p, "warm_modules"):
+            res = f2p.run("o/r", cands, classified, variant="relaxed", jobs=2, sample=4, seed=7, reuse=strict)
+            first = sorted(res)
+            calls.clear()
+            res2 = f2p.run("o/r", cands, classified, variant="relaxed", jobs=2, sample=4, seed=7, reuse=strict)
+            self.assertEqual(sorted(res2), first)  # fester Seed: dieselbe Stichprobe
+            self.assertEqual(len(first), 4)
+            self.assertNotIn(1, calls)  # Kandidat 1 kommt aus der strengen Variante, falls gezogen
+            if 1 in first:
+                self.assertEqual(res[1]["reused_from"], "strict")
+            meta = json.loads((Path(t) / "r" / "f2p.relaxed.meta.json").read_text())
+            self.assertEqual((meta["geprüft"], meta["kandidaten_i_ii"]), (4, 10))
+            rep = pipeline.count_report("o/r", cands, {n: {"class": "I", "f2p_ok": True, "reasons": [], "static": {"class": "I"}}
+                                                       for n in first}, [{"class": "I", "layer": "lokal"}] * 4, "relaxed", meta)
+            self.assertEqual(rep["hochrechnung"]["aufgaben_geschätzt"], 10)
+
+
+@unittest.skipUnless(HAVE_GO, "go fehlt")
+class UnexportedContractTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="replay-unexp-")
+        r = Repo(Path(cls.tmp) / "src")
+        cls.sha = r.pr("u", {
+            "fix.go": "package fix\n\nfunc Old() int { return 1 }\n\ntype box struct{ n int }\n\nfunc newBox(n int) *box { return &box{n: n} }\n",
+            "u_test.go": "package fix\n\nimport \"testing\"\n\nfunc TestU(t *testing.T) {\n\tif newBox(2).n != 2 {\n\t\tt.Fatal(\"x\")\n\t}\n}\n"})
+        cls.mirror = r.mirror(Path(cls.tmp) / "m.git")
+        base = c.parents(cls.mirror, cls.sha)[0]
+        _, _, nontest, tests = candidates.size_of(c.changed_files(cls.mirror, base, cls.sha))
+        cls.cand = {"repo": "o/r", "pr": 1, "merge_sha": cls.sha, "base_sha": base, "paths": nontest, "test_files": tests}
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_streng_iii_locker_ii_mit_geruest(self):
+        with tempfile.TemporaryDirectory() as t:
+            res, _ = classify.classify_candidate(self.mirror, self.cand, t)
+        self.assertEqual((res["class"], res["reasons"]), ("III", ["nicht_exportierte_bezeichner"]))
+        with tempfile.TemporaryDirectory() as t:
+            res, entries = classify.classify_candidate(self.mirror, self.cand, t, allow_unexported=True)
+        self.assertEqual(res["class"], "II", res)
+        self.assertEqual(res["unexported_in_contract"], 1)
+        self.assertIn("type box struct", res["contract_md"])  # der Typ aus der Signatur gehört dazu
+        self.assertIn("func newBox(n int) *box", res["contract_md"])
+        with tempfile.TemporaryDirectory() as t:
+            tree = Path(t) / "tree"
+            goscan.export_tree(self.mirror, self.cand["base_sha"], tree)
+            f2p.overlay(self.mirror, self.sha, tree, ["u_test.go"])
+            env = {**os.environ, "GOFLAGS": "-mod=mod", "GOPROXY": "off", "GOTOOLCHAIN": "local"}
+            go = lambda: subprocess.run(["go", "test", "./..."], cwd=tree, capture_output=True, text=True, env=env)  # noqa: E731
+            r0 = go()
+            self.assertIn("undefined", r0.stdout + r0.stderr)
+            goscan.scaffold(tree, entries)
+            r1 = go()
+            out = r1.stdout + r1.stderr
+            self.assertNotIn("[build failed]", out, out)
+            self.assertIn("contract", out)
+
+
 class TasksFilesTest(unittest.TestCase):
     """`tasks` aus vorgefertigten privaten Dateien: Felder, Reihenfolge, Zählbericht."""
 
@@ -362,15 +471,15 @@ class TasksFilesTest(unittest.TestCase):
                           {"repo": "o/r", "pr": 2, "class": "II", "reasons": [], "contract_sha256": "abc"},
                           {"repo": "o/r", "pr": 3, "class": "I", "reasons": []},
                           {"repo": "o/r", "pr": 4, "class": "III", "reasons": ["nicht_exportierte_bezeichner"]}]
-            c.write_jsonl(out / "classified.jsonl", classified)
-            c.write_jsonl(out / "f2p.jsonl", [
+            c.write_jsonl(out / "classified.strict.jsonl", classified)
+            c.write_jsonl(out / "f2p.strict.jsonl", [
                 {"pr": 1, "class": "I", "f2p_ok": True, "reasons": [], "f2p": ["p::T1"]},
                 {"pr": 2, "class": "II", "f2p_ok": True, "reasons": [], "f2p": ["p::T2", "p::T3"]},
                 {"pr": 3, "class": "III", "f2p_ok": False, "reasons": ["kein_fail_to_pass"], "f2p": []}])
-            a = Namespace(repo="o/r", only=None, limit=0)
+            a = Namespace(repo="o/r", only=None, limit=0, variant=None, allow_unexported=False, allow_module_bump=False)
             pipeline.layer(a)
             pipeline.tasks(a)
-            rows = c.read_jsonl(out / "tasks.jsonl")
+            rows = c.read_jsonl(out / "tasks.strict.jsonl")
             self.assertEqual([(r["pr"], r["position"], r["class"], r["layer"]) for r in rows],
                              [(1, 1, "I", "lokal"), (2, 2, "II", "lokal")])
             for key in ("repo", "pr", "base", "merge", "position", "class", "layer", "task_text_sha256", "contract_sha256"):
@@ -378,7 +487,8 @@ class TasksFilesTest(unittest.TestCase):
             self.assertIsNone(rows[0]["contract_sha256"])
             self.assertEqual(rows[1]["contract_sha256"], "abc")
             self.assertEqual(rows[1]["f2p_tests"], 2)
-            rep = json.loads((out / "report.json").read_text())
+            rep = json.loads((out / "report.strict.json").read_text())
+            self.assertEqual(rep["variante"], "strict")
             self.assertEqual(rep["je_klasse"], {"I": 1, "II": 1})
             self.assertFalse(rep["ziel_erreicht"])
             self.assertEqual(rep["gründe_klasse_iii"], {"nicht_exportierte_bezeichner": 1, "kein_fail_to_pass": 1})

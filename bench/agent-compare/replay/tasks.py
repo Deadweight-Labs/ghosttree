@@ -13,8 +13,15 @@ def main(argv=None):
         p.add_argument("--repo", required=True, help="<besitzer>/<name>")
         p.add_argument("--since", default=c.SINCE_DEFAULT)
         p.add_argument("--scope", choices=["mainline", "reachable"], default="mainline")
+        p.add_argument("--branch", help="Zielbranch der PRs (Standard: Standardbranch des Spiegels)")
         p.add_argument("--no-refresh", action="store_true", help="Spiegel nicht aktualisieren")
         p.add_argument("--jobs", type=int, default=4, help="Container parallel (höchstens 4)")
+        p.add_argument("--allow-unexported", action="store_true",
+                       help="Klasse II darf neue nicht exportierte Bezeichner im Vertrag haben (Tests im selben Paket)")
+        p.add_argument("--allow-module-bump", action="store_true",
+                       help="go.mod/go.sum-Änderung des PRs gehört zum Gerüst (statt Klasse III)")
+        p.add_argument("--sample", type=int, default=0, help="f2p nur für so viele zufällige Kandidaten, Bericht rechnet hoch")
+        p.add_argument("--seed", type=int, default=1)
         p.add_argument("--only", type=int, nargs="*", help="nur diese PR-Nummern")
         p.add_argument("--limit", type=int, default=0, help="höchstens so viele Aufgaben (Stichprobe)")
     a = ap.parse_args(argv)
@@ -23,7 +30,7 @@ def main(argv=None):
     for s in steps:
         if s == "candidates":
             from . import candidates
-            candidates.run(a.repo, a.since, refresh=not a.no_refresh, scope=a.scope)
+            candidates.run(a.repo, a.since, refresh=not a.no_refresh, scope=a.scope, branch=a.branch)
         else:
             from . import pipeline
             getattr(pipeline, s)(a)

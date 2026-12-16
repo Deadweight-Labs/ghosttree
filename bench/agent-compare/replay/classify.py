@@ -96,6 +96,20 @@ def contract_entries(used, changed, imports):
             t = by_key.get((u["dir"], "", u.get("recv", ""), "type"))
             if t is not None and t["change"] == "neu":
                 chosen[key_of(t)] = t
+    # Neue Typen, die in den Signaturen vorkommen, gehören zum Vertrag, sonst baut das Gerüst nicht (auch mehrstufig).
+    changed_types = [d for d in changed if d["kind"] == "type" and d["change"] == "neu"]
+    grew = True
+    while grew:
+        grew = False
+        for t in changed_types:
+            if key_of(t) in chosen:
+                continue
+            word = re.compile(r"(?<![\w.])" + re.escape(t["name"]) + r"\b")
+            if any(e["dir"] == t["dir"] and e["kind"] != "type" and word.search(e["sig"]) or
+                   e["dir"] == t["dir"] and e["kind"] == "type" and e["name"] != t["name"] and word.search(e["sig"])
+                   for e in chosen.values()):
+                chosen[key_of(t)] = t
+                grew = True
     entries = []
     for d in sorted(chosen.values(), key=lambda x: (x["dir"], x["kind"] != "type", x.get("recv", ""), x["name"])):
         al = {i["alias"]: i["path"] for i in imports.get(d["file"]) or []}
@@ -138,8 +152,11 @@ def hidden_files(mirror, cand):
     }
 
 
-def classify_candidate(mirror, cand, work):
-    """Gibt (Ergebnis, Vertrag-Einträge) zurück. `work` ist ein leeres Verzeichnis für die Baumausschnitte."""
+def classify_candidate(mirror, cand, work, allow_unexported=False):
+    """Gibt (Ergebnis, Vertrag-Einträge) zurück. `work` ist ein leeres Verzeichnis für die Baumausschnitte.
+
+    Mit `allow_unexported` darf der Vertrag auch neue oder geänderte nicht exportierte Bezeichner enthalten, wenn die Tests im
+    selben Paket liegen (Testdatei im Verzeichnis der Deklaration, nicht im externen `_test`-Paket)."""
     base, merge = cand["base_sha"], cand["merge_sha"]
     h = hidden_files(mirror, cand)
     res = {"repo": cand["repo"], "pr": cand["pr"], "hidden_files": h["all"], "hidden_go": h["go"],
@@ -176,7 +193,11 @@ def classify_candidate(mirror, cand, work):
     if helper:
         res["reasons"].append("testhelfer_in_nicht_test_datei")
     if unexported:
-        res["reasons"].append("nicht_exportierte_bezeichner")
+        in_pkg = {posixpath.dirname(u["file"]) for u in uses if not u["external"]}
+        if allow_unexported and all(d["dir"] in in_pkg for d in unexported):
+            res["unexported_in_contract"] = len(unexported)
+        else:
+            res["reasons"].append("nicht_exportierte_bezeichner")
     entries = contract_entries(used, changed, sm["imports"])
     res["signatures"] = len(entries)
     if len(entries) > c.MAX_CONTRACT_SIGNATURES:
@@ -189,9 +210,9 @@ def classify_candidate(mirror, cand, work):
     return res, entries
 
 
-def write_contract(slug, pr, res, entries):
-    d = c.repo_dir(slug) / "contracts"
+def write_contract(slug, pr, md, entries, variant):
+    d = c.contract_dir(slug, variant)
     d.mkdir(parents=True, exist_ok=True)
-    (d / f"pr{pr}.md").write_text(res["contract_md"])
+    (d / f"pr{pr}.md").write_text(md)
     (d / f"pr{pr}.json").write_text(json.dumps(entries, indent=1, ensure_ascii=False))
-    return c.sha256_text(res["contract_md"])
+    return c.sha256_text(md)

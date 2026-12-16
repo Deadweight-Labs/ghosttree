@@ -115,3 +115,19 @@ def cat_file(repo, sha, path):
 
 def log(msg):
     print(msg, flush=True)
+
+
+def variant_name(allow_unexported=False, allow_bump=False):
+    """Name der Variante: strict (Standardregel), unexported, bump oder relaxed (beide Schalter)."""
+    if allow_unexported and allow_bump:
+        return "relaxed"
+    return "unexported" if allow_unexported else "bump" if allow_bump else "strict"
+
+
+def vfile(slug, stem, variant, ext="jsonl"):
+    """Ausgabedatei je Variante, zum Beispiel tasks.strict.jsonl. Kandidaten und Texte gehören allen Varianten."""
+    return repo_dir(slug) / f"{stem}.{variant}.{ext}"
+
+
+def contract_dir(slug, variant):
+    return repo_dir(slug) / "contracts" / variant
