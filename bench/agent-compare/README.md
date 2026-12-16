@@ -558,3 +558,66 @@ der Sitzung verbraucht hat: Destiller, Gärtner, auch ein Aufruf des Servers wä
 **Tests.** `tests/test_replay_real.py`: ohne Docker (Phasen im Proxy, Hooks des Runners, Beschreibung des Dienst-Containers) und mit Docker und `go` (Dienst-Container ohne Netz, ruht vor dem
 Schnappschuss; `SandboxGit` gegen Docker; je eine Kette über drei Aufgaben für `vanilla` und `ghosttree`). Hinter dem Proxy steht dabei ein Schein-Upstream (`tests/fake_anthropic.py`) auf Loopback:
 Claude Code, `ctx`, Server und Container laufen echt, nur das Modell fehlt. Das belegt den Aufbau, nicht die Wirkung des Gedächtnisses; die Wirkung zeigt nur ein Lauf mit echtem Modell.
+
+## Auswertung (B5: Manipulationscheck und Statistik)
+
+Reines Python, nur Standardbibliothek (numpy, scipy und statsmodels fehlen auf den Zielrechnern). Kein Modell, kein Netz.
+
+```bash
+cd bench/agent-compare
+python3 -m replay.cli manip  --runs <laufverzeichnis> [--force]        # manip.json je Lauf
+python3 -m replay.cli report --runs <laufverzeichnis> --tasks tasks.jsonl [--diffs <diffs>] [--out bericht.md] [--json r.json]
+```
+
+`--runs` ist das `--out` eines Replay-Laufs und darf mehrfach stehen (bei doppelten Läufen gewinnt der spätere). `report` schreibt fehlende
+`manip.json` selbst. Läufe ohne `isolation_sha256`, Infrastruktur-Läufe und Abbrüche zählen nicht (`--no-isolation-check` nur für Trockenläufe); der Bericht nennt die Zahlen.
+Der echte Diff je Aufgabe liegt in einem privaten Verzeichnis als `<pr>.diff` (`pr-<pr>.diff` und `<repo>-<pr>.diff` gehen auch). Ohne ihn ist „passend“
+unbekannt und die Manipulation „nicht prüfbar“, nie stillschweigend „gelungen“.
+
+### manip.json (`replay/manip.py`)
+
+Je Lauf `runs/<id>/manip.json` mit vier Größen. Quellen je Arm:
+
+| Größe | ghosttree | native | md |
+|---|---|---|---|
+| angekommen | Hook-Ausgaben `SessionStart` und `UserPromptSubmit` im Transkript | geladene Auto-Memory-Dateien (Anweisungsdatei Typ AutoMem) | geladene `CLAUDE.md` und gelesene `docs/agent-notes.md` |
+| gesucht | `context_search`, `context_get` | Lesezugriffe im Memory-Verzeichnis | Lesezugriffe und `grep` auf `CLAUDE.md` und die Notiz |
+| aufgegriffen | Bezeichner eines Eintrags im späteren Tun | ebenso | ebenso |
+| passend | erst in der Auswertung, gegen den Diff | ebenso | ebenso |
+
+- **ghosttree und KN-5941:** `SessionStart` trägt oft nur den Zeiger „Also in scope, not shown …“ (zählt als `zeiger`, nicht als Eintrag); der Inhalt kommt meist über
+  `UserPromptSubmit`. PreToolUse-Hinweise stehen getrennt als `nachladen` und zählen nicht als angekommen.
+- **Bestätigung (KN-4511):** Die Zeichen der Hooks im Transkript werden mit `context_delivery_log` der Server-Datenbank der Kette abgeglichen (Zeilen der Sitzung mit `via` bootstrap und relevance,
+  Schnappschuss `memory/files/aux/gt/ghosttree.db`). `bestaetigung.status` ist `bestaetigt`, `abweichend` (die Auswertung zählt den Lauf dann nicht als angekommen) oder `ohne_db`.
+  Bei native und md vergleicht der Check, ob der eingesetzte Schnappschuss des Vorschritts Gedächtnis enthielt und die Sitzung es geladen hat.
+- **Einträge:** bei ghosttree die Listenpunkte der Hook-Ausgabe, bei native und md die Absätze und Listenpunkte der Dateien. Ein `cat`-Aufruf mit mehr Ausgabe als die Notiz zählt nur mit dem Stand der Notiz
+  zu Sitzungsbeginn. Die feste Anweisungsdatei der Installation (`~/.claude/CLAUDE.md` im ghosttree-Arm) ist Vorlauf, kein Gedächtnis (`vorlauf_zeichen`).
+- **aufgegriffen (einfache Heuristik):** Ein Eintrag gilt als aufgegriffen, wenn mindestens min(2, Anzahl) seiner Bezeichner (Pfade, Namen mit Punkt oder Unterstrich, Binnenmajuskeln, Aufrufe `f()`, großgeschriebene
+  Wörter nicht am Satzanfang; ohne die Wörter des Aufgabentexts) im Tun des Agenten nach der Ankunft vorkommen: Antworttexte, Eingaben von Edit, Write und Bash (Eingaben, die die Notizdateien selbst
+  schreiben, zählen nicht). Sie überschätzt eher und ist als Obergrenze zu lesen. S1/S2 des Profil-Konzepts sind nicht umgesetzt.
+- **passend (Auswertung):** Ein angekommener oder abgerufener Eintrag nennt einen Pfad oder Bezeichner des echten Diffs (Kommentarzeilen des Diffs zählen nicht). Das zweite Merkmal des Konzepts („entstand in
+  einer früheren Aufgabe mit überlappenden Verzeichnissen“) ist nicht umgesetzt: die Herkunft der Einträge steht nicht in den Läufen.
+- Transkripte, Hook-Ausgaben und Datenbank sind feindliche Eingaben: gelesen wird nur über `safe_file` (kein Symlink, nur reguläre Dateien), mit Grenzen für Datei, Zeile und Text; die Datenbank nur lesend
+  und `immutable`, mit gebundenen Parametern.
+
+### Statistik (`replay/analysis.py`, `replay/stats.py`)
+
+Alles vorab Festgelegte sind Parameter mit Standardwert (Bericht nennt sie).
+
+- **Späte Aufgaben:** Position nach dem ersten Drittel der Kette (Index ≥ max(1, N // 3)). **Lösungsrate:** je Aufgabe der Anteil gelöster Läufe eines Arms, je Arm der Mittelwert über die Aufgaben;
+  Vertragsbruch und gescheitert zählen als nicht gelöst, Infrastruktur fehlt. Getrennt nach Klasse I/II und Schicht; der Vertragsbruch steht als eigene Tabelle.
+- **Kontraste:** `ghosttree − native`, `ghosttree+native − native`, `ghosttree − md`. Paarvergleich je Aufgabe über die Ketten, Bootstrap über Aufgaben (Cluster: Aufgabe, Perzentilintervall, p aus dem
+  Bootstrap), Holm über die drei. Das **Holm-Intervall** ist das Intervall zum Niveau 1 − α/3 (simultan gültig, konservativer als der Holm-Test); die Entscheidung trifft der Holm-Test.
+- **Lernkurve:** `gelöst ~ Arm × Position`. Ein Modell mit zufälligen Effekten `(1 | Aufgabe) + (1 | Kette)` ist ohne statsmodels nicht sauber zu schätzen; die **dokumentierte Näherung** ist die logistische
+  Regression mit festen Effekten (IRLS, Ridge 0,01 gegen Trennung, Position auf 0..1) mit clusterrobusten Standardfehlern je Aufgabe. Die Abhängigkeit innerhalb einer Kette bleibt unberücksichtigt, die
+  Intervalle sind dort eher zu eng. Berichtet wird die Wechselwirkung je Arm gegen `native`.
+- **Kosten je gelöster Aufgabe:** Summe aus `usage.session` und `usage.background` der späten Läufe durch die Zahl der gelösten (USD, wenn jede Sitzung `cost_usd` hat, sonst Token). Das Verhältnis zweier Arme
+  hat ein Bootstrap-Intervall über Aufgaben.
+- **Gleichwertigkeit (Parameter `--margin`, `--cost-limit`):** nicht schlechter als −5 Punkte (untere Grenze des Holm-Intervalls) bei Kosten je gelöster Aufgabe unter +10 % (Punktschätzung, Intervall daneben).
+- **Manipulation:** gelungen, wenn bei mindestens 60 % der späten, wissensabhängigen Aufgaben ein passender Eintrag angekommen ist (je Aufgabe über die Ketten gemittelt, dann über die Aufgaben;
+  `--threshold`). Ausgewiesen wird auch je Lauf (`misslungen`, wenn kein passender Eintrag ankam). Die **Lesart** je Arm folgt der Tabelle des Konzepts (Abschnitt 3): der Effekt auf die Lösungsrate aller späten
+  Aufgaben (Holm-Kontraste; bei `native` und `md` beschreibend gegen `vanilla`, ohne Holm) mal gelungen oder misslungen.
+- **Nicht umgesetzt:** Anteil falscher Aussagen im Gedächtnis (Stichprobe, braucht ein Modell), Zeitreihe der Lernkurve je Arm.
+
+**Tests.** `tests/test_replay_analysis.py` (manip.json an einem Fixture aus gekürzten Rauchtest-Transkripten `tests/fixtures/manip/`, an den vollständigen unter `/var/tmp/agentcmp/smoke888`, wenn vorhanden;
+passend, Lesart, Bericht aus Schein-Daten) und `tests/test_replay_analysis_sim.py` (Simulation mit bekanntem Effekt: gefunden, Überdeckung, Fehlerniveau; logistische Regression; Holm).

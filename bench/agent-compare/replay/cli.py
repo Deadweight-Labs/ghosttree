@@ -12,6 +12,7 @@ import json
 import sys
 from pathlib import Path
 
+from . import cli_report
 from .campaign import Campaign, ChainKey
 from .exercise import make_exercise
 from .interfaces import NullBackground
@@ -100,7 +101,10 @@ def main(argv=None):
     r.add_argument("--session-timeout", type=int, default=1800)
     r.add_argument("--steps", default="watch,distill,garden", help="Hintergrundarbeit des ghosttree-Arms")
     r.add_argument("--grader", default="exercise")
+    cli_report.add_parsers(sub)
     a = ap.parse_args(argv)
+    if a.cmd in ("manip", "report"):
+        return cli_report.run(a)
     if a.cmd == "exercise":
         mirror, tasks = make_exercise(a.dest)
         print(json.dumps({"mirror": str(mirror), "tasks": str(tasks)}))
