@@ -6,6 +6,17 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ## Unreleased
 
+### Fixed
+
+- Workflows no longer run on release promotions (head `release/*`, or a
+  back-merge of `main` into `dev`) except the chronicle; the other runs show as
+  skipped with the reason.
+- The input `pr.commits` is bounded: whole messages for up to 20 commits, only
+  subject lines above that, and at most 8,000 characters with a note of how many
+  commits were left out.
+- A workflow whose monthly budget is used up starts no further run: it is
+  recorded in the state budget with the cap as reason.
+
 ## 0.1.1 — 2026-12-14
 
 The release workflow refused to publish `v0.1.0` because the release signing
