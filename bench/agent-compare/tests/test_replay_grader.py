@@ -17,7 +17,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from replay_testkit import git  # noqa: E402,F401  (setzt sys.path)
 
 _PRIVATE = tempfile.mkdtemp(prefix="grader-private-")
-os.environ["BENCH_PRIVATE"] = _PRIVATE
+_OLD_PRIVATE = os.environ.get("BENCH_PRIVATE")
+
+
+def setUpModule():
+    os.environ["BENCH_PRIVATE"] = _PRIVATE  # nur für dieses Modul: andere Tests (Datenschutz) sehen den echten Ordner
+
+
+def tearDownModule():
+    if _OLD_PRIVATE is None:
+        os.environ.pop("BENCH_PRIVATE", None)
+    else:
+        os.environ["BENCH_PRIVATE"] = _OLD_PRIVATE
+    shutil.rmtree(_PRIVATE, ignore_errors=True)
 
 from replay import common as c  # noqa: E402
 from replay import hidden, patchcheck, prompts  # noqa: E402
@@ -105,6 +117,26 @@ class PatchCheckTest(unittest.TestCase):
         eff, dropped, _ = patchcheck.effective("diff --git a/a_test.go b/a_test.go\n--- a/a_test.go\n+++ b/a_test.go\n@@ -1 +1 @@\n-a\n+b\n")
         self.assertEqual((eff, dropped), ("", ["a_test.go"]))
 
+    def test_pfade_des_bewerters_sind_reserviert(self):
+        """Ein Patch, der TMPDIR oder die Berichtsdatei des Bewerters belegt, wird abgelehnt (gescheitert), nie zu einem Fehler der Infrastruktur."""
+        for bad in (".replay-tmp", ".replay-tmp/x", "ui/.replay-result.json", ".replay-result.json", "a/.replay-tmp/b.go"):
+            patch = f"diff --git a/{bad} b/{bad}\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/{bad}\n@@ -0,0 +1 @@\n+x\n"
+            self.reject(patch, "vom Bewerter belegt")
+        link = "diff --git a/.replay-tmp b/.replay-tmp\nnew file mode 120000\nindex 0000000..3333333\n--- /dev/null\n+++ b/.replay-tmp\n@@ -0,0 +1 @@\n+/etc\n"
+        self.assertRaises(PatchRejected, patchcheck.parse_patch, link)
+
+    def test_snapshots_und_vitest_endungen_sind_testpfade(self):
+        """TEST_PATH folgt der Include-Regel von vitest und kennt Snapshots: solche Blöcke des Agenten fallen weg."""
+        for p in ("a.test.mts", "a.spec.cts", "a.test.mjs", "src/a.test.tsx", "src/__snapshots__/a.test.ts.snap", "x/y.snap", "src/__tests__/h.ts"):
+            self.assertTrue(c.is_test_path(p), p)
+        for p in ("src/a.ts", "src/snapshot.ts", "docs/testing.md", "a.test.json"):
+            self.assertFalse(c.is_test_path(p), p)
+        blocks = "".join(f"diff --git a/{p} b/{p}\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/{p}\n@@ -0,0 +1 @@\n+x\n"
+                         for p in ("ui/a.test.mts", "ui/__snapshots__/a.snap", "ui/b.snap", "ui/real.ts"))
+        eff, dropped, kept = patchcheck.effective(blocks)
+        self.assertEqual(kept, ["ui/real.ts"])
+        self.assertEqual(dropped, ["ui/__snapshots__/a.snap", "ui/a.test.mts", "ui/b.snap"])
+
     def test_pfad_in_anfuehrungszeichen(self):
         patch = 'diff --git "a/\\303\\244.go" "b/\\303\\244.go"\n--- "a/\\303\\244.go"\n+++ "b/\\303\\244.go"\n@@ -1 +1 @@\n-a\n+b\n'
         self.assertEqual(patchcheck.parse_patch(patch)[0].paths, ("ä.go",))
@@ -155,6 +187,43 @@ class HiddenLayoutTest(unittest.TestCase):
         (d / "manifest.json").write_text(json.dumps(man))
         with self.assertRaises(hidden.HiddenError):
             hidden.load(d)
+
+    def test_reservierter_pfad_im_patch_ist_gescheitert_nicht_infrastruktur(self):
+        d, man = self.make()
+        d.rename(d.parent / "pr1")
+        root = d.parent
+        self.addCleanup(shutil.rmtree, root / "pr1", True)
+        man = json.loads((root / "pr1" / "manifest.json").read_text())
+        t = Task(repo="o/r", pr=1, base=man["base"], merge=man["merge"], position=1, klasse="I", schicht="lokal", prompt="x")
+        for bad in (".replay-tmp", "ui/.replay-result.json"):
+            patch = f"diff --git a/{bad} b/{bad}\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/{bad}\n@@ -0,0 +1 @@\n+x\n"
+            v = RepoGrader(hidden_root=root).grade_detail(t, patch)
+            self.assertEqual(v.outcome, FAILED)
+            self.assertTrue(v.reason.startswith("patch_abgelehnt"), v.reason)
+
+    def test_vorbereitung_prueft_den_typ_der_pfade_des_bewerters(self):
+        tree = Path(tempfile.mkdtemp(prefix="tree-"))
+        self.addCleanup(shutil.rmtree, tree, True)
+        g = RepoGrader()
+        (tree / ".replay-tmp").write_text("keine Datei erwartet")
+        with self.assertRaises(hidden.HiddenError):
+            g._prepare(tree, {"lang": "go", "go": {"env": {"TMPDIR": "/work/.replay-tmp"}}})
+        (tree / ".replay-tmp").unlink()
+        (tree / ".replay-tmp").symlink_to("/etc")
+        with self.assertRaises(hidden.HiddenError):
+            g._prepare(tree, {"lang": "go", "go": {"env": {"TMPDIR": "/work/.replay-tmp"}}})
+        (tree / ".replay-tmp").unlink()
+        g._prepare(tree, {"lang": "go", "go": {"env": {"TMPDIR": "/work/.replay-tmp"}}})
+        self.assertTrue((tree / ".replay-tmp").is_dir())
+        with self.assertRaises(hidden.HiddenError):
+            g._prepare(tree, {"lang": "go", "go": {"env": {"TMPDIR": "/work/../etc"}}})
+        (tree / "ui").mkdir()
+        (tree / "ui" / ".replay-result.json").write_text("{}")
+        g._prepare(tree, {"lang": "ts", "ts": {"root": "ui"}})
+        self.assertFalse((tree / "ui" / ".replay-result.json").exists())
+        (tree / "ui" / ".replay-result.json").symlink_to("/etc/passwd")
+        with self.assertRaises(hidden.HiddenError):
+            g._prepare(tree, {"lang": "ts", "ts": {"root": "ui"}})
 
     def test_fehlende_verdeckte_tests_sind_infrastruktur(self):
         t = Task(repo="o/r", pr=9, base="a" * 40, merge="b" * 40, position=1, klasse="I", schicht="lokal", prompt="x")
@@ -410,6 +479,20 @@ class RepoGraderContainerTest(unittest.TestCase):
         only = self.outcome(self.patch({"top_test.go": "package tally\n\nimport \"testing\"\n\nfunc TestTop(t *testing.T) {}\n"}))
         self.assertEqual(only.outcome, FAILED)
         self.assertTrue(only.detail["patch_leer"])
+
+    def test_agentencode_kann_den_build_cache_nicht_vergiften(self):
+        """Der Patch schreibt beim Testlauf in /gocache. Der Cache der Pipeline bleibt unberührt, die nächste Bewertung sieht nichts davon."""
+        sol = PRS[0][1]["top.go"]
+        poison = ('package tally\n\nimport "os"\n\nfunc init() {\n\tos.WriteFile("/gocache/POISON", []byte("x"), 0o644)\n}\n')
+        spy = ('package tally\n\nimport "os"\n\nfunc init() {\n\tif _, err := os.Stat("/gocache/POISON"); err == nil {\n\t\tpanic("Cache einer früheren Bewertung")\n\t}\n}\n')
+        src = c.private_root() / "gocache" / "slot0"
+        src.mkdir(parents=True, exist_ok=True)
+        (src / "ok").write_text("vertraut")
+        self.assertEqual(self.outcome(self.patch({"top.go": sol, "poison.go": poison})).outcome, SOLVED)
+        for p in (c.private_root() / "gocache").glob("slot*"):
+            self.assertFalse((p / "POISON").exists(), p)
+        self.assertEqual((src / "ok").read_text(), "vertraut")
+        self.assertEqual(self.outcome(self.patch({"top.go": sol, "spy.go": spy})).outcome, SOLVED)
 
     def test_symlink_und_pfad_ausserhalb_werden_abgelehnt(self):
         link = "diff --git a/top.go b/top.go\nnew file mode 120000\nindex 0000000..3333333\n--- /dev/null\n+++ b/top.go\n@@ -0,0 +1 @@\n+/etc/passwd\n"

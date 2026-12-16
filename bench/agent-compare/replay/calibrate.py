@@ -76,7 +76,8 @@ def one(grader, mirror, task):
 def run(slug, variant, tasks, grader, mirror=None, jobs=4, redo=False, log=c.log):
     """Kalibriert die Aufgaben (`schema.Task` oder Zeilen der Pipeline) und schreibt calibration.<variante>.jsonl."""
     path = c.vfile(slug, "calibration", variant)
-    done = {} if redo else {r["pr"]: r for r in c.read_jsonl(path)}
+    mine = {t.pr for t in tasks}
+    done = {r["pr"]: r for r in c.read_jsonl(path) if not (redo and r["pr"] in mine)}  # --redo ersetzt nur die genannten Aufgaben
     todo = [t for t in tasks if t.pr not in done]
     m = mirror or c.mirror_path(slug)
 

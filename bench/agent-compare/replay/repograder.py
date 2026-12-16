@@ -20,14 +20,16 @@ Ausgang:
                  Vertrags verletzt); ein Patch ohne Änderung außerhalb der Tests ist kein Vertragsbruch, sondern gescheitert
   infrastruktur  Verdeckte Tests fehlen, Container-Fehler (Isolation, Docker): wird wiederholt, zählt nie als gescheitert
 
-Bekannte Grenze: Code des Agenten läuft in den Testprozessen und könnte den Bericht des Testlaufs (go test -json auf stdout,
+Bekannte Grenze: Code des Agenten läuft in den Testprozessen und könnte den Bericht des Testlaufs (go test -v-Ausgabe auf stdout,
 vitest-Bericht im Baum) beeinflussen; er läuft eingesperrt, ohne Netz und ohne Zugriff auf die verdeckten Tests außerhalb des
-Containers. Der Go-Build-Cache ist je Platz geteilt (nur für Bewertungen, getrennt von der Pipeline)."""
+Containers. Der Go-Build-Cache ist je Bewertung frisch (Reflink-Kopie des vertrauten Caches der Pipeline, danach gelöscht): ein Patch kann
+keine spätere Bewertung vergiften."""
 from __future__ import annotations
 
 import os
 import queue
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -127,6 +129,7 @@ class RepoGrader:
         if not goscan.export_tree(self._mirror(task), task.base, tree):
             raise hidden.HiddenError(f"base {task.base[:10]} nicht im Spiegel")
         self._lay(tree, man, files_dir)
+        self._prepare(tree, man)  # vor dem Patch: er darf die Pfade des Bewerters nicht belegen (patchcheck lehnt sie ab)
         if eff.strip():
             ok, tail = self._apply(root, tree, eff, n)
             if not ok:
@@ -183,14 +186,18 @@ class RepoGrader:
         return r.rc == 0 and not r.timed_out, (r.stdout + r.stderr)
 
     # ---------- Go ----------
-    def _go_slot(self, slot):
-        """Eigener Build-Cache der Bewertung je Platz (nicht der der Pipeline), beim ersten Gebrauch per Reflink aus dem der Pipeline."""
-        name = f"g{slot}"
-        dst = c.private_root() / "gocache" / f"slot{name}"
+    def _fresh_gocache(self, slot, root):
+        """Build-Cache dieser Bewertung: Kopie (Reflink, auf btrfs ohne Platz) des Caches des Platzes, den die Pipeline mit vertrauten Bäumen
+        gefüllt hat. Der Bewerter schreibt nie in diesen; was Agentencode in den Cache der Bewertung legt, geht mit ihr verloren."""
+        dst = root / "gocache"
         src = c.private_root() / "gocache" / f"slot{slot}"
-        if not dst.exists() and src.is_dir():
-            subprocess.run(["cp", "-a", "--reflink=auto", str(src), str(dst)], check=False)
-        return name
+        if src.is_dir():
+            r = subprocess.run(["cp", "-a", "--reflink=auto", str(src), str(dst)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            if r.returncode != 0:
+                raise hidden.HiddenError(f"Build-Cache nicht kopierbar: {r.stderr[-200:]}")
+        else:
+            dst.mkdir()
+        return dst
 
     def _run_go(self, task, man, tree, eff, slot, root):
         g = man["go"]
@@ -201,12 +208,27 @@ class RepoGrader:
             goscan.export_tree(c.mirror_path(sb["repo"]), sb["sha"], dest)
             extra.append((dest, sb["target"]))
         env_extra = dict(g.get("env") or {})
-        if env_extra:
-            self._tmpdir(tree, env_extra)
-        runner = gof2p.Runner(task.repo, image=self.go_image, env_extra=env_extra)
-        cslot = self._go_slot(slot)
-        ph = gof2p.run_phase(runner, tree, g["dirs"], f"grade{task.pr}", cslot, g["tags"], mods, extra)
-        return self._decide(task, man, ph, eff, lambda: self._go_builds(runner, tree, g, mods, extra, cslot, task))
+        runner = gof2p.Runner(task.repo, image=self.go_image, env_extra=env_extra, cache_dir=self._fresh_gocache(slot, root))
+        ph = gof2p.run_phase(runner, tree, g["dirs"], f"grade{task.pr}", slot, g["tags"], mods, extra)
+        return self._decide(task, man, ph, eff, lambda: self._go_builds(runner, tree, g, mods, extra, slot, task))
+
+    def _prepare(self, tree, man):
+        """Legt die Pfade des Bewerters im frischen Baum an: TMPDIR der Go-Tests, bei TypeScript entfällt eine Berichtsdatei des Standes.
+        Prüft mit lstat den Typ; ein Baum aus dem Spiegel, der dort etwas Fremdes trägt, ist ein Fehler des Spiegels (infrastruktur)."""
+        if man["lang"] == "go" and (man["go"].get("env") or {}):
+            self._tmpdir(tree, man["go"]["env"])
+        elif man["lang"] == "ts":
+            from . import tsf2p
+            root = man["ts"]["root"]
+            if root:
+                require_real_dirs(tree, root)
+            res = Path(tree) / root / tsf2p.RESULT
+            try:
+                if not stat.S_ISREG(os.lstat(res).st_mode):
+                    raise hidden.HiddenError(f"{tsf2p.RESULT} im Stand ist keine reguläre Datei")
+                os.unlink(res)
+            except FileNotFoundError:
+                pass
 
     @staticmethod
     def _tmpdir(tree, env):
@@ -218,7 +240,10 @@ class RepoGrader:
         rel = t[len("/work/"):]
         if os.path.dirname(rel):
             require_real_dirs(tree, os.path.dirname(rel))
-        (Path(tree) / rel).mkdir(exist_ok=True)
+        d = Path(tree) / rel
+        if os.path.lexists(d) and not stat.S_ISDIR(os.lstat(d).st_mode):
+            raise hidden.HiddenError(f"{rel} im Stand ist kein Verzeichnis")
+        d.mkdir(exist_ok=True)
 
     def _go_builds(self, runner, tree, g, mods, extra, cslot, task):
         """Baut der Stand des Agenten ohne die verdeckten Tests (`go build` der Pakete)? Bei Fehlern im Bau: nein."""
@@ -235,7 +260,7 @@ class RepoGrader:
         return True
 
     def _go_exec(self, runner, tree, argv, label, slot, cwd, extra):
-        cache = c.private_root() / "gocache" / f"slot{slot}"
+        cache = runner.cache_dir
         cache.mkdir(parents=True, exist_ok=True)
         runner.modcache.mkdir(parents=True, exist_ok=True)
         run_id = f"rg-{label}"[:60].replace("+", "-")
@@ -259,14 +284,6 @@ class RepoGrader:
         nm = tsf2p.node_dir(task.repo, t["lock_key"])
         if not (nm / "node_modules").exists():
             raise hidden.HiddenError("node_modules fehlen (replay f2p --ts)")
-        # Ein Patch könnte die Berichtsdatei vorab anlegen (auch als Symlink): sie wird entfernt (unlink folgt keinem Link), bevor vitest läuft.
-        parent = os.path.join(t["root"]) if t["root"] else ""
-        if parent:
-            require_real_dirs(tree, parent)
-        try:
-            os.unlink(Path(tree) / t["root"] / tsf2p.RESULT)
-        except FileNotFoundError:
-            pass
         runner = tsf2p.Runner(task.repo, **({"image": self.node_image} if self.node_image else {}))
         ph = tsf2p.Runner.phase(runner, tree, t["root"], t["run"], f"grade{task.pr}", nm)
         return self._decide(task, man, ph, eff, None)

@@ -115,7 +115,7 @@ Ein gemergter PR ist Kandidat, wenn alle Punkte gelten (Konstanten in `replay/co
 8. sein Diff ist nicht schon der eines früheren Kandidaten (gleiche Patch-ID: dieselbe Änderung auf zwei Linien, zum Beispiel
    per Cherry-Pick oder in einem Sammel-Repo mit übernommener Historie).
 
-Testpfade sind `_test.go`, `*.test.*`, `*.spec.*` und alles unter `testdata/`, `__tests__/`, `e2e/`, `features/`. `base_sha` ist der erste
+Testpfade sind `_test.go`, `*.{test,spec}.{js,ts,jsx,tsx,mjs,cjs,mts,cts,...}` (die Include-Regel von vitest), `*.snap` und alles unter `testdata/`, `__tests__/`, `__snapshots__/`, `e2e/`, `features/`. `base_sha` ist der erste
 Elternteil des Merge-Commits, der Diff der Aufgabe immer `git diff base_sha merge_sha`. Jede Zeile nennt Repo, PR, `merge_sha`,
 `base_sha`, `merged_at`, Position in der Historie, Pfade, Testdateien und Größe. Die Texte der PRs (Rohstoff für die spätere
 Entschärfung) liegen in `texts/`.

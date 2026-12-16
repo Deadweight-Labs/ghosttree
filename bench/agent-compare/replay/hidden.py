@@ -89,7 +89,8 @@ def build_task(slug, variant, cand, cres, fres, slot, siblings=None, log=c.log, 
     mirror = c.mirror_path(slug)
     lang = cres.get("lang", "go")
     hid = cl.hidden_files(mirror, cand)
-    files = list(hid["all"])
+    # dazu Dateien des PRs, die erst die heutige Testpfad-Regel kennt (Snapshots, .mts-Tests): ältere Kandidatenzeilen führen sie nicht
+    files = sorted(set(hid["all"]) | {p for p in cand["paths"] if c.is_test_path(p) and p in hid["tree"]})
     removed = removed_tests(mirror, cand)
     out = hidden_dir(slug, variant, cand["pr"])
     work = c.private_root() / "work"

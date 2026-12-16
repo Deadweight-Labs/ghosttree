@@ -6,7 +6,8 @@ dazu passt. Abgelehnt werden:
 
   - Symlinks und alle Modi außer 100644/100755 (Untermodule 160000, Symlinks 120000), auch bei Moduswechseln,
   - Binärpatches (`GIT binary patch`, `Binary files ... differ`),
-  - Pfade außerhalb des Baums (absolut, `..`, `.`, leere Teile, Rückwärtsstrich, Steuerzeichen) und alles unter `.git`,
+  - Pfade außerhalb des Baums (absolut, `..`, `.`, leere Teile, Rückwärtsstrich, Steuerzeichen), alles unter `.git` und die
+    Pfade, die der Bewerter selbst belegt (`.replay-tmp`, `.replay-result.json`),
   - Köpfe, deren Pfade nicht zu `---`/`+++`/`rename`/`copy` passen (so zieht keine Zeile einen Pfad am Filter vorbei),
   - unbekannte Kopfzeilen, Zeilen außerhalb der Hunks, beschädigte Zählungen, NUL-Bytes, fehlender Zeilenumbruch am Ende.
 
@@ -23,6 +24,7 @@ from .patchfilter import HEADER, block_paths
 MAX_PATCH_BYTES = 16 * 1024 * 1024
 OK_MODES = frozenset({"100644", "100755"})
 MAX_PATH = 4096
+RESERVED = frozenset({".replay-tmp", ".replay-result.json"})  # Namen des Bewerters (TMPDIR der Tests, Bericht von vitest)
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _MODE = re.compile(r"^(?:old mode|new mode|deleted file mode|new file mode) (\S+)$")
 _INDEX = re.compile(r"^index [0-9a-f]+\.\.[0-9a-f]+(?: (\S+))?$")
@@ -71,6 +73,8 @@ def safe_relpath(path):
             raise PatchRejected(f"Pfad verlässt den Baum oder ist nicht normalisiert: {path[:80]!r}")
         if part.lower() == ".git":
             raise PatchRejected(f"Pfad unter .git: {path[:80]!r}")
+        if part in RESERVED:
+            raise PatchRejected(f"Pfad vom Bewerter belegt: {path[:80]!r}")
     return path
 
 
