@@ -83,13 +83,15 @@ def top_level(test_key):
 class Runner:
     """Führt `go test` in einem Container ohne Netz aus. `slot` trennt die Build-Caches paralleler Läufe."""
 
-    def __init__(self, slug, image=IMAGE):
+    def __init__(self, slug, image=IMAGE, env_extra=None, cache_dir=None):
         self.slug, self.image = slug, image
+        self.cache_dir = Path(cache_dir) if cache_dir else None  # eigener Build-Cache (die Bewertung: je Bewertung frisch), sonst der Platz
+        self.env_extra = dict(env_extra or {})  # zum Beispiel TMPDIR=/work/.replay-tmp, wenn die Tests mehr als die 2 GB von /tmp brauchen
         self.modcache = c.shared_dir(slug) / "gomodcache"
         self.work = c.private_root() / "work"
 
     def phase(self, tree, pkgs, label, slot, tags=(), cwd="/work", extra=()):
-        cache = c.private_root() / "gocache" / f"slot{slot}"
+        cache = self.cache_dir or c.private_root() / "gocache" / f"slot{slot}"
         cache.mkdir(parents=True, exist_ok=True)
         self.modcache.mkdir(parents=True, exist_ok=True)
         run_id = re.sub(r"[^A-Za-z0-9_-]", "-", f"rp-{label}")[:60]
@@ -104,8 +106,8 @@ class Runner:
         try:
             with sbx.make_sandbox("container", spec, in_dir, image=self.image) as box:
                 tagargs = ["-tags", ",".join(tags)] if tags else []
-                r = box.exec(["go", "test", "-json", "-count=1", "-timeout", "20m", *tagargs, *pkgs], env=GO_ENV, cwd=cwd,
-                             timeout=PHASE_TIMEOUT)
+                r = box.exec(["go", "test", "-json", "-count=1", "-timeout", "20m", *tagargs, *pkgs], env={**GO_ENV, **self.env_extra},
+                             cwd=cwd, timeout=PHASE_TIMEOUT)
                 facts = {**box.facts_summary(), "fingerprint": box.fingerprint}
         finally:
             shutil.rmtree(in_dir, ignore_errors=True)

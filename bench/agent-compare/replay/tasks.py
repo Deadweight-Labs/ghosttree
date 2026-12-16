@@ -1,5 +1,9 @@
-"""CLI: python -m replay <schritt> --repo <besitzer>/<name>. Schritte: candidates classify f2p layer tasks all."""
+"""CLI: python -m replay <schritt> --repo <besitzer>/<name>.
+
+Schritte der Pipeline: candidates classify f2p layer tasks (all = diese fünf). Danach, je für sich: hidden (verdeckte Tests je Aufgabe),
+prompts (entschärfte Aufgabentexte) und calibrate (Kalibrierlauf des Bewerters); `tasks` danach noch einmal nimmt Texte und Hashes auf."""
 import argparse
+import os
 import sys
 
 from . import common as c
@@ -8,7 +12,7 @@ from . import common as c
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="replay", description=__doc__)
     sub = ap.add_subparsers(dest="step", required=True)
-    for name in ("candidates", "classify", "f2p", "layer", "tasks", "all"):
+    for name in ("candidates", "classify", "f2p", "layer", "tasks", "all", "hidden", "prompts", "calibrate"):
         p = sub.add_parser(name)
         p.add_argument("--repo", required=True, help="<besitzer>/<name>[@linie], die Linie trennt die Ausgaben")
         p.add_argument("--since", default=c.SINCE_DEFAULT)
@@ -33,8 +37,15 @@ def main(argv=None):
         p.add_argument("--seed", type=int, default=1)
         p.add_argument("--only", type=int, nargs="*", help="nur diese PR-Nummern")
         p.add_argument("--limit", type=int, default=0, help="höchstens so viele Aufgaben (Stichprobe)")
+        p.add_argument("--tmp-in-work", action="store_true",
+                       help="hidden (Go): TMPDIR der Tests liegt im Arbeitsbaum statt im 2-GB-tmpfs des Containers (große Suiten, sonst 'disk is full')")
+        p.add_argument("--redo", action="store_true", help="calibrate: auch Aufgaben wiederholen, die schon eine Zeile haben")
+        p.add_argument("--model", help="prompts: Modell der Entschärfung (Standard claude-sonnet-5-5)")
+        p.add_argument("--proxy-url", help="prompts: Adresse des Bench-Proxys (Standard http://127.0.0.1:18320/v1/messages)")
     a = ap.parse_args(argv)
     a.jobs = max(1, min(a.jobs, 4))
+    if a.step in ("hidden", "calibrate", "f2p"):
+        os.nice(10)  # die Container laufen mit niedriger Last (README)
     steps = ["candidates", "classify", "f2p", "layer", "tasks"] if a.step == "all" else [a.step]
     for s in steps:
         if s == "candidates":
