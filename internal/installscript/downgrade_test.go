@@ -33,7 +33,7 @@ func runInHome(t *testing.T, k key, home string, args ...string) run {
 		t.Fatal(err)
 	}
 	script := filepath.Join(t.TempDir(), "install.sh")
-	body := strings.Replace(string(src), "__GHOSTTREE_MINISIGN_PUBKEY__", k.pub.String(), 1)
+	body := withKey(t, string(src), k.pub.String())
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}

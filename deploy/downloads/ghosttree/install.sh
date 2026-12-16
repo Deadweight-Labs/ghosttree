@@ -43,7 +43,7 @@ main() {
   # The public minisign key that signs every release (the same line stands in
   # deploy/downloads/ghosttree/minisign.pub). Whoever swaps it is not signing
   # for us.
-  pubkey='__GHOSTTREE_MINISIGN_PUBKEY__'
+  pubkey='RWRs+G462BenJz5gGrVU+bODlMV0Pbz5DuktoM339mnB4vzbBk/OAhpe'
 
   say_usage() {
     printf '%s\n' \
