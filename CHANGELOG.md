@@ -6,6 +6,17 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ## Unreleased
 
+## 0.1.1 — 2026-12-14
+
+The release workflow refused to publish `v0.1.0` because the release signing
+key had not been issued yet. This release is 0.1.0 with that key, so the
+archives are signed and the installer can check them.
+
+### Fixed
+
+- The minisign release key is issued. `install.sh`, `ctx update` and
+  `ctx server update` verify releases against it, and `SECURITY.md` names it.
+
 ## 0.1.0 — 2026-12-14
 
 Changes since `0.1.0-rc.3`. The very detailed notes that used to stand here,
