@@ -73,6 +73,110 @@ privaten Projekts (NurLearn). Dessen Vorlage, Aufgaben und verdeckte Tests
 liegen deshalb nicht im Repo.
 Mit `BENCH_NURLEARN_TEMPLATE` lässt sich eine eigene Kopie angeben.
 
+## Aufgaben-Pipeline für das PR-Replay (`replay/`)
+
+Das sequenzielle PR-Replay (Konzept `konzept-benchmark-umbau-sequenzielles-replay`) braucht Aufgaben aus echten
+Repos. `replay/` zieht sie, prüft sie und ordnet sie ein. **Im Repo liegt nur Code.** Alles, was aus den Zielrepos
+stammt (Aufgabenliste, PR-Texte, Diffs, Verträge, verdeckte Tests, Spiegel), liegt unter `$BENCH_PRIVATE`
+(Standard `~/bench-private/replay`); `tests/test_replay_privacy.py` prüft, dass nichts davon im Baum landet. Die
+Zielrepos erscheinen nur als Argument `--repo <besitzer>/<name>`.
+
+```bash
+cd bench/agent-compare
+replay/images/build.sh                       # einmal: Image replay-go:local (Go-Toolchain, ohne Netz benutzt)
+python -m replay all --repo <besitzer>/<name> --jobs 4     # oder je Schritt:
+python -m replay candidates --repo <besitzer>/<name>       # 1. Kandidaten (gh + nackter Spiegel)
+python -m replay classify   --repo <besitzer>/<name>       # 2. Klasse I/II/III und Vertrag
+python -m replay f2p        --repo <besitzer>/<name>       # 3. Fail-to-Pass und Vertragsproben im Container
+python -m replay layer      --repo <besitzer>/<name>       # 4. Schicht
+python -m replay tasks      --repo <besitzer>/<name>       # 5. tasks.jsonl und Zählbericht
+```
+
+Jeder Schritt liest die Datei des vorigen und schreibt unter `$BENCH_PRIVATE/<name>/` (Dateien je Variante: `classified.<v>.jsonl`,
+`f2p.<v>.jsonl`, `layers.<v>.jsonl`, `tasks.<v>.jsonl`, `report.<v>.json`, `contracts/<v>/`; Kandidaten und Texte gehören allen Varianten); `--only <pr>…` und `--limit`
+beschränken auf eine Stichprobe. Die Container laufen mit `nice -n 10`-Last gedacht, höchstens 4 gleichzeitig.
+
+### 1. Kandidaten (`candidates.jsonl`, `rejected.jsonl`)
+
+Ein gemergter PR ist Kandidat, wenn alle Punkte gelten (Konstanten in `replay/common.py`):
+
+1. gemergt ab `--since` (Standard 2026-07-01) in den Standardbranch des Repos;
+2. sein Merge- oder Squash-Commit liegt auf der Erster-Elternteil-Linie des Standardbranchs, und kein anderer PR hat denselben
+   Commit (gestapelte PRs teilen sich einen; `--scope reachable` lässt PRs zu, die nur über einen Integrationsbranch
+   erreichbar sind, die Kette ist dann nicht linear);
+3. die Dateizahl des Diffs `base..merge` stimmt mit der von GitHub gemeldeten überein (sonst Rebase-Merge);
+4. der Diff enthält mindestens eine Testdatei (Go `_test.go`, JS/TS `*.test.*`/`*.spec.*`);
+5. die geänderten Zeilen (hinzugefügt plus entfernt) in Nicht-Test-Dateien, ohne erzeugte Dateien und Sperrdateien,
+   liegen zwischen **50 und 1.500**;
+6. der Diff berührt **2 bis 30** Dateien.
+
+Testpfade sind `_test.go`, `*.test.*`, `*.spec.*` und alles unter `testdata/`, `__tests__/`, `e2e/`, `features/`. `base_sha` ist der erste
+Elternteil des Merge-Commits, der Diff der Aufgabe immer `git diff base_sha merge_sha`. Jede Zeile nennt Repo, PR, `merge_sha`,
+`base_sha`, `merged_at`, Position in der Historie, Pfade, Testdateien und Größe. Die Texte der PRs (Rohstoff für die spätere
+Entschärfung) liegen in `texts/`.
+
+### 2. Klasse und Vertrag (`classified.<v>.jsonl`, `contracts/<v>/`)
+
+Klassen laut Konzept, Abschnitt 2. Für Go liest `replay/goscan/` (eigenes `go.mod`, nicht Teil des Repo-Builds) mit
+`go/ast` die Deklarationen der geänderten Pakete auf `base` und `merge`. Neu oder in der Signatur geändert ist, was nur
+auf `merge` so steht; geschnitten mit den Bezeichnern der Testdateien des PRs ergibt das die benutzten Deklarationen
+(Zuordnung über Namen, ohne Typauflösung: überschätzt, unterschätzt nie).
+
+| Klasse | Bedingung |
+|---|---|
+| I | Tests benutzen keine neue oder geänderte Deklaration (äußere Fläche wie HTTP bleibt hier) |
+| II | benutzt werden nur exportierte Deklarationen, höchstens 40 Signaturen: Vertrag `contracts/pr<N>.md` |
+| III | nicht exportierte Bezeichner, Testhelfer aus Nicht-Test-Dateien, zu großer Vertrag, keine Go-Tests |
+
+Der Vertrag enthält nur Signaturen (Paket, Funktion, Methode, Typ mit Feldern), keine Rümpfe. TypeScript-Tests sind
+zurückgestellt: Aufgaben ohne Go-Test sind Klasse III mit Grund `ts_zurückgestellt`; hat ein PR Go- und TS-Tests, zählen nur
+die Go-Tests (`scope: go_only`).
+
+### 3. Fail-to-Pass und Vertragsproben (`f2p.<v>.jsonl`)
+
+Je Kandidat der Klasse I oder II laufen die Tests der berührten Pakete in einem Container ohne Netz
+(`ContainerSandbox` aus `harness/sandbox.py`: `--network none`, nur lesbare Wurzel, keine Capabilities, nach dem Start per
+`docker inspect` nachgeprüft; `GOPROXY=off`, Modulcache nur lesbar). `replay f2p` füllt den Modulcache vorher auf dem
+Host (`go mod download` je `go.mod`-Stand von base und merge; die einzige Stelle mit Netz). Build-Tags aus `//go:build`
+der Testdateien (zum Beispiel `bdd`) werden gesetzt.
+
+| Lauf | Stand | erwartet |
+|---|---|---|
+| merge | Merge-Commit | die Tests des PRs bestehen |
+| base | `base_sha` plus Testdateien des PRs | mindestens ein Test des PRs, der auf merge besteht, besteht hier nicht (Fail-to-Pass) |
+| scaffold (nur II) | `base` plus Gerüst aus dem Vertrag (Rümpfe brechen ab) plus Testdateien | baut, und mindestens ein Fail-to-Pass-Test scheitert |
+
+Daraus folgen die drei Vertragsproben: Gerüst baut und scheitert; der echte PR besteht; ohne Gerüst baut es nicht. Die Läufe
+haben das letzte Wort über die statische Klasse: baut `base` mit den Tests schon, braucht die Aufgabe keinen Vertrag
+(II wird I); baut sie nicht und der Vertrag behebt es nicht (zum Beispiel neue Modulversion, `go.mod` geändert), ist es III.
+
+### Varianten und Schalter
+
+Die Standardregel heißt Variante `strict`. Zwei Schalter lockern sie, bei `classify`, `f2p`, `layer` und `tasks` gleich anzugeben; die
+Variante heißt dann `unexported`, `bump` oder (beide) `relaxed`:
+
+- `--allow-unexported`: Klasse II darf auch neue oder geänderte nicht exportierte Bezeichner im Vertrag haben, wenn die Tests im
+  selben Paket liegen. Der Vertrag bleibt eine Liste von Signaturen ohne Rümpfe, die Vertragsproben sind unverändert.
+- `--allow-module-bump`: eine Aufgabe, die nur an einer neuen Modulversion scheitert, bekommt die Änderung von go.mod/go.sum des PRs
+  als Teil von Vertrag und Gerüst (Abschnitt „Modulversionen“ im Vertrag) und wird Klasse II.
+
+Weitere Optionen: `--branch` (Zielbranch der PRs, wenn er nicht der Standardbranch des Spiegels ist), `--sample N --seed S` (`f2p` nur
+für N zufällig gezogene Kandidaten der Klassen I/II; der Bericht rechnet dann linear hoch und kennzeichnet es als Hochrechnung).
+Läufe, deren Ergebnis sich durch die Lockerung nicht ändern kann, übernimmt eine lockere Variante aus `f2p.strict.jsonl`.
+
+### 4. Schicht (`layers.jsonl`)
+
+Wissensabhängig ist eine Aufgabe, wenn ihr Diff ein Verzeichnis berührt, das ein früherer Kandidat der Kette berührt hat
+(Verzeichnis = unmittelbares Verzeichnis einer geänderten Nicht-Test-Datei; Kette = Aufgaben der Klassen I und II mit
+bestandenem Fail-to-Pass, in Historienreihenfolge), sonst lokal. **Offen:** der zweite Teil der Regel (Review-Kommentare, die
+auf eine Konvention verweisen) und die Entschärfung des Aufgabentexts durch ein Modell mit fester Rubrik; das Feld `rubrik`
+steht auf `offen`, `task_text_state` auf `roh`.
+
+### 5. Aufgaben (`tasks.<v>.jsonl`, `report.<v>.json`)
+
+Eine Zeile je Aufgabe der Kette: Repo, PR, `base`, `merge`, Position, Klasse, Schicht, Hash von Aufgabentext und Vertrag,
+Zahl der Fail-to-Pass-Tests. `report.json` zählt je Klasse und Schicht und nennt die Gründe der Klasse III.
+
 ## Voraussetzungen
 
 - Linux, Go, Python 3.11+, git, `socat`
