@@ -31,18 +31,34 @@ def private_root():
     return Path(os.environ.get("BENCH_PRIVATE", "~/bench-private/replay")).expanduser()
 
 
+def split_slug(slug):
+    """`<besitzer>/<name>` oder `<besitzer>/<name>@<linie>`: die Linie trennt die Ausgaben (zum Beispiel `alt`)."""
+    base, _, line = slug.partition("@")
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", base) or (line and not re.fullmatch(r"[\w-]+", line)):
+        raise SystemExit(f"Repo muss <besitzer>/<name>[@linie] heißen: {slug!r}")
+    return base, line
+
+
+def base_slug(slug):
+    return split_slug(slug)[0]
+
+
 def repo_name(slug):
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", slug):
-        raise SystemExit(f"Repo muss <besitzer>/<name> heißen: {slug!r}")
-    return slug.split("/")[1]
+    base, line = split_slug(slug)
+    return base.split("/")[1] + (f"-{line}" if line else "")
 
 
 def repo_dir(slug):
     return private_root() / repo_name(slug)
 
 
+def shared_dir(slug):
+    """Ordner für Dinge, die alle Linien eines Repos teilen (Modulcache)."""
+    return private_root() / base_slug(slug).split("/")[1]
+
+
 def mirror_path(slug):
-    return private_root() / "mirrors" / f"{repo_name(slug)}.git"
+    return private_root() / "mirrors" / f"{base_slug(slug).split('/')[1]}.git"
 
 
 def is_test_path(path):

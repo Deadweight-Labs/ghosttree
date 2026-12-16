@@ -121,7 +121,7 @@ class CandidateRuleTest(unittest.TestCase):
         self.assertEqual(reasons[1], "keine_testdatei")
         self.assertEqual(reasons[2], "groesse_zeilen")
         self.assertEqual(reasons[3], "anderer_zielbranch")
-        self.assertEqual(reasons[4], "vor_since")
+        self.assertEqual(reasons[4], "ausserhalb_zeitraum")
 
     def test_geteilter_merge_und_abweichende_dateizahl(self):
         m = self.repo.pr("a", {"a.go": BODY, "a_test.go": "package fix\n"})
@@ -153,6 +153,67 @@ class CandidateRuleTest(unittest.TestCase):
         self.assertEqual(tlines, 410)
         self.assertEqual(sorted(tests), ["a_test.go", "ui/a.test.ts"])
         self.assertEqual(sorted(nontest), ["a.go", "go.sum", "x.pb.go"])
+
+
+class OldLineTest(unittest.TestCase):
+    """--ref: die Erster-Elternteil-Linie eines Refs bildet die Kette; Linie `@alt` trennt die Ausgaben."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="replay-old-")
+        self.patch = mock.patch.multiple(c, MIN_NONTEST_LINES=10)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_ref_ordnet_prs_ueber_merge_sha_zu_und_ignoriert_zielbranch(self):
+        repo = Repo(Path(self.tmp) / "src")
+        old1 = repo.pr("a", {"a.go": BODY, "a_test.go": "package fix\n"})
+        old2 = repo.pr("b", {"b.go": BODY, "b_test.go": "package fix\n"})
+        repo.git("tag", "alt-ende")
+        # danach geht main auf einer ganz anderen Linie weiter: Wurzel ohne Verbindung zur alten
+        repo.git("switch", "-q", "--orphan", "neu")
+        repo.write("x.go", "package fix\n")
+        repo.commit("neu")
+        mirror = repo.mirror(Path(self.tmp) / "m.git")
+        prs = [pr_row(1, old1, 2, base="alt-dev", merged="2026-05-01T00:00:00Z"),
+               pr_row(2, old2, 2, base="alt-dev", merged="2026-06-01T00:00:00Z"),
+               pr_row(3, old2, 2, base="alt-dev", merged="2026-07-02T00:00:00Z")]
+        cands, rej = candidates.build_candidates(prs[:2], mirror, "2026-01-01", "o/r@alt", ref="alt-ende", until="2026-06-30")
+        self.assertEqual([x["pr"] for x in cands], [1, 2], rej)
+        self.assertLess(cands[0]["position"], cands[1]["position"])
+        self.assertEqual(cands[1]["base_sha"], c.parents(mirror, old2)[0])
+        _, rej = candidates.build_candidates([prs[2]], mirror, "2026-01-01", "o/r@alt", ref="alt-ende", until="2026-06-30")
+        self.assertEqual(rej[0]["grund"], "ausserhalb_zeitraum")
+        # ohne --ref ist die Alt-Linie von main aus nicht erreichbar
+        none, rej = candidates.build_candidates(prs[:2], mirror, "2026-01-01", "o/r", branch="neu")
+        self.assertEqual(none, [])
+
+    def test_linie_trennt_ausgaben_teilt_spiegel_und_modulcache(self):
+        with mock.patch.dict(os.environ, {"BENCH_PRIVATE": self.tmp}):
+            self.assertEqual(c.repo_dir("o/r@alt").name, "r-alt")
+            self.assertEqual(c.repo_dir("o/r").name, "r")
+            self.assertEqual(c.mirror_path("o/r@alt"), c.mirror_path("o/r"))
+            self.assertEqual(c.shared_dir("o/r@alt"), c.repo_dir("o/r"))
+            self.assertEqual(c.base_slug("o/r@alt"), "o/r")
+            with self.assertRaises(SystemExit):
+                c.split_slug("o/r@a b")
+
+    def test_schichtregeln(self):
+        chain = [{"pr": 1, "paths": ["a/x.go", "a/y.go"]}, {"pr": 2, "paths": ["b/q.go"]}, {"pr": 3, "paths": ["a/z.go"]},
+                 {"pr": 4, "paths": ["a/y.go"]}, {"pr": 5, "paths": ["c/w.go"]}, {"pr": 6, "paths": ["c/v.go"]}]
+        layers = lambda rule: [layer.assign(chain, rule)[i]["layer"][0] for i in range(1, 7)]  # noqa: E731
+        # l = lokal, w = wissensabhängig
+        self.assertEqual(layers("dir"), ["l", "l", "w", "w", "l", "w"])
+        self.assertEqual(layers("file"), ["l", "l", "l", "w", "l", "l"])  # nur PR 4 berührt dieselbe Datei wie PR 1
+        self.assertEqual(layers("recent:1"), ["l", "l", "l", "w", "l", "w"])  # PR 3 liegt direkt vor PR 4 (Abstand 1); PR 3 selbst sieht nur PR 1 im Abstand 2
+        self.assertEqual(layers("files:2"), ["l", "l", "l", "l", "l", "l"])  # nie zwei gemeinsame Dateien
+        chain.append({"pr": 7, "paths": ["a/x.go", "a/y.go"]})
+        self.assertEqual(layer.assign(chain, "files:2")[7]["layer"], "wissensabhängig")
+        self.assertEqual(layer.assign(chain, "file")[4]["earlier_prs"], [1])
+        with self.assertRaises(SystemExit):
+            layer.assign(chain, "recent:x")
 
 
 class PureLogicTest(unittest.TestCase):

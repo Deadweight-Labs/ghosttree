@@ -70,7 +70,7 @@ def f2p(a):
 def layer(a):
     v = variant_of(a)
     chain = _chain(a.repo, v)
-    got = layermod.assign(chain)
+    got = layermod.assign(chain, getattr(a, "layer_rule", "dir"))
     c.write_jsonl(c.vfile(a.repo, "layers", v), [{"repo": a.repo, "pr": pr, **x} for pr, x in got.items()])
     c.log(f"{a.repo} [{v}]: Schicht {dict(Counter(x['layer'] for x in got.values()))}")
 
@@ -102,7 +102,8 @@ def tasks(a):
     final = _final(a.repo, v)
     cands = c.read_jsonl(out / "candidates.jsonl")
     chain = _chain(a.repo, v)
-    layers = layermod.assign(chain)
+    rule = getattr(a, "layer_rule", "dir")
+    layers = layermod.assign(chain, rule)
     rows = []
     for pos, cd in enumerate(chain, 1):
         f = final[cd["pr"]]
@@ -114,7 +115,7 @@ def tasks(a):
         rows.append({
             "repo": a.repo, "pr": cd["pr"], "base": cd["base_sha"], "merge": cd["merge_sha"], "position": pos,
             "history_index": cd["position"], "class": f["class"], "layer": layers[cd["pr"]]["layer"],
-            "task_text_sha256": c.sha256_text(text), "task_text_state": "roh",
+            "task_text_sha256": c.sha256_text(text), "task_text_state": "roh", "layer_rule": rule,
             "contract_sha256": contract, "scope": f["static"].get("scope", "voll"), "variant": v,
             "module_bump_in_contract": bool(f.get("f2p", {}).get("module_bump_in_contract")),
             "unexported_in_contract": f["static"].get("unexported_in_contract", 0),
@@ -125,6 +126,9 @@ def tasks(a):
     meta_path = out / f"f2p.{v}.meta.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
     report = count_report(a.repo, cands, final, rows, v, meta)
+    report["schicht_je_regel"] = {r: dict(Counter(x["layer"] for x in layermod.assign(chain, r).values()))
+                                  for r in ("dir", "file", "files:2", "recent:10")}
+    report["schichtregel"] = rule
     c.vfile(a.repo, "report", v, "json").write_text(json.dumps(report, indent=1, ensure_ascii=False))
     c.log(format_report(report))
 

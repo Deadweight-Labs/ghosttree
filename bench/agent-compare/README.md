@@ -150,6 +150,24 @@ Daraus folgen die drei Vertragsproben: Gerüst baut und scheitert; der echte PR 
 haben das letzte Wort über die statische Klasse: baut `base` mit den Tests schon, braucht die Aufgabe keinen Vertrag
 (II wird I); baut sie nicht und der Vertrag behebt es nicht (zum Beispiel neue Modulversion, `go.mod` geändert), ist es III.
 
+### Alt-Linie (`--ref`, Linie `@alt`)
+
+Hat ein Repo vor einem Stichtag eine eigene, vom Zielbranch nicht mehr erreichbare Historie, gibt `--ref <tag-oder-sha>` deren Spitze an.
+PRs gelten, wenn ihr Merge-Commit ein Vorfahr der Spitze ist (nicht nur auf der Erster-Elternteil-Linie: dort liegen die
+Integrations-Merges, nicht die PRs); die Reihenfolge ist die topologische der Historie, `--since`/`--until` grenzen den Zeitraum ein.
+Die Linie geht als Suffix an den Repo-Namen (`--repo <besitzer>/<name>@alt`): Ausgaben liegen dann unter `<name>-alt/`, Spiegel und
+Modulcache bleiben gemeinsam. Alt-Linien sehen manchmal `replace`-Zeilen auf Nachbarverzeichnisse in go.mod; solche Stände lassen
+sich offline nicht laden (Grund `merge_abhängigkeit_nicht_ladbar`).
+
+### Schichtregel (`--layer-rule`)
+
+Der Standard `dir` ist bei Repos mit wenigen Verzeichnissen fast entartet (fast alles wissensabhängig). Zwei schärfere Regeln sind
+wählbar; `report.<v>.json` zählt immer alle drei (`schicht_je_regel`):
+
+- `file`: eine geänderte Nicht-Test-Datei wurde schon von einem früheren Kandidaten der Kette geändert;
+- `files:N`: mindestens N geänderte Nicht-Test-Dateien wurden schon von früheren Kandidaten geändert (`files:2`);
+- `recent:N`: wie `dir`, aber nur Berührungen in den letzten N Aufgaben der Kette zählen (`recent:10`).
+
 ### Varianten und Schalter
 
 Die Standardregel heißt Variante `strict`. Zwei Schalter lockern sie, bei `classify`, `f2p`, `layer` und `tasks` gleich anzugeben; die
