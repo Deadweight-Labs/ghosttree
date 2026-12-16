@@ -21,6 +21,7 @@ from . import classify as cl
 from . import common as c
 from . import f2p as gof2p
 from . import goscan, tsclass
+from ._harness import safe_file
 
 sbx = gof2p.sbx
 IMAGE = os.environ.get("REPLAY_NODE_IMAGE", "replay-node:local")
@@ -29,6 +30,15 @@ PHASE_TIMEOUT = 1200
 NODE_ENV = {"PATH": "/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/tmp", "CI": "1", "NODE_ENV": "test",
             "NO_COLOR": "1", "NEXT_TELEMETRY_DISABLED": "1"}
 RESULT = ".replay-result.json"
+MAX_RESULT_BYTES = 64 * 1024 * 1024
+
+
+def read_result(path, tree):
+    """Text des vitest-Berichts, nur wenn er eine reguläre Datei unterhalb von tree ohne Symlink ist und die Größengrenze einhält."""
+    f = safe_file(path, tree)
+    if f is None or f.stat().st_size > MAX_RESULT_BYTES:
+        return None
+    return f.read_text(errors="replace")
 # Meldungen einer Datei, die sich nicht laden lässt (im Unterschied zu einem Test, der beim Ausführen abbricht)
 LOAD_ERROR = re.compile(r"Failed to resolve import|Failed to load url|Cannot find (module|package)|SyntaxError|Transform failed|"
                         r"Does the file exist|is not exported|Unexpected token|Expected [\"'`\w]+ but found")
@@ -87,7 +97,8 @@ class Runner:
                 facts = {**box.facts_summary(), "fingerprint": box.fingerprint}
         finally:
             shutil.rmtree(in_dir, ignore_errors=True)
-        out = parse_vitest(res_path.read_text(), proj) if res_path.exists() else None
+        raw = read_result(res_path, tree)
+        out = parse_vitest(raw, proj) if raw is not None else None
         if out is None:
             out = {"passed": set(), "failed": set(), "skipped": set(), "pkgs": {}, "build_failed": ["(aufbau)"],
                    "output_tail": (r.stdout + r.stderr)[-1500:]}

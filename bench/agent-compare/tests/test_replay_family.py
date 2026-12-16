@@ -221,3 +221,36 @@ class TypeScriptContractTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TsResultReadTest(unittest.TestCase):
+    """Der vitest-Bericht entsteht im Baum des Zielrepos; der Harness folgt dort keinem Symlink."""
+
+    def test_a_regular_report_is_read(self):
+        from replay import tsf2p
+        with tempfile.TemporaryDirectory() as d:
+            tree = Path(d) / "tree"
+            (tree / "app").mkdir(parents=True)
+            (tree / "app" / tsf2p.RESULT).write_text('{"ok": true}')
+            self.assertEqual(tsf2p.read_result(tree / "app" / tsf2p.RESULT, tree), '{"ok": true}')
+
+    def test_a_symlinked_report_is_not_followed(self):
+        from replay import tsf2p
+        with tempfile.TemporaryDirectory() as d:
+            secret = Path(d) / "host-secret"
+            secret.write_text("geheim")
+            tree = Path(d) / "tree"
+            (tree / "app").mkdir(parents=True)
+            os.symlink(secret, tree / "app" / tsf2p.RESULT)
+            self.assertIsNone(tsf2p.read_result(tree / "app" / tsf2p.RESULT, tree))
+
+    def test_a_symlinked_parent_directory_is_not_followed(self):
+        from replay import tsf2p
+        with tempfile.TemporaryDirectory() as d:
+            outside = Path(d) / "outside"
+            outside.mkdir()
+            (outside / tsf2p.RESULT).write_text("geheim")
+            tree = Path(d) / "tree"
+            tree.mkdir()
+            os.symlink(outside, tree / "app")
+            self.assertIsNone(tsf2p.read_result(tree / "app" / tsf2p.RESULT, tree))
