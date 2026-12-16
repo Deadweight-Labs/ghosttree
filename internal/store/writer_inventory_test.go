@@ -103,6 +103,7 @@ var writerMethodClasses = map[string]string{
 	"SetWorkflowResultBundle":        "write",
 	"WorkflowProposalStats":          "read",
 	"WorkflowCapUsage":               "read",
+	"WorkflowMonthCap":               "read",
 	"AddInboxHint":                   "write",
 	"InboxHintsOf":                   "read",
 	"ReadInboxHint":                  "write",

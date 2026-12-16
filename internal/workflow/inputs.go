@@ -32,6 +32,14 @@ const (
 	maxMessageChars  = 4_000
 	maxMessagesChars = 40_000
 	maxListLines     = 150
+	// pr.commits (REQ-881, AC-881.7): up to commitsFullMax commits show their
+	// whole message; above that only the subject line. In both cases the input
+	// stops at maxCommitsChars and says how many commits it left out. A release
+	// pull request carries hundreds of commits.
+	commitsFullMax   = 20
+	maxCommitsChars  = 8_000
+	maxCommitSubject = 200
+	maxCommitMessage = 2_000
 )
 
 // Data is what the resolver assembled for a block, typed, beside the text of
@@ -430,15 +438,7 @@ func (a *assembler) value(ctx context.Context, name string) (string, bool) {
 		}
 	case "pr.commits":
 		if pr := a.pr(); pr != nil {
-			var b strings.Builder
-			for _, c := range pr.Commits {
-				msg := strings.TrimSpace(c.Message)
-				if msg == "" {
-					msg = c.Title
-				}
-				fmt.Fprintf(&b, "commit %s\n%s\n\n", short(c.SHA), cut(msg, 2000))
-			}
-			return strings.TrimSpace(b.String()), true
+			return commitsText(pr.Commits), true
 		}
 	case MergeEarlierInput:
 		// What the steps before this one proposed in the same merge (REQ-846):
@@ -829,6 +829,34 @@ func cut(s string, max int) string {
 		s = s[:len(s)-1]
 	}
 	return s + " …"
+}
+
+// commitsText is the input pr.commits: the commits of a pull request, one block
+// each ("commit <sha>" and the message). With more than commitsFullMax commits
+// only the subject line of each is kept. Either way the text ends at
+// maxCommitsChars, at a whole commit, with a line that counts the commits left out.
+func commitsText(commits []store.WorkflowPRCommit) string {
+	subjectsOnly := len(commits) > commitsFullMax
+	var b strings.Builder
+	for i, c := range commits {
+		msg := strings.TrimSpace(c.Message)
+		if msg == "" {
+			msg = c.Title
+		}
+		var block string
+		if subjectsOnly {
+			subject, _, _ := strings.Cut(msg, "\n")
+			block = fmt.Sprintf("commit %s %s\n", short(c.SHA), cut(strings.TrimSpace(subject), maxCommitSubject))
+		} else {
+			block = fmt.Sprintf("commit %s\n%s\n\n", short(c.SHA), cut(msg, maxCommitMessage))
+		}
+		if b.Len()+len(block) > maxCommitsChars {
+			fmt.Fprintf(&b, "… %d more commits", len(commits)-i)
+			return strings.TrimSpace(b.String())
+		}
+		b.WriteString(block)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
