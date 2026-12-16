@@ -471,7 +471,14 @@ python3 -m replay.cli real --tasks /var/tmp/replay-ex/tasks.jsonl --mirror /var/
 muss es nennen. `--price` (USD je Million Token: Eingabe, Ausgabe, Cache lesen, Cache schreiben) füllt `cost_usd`; ohne sie bleibt es `null`
 und nur die Token stehen in `meta.json`. `--build-ctx` baut `ctx` aus diesem Checkout (`go build ./cmd/ctx`, statisch, Linux).
 `--grader exercise` bewertet nur das Übungsrepo (`replay/exercise.py`: Testdateien des echten PRs über Basis plus Patch, `go test ./...` im Container
-ohne Netz); die Bewertung der Zielrepos liefert B3.
+ohne Netz); die Bewertung der Zielrepos liefert B3. Testdateien des Agenten (`*_test.go`) sieht dieser Bewerter nicht: eine Testfunktion des Agenten mit demselben Namen wie
+eine des echten PRs in einer anderen Datei bräche sonst den Bau (`TestMerge redeclared`), obwohl die Lösung stimmt.
+
+**Erster Lauf mit echtem Modell (REQ-888).** Ohne eigenen Schlüssel über einen lokalen Weiterleiter: `BENCH_UPSTREAM_URL=http://127.0.0.1:<Port>`,
+`BENCH_UPSTREAM_KEY_ENV=<Variable mit einem Platzhalter>` (Loopback, daher erlaubt der Proxy `http`). Der Upstream verteilt auf mehrere Konten; für Kosten
+steht `--price` aus der Preisliste, der Proxy zählt nur Token. Im ghosttree-Arm bleibt destilliertes Wissen `quarantined` und wird nicht ausgeliefert, solange
+es nur ein Konto gibt und niemand es freigibt (`ctx review approve`, Freigabe nach Belegen braucht mehrere Sitzungen oder Konten): der Gedächtnisweg
+Sitzung k → k+1 trägt dann nur, was der Agent selbst mit `context_remember` ablegt.
 
 **Sitzung.** Je Aufgabe ein frischer Container (`guarded`: Probe, Agent, Probe in frischer Instanz). `home` liegt als `/home/agent`, `work` als
 `/work` (Arbeitsverzeichnis, daher bleibt der Pfad des Auto-Memory `~/.claude/projects/-work/memory` gleich), der Ordner `sock/` nur lesbar als `/run/bench`.

@@ -26,7 +26,7 @@ from replay.exercise import ExerciseGrader, make_exercise  # noqa: E402
 from replay.gitstate import HostGit, SandboxGit, extract_patch, prepare_clone  # noqa: E402
 from replay.interfaces import AgentResult, NullBackground  # noqa: E402
 from replay.mocks import MockAgent, MockGrader  # noqa: E402
-from replay.patchfilter import strip_paths  # noqa: E402
+from replay.patchfilter import patch_paths, strip_paths  # noqa: E402
 from replay.runner import ChainRunner  # noqa: E402
 from replay.schema import load_tasks  # noqa: E402
 
@@ -119,6 +119,17 @@ class PatchFilterTest(unittest.TestCase):
         out = strip_paths(patch, ("CLAUDE.md",))
         self.assertNotIn("rename", out)
         self.assertIn("a b.go", out)
+
+
+class ExerciseGraderPatchTest(unittest.TestCase):
+    def test_test_files_of_the_agent_are_dropped_before_grading(self):
+        """Die Testfunktion des Agenten (TestMerge in tally_test.go) darf neben der des echten PRs (merge_test.go) nicht den Bau brechen."""
+        patch = ("diff --git a/tally.go b/tally.go\n+x\ndiff --git a/tally_test.go b/tally_test.go\n+func TestMerge\n"
+                 "diff --git a/dir/new_test.go b/dir/new_test.go\nnew file mode 100644\n+y\n")
+        out = strip_paths(patch, [p for p in patch_paths(patch) if p.endswith("_test.go")])
+        self.assertIn("tally.go", out)
+        self.assertNotIn("_test.go", out)
+        self.assertEqual(patch_paths("diff --git a/a b/a\ndiff --git a/o.go b/n.go\n"), {"a", "o.go", "n.go"})
 
 
 class HookedAgent(MockAgent):
