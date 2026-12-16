@@ -41,8 +41,9 @@ def trusted_git(cwd, *args, check=True):
     return GitResult(r.returncode, r.stdout, r.stderr)
 
 
-def prepare_clone(mirror, task, work):
-    """Baut work neu: nur die Objekte, die von task.base aus erreichbar sind, ein Branch `main` auf base, nichts sonst."""
+def prepare_clone(mirror, task, work, remote=None):
+    """Baut work neu: nur die Objekte, die von task.base aus erreichbar sind, ein Branch `main` auf base, nichts sonst.
+    `remote` (eine URL, nie geholt) trägt `origin` ein: ghosttree legt Wissen je Projekt ab, und das Projekt ist der kanonische Remote."""
     work = Path(work)
     rm_tree(work)
     work.mkdir(parents=True)
@@ -53,6 +54,8 @@ def prepare_clone(mirror, task, work):
     (work / ".git" / "FETCH_HEAD").unlink(missing_ok=True)
     trusted_git(work, "update-ref", f"refs/heads/{MAIN}", task.base)
     trusted_git(work, "reset", "-q", "--hard", "HEAD")
+    if remote:
+        trusted_git(work, "remote", "add", "origin", remote)
 
 
 def verify_clone(work, task, tasks):
@@ -110,8 +113,8 @@ class SandboxGit:
     """Git in einer Sandbox ohne Netz (make_sandbox): der Stand des Agenten wird beschreibbar nach /work gehängt,
     HOME ist ein leeres Wegwerfverzeichnis. `kind` ist "container" oder "bwrap" (BENCH_SANDBOX)."""
 
-    def __init__(self, kind, scratch):
-        self.kind, self.scratch, self.n = kind, Path(scratch), 0
+    def __init__(self, kind, scratch, **box_kw):
+        self.kind, self.scratch, self.n, self.box_kw = kind, Path(scratch), 0, box_kw
 
     def run(self, work, argv):
         self.n += 1
@@ -125,7 +128,7 @@ class SandboxGit:
             run_id=f"git-{os.getpid()}-{self.n}", env=env, host_home=str(Path.home()),
             mounts=[sbx.Mount(str(work), "/work", True), sbx.Mount(str(home), sbx.SANDBOX_HOME, True)],
             allowed_roots=[str(work), str(home), str(self.scratch)], uid=os.getuid(), gid=os.getgid(), workdir="/work")
-        box = sbx.make_sandbox(self.kind, spec, self.scratch / f"git-in-{self.n}")
+        box = sbx.make_sandbox(self.kind, spec, self.scratch / f"git-in-{self.n}", **self.box_kw)
         with box:
             r = box.exec([*GIT, *argv], env={**env, "GIT_CONFIG_GLOBAL": "/dev/null"}, cwd="/work", timeout=900)
         return GitResult(r.rc, r.stdout, r.stderr)
