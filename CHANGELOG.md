@@ -6,6 +6,24 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ## Unreleased
 
+### Changed
+
+- Workflows read a session in turns: a typed message and everything until
+  the next. A turn counts for a pull request only when it shows work on it
+  (a git event, a `gh pr` command or address, an issue or package of the pull
+  request's work package). The wish intake reads only those messages, each with
+  the agent's answer before it, makes no model call without a new message, and
+  compares wishes with what the search finds instead of every open criterion.
+  Messages of turns without evidence go to the project's daily wish check once.
+  Knowledge after a merge and the review scope take a session's work only from
+  its turns of the pull request. Pull request notices and messages of other
+  sessions no longer count as typed.
+
+### Added
+
+- The read tools `issue.search`, `idea.search` and `pain.search` for own
+  workflow prompts, and the input `wishes.related`.
+
 ## 0.1.1 — 2026-12-14
 
 The release workflow refused to publish `v0.1.0` because the release signing
