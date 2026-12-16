@@ -11,10 +11,15 @@
 //   - the git events of the session (commit, push, gh pr create/merge), which
 //     the store maps to pull requests and which carry the line number of their
 //     call (AddGit);
-//   - gh pr commands with a number (view, merge, checks, ...) and gh api calls
-//     on /pulls/N in shell commands, and addresses of pull requests of the
-//     project in tool inputs, shell output, the answers of delegated agents and
-//     task notifications (a worker's closing "PR <url>");
+//   - gh pr commands with a number right after the verb (view, merge, checks,
+//     ...) and gh api calls on /pulls/N in shell commands, unless the command
+//     names another repository (-R) or changes into another directory (cd,
+//     pushd, git -C) without naming this one; addresses of pull requests of the
+//     project in shell output, the answers of delegated agents and task
+//     notifications (a worker's closing "PR <url>"). The output of a gh command
+//     about a numbered pull request adds nothing (its body links other pull
+//     requests), and addresses in the input of other tools (a file written, a
+//     note recorded, a pull request watched) are no evidence;
 //   - issues the turn created or worked on and packages it created or changed
 //     through the ghosttree tools (request create, start_work, criterion_met,
 //     package create/add/set), which the caller resolves to pull requests over
@@ -220,10 +225,13 @@ func AddGit(turns []Turn, events []GitSignal) {
 var (
 	prURL = regexp.MustCompile(`(?i)https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/(\d{1,9})\b`)
 	// ghPR: gh pr <verb> with what follows on the same simple command.
-	ghPR    = regexp.MustCompile(`\bgh\s+pr\s+(view|merge|checks|edit|comment|review|diff|ready|close|reopen|checkout|update-branch)\b([^\n;&|)]*)`)
-	ghArgNr = regexp.MustCompile(`(?:^|\s)#?(\d{1,9})(?:\s|$)`)
-	ghRepo  = regexp.MustCompile(`(?:-R|--repo)[\s=]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`)
-	ghAPI   = regexp.MustCompile(`\bgh\s+api\s+[^\n;&|]*?repos/([^/\s'"]+)/([^/\s'"]+)/pulls/(\d{1,9})\b`)
+	ghPR   = regexp.MustCompile(`\bgh\s+pr\s+(view|merge|checks|edit|comment|review|diff|ready|close|reopen|checkout|update-branch)\b([^\n;&|)]*)`)
+	ghNr   = regexp.MustCompile(`^#?(\d{1,9})$`)
+	ghRepo = regexp.MustCompile(`(?:-R|--repo)[\s=]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`)
+	ghAPI  = regexp.MustCompile(`\bgh\s+api\s+[^\n;&|]*?repos/([^/\s'"]+)/([^/\s'"]+)/pulls/(\d{1,9})\b`)
+	// changeDir: a command that changes into a directory before what follows.
+	changeDir = regexp.MustCompile(`(?:^|[\s;&|(])(?:cd|pushd|git\s+-C)\s+("[^"]*"|'[^']*'|[^\s;&|)]+)`)
+	quoted    = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'[^']*'`)
 	// resultID: the number of an issue or package a ghosttree tool answered with.
 	resultRequestID = regexp.MustCompile(`"request_id"\s*:\s*(\d{1,9})`)
 	resultPackageID = regexp.MustCompile(`"package_id"\s*:\s*(\d{1,9})`)
@@ -256,32 +264,129 @@ func agentTool(name string) bool {
 // readCall reads the evidence of a tool call's input.
 func readCall(t *Turn, project, tool, input string) {
 	if shellTool(tool) {
-		for _, m := range ghPR.FindAllStringSubmatch(input, -1) {
-			args := m[2]
-			if r := ghRepo.FindStringSubmatch(args); r != nil && !sameRepo(project, r[1]) {
-				continue
-			}
-			if n := ghArgNr.FindStringSubmatch(args); n != nil {
-				t.add(Signal{Kind: SignalGHCommand, PR: atoi(n[1])})
-			}
-		}
-		for _, m := range ghAPI.FindAllStringSubmatch(input, -1) {
-			if placeholder(m[1]) || sameRepo(project, m[1]+"/"+m[2]) {
-				t.add(Signal{Kind: SignalGHCommand, PR: atoi(m[3])})
-			}
+		for _, n := range ghNumbers(project, input) {
+			t.add(Signal{Kind: SignalGHCommand, PR: n})
 		}
 	}
-	addURLs(t, project, input)
 	if gt, action := ghosttreeTool(tool, input); gt != "" {
 		readGhosttreeCall(t, gt, action, input)
 	}
 }
 
+// ghNumbers are the pull requests of the project that the gh commands of a shell
+// command name: the number (or address) right after the verb of gh pr, and the
+// number of gh api .../pulls/N. A command that names another repository counts
+// for nothing, and so does one without a repository when the same command
+// changes into another directory first: gh takes the repository from there.
+func ghNumbers(project, input string) []int64 {
+	input = strings.ReplaceAll(input, `\"`, `"`)
+	elsewhere := foreignDir(project, input)
+	var out []int64
+	add := func(n int64) {
+		if n > 0 && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	for _, m := range ghPR.FindAllStringSubmatch(input, -1) {
+		n, repo := ghPositional(project, m[2])
+		if r := ghRepo.FindStringSubmatch(m[2]); r != nil {
+			repo = r[1]
+		}
+		switch {
+		case n == 0:
+		case repo != "" && !sameRepo(project, repo):
+		case repo == "" && elsewhere:
+		default:
+			add(n)
+		}
+	}
+	for _, m := range ghAPI.FindAllStringSubmatch(input, -1) {
+		if (placeholder(m[1]) && !elsewhere) || sameRepo(project, m[1]+"/"+m[2]) {
+			add(atoi(m[3]))
+		}
+	}
+	return out
+}
+
+// ghPositional reads the pull request a gh pr command names: the first argument
+// after the verb (after -R owner/repo when that comes first), a number or the
+// address of a pull request. repo is the repository an address names. Quoted
+// arguments are no number: gh pr merge --subject "fix 3 bugs" names none.
+func ghPositional(project, args string) (n int64, repo string) {
+	tokens := strings.Fields(quoted.ReplaceAllStringFunc(args, keepQuotedRef))
+	i := 0
+	for i < len(tokens) {
+		switch tok := tokens[i]; {
+		case tok == "-R" || tok == "--repo":
+			i += 2
+			continue
+		case strings.HasPrefix(tok, "--repo="):
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(tokens) {
+		return 0, ""
+	}
+	tok := strings.TrimRight(tokens[i], `"']}`)
+	if m := ghNr.FindStringSubmatch(tok); m != nil {
+		return atoi(m[1]), ""
+	}
+	if m := prURL.FindStringSubmatch(tok); m != nil && m[0] == strings.TrimSuffix(tok, "/") {
+		return atoi(m[3]), m[1] + "/" + m[2]
+	}
+	return 0, ""
+}
+
+// keepQuotedRef blanks a quoted argument unless it is only a number or the
+// address of a pull request (gh pr view "377").
+func keepQuotedRef(q string) string {
+	inner := strings.TrimSpace(q[1 : len(q)-1])
+	if ghNr.MatchString(inner) || (prURL.MatchString(inner) && !strings.ContainsAny(inner, " \t")) {
+		return inner
+	}
+	return "_"
+}
+
+// foreignDir says whether a shell command changes into a directory that is not
+// the project's checkout: an absolute or parent path that does not carry the
+// repository's name. A path below the current one (cd internal/store) and one
+// with a variable stay in the repository.
+func foreignDir(project, input string) bool {
+	name := strings.ToLower(project[strings.LastIndexByte(project, '/')+1:])
+	name = strings.TrimSuffix(name, ".git")
+	for _, m := range changeDir.FindAllStringSubmatch(input, -1) {
+		dir := strings.Trim(m[1], `"'`)
+		switch {
+		case dir == "" || strings.Contains(dir, "$"):
+			continue
+		case name != "" && strings.Contains(strings.ToLower(dir), name):
+			continue
+		case strings.HasPrefix(dir, "/") || strings.HasPrefix(dir, "~") || dir == "-" || dir == ".." || strings.HasPrefix(dir, "../"):
+			return true
+		}
+	}
+	return false
+}
+
 // readResult reads the evidence of a tool's answer: the addresses a shell command
-// or a delegated agent printed, and what a ghosttree tool created.
+// or a delegated agent printed, and what a ghosttree tool created. The output of
+// a gh command about a numbered pull request adds nothing: gh pr view 377 prints
+// the body, which links other pull requests; gh pr view without a number prints
+// the pull request of the branch first, and only that one counts.
 func readResult(t *Turn, project, tool, input, output string) {
-	if shellTool(tool) || agentTool(tool) {
+	switch {
+	case agentTool(tool):
 		addURLs(t, project, output)
+	case shellTool(tool):
+		switch {
+		case len(ghNumbers(project, input)) > 0:
+		case ghPRView.MatchString(input):
+			addURLs(t, project, firstURL(output))
+		default:
+			addURLs(t, project, output)
+		}
 	}
 	gt, action := ghosttreeTool(tool, input)
 	switch {
@@ -294,6 +399,18 @@ func readResult(t *Turn, project, tool, input, output string) {
 			t.add(Signal{Kind: SignalPackage, Package: atoi(m[1])})
 		}
 	}
+}
+
+// ghPRView: gh pr view (or diff, checks) without a number reads the pull request
+// of the current branch.
+var ghPRView = regexp.MustCompile(`\bgh\s+pr\s+(?:view|diff|checks)\b`)
+
+// firstURL is the first address of a pull request in a text.
+func firstURL(text string) string {
+	if loc := prURL.FindStringIndex(text); loc != nil {
+		return text[loc[0]:loc[1]]
+	}
+	return ""
 }
 
 // readGhosttreeCall reads what a call of a ghosttree tool says by its input: the

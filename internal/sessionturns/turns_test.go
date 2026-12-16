@@ -108,7 +108,7 @@ func TestEveryKindOfEvidenceAssignsItsTurn(t *testing.T) {
 	tr.typed("gh view")
 	tr.call("Bash", map[string]any{"command": "gh pr view 372 --json state"}, `{"state":"MERGED"}`)
 	tr.typed("gh merge")
-	tr.call("Bash", map[string]any{"command": "cd /tmp/wt && gh pr checks 373 && gh pr merge 374 --squash"}, "ok")
+	tr.call("Bash", map[string]any{"command": "cd /home/robin/.t3/worktrees/ghosttree/t3-1 && gh pr checks 373 && gh pr merge 374 --squash"}, "ok")
 	tr.typed("gh api")
 	tr.call("Bash", map[string]any{"command": "gh api repos/{owner}/{repo}/pulls/375/comments"}, "[]")
 	tr.typed("create")
@@ -117,8 +117,6 @@ func TestEveryKindOfEvidenceAssignsItsTurn(t *testing.T) {
 	tr.call("Agent", map[string]any{"description": "Worker", "prompt": "bau es"}, "Fertig. PR https://github.com/deadweight-labs/ghosttree/pull/377, head abc1234, checks green.")
 	tr.typed("background")
 	tr.injected("<task-notification>\n<summary>Agent finished</summary>\n<result>PR https://github.com/deadweight-labs/ghosttree/pull/378</result>\n</task-notification>", map[string]any{"origin": map[string]any{"kind": "task-notification"}})
-	tr.typed("link")
-	tr.call("mcp__t3-code__link_pull_request", map[string]any{"url": "https://github.com/deadweight-labs/ghosttree/pull/379"}, "linked")
 	tr.typed("issue create")
 	tr.call("mcp__ghosttree__request", map[string]any{"action": "create", "title": "x"}, `{"state":"open","changed":"created","request_id":856,"open_criteria":2}`)
 	tr.typed("issue start")
@@ -148,7 +146,6 @@ func TestEveryKindOfEvidenceAssignsItsTurn(t *testing.T) {
 		{"create", SignalPRURL, []int64{376}, nil, nil},
 		{"delegate", SignalPRURL, []int64{377}, nil, nil},
 		{"background", SignalPRURL, []int64{378}, nil, nil},
-		{"link", SignalPRURL, []int64{379}, nil, nil},
 		{"issue create", SignalRequestCreated, nil, []int64{856}, nil},
 		{"issue start", SignalRequestStarted, nil, []int64{881}, nil},
 		{"criterion", SignalRequestWorked, nil, []int64{882}, nil},
@@ -203,5 +200,53 @@ func TestShortenKeepsStartAndEnd(t *testing.T) {
 	got := shorten(long, 60)
 	if len([]rune(got)) > 60 || got[len(got)-9:] != "Soll ich?" {
 		t.Errorf("shortened: %q", got)
+	}
+}
+
+// Review of PR #377, finding 4: what looked like evidence and was none.
+func TestWrongPullRequestsAreNoEvidence(t *testing.T) {
+	tr := &fixture{t: t}
+	tr.typed("foreign cd")
+	tr.call("Bash", map[string]any{"command": "cd ~/Projects/other && gh pr view 5"}, "title: other")
+	tr.typed("foreign git -C")
+	tr.call("Bash", map[string]any{"command": "git -C /srv/other pull && gh api repos/{owner}/{repo}/pulls/6"}, "{}")
+	tr.typed("quoted number")
+	tr.call("Bash", map[string]any{"command": `gh pr merge --squash --subject "fix 3 bugs"`}, "merged")
+	tr.typed("escaped quotes")
+	tr.call("Bash", map[string]any{"command": `bash -lc "gh pr merge --squash --subject \"fix 4 bugs\""`}, "merged")
+	tr.typed("number after flags")
+	tr.call("Bash", map[string]any{"command": "gh pr checks --interval 10"}, "ok")
+	tr.typed("body of a view")
+	tr.call("Bash", map[string]any{"command": "gh pr view --json body"}, "https://github.com/deadweight-labs/ghosttree/pull/377\nfollows https://github.com/deadweight-labs/ghosttree/pull/375 and https://github.com/deadweight-labs/ghosttree/pull/349")
+	tr.typed("numbered view")
+	tr.call("Bash", map[string]any{"command": "gh pr view 380 --json body"}, "after https://github.com/deadweight-labs/ghosttree/pull/375")
+	tr.typed("inputs of other tools")
+	tr.call("Edit", map[string]any{"file_path": "CHANGELOG.md", "new_string": "(https://github.com/deadweight-labs/ghosttree/pull/12)"}, "ok")
+	tr.call("mcp__ghosttree__context_remember", map[string]any{"body": "see https://github.com/deadweight-labs/ghosttree/pull/13"}, "ok")
+	tr.call("mcp__t3-code__unwatch_pull_request", map[string]any{"url": "https://github.com/deadweight-labs/ghosttree/pull/14"}, "ok")
+	tr.call("Bash", map[string]any{"command": "cat <<'EOF' > notes.md\nhttps://github.com/deadweight-labs/ghosttree/pull/15\nEOF"}, "")
+	tr.typed("own worktree")
+	tr.call("Bash", map[string]any{"command": "cd /home/robin/.t3/worktrees/ghosttree/t3-2 && gh pr view 381 && cd internal/store && gh pr merge #382 --squash"}, "ok")
+	tr.typed("repo first")
+	tr.call("Bash", map[string]any{"command": `gh pr view -R deadweight-labs/ghosttree "383" && gh pr view https://github.com/deadweight-labs/ghosttree/pull/384 && gh pr view https://github.com/other/repo/pull/7`}, "ok")
+	turns := tr.turns()
+	for _, tc := range []struct {
+		message string
+		prs     []int64
+	}{
+		{"foreign cd", nil},
+		{"foreign git -C", nil},
+		{"quoted number", nil},
+		{"escaped quotes", nil},
+		{"number after flags", nil},
+		{"body of a view", []int64{377}},
+		{"numbered view", []int64{380}},
+		{"inputs of other tools", nil},
+		{"own worktree", []int64{381, 382}},
+		{"repo first", []int64{383, 384}},
+	} {
+		if got := turnOf(t, turns, tc.message); !slices.Equal(got.PRs(), tc.prs) {
+			t.Errorf("%s: %v, want %v (%+v)", tc.message, got.PRs(), tc.prs, got.Signals)
+		}
 	}
 }
