@@ -669,16 +669,19 @@ def _pid_alive(pid):
     return True
 
 
-def remove_containers(run_id=None, docker=None):
+def remove_containers(run_id=None, docker=None, pid=None):
     """Entfernt Sandbox-Container nach Kennung (Label), nie nach einem Muster in Prozessen.
 
     Mit Kennung: die eigenen Container dieses Laufs. Ohne Kennung: nur eigene (Label bench.owner = Benutzer) und
     verwaiste (der Harness-Prozess aus bench.pid lebt nicht mehr). Container anderer Benutzer, laufender Kampagnen
-    und solche ohne Angabe bleiben unberührt."""
+    und solche ohne Angabe bleiben unberührt. `pid` beschränkt zusätzlich auf Container dieses Harness-Prozesses
+    (Label bench.pid): Mehrere Prozesse fahren gleichzeitig Ketten mit derselben Kennung (`vanilla-1` je Repo)."""
     docker = docker or os.environ.get("BENCH_DOCKER", "docker")
     flt = ["--filter", "label=bench.sandbox=1", "--filter", f"label=bench.owner={os.getuid()}"]
     if run_id:
         flt += ["--filter", f"label=bench.run={run_id}"]
+    if pid is not None:
+        flt += ["--filter", f"label=bench.pid={int(pid)}"]
     r = subprocess.run([docker, "ps", "-a", *flt, "--format", '{{.ID}} {{.Label "bench.pid"}}'], capture_output=True,
                        text=True, stdin=subprocess.DEVNULL)
     ids = []

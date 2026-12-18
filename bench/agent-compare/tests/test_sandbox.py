@@ -425,6 +425,14 @@ class BackendDescriptionTest(unittest.TestCase):
             sbx.remove_containers("kette1")
         self.assertIn("label=bench.run=kette1", calls[0])
         self.assertIn(f"label=bench.owner={os.getuid()}", calls[0])
+        self.assertFalse(any(a.startswith("label=bench.pid=") for a in calls[0]))
+        calls.clear()
+        # Parallele Prozesse (ein Repo je Prozess) fahren Ketten mit derselben Kennung: das Aufräumen einer Kette
+        # darf nur Container des eigenen Harness-Prozesses treffen.
+        with mock.patch.object(sbx.subprocess, "run", fake_run):
+            sbx.remove_containers("vanilla-1", pid=os.getpid())
+        self.assertIn("label=bench.run=vanilla-1", calls[0])
+        self.assertIn(f"label=bench.pid={os.getpid()}", calls[0])
 
     def test_containers_carry_owner_labels(self):
         box = sbx.make_sandbox("container", make_spec(), self.dir / "c", image="img:test")
