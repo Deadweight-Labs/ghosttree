@@ -38,11 +38,31 @@ const (
 	// ResultExists: the result is already there (a wish that an open issue
 	// carries); the record points to it in ref instead of proposing it again.
 	ResultExists = "exists"
+	// ResultForeignEvidence is no refusal: it stands on a result that applied by
+	// itself although its quote is from text a stranger may have written (a pull
+	// request, a web page), so that whoever reads the run sees it.
+	ResultForeignEvidence = "foreign_evidence"
+)
+
+// Reasons an open proposal could not be applied by a switched-on rule; it
+// stays open for a person (RecordApplyFailure).
+const (
+	ApplyOutdated   = "outdated"
+	ApplyChanged    = "changed"
+	ApplyUnvouched  = "unvouched"
+	ApplyNoRight    = "no_right"
+	ApplyPrivate    = "private"
+	ApplyAuthorGone = "author_gone"
+	ApplyPurged     = "purged"
+	ApplyLocked     = "locked"
+	ApplyFailed     = "failed"
 )
 
 // WorkflowAutoKinds are the kinds of result an owner may let apply without a
-// person's acceptance.
-var WorkflowAutoKinds = []string{"knowledge", "issue", "criterion", "relation", "idea", "pain", "followup"}
+// person's acceptance. The chronicle and the review are not among them: they
+// have no proposal an owner could switch off (workflow.ReleasePolicy).
+var WorkflowAutoKinds = []string{"knowledge", "issue", "criterion", "relation", "idea", "pain", "followup",
+	"criterion_met", "pain_close", "requirement", "comment", "description", "knowledge_retire", "knowledge_promote", "hint"}
 
 var (
 	ErrWorkflowResult = errors.New("unknown or settled workflow result")
@@ -131,6 +151,11 @@ CREATE TABLE IF NOT EXISTS workflow_run_results(
   undone_by INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS workflow_run_results_run ON workflow_run_results(run_id, id);
 CREATE INDEX IF NOT EXISTS workflow_run_results_note ON workflow_run_results(note_id) WHERE note_id>0;
+CREATE TABLE IF NOT EXISTS proposal_apply_failures(
+  note_id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  created_at TEXT NOT NULL);
 `
 
 func ensureWorkflowResults(db *sql.DB) error {

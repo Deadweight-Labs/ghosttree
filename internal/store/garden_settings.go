@@ -18,9 +18,9 @@ import (
 // runs, and reports each run back. Every automatic approval is logged with
 // what it changed and can be undone.
 
-// Rules of automatic approval. Each changes nothing a person wrote and can be
-// undone; everything else (corrections, staleness, merges, contradictions)
-// always waits for a person.
+// Rules of automatic approval, each of which can be undone. The first three
+// change nothing a person wrote; without GardenRuleAll everything else
+// (corrections, staleness, merges, contradictions) waits for a person.
 const (
 	// GardenRuleProof: a criterion whose proof went missing gets the new proof
 	// the gardener found (the commit or test exists, the gardener checked it).
@@ -31,6 +31,9 @@ const (
 	// GardenRuleTest: the named test that covers a pitfall exists; only the link
 	// is recorded.
 	GardenRuleTest = "test"
+	// GardenRuleAll: every open proposal is applied through the plan of the
+	// review page, also those filed before the rule was switched on (KN-6055).
+	GardenRuleAll = "all"
 
 	GardenDaily    = "daily"
 	GardenWeekdays = "weekdays"
@@ -40,7 +43,7 @@ const (
 )
 
 // GardenRules lists the rules in the order the settings show them.
-var GardenRules = []string{GardenRuleProof, GardenRuleDescription, GardenRuleTest}
+var GardenRules = []string{GardenRuleProof, GardenRuleDescription, GardenRuleTest, GardenRuleAll}
 
 var (
 	ErrGardenSettings = errors.New("invalid gardener settings")
@@ -150,12 +153,14 @@ const (
 // GardenAuto is one automatic approval: which rule, which proposal, what it
 // changed (before and after), on whose authority, and whether it was undone.
 type GardenAuto struct {
-	ID         int64  `json:"id"`
-	OrgID      int64  `json:"org_id"`
-	Rule       string `json:"rule"`
-	NoteID     int64  `json:"note_id"`
-	Project    string `json:"project"`
-	TargetKind string `json:"target_kind"` // criterion, ghost, regression
+	ID      int64  `json:"id"`
+	OrgID   int64  `json:"org_id"`
+	Rule    string `json:"rule"`
+	NoteID  int64  `json:"note_id"`
+	Project string `json:"project"`
+	// TargetKind: criterion (a proof added), criterion_met, ghost, regression,
+	// merge, stale, note (the proposal itself took effect).
+	TargetKind string `json:"target_kind"`
 	TargetID   string `json:"target_id"`
 	Before     string `json:"before,omitempty"`
 	After      string `json:"after,omitempty"`
@@ -163,6 +168,8 @@ type GardenAuto struct {
 	CreatedAt  string `json:"created_at"`
 	UndoneAt   string `json:"undone_at,omitempty"`
 	UndoneBy   int64  `json:"undone_by,omitempty"`
+	// Undo is what the undo needs beyond Before and After, as JSON.
+	Undo string `json:"-"`
 }
 
 const gardenSettingsSchema = `
@@ -196,23 +203,65 @@ CREATE TABLE IF NOT EXISTS garden_merge_wishes(
   UNIQUE(project, pr));
 CREATE INDEX IF NOT EXISTS garden_merge_wishes_open ON garden_merge_wishes(project) WHERE taken_at='';
 CREATE INDEX IF NOT EXISTS garden_runs_org ON garden_runs(org_id, id DESC);
-CREATE TABLE IF NOT EXISTS garden_auto_log(
+`
+
+// gardenAutoLogCols are the columns of the log; the rebuild uses them again.
+const gardenAutoLogCols = `(
   id INTEGER PRIMARY KEY,
   org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE RESTRICT,
   rule TEXT NOT NULL, note_id INTEGER NOT NULL, project TEXT NOT NULL,
-  target_kind TEXT NOT NULL CHECK(target_kind IN ('criterion','ghost','regression')),
+  target_kind TEXT NOT NULL CHECK(target_kind IN ('criterion','ghost','regression','criterion_met','merge','stale','note')),
   target_id TEXT NOT NULL,
   before TEXT NOT NULL DEFAULT '', after TEXT NOT NULL DEFAULT '',
   enabled_by INTEGER NOT NULL, created_at TEXT NOT NULL,
-  undone_at TEXT NOT NULL DEFAULT '', undone_by INTEGER NOT NULL DEFAULT 0);
+  undone_at TEXT NOT NULL DEFAULT '', undone_by INTEGER NOT NULL DEFAULT 0,
+  undo TEXT NOT NULL DEFAULT '')`
+
+const gardenAutoLogIndexes = `
 CREATE UNIQUE INDEX IF NOT EXISTS garden_auto_note ON garden_auto_log(note_id);
 CREATE INDEX IF NOT EXISTS garden_auto_org ON garden_auto_log(org_id, id DESC);
 CREATE TRIGGER IF NOT EXISTS garden_auto_log_no_delete BEFORE DELETE ON garden_auto_log
   BEGIN SELECT RAISE(ABORT, 'garden_auto_log is append-only'); END;
 `
 
+// ensureGardenAutoLog creates the log, or rebuilds one whose CHECK knows only
+// the target kinds of the first three rules. Every row is kept.
+func ensureGardenAutoLog(db *sql.DB) error {
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS garden_auto_log` + gardenAutoLogCols + `;` + gardenAutoLogIndexes); err != nil {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var ddl string
+	if err := tx.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='garden_auto_log'`).Scan(&ddl); err != nil {
+		return err
+	}
+	if strings.Contains(ddl, "'criterion_met'") {
+		return nil
+	}
+	const cols = `id, org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at, undone_at, undone_by`
+	for _, stmt := range []string{
+		`CREATE TABLE garden_auto_log_new` + gardenAutoLogCols,
+		`INSERT INTO garden_auto_log_new(` + cols + `) SELECT ` + cols + ` FROM garden_auto_log`,
+		`DROP TABLE garden_auto_log`,
+		`ALTER TABLE garden_auto_log_new RENAME TO garden_auto_log`,
+		gardenAutoLogIndexes,
+	} {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func ensureGardenSettings(db *sql.DB) error {
 	if _, err := db.Exec(gardenSettingsSchema + distillSettingsSchema); err != nil {
+		return err
+	}
+	if err := ensureGardenAutoLog(db); err != nil {
 		return err
 	}
 	if err := addColumnIfMissing(db, "garden_runs", "workflow_run_id", "INTEGER NOT NULL DEFAULT 0"); err != nil {
@@ -855,8 +904,8 @@ func (s *Store) RecordGardenAuto(in GardenAuto) (int64, error) {
 	if !slices.Contains(GardenRules, in.Rule) || in.NoteID <= 0 || in.EnabledBy <= 0 {
 		return 0, ErrGardenSettings
 	}
-	res, err := s.db.Exec(`INSERT INTO garden_auto_log(org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?)`, in.OrgID, in.Rule, in.NoteID, in.Project, in.TargetKind, in.TargetID, in.Before, in.After, in.EnabledBy, now())
+	res, err := s.db.Exec(`INSERT INTO garden_auto_log(org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at, undo)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)`, in.OrgID, in.Rule, in.NoteID, in.Project, in.TargetKind, in.TargetID, in.Before, in.After, in.EnabledBy, now(), in.Undo)
 	if err != nil {
 		return 0, err
 	}
@@ -865,11 +914,11 @@ func (s *Store) RecordGardenAuto(in GardenAuto) (int64, error) {
 
 func scanGardenAuto(r rowScanner) (GardenAuto, error) {
 	var g GardenAuto
-	err := r.Scan(&g.ID, &g.OrgID, &g.Rule, &g.NoteID, &g.Project, &g.TargetKind, &g.TargetID, &g.Before, &g.After, &g.EnabledBy, &g.CreatedAt, &g.UndoneAt, &g.UndoneBy)
+	err := r.Scan(&g.ID, &g.OrgID, &g.Rule, &g.NoteID, &g.Project, &g.TargetKind, &g.TargetID, &g.Before, &g.After, &g.EnabledBy, &g.CreatedAt, &g.UndoneAt, &g.UndoneBy, &g.Undo)
 	return g, err
 }
 
-const gardenAutoCols = `id, org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at, undone_at, undone_by`
+const gardenAutoCols = `id, org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at, undone_at, undone_by, undo`
 
 // GardenAutoLog lists the automatic approvals of a namespace, newest first.
 func (s *Store) GardenAutoLog(orgID int64, limit int) ([]GardenAuto, error) {

@@ -39,7 +39,7 @@ const (
 	ResultCriterionMet = "criterion_met"
 	// ResultPainClose is the proposal that a merge mitigates a pain (REQ-849): the
 	// pain goes to "mitigated" with a proof from the diff and a sentence on what
-	// remains. It never says "resolved", and it never applies by itself.
+	// remains. It never says "resolved".
 	ResultPainClose = "pain_close"
 )
 
@@ -57,7 +57,7 @@ type InputSpec struct {
 	Assembled bool
 	// Foreign: the text is written by someone who need not be a member of the
 	// project (the author of a pull request, of a commit, the internet). A
-	// result that rests on it never applies by itself.
+	// result that applies by itself and rests on it is marked on the run page.
 	Foreign bool
 }
 

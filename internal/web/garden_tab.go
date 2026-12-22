@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Deadweight-Labs/ghosttree/internal/gitanchor"
-	"github.com/Deadweight-Labs/ghosttree/internal/knref"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -28,8 +26,8 @@ import (
 // the catalog test finds them.
 var (
 	gardenRunKeys  = map[string]string{"running": "gardener.run.running", "done": "gardener.run.done", "failed": "gardener.run.failed", "budget": "gardener.run.budget"}
-	gardenRuleKeys = map[string]string{store.GardenRuleProof: "gardener.rule.proof", store.GardenRuleDescription: "gardener.rule.description", store.GardenRuleTest: "gardener.rule.test"}
-	gardenHintKeys = map[string]string{store.GardenRuleProof: "gardener.rule_hint.proof", store.GardenRuleDescription: "gardener.rule_hint.description", store.GardenRuleTest: "gardener.rule_hint.test"}
+	gardenRuleKeys = map[string]string{store.GardenRuleProof: "gardener.rule.proof", store.GardenRuleDescription: "gardener.rule.description", store.GardenRuleTest: "gardener.rule.test", store.GardenRuleAll: "gardener.rule.all"}
+	gardenHintKeys = map[string]string{store.GardenRuleProof: "gardener.rule_hint.proof", store.GardenRuleDescription: "gardener.rule_hint.description", store.GardenRuleTest: "gardener.rule_hint.test", store.GardenRuleAll: "gardener.rule_hint.all"}
 	gardenFreqKeys = map[string]string{store.GardenDaily: "gardener.freq.daily", store.GardenWeekdays: "gardener.freq.weekdays", store.GardenWeekly: "gardener.freq.weekly"}
 )
 
@@ -413,40 +411,6 @@ func (a *app) gardenAutoUndo(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/ui/"+url.PathEscape(org.Slug)+"/gardener#auto", http.StatusSeeOther)
 }
 
-// undoGardenAuto takes back one logged automatic approval and settles the
-// result of the run it belongs to. Callers check the right first (the gardener's
-// tab and the run page of the tab Workflows).
-func (a *app) undoGardenAuto(e store.GardenAuto, actor string) (err error) {
-	switch e.TargetKind {
-	case "criterion":
-		// The rule only added a proof; the undo takes exactly that one back.
-		c, ev, _ := strings.Cut(e.TargetID, ":")
-		cid, _ := strconv.ParseInt(c, 10, 64)
-		eid, _ := strconv.ParseInt(ev, 10, 64)
-		err = a.store.RemoveAutoEvidence(eid, cid, e.After)
-	case "ghost":
-		_, err = a.store.UndoGardenGhost(e.Project, e.TargetID, gardenGhostWrittenRef+strconv.FormatInt(e.NoteID, 10))
-	case "regression":
-		// Only while the pitfall still carries what the rule set.
-		kid, _ := strconv.ParseInt(e.TargetID, 10, 64)
-		if k, kerr := a.store.KnowledgeByID(kid); kerr != nil || k.RegressionState != "covered" || k.RegressionTest != e.After {
-			err = store.ErrGardenAutoGone
-			break
-		}
-		state, test, _ := strings.Cut(e.Before, " ")
-		err = a.store.SetRegressionCover(kid, state, test)
-	}
-	if err != nil {
-		return err
-	}
-	if err := a.store.MarkGardenAutoUndone(e.ID, actor); err != nil {
-		return err
-	}
-	by, _ := store.AccountNumericID(actor)
-	_ = a.store.SettleSystemResultOfNote(e.NoteID, store.ResultAuto, store.ResultUndone, by)
-	return nil
-}
-
 // orgByID finds an organization of the viewer by its number.
 func (a *app) orgByID(r *http.Request, id int64) (store.Org, bool) {
 	orgs, err := a.store.ListOrgs(browserPrincipal(r).ID)
@@ -459,130 +423,6 @@ func (a *app) orgByID(r *http.Request, id int64) (store.Org, bool) {
 		}
 	}
 	return store.Org{}, false
-}
-
-// applyGardenAuto approves, for one namespace, the open proposals of the
-// gardener that a switched-on rule covers. It acts on the authority of the
-// owner who switched the rules on, with that person's rights as they are now
-// (a demoted owner's rules approve nothing), through the same plans the review
-// page uses, and logs every change with what it was before.
-func (a *app) applyGardenAuto(g store.GardenSettings) int {
-	// The rules act only on repositories an owner picked by name; "all
-	// repositories" approves nothing on its own.
-	if !g.Enabled || len(g.Rules) == 0 || g.UpdatedBy <= 0 || len(g.Repos) == 0 {
-		return 0
-	}
-	enabler := "person:" + strconv.FormatInt(g.UpdatedBy, 10)
-	if !store.OrgRoleHas(a.store.OrgRole(g.OrgID, enabler), store.RightOrgAI) {
-		return 0
-	}
-	acct, err := a.store.AccountByPrincipalID(enabler)
-	if err != nil {
-		return 0
-	}
-	pa := a.store.Access(store.Principal{ID: enabler, Label: acct.Name, TokenKind: store.WebSessionKind})
-	by := acct.Name + " (Regel, automatisch)"
-	projects, _ := a.store.ListProjects(enabler, g.OrgID)
-	applied := 0
-	for _, p := range projects {
-		pending, err := a.store.PendingKnowledge(p.Remote, 500)
-		if err != nil {
-			continue
-		}
-		// Only the repositories the settings name, and only proposals filed
-		// after the rules were last set (security review 3).
-		if !slices.Contains(g.Repos, p.Remote) {
-			continue
-		}
-		for _, note := range pending {
-			if note.Harness != gardenerHarness || a.store.GardenAutoNoted(note.ID) || note.CreatedAt < g.UpdatedAt {
-				continue
-			}
-			if e, ok := a.autoApprove(pa, g, note, by); ok {
-				e.OrgID, e.NoteID, e.Project, e.EnabledBy = g.OrgID, note.ID, note.Scope.Project, g.UpdatedBy
-				if _, err := a.store.RecordGardenAuto(e); err == nil {
-					applied++
-					// The result of the run it came from was settled as accepted by
-					// the confirmation; by a rule it counts as automatic.
-					_ = a.store.SettleSystemResultOfNote(note.ID, store.ResultAccepted, store.ResultAuto, g.UpdatedBy)
-				}
-			}
-		}
-	}
-	return applied
-}
-
-// autoApprove applies one note when a rule covers it. Only three kinds ever
-// qualify; each through the plan of the review page, so every check a person's
-// click passes applies here too.
-func (a *app) autoApprove(pa *store.ProjectAccess, g store.GardenSettings, note store.Knowledge, by string) (store.GardenAuto, bool) {
-	switch {
-	case strings.HasPrefix(note.SessionRef, gardenCriterionRef) && g.HasRule(store.GardenRuleProof):
-		// Only a met criterion whose commit proof vanished gets the proposed
-		// commit added as proof; its state never changes (security review 3).
-		if a.gardenerNote(note) != nil || !openGardenNote(note) || pa.CheckKnowledge(note, store.ActVerify) != nil {
-			return store.GardenAuto{}, false
-		}
-		reqID, criterion, ok := parseCriterionRef(note.SessionRef)
-		items, okItems := parseProofItems(note.Body)
-		if !ok || !okItems {
-			return store.GardenAuto{}, false
-		}
-		// The same gate as a person's click: the criterion belongs to the
-		// request the reference names, in the note's project, and the enabler
-		// may read and work on that request.
-		cref, err := a.store.RequestRef(store.RefCriterion, criterion)
-		if err != nil || cref.ID != reqID || cref.Project == "" || cref.Project != note.Scope.Project {
-			return store.GardenAuto{}, false
-		}
-		obj, visible := pa.RequestObject(cref)
-		if !visible || pa.Check(cref.Project, store.ResRequest, store.ActRead, obj) != nil ||
-			pa.Check(cref.Project, store.ResRequest, store.ActWork, obj) != nil {
-			return store.GardenAuto{}, false
-		}
-		kind, ref := recordedProof(items)
-		if kind != gardenKindCommit {
-			return store.GardenAuto{}, false
-		}
-		evidence := fmt.Sprintf("%s (Gärtner-Vorschlag %s, automatisch freigegeben, Regel von %s)", ref, knref.Format(note.ID), by)
-		evID, err := a.store.ReplaceVanishedEvidence(criterion, note.Scope.Project, evidence, by)
-		if err != nil {
-			return store.GardenAuto{}, false
-		}
-		_ = a.confirmGardenNote(note, by, g.UpdatedBy)
-		return store.GardenAuto{Rule: store.GardenRuleProof, TargetKind: "criterion",
-			TargetID: strconv.FormatInt(criterion, 10) + ":" + strconv.FormatInt(evID, 10), After: evidence}, true
-	case strings.HasPrefix(note.SessionRef, gardenGhostRef) && g.HasRule(store.GardenRuleDescription):
-		plan, err := a.planDescribe(pa, note)
-		// Only where there was no description at all: one a person wrote is
-		// never replaced by a rule.
-		if err != nil || plan.hadOld || plan.facts.Was != "keine" {
-			return store.GardenAuto{}, false
-		}
-		if _, err := a.store.PutGhostFile(store.GhostFile{
-			Project: plan.project, Path: plan.path, Kind: "file", Description: plan.facts.Description,
-			ContentSHA: plan.facts.SHA, GitBlob: plan.facts.Blob, LineCount: plan.facts.Lines,
-			Person: by, Harness: gardenerHarness, SessionRef: fmt.Sprintf("%s%d", gardenGhostWrittenRef, note.ID),
-			GitAnchor: gitanchor.Web(),
-		}); err != nil {
-			return store.GardenAuto{}, false
-		}
-		_ = a.confirmGardenNote(note, by, g.UpdatedBy)
-		return store.GardenAuto{Rule: store.GardenRuleDescription, TargetKind: "ghost", TargetID: plan.path, After: ellipsize(plan.facts.Description, 200)}, true
-	case strings.HasPrefix(note.SessionRef, gardenRegressionRef) && g.HasRule(store.GardenRuleTest):
-		plan, err := a.planCover(pa, note)
-		if err != nil || plan.state != "covered" {
-			return store.GardenAuto{}, false
-		}
-		before := plan.pitfall.RegressionState + " " + plan.pitfall.RegressionTest
-		if err := a.store.SetRegressionCover(plan.pitfall.ID, plan.state, plan.test); err != nil {
-			return store.GardenAuto{}, false
-		}
-		_ = a.confirmGardenNote(note, by, g.UpdatedBy)
-		return store.GardenAuto{Rule: store.GardenRuleTest, TargetKind: "regression", TargetID: strconv.FormatInt(plan.pitfall.ID, 10),
-			Before: strings.TrimSpace(before), After: plan.test}, true
-	}
-	return store.GardenAuto{}, false
 }
 
 // WithGardenAuto runs the automatic approvals every interval until ctx ends.

@@ -91,7 +91,7 @@
 <fieldset class="box wfcard"><legend>{{t "wf.policy.forbid_kinds"}}</legend>
 {{range .Kinds}}<label class="wfchk"><input type="checkbox" name="deny_kind" value="{{.Kind}}"{{if .Deny}} checked{{end}}><span>{{t .Key}}{{with .Affects}}<small class="muted">{{.}}</small>{{end}}</span></label>{{end}}</fieldset>
 <fieldset class="box wfcard"><legend>{{t "wf.policy.auto"}}</legend>
-{{range .Kinds}}{{if .CanAuto}}<label class="wfchk"><input type="checkbox" name="auto_kind" value="{{.Kind}}"{{if .Auto}} checked{{end}}><span>{{t .Key}}{{with .Affects}}<small class="muted">{{.}}</small>{{end}}</span></label>{{end}}{{end}}
+{{range .Kinds}}{{if .Always}}<label class="wfchk"><input type="checkbox" checked disabled><span>{{t .Key}}<small class="muted">{{t "wf.policy.always"}}</small></span></label>{{else if .CanAuto}}<label class="wfchk"><input type="checkbox" name="auto_kind" value="{{.Kind}}"{{if .Auto}} checked{{end}}><span>{{t .Key}}{{with .Affects}}<small class="muted">{{.}}</small>{{end}}</span></label>{{end}}{{end}}
 <label class="wfchk"><input type="checkbox" name="release_knowledge" value="1"{{if .ReleaseKnowledge}} checked{{end}}><span>{{t "wf.policy.release_knowledge"}}</span></label>
 <p class="muted">{{t "wf.policy.check_gardener"}}</p>
 {{range .CheckGardener}}<label class="wfchk"><input type="checkbox" name="check_gardener" value="{{.Kind}}"{{if .On}} checked{{end}}><span>{{t .Key}}</span></label>{{end}}
@@ -102,7 +102,9 @@
 <p class="muted">{{t "wf.policy.auto_members"}}</p></fieldset>
 </div>
 {{if $.Interactive}}<div class="wfpolact"><button class="gbtn pri">{{t "wf.retention.save"}}</button></div>{{end}}
-</form>{{end}}{{end}}
+</form>
+{{if $.Interactive}}<div class="box"><form class="gform" method="post" action="/ui/orgs/apply-open">{{template "orgs_hidden" $}}
+<div class="row prow"><span>{{t "wf.apply.open"}}</span><button class="gbtn">{{t "wf.apply.open_now"}}</button></div></form></div>{{end}}{{end}}{{end}}
 {{template "orgs_ai" .}}
 {{if .Orgs.ModelsOwner}}<div class="sh2" id="models"><h2>{{t "models.title"}}</h2></div>
 <div class="box"><form class="gform" method="post" action="/ui/orgs/models">{{template "orgs_hidden" $}}

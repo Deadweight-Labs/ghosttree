@@ -585,3 +585,14 @@ directly ignores the switch, the schedule and the budget and records no run. Eac
 needs a checkout at `<repos-dir>/<owner>/<name>`. The automatic approvals run
 inside the server every ten minutes, on the authority of the owner who switched
 the rules on, and each one can be undone on the Gardener tab.
+
+The rule "Everything" applies every open proposal the way a click on the review
+page would, older ones too. The other rules take only proposals filed after they
+were set. A proposal that cannot be applied stays open and shows its reason.
+Automatic approvals never set `verified`, delete nothing, and leave alone what
+is private or held back.
+
+In the policy of the workflows an owner picks the kinds of result that apply
+without review; each can be undone on the run page. Proposals that were open
+before a kind or a rule was switched on wait until the owner presses "Apply now"
+under the policy.

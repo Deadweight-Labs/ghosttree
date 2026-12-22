@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 // Der Owner einer Organisation entscheidet, ob das Sprachmodell des Servers
@@ -48,10 +50,16 @@ func TestOrgOwnerSetsTheLanguageModelSwitch(t *testing.T) {
 	}
 }
 
-// Die Richtlinienseite sagt, dass die automatische Übernahme nur für Belege aus
-// Mitgliedertext gilt.
-func TestWorkflowPolicyPageSaysAutoCoversMemberTextOnly(t *testing.T) {
+// Die Richtlinienseite bietet jede Art an, die ohne Prüfung gelten kann, zeigt
+// Hinweis und Chronik als immer geltend und sagt, was trotzdem wartet.
+func TestWorkflowPolicyPageOffersEveryKindForAuto(t *testing.T) {
 	e := shellWebAll(t)
 	_, page := fetchPage(t, e.Owner, e.Base+"/ui/orgs?org=alpha")
-	mustContain(t, "policy page", page, "only when the quotes come from text written by members")
+	mustContain(t, "policy page", page, "What comes from a private session waits for its owner", "always applies", `action="/ui/orgs/apply-open"`)
+	for _, kind := range store.WorkflowAutoKinds {
+		if kind != "hint" {
+			mustContain(t, "policy page", page, `name="auto_kind" value="`+kind+`"`)
+		}
+	}
+	mustNotContain(t, "policy page", page, `name="auto_kind" value="chronicle"`, `name="auto_kind" value="review"`)
 }

@@ -269,8 +269,7 @@ func (a *app) reviewCriterion(w http.ResponseWriter, r *http.Request) {
 		// as in every other path that sets a criterion.
 		_ = a.store.ClaimDistilledRequest(plan.criterion.ID, store.RefCriterion, person)
 	}
-	evidence := fmt.Sprintf("%s (Gärtner-Vorschlag %s, bestätigt von %s)", plan.evidence, knref.Format(note.ID), person)
-	err = a.store.SetCriterionState(plan.criterion.ID, "met", requestdomain.Evidence{Kind: plan.kind, Ref: evidence, Person: person, GitAnchor: gitanchor.Web()})
+	_, err = a.applyCriterion(plan, "bestätigt von "+person, person)
 	switch {
 	case err == nil:
 		a.stampActor(r, actor.Criterion, plan.criterion.ID)
@@ -286,6 +285,13 @@ func (a *app) reviewCriterion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, a.afterDecision(r, note, "criterion"), http.StatusSeeOther)
+}
+
+// applyCriterion records the criterion of a plan as met and returns the proof
+// as it was written; how says who decided it.
+func (a *app) applyCriterion(plan criterionPlan, how, person string) (string, error) {
+	evidence := fmt.Sprintf("%s (Gärtner-Vorschlag %s, %s)", plan.evidence, knref.Format(plan.note.ID), how)
+	return evidence, a.store.SetCriterionState(plan.criterion.ID, "met", requestdomain.Evidence{Kind: plan.kind, Ref: evidence, Person: person, GitAnchor: gitanchor.Web()})
 }
 
 // ghostFacts is what a description note holds besides its text.
@@ -411,13 +417,7 @@ func (a *app) reviewDescribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	person := personOf(r)
-	_, err = a.store.PutGhostFile(store.GhostFile{
-		Project: plan.project, Path: plan.path, Kind: "file", Description: plan.facts.Description,
-		ContentSHA: plan.facts.SHA, GitBlob: plan.facts.Blob, LineCount: plan.facts.Lines,
-		Person: person, Harness: gardenerHarness, SessionRef: fmt.Sprintf("%s%d", gardenGhostWrittenRef, note.ID),
-		GitAnchor: gitanchor.Web(),
-	})
-	if err != nil {
+	if err := a.applyDescribe(plan, person); err != nil {
 		http.Error(w, "could not save", http.StatusInternalServerError)
 		return
 	}
@@ -426,6 +426,17 @@ func (a *app) reviewDescribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, a.afterDecision(r, note, "described"), http.StatusSeeOther)
+}
+
+// applyDescribe writes the description of a plan.
+func (a *app) applyDescribe(plan describePlan, person string) error {
+	_, err := a.store.PutGhostFile(store.GhostFile{
+		Project: plan.project, Path: plan.path, Kind: "file", Description: plan.facts.Description,
+		ContentSHA: plan.facts.SHA, GitBlob: plan.facts.Blob, LineCount: plan.facts.Lines,
+		Person: person, Harness: gardenerHarness, SessionRef: gardenGhostWrittenRef + strconv.FormatInt(plan.note.ID, 10),
+		GitAnchor: gitanchor.Web(),
+	})
+	return err
 }
 
 // paragraphs splits a text into its non-empty lines, for the card.

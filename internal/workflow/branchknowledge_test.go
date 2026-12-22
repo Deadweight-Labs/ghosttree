@@ -320,58 +320,70 @@ func TestAMergeReviewsOnlyTheEntriesOfTheMergedBranchAndProposesOneOutcomeEach(t
 	}
 }
 
-// KN-5651: a verdict on an entry never applies by itself, even where an owner
-// has the kinds in the policy (an older policy, or a hand-made one): the quote is
-// from an entry an agent may have written, and lifting widens who reads it. Every
-// verdict waits for a person; the proposal of a lift says who will read it then.
-func TestNoVerdictOnAnEntryAppliesByItself(t *testing.T) {
-	f := newBranchFixture(t)
-	// The store refuses the kinds in a policy; and where an old policy names them anyway, the gate ignores it.
-	if err := f.st.SetWorkflowPolicy("person:1", f.org, store.WorkflowPolicy{AutoKinds: []string{ResultKnowledgeRetire, ResultKnowledgePromote}}); err == nil {
-		t.Error("a policy with the automatic approval of verdicts on entries was stored")
-	}
-	g := Gate{Policy: store.WorkflowPolicy{AutoKinds: []string{ResultKnowledgeRetire, ResultKnowledgePromote}}, Trusted: "Noch den Parser umbauen, bevor"}
-	for _, kind := range []string{ResultKnowledgeRetire, ResultKnowledgePromote} {
-		if g.autoApplies(Result{Kind: kind, Evidence: []string{"Noch den Parser umbauen"}}) {
-			t.Errorf("an old policy applies %s by itself", kind)
+// KN-6055: a verdict on an entry applies at once only where the owner switched
+// its kind on; without that every verdict waits for a person, and the proposal
+// of a lift says who will read it then.
+func TestAVerdictOnAnEntryAppliesOnlyWhereTheOwnerSwitchedItOn(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		f := newBranchFixture(t)
+		if on {
+			if err := f.st.SetWorkflowPolicy("person:1", f.org, store.WorkflowPolicy{AutoKinds: []string{ResultKnowledgeRetire, ResultKnowledgePromote}}); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	// Counter-check: the same policy still applies what it may.
-	if !(Gate{Policy: store.WorkflowPolicy{AutoKinds: []string{ResultKnowledge}}}).autoApplies(Result{Kind: ResultKnowledge}) {
-		t.Error("the check refuses everything")
-	}
-	e := f.scenario()
-	before := map[int64]store.Knowledge{}
-	for _, id := range []int64{e.note, e.pitfall, e.decision} {
-		before[id] = f.get(id)
-	}
-	f.answer(
-		map[string]string{"id": kn(e.note), "outcome": "archive", "reason": "ModelReasonArchive", "quote": "Noch den Parser umbauen"},
-		map[string]string{"id": kn(e.pitfall), "outcome": "project", "reason": "ModelReasonProject", "quote": "liefert der Server 410"},
-		map[string]string{"id": kn(e.decision), "outcome": "project", "reason": "ModelReasonForeign", "quote": "Entschieden fuer SQLite statt Redis", "also": "feat: work on feat/x"},
-	)
-	f.merge(6, "feat/x", "main")
-	run := f.lastRun()
-	if !strings.Contains(run.Result, "3 proposed, 0 applied, 0 refused") {
-		t.Fatalf("run result: %q", run.Result)
-	}
-	res := resultsByKind(t, f.st, run.ID)
-	for _, id := range []int64{e.note, e.pitfall, e.decision} {
-		if res[id].State != store.ResultProposed {
-			t.Errorf("%s: %s", kn(id), res[id].State)
+		e := f.scenario()
+		before := map[int64]store.Knowledge{}
+		for _, id := range []int64{e.note, e.pitfall, e.decision} {
+			before[id] = f.get(id)
 		}
-		if k := f.get(id); !k.Scope.Same(before[id].Scope) || k.Status != "active" {
-			t.Errorf("%s changed without a person: %+v", kn(id), k)
+		f.answer(
+			map[string]string{"id": kn(e.note), "outcome": "archive", "reason": "ModelReasonArchive", "quote": "Noch den Parser umbauen"},
+			map[string]string{"id": kn(e.pitfall), "outcome": "project", "reason": "ModelReasonProject", "quote": "liefert der Server 410"},
+			map[string]string{"id": kn(e.decision), "outcome": "project", "reason": "ModelReasonForeign", "quote": "Entschieden fuer SQLite statt Redis", "also": "feat: work on feat/x"},
+		)
+		f.merge(6, "feat/x", "main")
+		run := f.lastRun()
+		res := resultsByKind(t, f.st, run.ID)
+		if !on {
+			if !strings.Contains(run.Result, "3 proposed, 0 applied, 0 refused") {
+				t.Fatalf("run result: %q", run.Result)
+			}
+			for id := range before {
+				if k := f.get(id); res[id].State != store.ResultProposed || !k.Scope.Same(before[id].Scope) || k.Status != "active" {
+					t.Errorf("%s changed without a person: %+v (%s)", kn(id), k, res[id].State)
+				}
+			}
+			if note := f.get(res[e.pitfall].NoteID); !strings.Contains(note.Body, "auch Gäste") {
+				t.Errorf("the proposal to lift does not say who reads it: %q", note.Body)
+			}
+			if note := f.get(res[e.note].NoteID); strings.Contains(note.Body, "auch Gäste") {
+				t.Errorf("the proposal to archive speaks of guests: %q", note.Body)
+			}
+			continue
 		}
-	}
-	if note := f.get(res[e.pitfall].NoteID); !strings.Contains(note.Body, "auch Gäste") {
-		t.Errorf("the proposal to lift does not say who reads it: %q", note.Body)
-	}
-	if note := f.get(res[e.note].NoteID); strings.Contains(note.Body, "auch Gäste") {
-		t.Errorf("the proposal to archive speaks of guests: %q", note.Body)
-	}
-	if contains(store.WorkflowAutoKinds, ResultKnowledgeRetire) || contains(store.WorkflowAutoKinds, ResultKnowledgePromote) {
-		t.Error("an owner can switch on the automatic approval of a verdict on an entry")
+		if !strings.Contains(run.Result, "0 proposed, 3 applied, 0 refused") {
+			t.Fatalf("run result: %q", run.Result)
+		}
+		if k := f.get(e.note); k.Status != "deprecated" {
+			t.Errorf("the archived entry: %+v", k)
+		}
+		if k := f.get(e.pitfall); k.Scope.Branch != "" || k.Status != "active" || k.Confidence == "verified" {
+			t.Errorf("the lifted entry: %+v", k)
+		}
+		for id := range before {
+			if res[id].State != store.ResultAuto {
+				t.Errorf("%s: %s", kn(id), res[id].State)
+			}
+			if err := UndoAuto(f.st, res[id].ID, 1, "robin"); err != nil {
+				t.Fatalf("undo %s: %v", kn(id), err)
+			}
+			if k := f.get(id); !k.Scope.Same(before[id].Scope) || k.Status != "active" || k.Body != before[id].Body {
+				t.Errorf("%s after undo: %+v", kn(id), k)
+			}
+			if err := UndoAuto(f.st, res[id].ID, 1, "robin"); err == nil {
+				t.Errorf("%s undone twice", kn(id))
+			}
+		}
 	}
 }
 

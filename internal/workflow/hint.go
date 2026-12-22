@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -44,7 +45,8 @@ func (g Gate) hintVerdict(r Result, used map[string]int, account int64, person s
 		return store.ResultInvalid
 	case slices.Contains(g.Policy.DenyKinds, ResultHint):
 		return store.ResultPolicy
-	case strings.TrimSpace(r.Title) == "":
+	case strings.TrimSpace(r.Title) == "", !g.ownerKnown(r):
+		// ownerKnown: several private sessions come into question; nobody is told a guess.
 		return store.ResultInvalid
 	}
 	return ""
@@ -52,5 +54,17 @@ func (g Gate) hintVerdict(r Result, used map[string]int, account int64, person s
 
 // writeHint writes the nth hint of the run.
 func (g Gate) writeHint(r Result, n int) error {
-	return Hint(g.Store, g.Run.Project, g.Run.Workflow, r.Title, r.Body, fmt.Sprintf("run:%d:%d", g.Run.ID, n))
+	key := hintKey(g.Run.ID, strconv.Itoa(n))
+	if owner := g.ownerOrZero(r); owner != 0 {
+		// A run that read a private session tells only its owner.
+		_, err := g.Store.AddInboxHint(store.InboxHint{Project: g.Run.Project, Source: g.Run.Workflow, Title: r.Title, Body: r.Body, Dedupe: key}, []int64{owner})
+		return err
+	}
+	return Hint(g.Store, g.Run.Project, g.Run.Workflow, r.Title, r.Body, key)
 }
+
+// hintRefPrefix stands before the number of a hint in the ref of its result.
+const hintRefPrefix = "hint:"
+
+// hintKey is the key of the nth hint of a run in the inbox.
+func hintKey(runID int64, n string) string { return fmt.Sprintf("run:%d:%s", runID, n) }

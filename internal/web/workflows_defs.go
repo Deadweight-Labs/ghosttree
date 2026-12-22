@@ -488,7 +488,9 @@ var wfResultReasons = map[string]string{
 	store.ResultBadTarget:   "wf.result.why.bad_target",
 	store.ResultInvalid:     "wf.result.why.invalid",
 	store.ResultExists:      "wf.result.why.exists",
-	"":                      "wf.result.why.declined",
+	// On a result that applied by itself, not a refusal.
+	store.ResultForeignEvidence: "wf.result.why.foreign_evidence",
+	"":                          "wf.result.why.declined",
 }
 
 // wfResultRows are the results of a run for its page.
@@ -519,6 +521,12 @@ func (a *app) wfResultRows(r *http.Request, pa *store.ProjectAccess, remote stri
 				row.ReasonKey = "wf.result.why.invalid"
 			}
 		}
+		if res.State == store.ResultAuto && res.Reason != "" {
+			row.ReasonKey = wfResultReasons[res.Reason]
+		}
+		if res.State == store.ResultProposed && res.NoteID > 0 {
+			row.ReasonKey = applyFailureKeys[a.store.ApplyFailure(res.NoteID)]
+		}
 		switch {
 		case strings.HasPrefix(res.Ref, "KN-"):
 			row.RefHref = repoHref(remote) + "/knowledge/" + strings.TrimPrefix(res.Ref, "KN-")
@@ -526,16 +534,18 @@ func (a *app) wfResultRows(r *http.Request, pa *store.ProjectAccess, remote stri
 			n, _, _ := strings.Cut(strings.TrimPrefix(res.Ref, "REQ-"), "#")
 			row.RefHref = repoHref(remote) + "/issues/" + n
 		case strings.HasPrefix(res.Ref, "IDEA-"):
-			row.RefHref = repoHref(remote) + "/ideas/" + strings.TrimPrefix(res.Ref, "IDEA-")
+			// IDEA-n#m is a comment on the idea.
+			row.Ref, _, _ = strings.Cut(res.Ref, "#")
+			row.RefHref = repoHref(remote) + "/ideas/" + strings.TrimPrefix(row.Ref, "IDEA-")
 		case strings.HasPrefix(res.Ref, "PAIN-"):
 			row.RefHref = repoHref(remote) + "/pains/" + strings.TrimPrefix(res.Ref, "PAIN-")
 		case strings.HasPrefix(res.Ref, "FEAT-"):
 			row.RefHref = repoHref(remote) + "/features/" + strings.TrimPrefix(res.Ref, "FEAT-")
 		}
-		if strings.HasPrefix(res.Ref, "relation:") {
+		if strings.HasPrefix(res.Ref, "relation:") || res.Kind == workflow.ResultHint {
 			row.Ref = ""
 		}
-		row.CanUndo = canUndo && res.Kind != workflow.ResultHint && (res.State == store.ResultAuto || (res.State == store.ResultAccepted && (res.Kind == workflow.ResultKnowledgeRetire || res.Kind == workflow.ResultKnowledgePromote)))
+		row.CanUndo = canUndo && res.Ref != "hint" && (res.State == store.ResultAuto || (res.State == store.ResultAccepted && (res.Kind == workflow.ResultKnowledgeRetire || res.Kind == workflow.ResultKnowledgePromote)))
 		row.Waiting = res.State == store.ResultProposed
 		row.State = res.State
 		if rec, ok := a.store.GardenerCheckOfNote(res.NoteID); ok && res.NoteID > 0 {
@@ -636,7 +646,9 @@ type wfPolicyView struct {
 type wfPolicyKind struct {
 	Kind, Key           string
 	Deny, Auto, CanAuto bool
-	Affects             string
+	// Always: results of the kind apply without a switch.
+	Always  bool
+	Affects string
 }
 
 // wfPolicyUse is which workflows of a namespace use what a policy can forbid.
@@ -721,7 +733,8 @@ func (a *app) wfPolicyViewOf(r *http.Request, org store.Org, p store.WorkflowPol
 		v.CheckGardener = append(v.CheckGardener, wfCheckChoice{Kind: k, Key: wfCheckKeys[k], On: p.CheckKind(k)})
 	}
 	for _, k := range workflow.ResultKinds {
-		v.Kinds = append(v.Kinds, wfPolicyKind{Kind: k, Key: wfKindKeys[k], Deny: slices.Contains(p.DenyKinds, k), Auto: p.Auto(k),
+		release, _ := workflow.ReleaseOf(k)
+		v.Kinds = append(v.Kinds, wfPolicyKind{Kind: k, Always: release.Release == workflow.ReleaseAlways, Key: wfKindKeys[k], Deny: slices.Contains(p.DenyKinds, k), Auto: p.Auto(k),
 			CanAuto: slices.Contains(store.WorkflowAutoKinds, k), Affects: wfAffects(l, use.kinds[k])})
 	}
 	return v
