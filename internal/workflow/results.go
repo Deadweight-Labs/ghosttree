@@ -836,13 +836,17 @@ func runAccess(st *store.Store, res store.WorkflowResult) (*store.ProjectAccess,
 
 // UndoAuto takes back an automatic approval: the knowledge entry is retired,
 // the issue dropped, the criterion waived, the relation removed; the other kinds
-// go back to what they were (auto_apply.go). What somebody changed since is left
-// alone and the undo is refused. Whoever may
+// go back to what they were (auto_apply.go). A proposal that was closed as
+// outdated waits again. What somebody changed since is left alone and the undo is
+// refused. Whoever may
 // review the project's proposals may take one back (owner, lead, or a member
 // with the right to review): the automatic approval stood in for exactly that
 // review. The caller checks (the handler of /ui/workflows/undo).
 func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 	res, err := st.WorkflowResultByID(resultID)
+	if err == nil && res.ClosedAsOutdated() {
+		return st.ReopenOutdatedProposal(res.NoteID, by, person)
+	}
 	// A verdict on an entry a person accepted can be taken back as well: it
 	// changes only where an entry applies or whether it does.
 	if err != nil || (res.State != store.ResultAuto && !(res.State == store.ResultAccepted && isBranchKnowledgeKind(res.Kind))) {

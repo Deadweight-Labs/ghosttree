@@ -4,7 +4,7 @@
 <div class="box"><div class="box-h lh"><span class="t">{{if eq .All 1}}{{t "gardener.n_open_one"}}{{else}}{{t "gardener.n_open" .All}}{{end}}</span></div>
 {{range .Rows}}{{template "rvrow" .}}{{else}}<div class="box-empty">{{t "gardener.none_open"}}</div>{{end}}</div>
 <h2 class="gt-sec" id="auto">{{t "gardener.auto"}}</h2>
-<div class="box">{{range .Auto}}<div class="row prow">{{mi "check"}}<div><b>{{.Rule}}</b> <a href="{{.Href}}">{{.What}}</a><div class="muted">{{if .Before}}{{.Before}} → {{end}}{{.After}} · {{.When}}</div></div>
+<div class="box">{{range .Auto}}<div class="row prow">{{mi .Icon}}<div><b>{{.Rule}}</b> <a href="{{.Href}}">{{.What}}</a><div class="muted">{{if .Before}}{{.Before}} → {{end}}{{.After}} · {{.When}}</div></div>
 {{if .Undone}}<span class="lb out">{{t "gardener.undone"}}</span>{{else if .CanUndo}}<form method="post" action="/ui/gardener/undo"><input type="hidden" name="csrf_token" value="{{$.GardenTabV.Token}}"><input type="hidden" name="id" value="{{.ID}}">{{if $.GardenTabV.AutoAt}}<input type="hidden" name="auto" value="{{$.GardenTabV.AutoAt}}">{{end}}<button class="gbtn sm">{{t "gardener.undo"}}</button></form>{{end}}</div>
 {{else}}<div class="box-empty">{{t "gardener.no_auto"}}</div>{{end}}</div>
 {{if or .Newer .Older}}<div class="pager">{{if .Newer}}<a class="gbtn" href="{{.Newer}}">{{t "commits.newer"}}</a>{{end}}{{if .Older}}<a class="gbtn" href="{{.Older}}">{{t "commits.older"}}</a>{{end}}</div>{{end}}

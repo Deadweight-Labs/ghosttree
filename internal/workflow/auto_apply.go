@@ -65,12 +65,14 @@ func (w writer) applyDescription(r Result) (string, error) {
 }
 
 // SweepReport counts what ApplyOpenProposals did.
-type SweepReport struct{ Applied, Failed int }
+type SweepReport struct{ Applied, Closed, Failed int }
 
 // ApplyOpenProposals applies the open proposals of a project whose kind applies
 // by itself now, as an accepting click of the owner by would, but as automatic
 // results. Only proposals of workflow runs are touched, and none from a private
-// session. One that cannot be applied stays open with its reason.
+// session. One whose target is settled or gone is closed (REQ-918), unless a
+// person reopened it before; any other that cannot be applied stays open with
+// its reason.
 func ApplyOpenProposals(st *store.Store, project string, by int64) (SweepReport, error) {
 	var rep SweepReport
 	policy := st.WorkflowPolicyOfProject(project)
@@ -90,8 +92,20 @@ func ApplyOpenProposals(st *store.Store, project string, by int64) (SweepReport,
 			continue
 		}
 		if err := applyOpen(st, pa, res, note, by); err != nil {
-			rep.Failed++
-			if err := st.RecordApplyFailure(res.NoteID, project, applyFailure(err)); err != nil {
+			reason := applyFailure(err)
+			if err := st.RecordApplyFailure(res.NoteID, project, reason); err != nil {
+				return rep, err
+			}
+			if reason != store.ApplyOutdated || res.UndoneAt != "" || pa.CheckKnowledge(note, store.ActEdit) != nil {
+				rep.Failed++
+				continue
+			}
+			switch err := st.CloseOutdatedProposal(note.ID, by, note.SessionRef+" (automatic)"); {
+			case err == nil:
+				rep.Closed++
+			case errors.Is(err, store.ErrNotCurrent), errors.Is(err, store.ErrWorkflowResult):
+				rep.Failed++ // somebody decided it meanwhile
+			default:
 				return rep, err
 			}
 			continue
@@ -135,6 +149,18 @@ func applyOpen(st *store.Store, pa *store.ProjectAccess, res store.WorkflowResul
 	return st.UpdateKnowledgeBy(note.ID, patch, note.SessionRef+" (automatic)")
 }
 
+// settledCodes are the refusals that say the target of a proposal is closed. Any
+// other refusal is about the proposal itself (its text holds a secret, it is too
+// long) or passes (somebody else wrote at the same moment) and closes nothing.
+var settledCodes = []string{"request_terminal", "criterion_terminal", "idea_closed", "feature_retired"}
+
+// targetGone says whether an application failed because what the proposal is
+// about is settled or no longer exists.
+func targetGone(err error) bool {
+	code := requestdomain.Code(err)
+	return errors.Is(err, sql.ErrNoRows) || strings.HasSuffix(code, "_not_found") || slices.Contains(settledCodes, code)
+}
+
 // applyFailure is the code of the reason a proposal could not be applied.
 func applyFailure(err error) string {
 	switch {
@@ -148,7 +174,7 @@ func applyFailure(err error) string {
 		return store.ApplyChanged
 	case errors.Is(err, store.ErrAccessForbidden), errors.Is(err, store.ErrAccessNotFound):
 		return store.ApplyNoRight
-	case errors.Is(err, sql.ErrNoRows), requestdomain.Code(err) != "":
+	case targetGone(err):
 		return store.ApplyOutdated
 	}
 	return store.ApplyFailed

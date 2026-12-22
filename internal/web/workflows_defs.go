@@ -435,8 +435,12 @@ func (a *app) workflowEnable(w http.ResponseWriter, r *http.Request) {
 // person approves its staged entry on the review page (REQ-695), before the
 // entry is confirmed: the issue, criterion or relation it stands for is
 // written, and the run's record says who accepted it. A rejected entry marks
-// the proposal rejected. Entries that are no waiting proposal pass unchanged.
+// the proposal rejected, and restoring one that was closed as outdated opens its
+// proposal again. Entries that are no waiting proposal pass unchanged.
 func (a *app) settleWorkflowProposal(r *http.Request, k store.Knowledge, plan reviewPlan) error {
+	if plan.done == "restored" {
+		return a.reopenClosed(r, k)
+	}
 	// What the gardener and the distiller filed is a result of their run; the
 	// decision on the entry is the decision on it (REQ-837).
 	if k.Harness == store.GardenerHarness || (k.Origin == "distilled" && k.Harness != workflow.Harness && strings.HasPrefix(k.SessionRef, "session:")) {
@@ -521,6 +525,9 @@ func (a *app) wfResultRows(r *http.Request, pa *store.ProjectAccess, remote stri
 				row.ReasonKey = "wf.result.why.invalid"
 			}
 		}
+		if res.ClosedAsOutdated() {
+			row.StateKey, row.ReasonKey = "wf.result.closed", applyFailureKeys[res.Reason]
+		}
 		if res.State == store.ResultAuto && res.Reason != "" {
 			row.ReasonKey = wfResultReasons[res.Reason]
 		}
@@ -545,7 +552,7 @@ func (a *app) wfResultRows(r *http.Request, pa *store.ProjectAccess, remote stri
 		if strings.HasPrefix(res.Ref, "relation:") || res.Kind == workflow.ResultHint {
 			row.Ref = ""
 		}
-		row.CanUndo = canUndo && res.Ref != "hint" && (res.State == store.ResultAuto || (res.State == store.ResultAccepted && (res.Kind == workflow.ResultKnowledgeRetire || res.Kind == workflow.ResultKnowledgePromote)))
+		row.CanUndo = canUndo && res.Ref != "hint" && (res.State == store.ResultAuto || res.ClosedAsOutdated() || (res.State == store.ResultAccepted && (res.Kind == workflow.ResultKnowledgeRetire || res.Kind == workflow.ResultKnowledgePromote)))
 		row.Waiting = res.State == store.ResultProposed
 		row.State = res.State
 		if rec, ok := a.store.GardenerCheckOfNote(res.NoteID); ok && res.NoteID > 0 {
@@ -596,7 +603,7 @@ func (a *app) workflowUndo(w http.ResponseWriter, r *http.Request) {
 	}
 	// An automatic approval of the gardener's rules is taken back the way the
 	// gardener's tab does it.
-	if e, ok := a.store.SystemResultAuto(res); ok && res.State == store.ResultAuto {
+	if e, ok := a.store.SystemResultAuto(res); ok && (res.State == store.ResultAuto || res.ClosedAsOutdated()) {
 		if e.UndoneAt != "" || a.takeBackGardenAuto(e.ID, browserPrincipal(r).ID) != nil {
 			http.Error(w, "could not undo", http.StatusConflict)
 			return

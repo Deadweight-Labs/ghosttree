@@ -58,6 +58,10 @@ const (
 // somebody was quicker).
 var errNothingToDo = errors.New("nothing to change")
 
+// errKeepUnconfirmed: the newest entry of a duplicate is not approved yet. There
+// is nothing to merge until a person approves it, but the note is not out of date.
+var errKeepUnconfirmed = fmt.Errorf("the entry that stays is not approved: %w", errNothingToDo)
+
 // errNotGardens: the note is not what it says it is, and no action is taken on it.
 var errNotGardens = errors.New("the note does not come from the gardener")
 
@@ -295,7 +299,7 @@ func (a *app) planMerge(pa *store.ProjectAccess, note store.Knowledge) (mergePla
 		}
 	}
 	if p.keep.Confidence != "trusted" && p.keep.Confidence != "verified" {
-		return p, errNothingToDo
+		return p, errKeepUnconfirmed
 	}
 	for _, k := range entries {
 		if err := pa.CheckKnowledge(k, store.ActEdit); err != nil {
