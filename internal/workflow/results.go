@@ -789,15 +789,20 @@ func acceptProposal(st *store.Store, noteID, by int64, state string) (string, er
 			w.person = acc.Name
 		}
 	}
-	ref, err := w.apply(r, noteID)
-	if err != nil {
-		return "", err
-	}
 	if auto {
 		// Nobody decided it.
 		by = 0
 	}
-	return ref, st.SettleWorkflowResult(res.ID, store.ResultProposed, state, ref, by)
+	// Claimed before anything is written: of a person's click and the automatic
+	// application at the same moment only one gets here with the proposal.
+	if err := st.ClaimWorkflowResult(res.ID, state, by); err != nil {
+		return "", err
+	}
+	ref, err := w.apply(r, noteID)
+	if err != nil {
+		return "", errors.Join(err, st.UnclaimWorkflowResult(res.ID, state))
+	}
+	return ref, st.SettleWorkflowResult(res.ID, state, state, ref, by)
 }
 
 // undoIdeaLink removes the link of an idea to a feature that an automatic
@@ -897,7 +902,7 @@ func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 	case ResultKnowledgeRetire, ResultKnowledgePromote:
 		err = undoBranchKnowledge(st, res, by, person)
 	case ResultCriterionMet, ResultPainClose, ResultRequirement, ResultComment, ResultDescription, ResultHint:
-		err = undoApplied(st, res, reason, person)
+		err = undoApplied(st, res, by, reason, person)
 	case ResultRelation:
 		if strings.HasPrefix(res.Ref, "FEAT-") {
 			err = undoIdeaLink(st, res)

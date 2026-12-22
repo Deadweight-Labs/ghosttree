@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -431,5 +432,98 @@ func TestTheNoteOfADescriptionNamesThePath(t *testing.T) {
 	k := writer{run: store.WorkflowRun{ID: 3, Workflow: "melden"}, person: "robin"}.note(Result{Kind: ResultDescription, Path: "a/b.go", Body: autoDescription, Evidence: []string{autoQuote}})
 	if k.Title != ResultTitlePrefix+"Beschreibung? a/b.go" || !strings.Contains(k.Body, autoDescription) || !strings.Contains(k.Body, fmt.Sprintf("Lauf %d", 3)) {
 		t.Fatalf("note: %+v", k)
+	}
+}
+
+// A comment somebody edited after the run is theirs: the undo refuses.
+func TestAnUndoLeavesAnEditedComment(t *testing.T) {
+	w := newAutoWorld(t)
+	w.policy(ResultComment)
+	res := w.run(autoCases(w)[ResultComment].r)
+	list, err := w.pa.Comments(store.CommentOnIdea, w.idea)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("comments: %+v %v", list, err)
+	}
+	if _, err := w.pa.EditComment(list[0].ID, "Das gibt es schon, aber nur für Gäste.", store.CommentActor{Person: "robin"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := UndoAuto(w.st, res[0].ID, 1, "robin"); !errors.Is(err, store.ErrApplyUndo) {
+		t.Fatalf("undo: %v", err)
+	}
+	if got, _ := w.st.WorkflowResultByID(res[0].ID); got.State != store.ResultAuto || w.comments() != 1 {
+		t.Fatalf("after the refusal: %+v, %d comments", got, w.comments())
+	}
+}
+
+// Taking a requirement back changes the concept, with the right of the person who
+// does it and in their name, not with that of the run's account.
+func TestTheUndoOfARequirementNeedsTheRightOnTheConcept(t *testing.T) {
+	w := newAutoWorld(t)
+	w.policy(ResultRequirement)
+	res := w.run(autoCases(w)[ResultRequirement].r)
+	if _, err := w.st.AddPerson("fremd"); err != nil {
+		t.Fatal(err)
+	}
+	if err := UndoAuto(w.st, res[0].ID, 2, "fremd"); err == nil {
+		t.Fatal("undone by somebody without a right on the idea")
+	}
+	if got, _ := w.st.WorkflowResultByID(res[0].ID); got.State != store.ResultAuto || len(w.requirements()) != 1 {
+		t.Fatalf("after the refusal: %+v, %v", got, w.requirements())
+	}
+	if err := UndoAuto(w.st, res[0].ID, 1, "robin"); err != nil || len(w.requirements()) != 0 {
+		t.Fatalf("undo by the owner: %v, %v", err, w.requirements())
+	}
+}
+
+// A person's click and the automatic application at the same moment write the
+// effect once.
+func TestAProposalAcceptedTwiceAtOnceIsAppliedOnce(t *testing.T) {
+	w := newAutoWorld(t)
+	note := w.run(autoCases(w)[ResultComment].r)[0].NoteID
+	const n = 8
+	errs := make(chan error, n)
+	start := make(chan struct{})
+	for i := range n {
+		state := store.ResultAccepted
+		if i%2 == 0 {
+			state = store.ResultAuto
+		}
+		go func() {
+			<-start
+			_, err := acceptProposal(w.st, note, 1, state)
+			errs <- err
+		}()
+	}
+	close(start)
+	won := 0
+	for range n {
+		if <-errs == nil {
+			won++
+		}
+	}
+	if won != 1 || w.comments() != 1 {
+		t.Fatalf("%d accepted it, %d comments", won, w.comments())
+	}
+}
+
+// A proposal whose effect fails waits again.
+func TestAProposalThatCannotBeAppliedWaitsAgain(t *testing.T) {
+	w := newAutoWorld(t)
+	res := w.run(autoCases(w)[ResultIssue].r)[0]
+	if _, err := w.st.DB().Exec(`CREATE TRIGGER kaputt BEFORE INSERT ON requests BEGIN SELECT RAISE(ABORT,'kaputt'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AcceptProposal(w.st, res.NoteID, 1); err == nil {
+		t.Fatal("accepted without an effect")
+	}
+	if got, _ := w.st.WorkflowResultByID(res.ID); got.State != store.ResultProposed || got.DecidedBy != 0 {
+		t.Fatalf("after the failure: %+v", got)
+	}
+	if _, err := w.st.DB().Exec(`DROP TRIGGER kaputt`); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := AcceptProposal(w.st, res.NoteID, 1)
+	if got, _ := w.st.WorkflowResultByID(res.ID); err != nil || got.State != store.ResultAccepted || got.Ref != ref || got.DecidedBy != 1 {
+		t.Fatalf("second try: %+v %v", got, err)
 	}
 }

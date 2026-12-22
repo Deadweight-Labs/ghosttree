@@ -588,7 +588,16 @@ the rules on, and each one can be undone on the Gardener tab.
 
 The rule "Everything" applies every open proposal the way a click on the review
 page would, older ones too. The other rules take only proposals filed after they
-were set. A proposal that cannot be applied stays open and shows its reason.
+were set. A correction becomes a new version of the entry, if the proposed text
+can stand for the whole entry. "Outdated" waits a day. A proposal that cannot be
+applied stays open and shows its reason: a contradiction always needs a person,
+an entry that a person verified or that changed after the proposal is left alone,
+and what a person took back is not applied to the same target again.
+
+The rules apply at most 25 proposals per repository in 24 hours; the owner
+changes the number in the gardener settings. "Apply now" is exempt and does not
+use up the day.
+
 Automatic approvals never set `verified`, delete nothing, and leave alone what
 is private or held back.
 

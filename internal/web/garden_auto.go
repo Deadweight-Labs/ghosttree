@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/knref"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -28,6 +30,7 @@ const (
 	autoRegression = "regression"
 	autoMerge      = "merge"
 	autoStale      = "stale"
+	autoCorrection = "correction"
 	autoNote       = "note"
 )
 
@@ -37,6 +40,8 @@ type gardenUndo struct {
 	Ghost      *store.GhostFile      `json:"ghost,omitempty"`
 	Regression string                `json:"regression,omitempty"`
 	Status     string                `json:"status,omitempty"`
+	// Version is the version of the entry a correction replaced.
+	Version int64 `json:"version,omitempty"`
 }
 
 func (u gardenUndo) String() string {
@@ -44,20 +49,45 @@ func (u gardenUndo) String() string {
 	return string(raw)
 }
 
-// errPrivateTarget: the proposal is about something private or held back.
-var errPrivateTarget = errors.New("the target of the proposal is private or held back")
+// Why a rule leaves a proposal open that a person may still decide.
+var (
+	// errPrivateTarget: the proposal is about something private or held back.
+	errPrivateTarget = errors.New("the target of the proposal is private or held back")
+	// errVerified: a person verified the entry the proposal would change.
+	errVerified = errors.New("a person verified the entry")
+	// errTargetChanged: the entry was changed after the proposal was written.
+	errTargetChanged = errors.New("the entry changed after the proposal")
+	// errNeedsPerson: the proposal has no effect of its own; it asks for a judgement.
+	errNeedsPerson = errors.New("the proposal needs a judgement")
+	// errTakenBack: a person took the same change to the same target back before.
+	errTakenBack = errors.New("a person took this change back before")
+	// errWaits: a proposal of "outdated" is not a day old yet.
+	errWaits = errors.New("the proposal waits a day")
+)
 
 // applyFailureKeys are the texts of the reasons a proposal was not applied.
 var applyFailureKeys = map[string]string{
 	store.ApplyOutdated: "wf.apply.why.outdated", store.ApplyChanged: "wf.apply.why.changed", store.ApplyUnvouched: "wf.apply.why.unvouched",
 	store.ApplyNoRight: "wf.apply.why.no_right", store.ApplyPrivate: "wf.apply.why.private", store.ApplyAuthorGone: "wf.apply.why.author_gone",
 	store.ApplyPurged: "wf.apply.why.purged", store.ApplyLocked: "wf.apply.why.locked", store.ApplyFailed: "wf.apply.why.failed",
+	store.ApplyVerified: "wf.apply.why.verified", store.ApplyNeedsPerson: "wf.apply.why.needs_person", store.ApplyUndone: "wf.apply.why.undone",
+	store.ApplyWaiting: "wf.apply.why.waiting", store.ApplyDailyCap: "wf.apply.why.daily_cap",
 }
 
 func gardenFailure(err error) string {
 	switch {
 	case errors.Is(err, errPrivateTarget):
 		return store.ApplyPrivate
+	case errors.Is(err, errVerified):
+		return store.ApplyVerified
+	case errors.Is(err, errTargetChanged), errors.Is(err, store.ErrNotCurrent):
+		return store.ApplyChanged
+	case errors.Is(err, errNeedsPerson):
+		return store.ApplyNeedsPerson
+	case errors.Is(err, errTakenBack):
+		return store.ApplyUndone
+	case errors.Is(err, errWaits):
+		return store.ApplyWaiting
 	case errors.Is(err, errNotGardens):
 		return store.ApplyUnvouched
 	case errors.Is(err, errNothingToDo):
@@ -79,7 +109,9 @@ func (a *app) applyGardenAuto(g store.GardenSettings) int {
 // with that person's rights as they are now (a demoted owner's rules approve
 // nothing), and logs every change with what it was before. The first three
 // rules take only proposals filed after the rules were last set, unless an owner
-// asks for the backlog; GardenRuleAll takes every open one.
+// asks for the backlog; GardenRuleAll takes every open one. By themselves the
+// rules apply at most g.AutoPerDay proposals per repository in 24 hours; the
+// backlog an owner asks for neither has nor uses up that cap.
 func (a *app) applyGardenRules(g store.GardenSettings, backlog bool) (applied, failed int) {
 	// The rules act only on repositories an owner picked by name; "all
 	// repositories" approves nothing on its own.
@@ -108,6 +140,10 @@ func (a *app) applyGardenRules(g store.GardenSettings, backlog bool) (applied, f
 		if err != nil {
 			continue
 		}
+		used, err := a.store.GardenAutoCountSince(p.Remote, time.Now().Add(-24*time.Hour))
+		if err != nil {
+			continue
+		}
 		for _, note := range notes {
 			if a.store.GardenAutoNoted(note.ID) || (!all && !backlog && note.CreatedAt < g.UpdatedAt) {
 				continue
@@ -116,17 +152,24 @@ func (a *app) applyGardenRules(g store.GardenSettings, backlog bool) (applied, f
 			if _, ok := a.store.GardenerCheckOfNote(note.ID); ok {
 				continue
 			}
+			if !backlog && used >= g.AutoPerDay {
+				if all && a.store.ApplyFailure(note.ID) == "" {
+					_ = a.store.RecordApplyFailure(note.ID, note.Scope.Project, store.ApplyDailyCap)
+				}
+				continue
+			}
 			var e store.GardenAuto
 			if all {
 				e, err = a.approveAny(pa, note, by)
 				e.Rule = store.GardenRuleAll
 			} else {
 				var ok bool
-				if e, ok = a.autoApprove(pa, g, note, by); !ok {
+				if e, ok, err = a.autoApprove(pa, g, note, by); !ok {
 					continue // no rule covers it, or its narrow check does not hold
 				}
 			}
 			if err == nil {
+				e.Backlog = backlog
 				err = a.logGardenAuto(e, g, note, by, enabler)
 			}
 			if err != nil {
@@ -134,7 +177,7 @@ func (a *app) applyGardenRules(g store.GardenSettings, backlog bool) (applied, f
 				_ = a.store.RecordApplyFailure(note.ID, note.Scope.Project, gardenFailure(err))
 				continue
 			}
-			applied++
+			applied, used = applied+1, used+1
 			_ = a.store.ClearApplyFailure(note.ID)
 		}
 	}
@@ -162,8 +205,10 @@ func (a *app) logGardenAuto(e store.GardenAuto, g store.GardenSettings, note sto
 	return nil
 }
 
-// autoApprove applies one note when one of the three narrow rules covers it.
-func (a *app) autoApprove(pa *store.ProjectAccess, g store.GardenSettings, note store.Knowledge, by string) (store.GardenAuto, bool) {
+// autoApprove applies one note when one of the three narrow rules covers it. ok
+// is false for a note that simply waits for a person; an error comes only with a
+// change a person took back before, which the note then says.
+func (a *app) autoApprove(pa *store.ProjectAccess, g store.GardenSettings, note store.Knowledge, by string) (store.GardenAuto, bool, error) {
 	var e store.GardenAuto
 	var err error
 	switch {
@@ -175,24 +220,52 @@ func (a *app) autoApprove(pa *store.ProjectAccess, g store.GardenSettings, note 
 		// never replaced by this rule.
 		plan, perr := a.planDescribe(pa, note)
 		if perr != nil || plan.hadOld || plan.facts.Was != "keine" {
-			return e, false
+			return e, false, nil
 		}
 		e, err = a.approveDescribe(plan, by)
 		e.Rule = store.GardenRuleDescription
 	case strings.HasPrefix(note.SessionRef, gardenRegressionRef) && g.HasRule(store.GardenRuleTest):
 		plan, perr := a.planCover(pa, note)
 		if perr != nil || plan.state != "covered" {
-			return e, false
+			return e, false, nil
 		}
 		e, err = a.approveCover(plan)
 		e.Rule = store.GardenRuleTest
 	default:
-		return e, false
+		return e, false, nil
 	}
-	return e, err == nil
+	if errors.Is(err, errTakenBack) {
+		return e, true, err
+	}
+	return e, err == nil, nil
 }
 
-// approveAny applies one note of any kind the way the review page would.
+// takenBack refuses a change that a person took back before, whatever rule made
+// it: an undo touches the target, so the gardener sees it as changed and proposes
+// the same again under a new note. same says whether a logged change was to the
+// same target.
+func (a *app) takenBack(project, kind string, same func(store.GardenAuto) bool) error {
+	undone, err := a.store.GardenAutoUndone(project, kind)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(undone, same) {
+		return errTakenBack
+	}
+	return nil
+}
+
+func sameTarget(id string) func(store.GardenAuto) bool {
+	return func(e store.GardenAuto) bool { return e.TargetID == id }
+}
+
+// changedSince says whether an entry was changed after a note about it was written.
+func changedSince(k, note store.Knowledge) bool {
+	return parseTime(k.UpdatedAt).After(parseTime(note.CreatedAt))
+}
+
+// approveAny applies one note of any kind the way the review page would. A note
+// that would change nothing stays open: accepted, it would be gone unread.
 func (a *app) approveAny(pa *store.ProjectAccess, note store.Knowledge, by string) (store.GardenAuto, error) {
 	var none store.GardenAuto
 	if err := a.gardenerNote(note); err != nil {
@@ -211,6 +284,9 @@ func (a *app) approveAny(pa *store.ProjectAccess, note store.Knowledge, by strin
 		if pa.RequestHeldOwner(plan.ref) {
 			return none, errPrivateTarget
 		}
+		if err := a.takenBack(note.Scope.Project, autoCriterion, sameTarget(strconv.FormatInt(plan.criterion.ID, 10))); err != nil {
+			return none, err
+		}
 		evidence, err := a.applyCriterion(plan, "automatisch freigegeben, Regel von "+by, by)
 		if err != nil {
 			return none, err
@@ -228,30 +304,41 @@ func (a *app) approveAny(pa *store.ProjectAccess, note store.Knowledge, by strin
 	if err != nil {
 		return none, err
 	}
-	if kind, _, ok := parseRelationRef(note.SessionRef); ok && kind == gardenKindDuplicate {
+	if kind, _, ok := parseRelationRef(note.SessionRef); ok {
+		if kind != gardenKindDuplicate {
+			return none, errNeedsPerson // which of the two is right is no rule's to say
+		}
 		plan, err := a.planMerge(pa, note)
 		if err != nil {
 			return none, err
 		}
 		return a.approveMerge(pa, plan, by)
 	}
-	if _, kind, ok := parseRegressionRef(note.SessionRef); ok && (kind == gardenKindExisting || kind == gardenKindUntestable) {
+	_, cover, _ := parseRegressionRef(note.SessionRef)
+	if cover == gardenKindExisting || cover == gardenKindUntestable {
 		plan, err := a.planCover(pa, note)
 		if err != nil {
 			return none, err
 		}
 		return a.approveCover(plan)
 	}
-	// Everything else is the plain approval: the note itself takes effect.
+	if len(targets) == 1 && strings.HasPrefix(note.SessionRef, gardenCheckRef) {
+		if strings.HasPrefix(note.Title, "[Gärtner] Veraltet? ") {
+			return a.approveStale(pa, note, targets[0], by)
+		}
+		return a.approveCorrection(pa, note, targets[0], by)
+	}
+	if cover != gardenKindSketch {
+		return none, errNeedsPerson
+	}
+	// The sketch of a test is what its note says: the plain approval, the note
+	// itself takes effect.
 	plan := planDecision(pa, note, "approve", by, "")
 	if err := pa.CheckKnowledge(note, plan.act); err != nil {
 		return none, err
 	}
 	if plan.conflict || plan.act != store.ActVerify {
 		return none, errNothingToDo
-	}
-	if e, ok, err := a.approveStale(pa, note, targets, by); ok || err != nil {
-		return e, err
 	}
 	return store.GardenAuto{TargetKind: autoNote, TargetID: knref.Format(note.ID), After: ellipsize(gardenReason(note.Body), 200)}, nil
 }
@@ -301,22 +388,81 @@ func gardenTargetIDs(ref string) []int64 {
 // gardenCheckRef is the reference of a note about one entry (garden.ProposalRef).
 const gardenCheckRef = "gardener:check-knowledge:"
 
-// approveStale marks the entry a note calls outdated as stale, as the machine
-// check does: not deleted, and not when a person verified it or somebody
-// changed it after the note was written. ok is false when it leaves the entry
-// alone; then only the note takes effect.
-func (a *app) approveStale(pa *store.ProjectAccess, note store.Knowledge, targets []store.Knowledge, by string) (store.GardenAuto, bool, error) {
-	if len(targets) != 1 || !strings.HasPrefix(note.Title, "[Gärtner] Veraltet? ") {
-		return store.GardenAuto{}, false, nil
+// judgedEntry holds the entry a note judged to what every rule needs: it is in
+// force, no person verified it, nobody changed it after the note was written, no
+// person took the same change back before, and the owner may edit it.
+func (a *app) judgedEntry(pa *store.ProjectAccess, note, k store.Knowledge, kind string) error {
+	switch {
+	case k.Status != "active":
+		return errNothingToDo
+	case k.Confidence == "verified":
+		return errVerified
 	}
-	k := targets[0]
-	if k.Status != "active" || k.Confidence == "verified" || parseTime(k.UpdatedAt).After(parseTime(note.CreatedAt)) || pa.CheckKnowledge(k, store.ActEdit) != nil {
-		return store.GardenAuto{}, false, nil
+	// Before the change: an undo is one, and says more.
+	if err := a.takenBack(note.Scope.Project, kind, sameTarget(knref.Format(k.ID))); err != nil {
+		return err
+	}
+	if changedSince(k, note) {
+		return errTargetChanged
+	}
+	if err := pa.CheckKnowledge(note, store.ActVerify); err != nil {
+		return err
+	}
+	return pa.CheckKnowledge(k, store.ActEdit)
+}
+
+// approveStale marks the entry a note calls outdated as stale, as the machine
+// check does: not deleted, and only a day after the note was written.
+func (a *app) approveStale(pa *store.ProjectAccess, note, k store.Knowledge, by string) (store.GardenAuto, error) {
+	if err := a.judgedEntry(pa, note, k, autoStale); err != nil {
+		return store.GardenAuto{}, err
+	}
+	if time.Since(parseTime(note.CreatedAt)) < store.GardenerCheckStaleDelay {
+		return store.GardenAuto{}, errWaits
 	}
 	if err := a.store.UpdateKnowledgeBy(k.ID, map[string]string{"status": "stale"}, by); err != nil {
-		return store.GardenAuto{}, false, err
+		return store.GardenAuto{}, err
 	}
-	return store.GardenAuto{TargetKind: autoStale, TargetID: knref.Format(k.ID), Before: k.Status, After: "stale", Undo: gardenUndo{Status: k.Status}.String()}, true, nil
+	return store.GardenAuto{TargetKind: autoStale, TargetID: knref.Format(k.ID), Before: k.Status, After: "stale", Undo: gardenUndo{Status: k.Status}.String()}, nil
+}
+
+// approveCorrection makes the text a note proposes the new version of the entry
+// it is about; the confidence stays what it was.
+func (a *app) approveCorrection(pa *store.ProjectAccess, note, k store.Knowledge, by string) (store.GardenAuto, error) {
+	if err := a.judgedEntry(pa, note, k, autoCorrection); err != nil {
+		return store.GardenAuto{}, err
+	}
+	text, ok := correctedText(note.Body, k.Body)
+	if !ok {
+		return store.GardenAuto{}, errNeedsPerson
+	}
+	version, err := a.store.CorrectKnowledge(k.ID, k.Body, text, by)
+	if err != nil {
+		return store.GardenAuto{}, err
+	}
+	return store.GardenAuto{TargetKind: autoCorrection, TargetID: knref.Format(k.ID), Before: ellipsize(oneLineText(k.Body), 200), After: ellipsize(oneLineText(text), 200),
+		Undo: gardenUndo{Version: version}.String()}, nil
+}
+
+const (
+	// gardenCorrectionMark is the line before the corrected text (garden.Proposal).
+	gardenCorrectionMark = "\nVorgeschlagener Text:\n"
+	// gardenEntrySeen is how much of an entry the gardener reads (garden.MaxBodyLen).
+	gardenEntrySeen = 5000
+)
+
+// correctedText is the text a correction note proposes for an entry, when it can
+// stand for the whole entry. The gardener may answer with the corrected sentence
+// alone, and it sees only the start of a long entry; either would drop the rest,
+// so a text that is much shorter than the entry, or one for an entry the gardener
+// did not see whole, is left to a person.
+func correctedText(note, was string) (string, bool) {
+	_, text, ok := strings.Cut(note, gardenCorrectionMark)
+	text, was = strings.TrimSpace(text), strings.TrimSpace(was)
+	if !ok || text == "" || text == was || len(was) > gardenEntrySeen {
+		return "", false
+	}
+	return text, 3*utf8.RuneCountInString(text) >= 2*utf8.RuneCountInString(was)
 }
 
 // approveProof adds the proposed commit as proof to a met criterion whose
@@ -363,6 +509,10 @@ func (a *app) approveProof(pa *store.ProjectAccess, note store.Knowledge, by str
 	if kind != gardenKindCommit {
 		return none, errNothingToDo
 	}
+	target := strconv.FormatInt(criterion, 10) + ":"
+	if err := a.takenBack(note.Scope.Project, autoProof, func(e store.GardenAuto) bool { return strings.HasPrefix(e.TargetID, target) }); err != nil {
+		return none, err
+	}
 	evidence := fmt.Sprintf("%s (Gärtner-Vorschlag %s, automatisch freigegeben, Regel von %s)", ref, knref.Format(note.ID), by)
 	evID, err := a.store.ReplaceVanishedEvidence(criterion, note.Scope.Project, evidence, by)
 	if errors.Is(err, store.ErrNotVanished) {
@@ -371,10 +521,13 @@ func (a *app) approveProof(pa *store.ProjectAccess, note store.Knowledge, by str
 	if err != nil {
 		return none, err
 	}
-	return store.GardenAuto{TargetKind: autoProof, TargetID: strconv.FormatInt(criterion, 10) + ":" + strconv.FormatInt(evID, 10), After: evidence}, nil
+	return store.GardenAuto{TargetKind: autoProof, TargetID: target + strconv.FormatInt(evID, 10), After: evidence}, nil
 }
 
 func (a *app) approveDescribe(plan describePlan, by string) (store.GardenAuto, error) {
+	if err := a.takenBack(plan.note.Scope.Project, autoGhost, sameTarget(plan.path)); err != nil {
+		return store.GardenAuto{}, err
+	}
 	if err := a.applyDescribe(plan, by); err != nil {
 		return store.GardenAuto{}, err
 	}
@@ -387,6 +540,9 @@ func (a *app) approveDescribe(plan describePlan, by string) (store.GardenAuto, e
 }
 
 func (a *app) approveCover(plan coverPlan) (store.GardenAuto, error) {
+	if err := a.takenBack(plan.note.Scope.Project, autoRegression, sameTarget(strconv.FormatInt(plan.pitfall.ID, 10))); err != nil {
+		return store.GardenAuto{}, err
+	}
 	before := strings.TrimSpace(plan.pitfall.RegressionState + " " + plan.pitfall.RegressionTest)
 	if err := a.store.SetRegressionCover(plan.pitfall.ID, plan.state, plan.test); err != nil {
 		return store.GardenAuto{}, err
@@ -395,7 +551,27 @@ func (a *app) approveCover(plan coverPlan) (store.GardenAuto, error) {
 		Undo: gardenUndo{Regression: plan.state}.String()}, nil
 }
 
+// approveMerge replaces the older entries of a duplicate, unless a person verified
+// one of them or an entry involved was changed after the note was written: the
+// gardener called other texts the same.
 func (a *app) approveMerge(pa *store.ProjectAccess, plan mergePlan, by string) (store.GardenAuto, error) {
+	var old []string
+	for _, k := range plan.replace {
+		if k.Confidence == "verified" {
+			return store.GardenAuto{}, errVerified
+		}
+		old = append(old, knref.Format(k.ID))
+	}
+	if err := a.takenBack(plan.note.Scope.Project, autoMerge, func(e store.GardenAuto) bool {
+		return e.TargetID == knref.Format(plan.keep.ID) && slices.ContainsFunc(strings.Split(e.Before, ", "), func(id string) bool { return slices.Contains(old, id) })
+	}); err != nil {
+		return store.GardenAuto{}, err
+	}
+	for _, k := range append([]store.Knowledge{plan.keep}, plan.replace...) {
+		if changedSince(k, plan.note) {
+			return store.GardenAuto{}, errTargetChanged
+		}
+	}
 	links, err := a.store.SupersededLinks(plan.replaced())
 	if err != nil {
 		return store.GardenAuto{}, err
@@ -403,17 +579,13 @@ func (a *app) approveMerge(pa *store.ProjectAccess, plan mergePlan, by string) (
 	if err := a.applyMerge(plan, "automatisch freigegeben, Regel von "+by, store.RelationActor{Name: by, AccountID: pa.ViewerAccount(), Via: "web"}); err != nil {
 		return store.GardenAuto{}, err
 	}
-	var old []string
-	for _, id := range plan.replaced() {
-		old = append(old, knref.Format(id))
-	}
 	return store.GardenAuto{TargetKind: autoMerge, TargetID: knref.Format(plan.keep.ID), Before: strings.Join(old, ", "), After: knref.Format(plan.keep.ID),
 		Undo: gardenUndo{Links: links}.String()}, nil
 }
 
 // undoGardenAuto takes back one logged automatic approval and settles the
 // result of the run it belongs to. Callers check the right first (the gardener's
-// tab and the run page of the tab Workflows).
+// tab and the run page of the tab Workflows) and hold a.autoApply.
 func (a *app) undoGardenAuto(e store.GardenAuto, actor string) error {
 	if err := a.revertGardenAuto(e, actor); err != nil {
 		return err
@@ -431,6 +603,21 @@ func (a *app) undoGardenAuto(e store.GardenAuto, actor string) error {
 	}
 	_ = a.store.SettleSystemResultOfNote(e.NoteID, store.ResultAuto, store.ResultUndone, by)
 	return nil
+}
+
+// takeBackGardenAuto is undoGardenAuto for a person's click: one at a time with
+// the passes of the rules, on the log as it is once it is its turn.
+func (a *app) takeBackGardenAuto(id int64, actor string) error {
+	a.autoApply.Lock()
+	defer a.autoApply.Unlock()
+	e, err := a.store.GardenAutoByID(id)
+	if err != nil {
+		return err
+	}
+	if e.UndoneAt != "" {
+		return store.ErrGardenAutoGone
+	}
+	return a.undoGardenAuto(e, actor)
 }
 
 func (a *app) actorName(principal string) string {
@@ -494,6 +681,12 @@ func (a *app) revertGardenAuto(e store.GardenAuto, actor string) error {
 			return store.ErrGardenAutoGone
 		}
 		return a.store.UpdateKnowledgeBy(id, map[string]string{"status": u.Status}, name)
+	case autoCorrection:
+		id, ok := knref.Parse(e.TargetID)
+		if !ok {
+			return store.ErrGardenAutoGone
+		}
+		return a.store.RestoreKnowledgeVersion(id, u.Version, name)
 	case autoNote:
 		// The note is the effect; undoGardenAuto withdraws it.
 		if k, err := a.store.KnowledgeByID(e.NoteID); err != nil || k.Status != "active" || k.ConfirmedBy != "" {

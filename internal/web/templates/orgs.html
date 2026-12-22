@@ -68,6 +68,7 @@
 <div class="row prow"><span>{{t "gardener.budget_month"}}</span><label class="gfield"><input type="number" name="budget_month" min="0" max="100000" step="1" value="{{printf "%.2f" .G.BudgetMon}}" aria-label="{{t "gardener.budget_month"}}"></label><span class="muted">{{t "gardener.spent" .Spent}}</span></div>
 {{if .Aliases}}<div class="row prow"><span>{{t "gardener.model"}}</span><label class="gfield"><select class="gfield" name="model_alias" aria-label="{{t "gardener.model"}}"><option value="">{{t "gardener.model_server"}}</option>{{range .Aliases}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label></div>{{end}}
 <div class="row prow"><span>{{t "gardener.auto"}}</span><div class="gpicks rules">{{range .Rules}}<label class="gpick"><input type="checkbox" name="rule" value="{{.Key}}"{{if .On}} checked{{end}}> <b>{{.Label}}</b> <span class="muted">{{.Hint}}</span></label>{{end}}<p class="muted">{{t "gardener.never_auto"}}</p></div></div>
+<div class="row prow"><span>{{t "gardener.auto_per_day"}}</span><label class="gfield"><input type="number" name="auto_per_day" min="1" max="1000" step="1" value="{{.G.AutoPerDay}}" aria-label="{{t "gardener.auto_per_day"}}"></label><span class="muted">{{t "gardener.auto_per_day_hint"}}</span></div>
 <div class="row prow"><span>{{if .Next}}{{t "gardener.next_at" .Next}}{{end}}</span><button class="gbtn pri">{{t "gardener.save"}}</button></div>
 </form></div>{{end}}
 

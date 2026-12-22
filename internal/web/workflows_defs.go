@@ -597,14 +597,17 @@ func (a *app) workflowUndo(w http.ResponseWriter, r *http.Request) {
 	// An automatic approval of the gardener's rules is taken back the way the
 	// gardener's tab does it.
 	if e, ok := a.store.SystemResultAuto(res); ok && res.State == store.ResultAuto {
-		if e.UndoneAt != "" || a.undoGardenAuto(e, browserPrincipal(r).ID) != nil {
+		if e.UndoneAt != "" || a.takeBackGardenAuto(e.ID, browserPrincipal(r).ID) != nil {
 			http.Error(w, "could not undo", http.StatusConflict)
 			return
 		}
 		http.Redirect(w, r, workflowRunHref(repoHref(res.Project), res.RunID), http.StatusSeeOther)
 		return
 	}
-	if err := workflow.UndoAuto(a.store, id, a.accountNumber(r), personOf(r)); err != nil {
+	a.autoApply.Lock()
+	err = workflow.UndoAuto(a.store, id, a.accountNumber(r), personOf(r))
+	a.autoApply.Unlock()
+	if err != nil {
 		http.Error(w, "could not undo", http.StatusConflict)
 		return
 	}
@@ -735,7 +738,9 @@ func (a *app) wfPolicyViewOf(r *http.Request, org store.Org, p store.WorkflowPol
 	for _, k := range workflow.ResultKinds {
 		release, _ := workflow.ReleaseOf(k)
 		v.Kinds = append(v.Kinds, wfPolicyKind{Kind: k, Always: release.Release == workflow.ReleaseAlways, Key: wfKindKeys[k], Deny: slices.Contains(p.DenyKinds, k), Auto: p.Auto(k),
-			CanAuto: slices.Contains(store.WorkflowAutoKinds, k), Affects: wfAffects(l, use.kinds[k])})
+			// No block produces a description, and an own prompt may not (check.go):
+			// a switch for it would do nothing.
+			CanAuto: slices.Contains(store.WorkflowAutoKinds, k) && k != workflow.ResultDescription, Affects: wfAffects(l, use.kinds[k])})
 	}
 	return v
 }

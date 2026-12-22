@@ -102,6 +102,83 @@ func (s *Store) RestoreGardenGhost(old GhostFile, sessionRef string) error {
 	return err
 }
 
+// CorrectKnowledge gives an entry a corrected text as its new version, by the
+// path of an edit: the old version is archived and the confidence stays what it
+// is. It returns the number of the archived version, for the way back. The entry
+// has to be active, not verified by a person, and still carry the text the
+// correction was written for (was).
+func (s *Store) CorrectKnowledge(id int64, was, body, editor string) (int64, error) {
+	if s.writer != nil {
+		return queueValue(s, []any{id, was, body, editor}, func(d *Store, p []any) (int64, error) {
+			return d.CorrectKnowledge(p[0].(int64), p[1].(string), p[2].(string), p[3].(string))
+		})
+	}
+	patch := map[string]string{"body": body}
+	if err := s.refuseChangedKnowledgeText(id, patch); err != nil {
+		return 0, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var text, status, confidence string
+	if err := tx.QueryRow(`SELECT body, status, confidence FROM knowledge WHERE id=?`, id).Scan(&text, &status, &confidence); err != nil {
+		return 0, err
+	}
+	if status != "active" || confidence == "verified" || text != was {
+		return 0, ErrNotCurrent
+	}
+	sets, args := patchColumns(patch)
+	if err := updateKnowledgeTx(tx, id, patch, sets, args, editor, false); err != nil {
+		return 0, err
+	}
+	var version int64
+	if err := tx.QueryRow(`SELECT MAX(id) FROM knowledge_versions WHERE knowledge_id=?`, id).Scan(&version); err != nil {
+		return 0, err
+	}
+	return version, tx.Commit()
+}
+
+// RestoreKnowledgeVersion puts an entry back to the version an automatic
+// correction replaced: its title, text and anchor. It refuses once anything
+// about the entry was changed after that (every change archives a version, so
+// the replaced one is then no longer the latest). The corrected text stays in the
+// history.
+func (s *Store) RestoreKnowledgeVersion(id, version int64, editor string) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{id, version, editor}, func(d *Store, p []any) error {
+			return d.RestoreKnowledgeVersion(p[0].(int64), p[1].(int64), p[2].(string))
+		})
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var status string
+	var latest int64
+	if err := tx.QueryRow(`SELECT status, (SELECT COALESCE(MAX(v.id),0) FROM knowledge_versions v WHERE v.knowledge_id=k.id) FROM knowledge k WHERE k.id=?`, id).Scan(&status, &latest); err != nil {
+		return err
+	}
+	if version <= 0 || latest != version || !currentStatus(status) {
+		return ErrApplyUndo
+	}
+	ts := now()
+	if err := archiveKnowledgeTx(tx, id, editor, ts); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE knowledge SET title=v.title, body=v.body, anchor_id=v.anchor_id, origin_id=v.origin_id, updated_at=?, last_modified_by=?
+		FROM knowledge_versions v WHERE v.id=? AND v.knowledge_id=knowledge.id AND knowledge.id=?`, ts, editor, version, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE search_documents SET title=k.title, body=k.body FROM knowledge k
+		WHERE search_documents.kind='knowledge' AND search_documents.domain_id=k.id AND k.id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // KnowledgeLink is where an entry stood before it was superseded.
 type KnowledgeLink struct {
 	ID           int64  `json:"id"`

@@ -144,7 +144,7 @@ func applyFailure(err error) string {
 		return store.ApplyPurged
 	case errors.Is(err, ErrProposalAuthorGone):
 		return store.ApplyAuthorGone
-	case errors.Is(err, ErrProposalChanged):
+	case errors.Is(err, ErrProposalChanged), errors.Is(err, store.ErrWorkflowResult):
 		return store.ApplyChanged
 	case errors.Is(err, store.ErrAccessForbidden), errors.Is(err, store.ErrAccessNotFound):
 		return store.ApplyNoRight
@@ -156,7 +156,7 @@ func applyFailure(err error) string {
 
 // undoApplied takes back a result whose effect was a change to something that
 // exists. Each looks first whether the run's change still stands.
-func undoApplied(st *store.Store, res store.WorkflowResult, reason, person string) error {
+func undoApplied(st *store.Store, res store.WorkflowResult, by int64, reason, person string) error {
 	if res.Kind == ResultHint {
 		n, ok := strings.CutPrefix(res.Ref, hintRefPrefix)
 		if !ok {
@@ -173,6 +173,12 @@ func undoApplied(st *store.Store, res store.WorkflowResult, reason, person strin
 		pa, _, err := runAccess(st, res)
 		if err != nil {
 			return err
+		}
+		// A comment somebody edited since is no longer the run's.
+		if c, err := pa.CommentView(id); err != nil {
+			return err
+		} else if c.Revision > 1 {
+			return store.ErrApplyUndo
 		}
 		_, err = pa.DeleteComment(id, store.CommentActor{Person: person})
 		return err
@@ -196,7 +202,7 @@ func undoApplied(st *store.Store, res store.WorkflowResult, reason, person strin
 	case ResultPainClose:
 		return undoPainClose(st, res, r, reason, person)
 	case ResultRequirement:
-		return undoRequirement(st, res, r, person)
+		return undoRequirement(st, res, r, by, person)
 	case ResultDescription:
 		ok, err := st.UndoGardenGhost(res.Project, r.Path, store.WorkflowRunRefPrefix+strconv.FormatInt(res.RunID, 10))
 		if err == nil && !ok {
@@ -259,12 +265,11 @@ func undoPainClose(st *store.Store, res store.WorkflowResult, r Result, reason, 
 	return err
 }
 
-// undoRequirement writes a version of the concept without the requirement.
-func undoRequirement(st *store.Store, res store.WorkflowResult, r Result, person string) error {
-	pa, account, err := runAccess(st, res)
-	if err != nil {
-		return err
-	}
+// undoRequirement writes a version of the concept without the requirement, as
+// the person who takes it back and with their right to change the concept: from
+// the approval of an idea on, that is more than the right to review.
+func undoRequirement(st *store.Store, res store.WorkflowResult, r Result, by int64, person string) error {
+	pa := st.Access(store.Principal{ID: fmt.Sprintf("person:%d", by), Label: person, TokenKind: store.WebSessionKind})
 	cur, _, err := pa.IdeaConcept(r.IdeaID, 0)
 	if err != nil {
 		return err
@@ -281,6 +286,6 @@ func undoRequirement(st *store.Store, res store.WorkflowResult, r Result, person
 	}
 	reqs = slices.Delete(reqs, at, at+1)
 	_, _, err = pa.PutIdeaConcept(r.IdeaID, store.PutIdeaConceptInput{Patch: idea.ConceptPatch{Requirements: &reqs}, Base: cur.Revision,
-		Message: fmt.Sprintf("Anforderung aus Workflow-Lauf %d zurückgenommen", res.RunID), Actor: idea.Actor{AccountID: account, Person: person}})
+		Message: fmt.Sprintf("Anforderung aus Workflow-Lauf %d zurückgenommen", res.RunID), Actor: idea.Actor{AccountID: by, Person: person}})
 	return err
 }

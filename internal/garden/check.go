@@ -142,7 +142,7 @@ Antworte mit genau einem JSON-Objekt und sonst nichts:
 
 - holds: Die Aussage gilt nach Code und Commits weiter.
 - stale: Der Gegenstand existiert nicht mehr oder die Aussage ist durch spätere Änderungen überholt.
-- correction: Im Kern gültig, aber ein Detail stimmt nicht mehr. "correction" enthält den korrigierten Text; sonst weglassen.
+- correction: Im Kern gültig, aber ein Detail stimmt nicht mehr. "correction" enthält den vollständigen korrigierten Text des Eintrags, denn er ersetzt den bisherigen ganz; sonst weglassen.
 - unclear: Der Kontext reicht für kein Urteil.
 - reason: ein bis drei Sätze, die konkrete Commits (Hash) oder Datei:Zeile nennen.
 - evidence: nur Commit-Hashes (so lang wie im Kontext, mindestens 10 Zeichen) und exakte Datei:Zeile ohne Bereiche, die wörtlich im Kontext stehen. Bei stale und correction ist Evidenz Pflicht.

@@ -43,6 +43,10 @@ type gardenTabView struct {
 	Budget   string
 	Percent  int
 	Auto     []gardenAutoRow
+	// AutoAt is the offset of the page of Auto; Newer and Older lead to the
+	// pages beside it, "" where there is none.
+	AutoAt       int
+	Newer, Older string
 	// ShowBudget: only the owner sees the month's spending; it adds up the runs
 	// of every repository of the namespace, also those another viewer has no role in.
 	ShowBudget bool
@@ -235,17 +239,54 @@ func (a *app) gardenTab(w http.ResponseWriter, r *http.Request, org store.Org) {
 	if covered != "" {
 		v.StateKey, v.Tone, v.Warn, _ = a.wfGardenState(l, r, org, covered, g)
 	}
-	log, _ := a.store.GardenAutoLog(org.ID, 30)
+	// Only the projects the viewer has a role in, before the page is cut, so that
+	// every approval stays within reach of its undo.
+	var logged []string
+	all, _ := a.store.GardenAutoProjects(org.ID)
+	for _, p := range all {
+		if pa.Role(p).Role != "" {
+			logged = append(logged, p)
+		}
+	}
+	v.AutoAt = gardenAutoOffset(r)
+	log, total, _ := a.store.GardenAutoPage(org.ID, logged, gardenAutoPerPage, v.AutoAt)
+	page := func(at int) string {
+		q := url.Values{}
+		for name, val := range map[string]string{"v": wantVerdict, "repo": wantRepo} {
+			if val != "" {
+				q.Set(name, val)
+			}
+		}
+		if at > 0 {
+			q.Set("auto", strconv.Itoa(at))
+		}
+		return base + "?" + q.Encode() + "#auto"
+	}
+	if v.AutoAt > 0 {
+		v.Newer = page(max(0, v.AutoAt-gardenAutoPerPage))
+	}
+	if v.AutoAt+len(log) < total {
+		v.Older = page(v.AutoAt + gardenAutoPerPage)
+	}
 	for _, e := range log {
 		role := pa.Role(e.Project)
-		if role.Role == "" {
-			continue
-		}
 		v.Auto = append(v.Auto, gardenAutoRow{ID: e.ID, Rule: l.msg(gardenRuleKeys[e.Rule]), What: lastSegment(e.Project) + " · " + e.TargetID,
 			Before: e.Before, After: e.After, When: shortAge(l, now, parseTime(e.CreatedAt)), Href: "/ui/knowledge/" + strconv.FormatInt(e.NoteID, 10),
 			Undone: e.UndoneAt != "", CanUndo: e.UndoneAt == "" && reviews(role)})
 	}
 	a.renderBrowser(w, r, "gardentab", pageData{Title: l.msg("ui.org.tab.gardener"), OrgName: org.Name, OrgBand: a.orgBandFor(r, org, "gardener"), GardenTabV: v})
+}
+
+// gardenAutoPerPage is how many automatic approvals the tab shows at once.
+const gardenAutoPerPage = 30
+
+// gardenAutoOffset is the page of the automatic approvals a request names.
+func gardenAutoOffset(r *http.Request) int {
+	n, err := strconv.Atoi(r.FormValue("auto"))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return min(n, 1_000_000)
 }
 
 // gardenOpenCount is the number on the tab: the open proposals the viewer may
@@ -299,6 +340,13 @@ func (a *app) orgGardenSave(w http.ResponseWriter, r *http.Request) {
 	if g.BudgetMon, err = strconv.ParseFloat(strings.TrimSpace(r.FormValue("budget_month")), 64); err != nil {
 		a.orgFailure(w, r, store.ErrGardenSettings)
 		return
+	}
+	// A form without the field (one opened before it existed) keeps the cap.
+	if raw := strings.TrimSpace(r.FormValue("auto_per_day")); raw != "" {
+		if g.AutoPerDay, err = strconv.Atoi(raw); err != nil || g.AutoPerDay < 1 {
+			a.orgFailure(w, r, store.ErrGardenSettings)
+			return
+		}
 	}
 	g.ModelAlias = strings.TrimSpace(r.FormValue("model_alias"))
 	g.Distill = r.FormValue("distill") == "1"
@@ -404,11 +452,15 @@ func (a *app) gardenAutoUndo(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if err := a.undoGardenAuto(e, browserPrincipal(r).ID); err != nil {
+	if err := a.takeBackGardenAuto(e.ID, browserPrincipal(r).ID); err != nil {
 		http.Error(w, "could not undo", http.StatusConflict)
 		return
 	}
-	http.Redirect(w, r, "/ui/"+url.PathEscape(org.Slug)+"/gardener#auto", http.StatusSeeOther)
+	back := "/ui/" + url.PathEscape(org.Slug) + "/gardener"
+	if at := gardenAutoOffset(r); at > 0 {
+		back += "?auto=" + strconv.Itoa(at)
+	}
+	http.Redirect(w, r, back+"#auto", http.StatusSeeOther)
 }
 
 // orgByID finds an organization of the viewer by its number.

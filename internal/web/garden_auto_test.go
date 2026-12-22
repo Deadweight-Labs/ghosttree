@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/garden"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
@@ -46,10 +47,20 @@ func autoLogOf(t *testing.T, st *store.Store) map[int64]store.GardenAuto {
 	return out
 }
 
-// AC-910.2: with the rule "all" every open proposal of the gardener is applied,
-// whatever its kind and however old, logged under the rule, never verified, and
-// each is taken back on the gardener's tab with its effect.
+// noStaleDelay lets a proposal of "outdated" apply at once.
+func noStaleDelay(t *testing.T) {
+	t.Helper()
+	was := store.GardenerCheckStaleDelay
+	store.GardenerCheckStaleDelay = 0
+	t.Cleanup(func() { store.GardenerCheckStaleDelay = was })
+}
+
+// AC-910.2: with the rule "all" every open proposal of the gardener that has an
+// effect is applied, whatever its kind and however old, logged under the rule,
+// never verified, and each is taken back on the gardener's tab with its effect. A
+// contradiction has none: it stays open with its reason.
 func TestTheRuleAllAppliesEveryKindOfProposalAndEachCanBeUndone(t *testing.T) {
+	noStaleDelay(t)
 	e, _ := gardenActEnv(t)
 	st := e.St
 	entry := func(typ, title string) int64 { return gardenEntry(t, st, shellProject, typ, title, "trusted") }
@@ -92,14 +103,20 @@ func TestTheRuleAllAppliesEveryKindOfProposalAndEachCanBeUndone(t *testing.T) {
 		check{describeNote(t, e, shellProject, replaced, ghostNew, nil), autoGhost, ghost(replaced.Path, ghostNew), ghost(replaced.Path, ghostOld)},
 		check{describeNote(t, e, shellProject, missing, ghostNew, nil), autoGhost, ghost(missing.Path, ghostNew), ghost(missing.Path, "")},
 	)
-	plain(gardenVerdictNote(t, st, corrected, garden.Correction))
-	plain(gardenContradictionNote(t, st, left, right))
+	text := func(want string) func() bool {
+		return func() bool {
+			k := mustKnowledge(t, st, corrected)
+			return k.Body == want && k.Status == "active" && k.Confidence == "trusted"
+		}
+	}
+	checks = append(checks, check{gardenVerdictNote(t, st, corrected, garden.Correction), autoCorrection, text("Der Dienst läuft auf orax."), text("Der Dienst läuft auf dem Server falsch")})
+	contradiction := gardenContradictionNote(t, st, left, right)
 	plain(gardenCoverNote(t, st, shellProject, sketched, garden.Cover{Kind: garden.CoverSketch, File: "a/c_test.go", Test: "TestFehlt", Steps: "eins\nzwei"}))
 
 	// All of them are older than the switch.
 	g := switchGardener(t, st, store.GardenRuleAll)
 	a := New(st).(*appHandler).app
-	if applied, failed := a.applyGardenRules(g, false); applied != len(checks) || failed != 0 {
+	if applied, failed := a.applyGardenRules(g, false); applied != len(checks) || failed != 1 {
 		for _, c := range checks {
 			if r := st.ApplyFailure(c.note); r != "" {
 				t.Logf("%s: %s", mustKnowledge(t, st, c.note).Title, r)
@@ -122,6 +139,9 @@ func TestTheRuleAllAppliesEveryKindOfProposalAndEachCanBeUndone(t *testing.T) {
 	}
 	if k := mustKnowledge(t, st, newest); k.Status != "active" || k.Confidence == "verified" {
 		t.Errorf("the entry that stays: %+v", k)
+	}
+	if k := mustKnowledge(t, st, contradiction); k.Confidence != "staged" || k.Status != "active" || st.ApplyFailure(contradiction) != store.ApplyNeedsPerson {
+		t.Errorf("the contradiction: %s/%s, reason %q", k.Status, k.Confidence, st.ApplyFailure(contradiction))
 	}
 	if n := a.applyGardenAuto(g); n != 0 {
 		t.Fatalf("applied again: %d", n)
@@ -179,12 +199,12 @@ func TestTheRuleAllLeavesWhatAClickWouldRefuseAndSaysWhy(t *testing.T) {
 
 	g := switchGardener(t, st, store.GardenRuleAll)
 	a := New(st).(*appHandler).app
-	if applied, failed := a.applyGardenRules(g, false); applied != 1 || failed != 4 {
+	if applied, failed := a.applyGardenRules(g, false); applied != 0 || failed != 5 {
 		t.Fatalf("applied %d, failed %d", applied, failed)
 	}
-	for note, want := range map[int64]string{edited: store.ApplyUnvouched, forged: store.ApplyUnvouched, gone: store.ApplyOutdated, private: store.ApplyPrivate, calledStale: ""} {
+	for note, want := range map[int64]string{edited: store.ApplyUnvouched, forged: store.ApplyUnvouched, gone: store.ApplyOutdated, private: store.ApplyPrivate, calledStale: store.ApplyVerified} {
 		k := mustKnowledge(t, st, note)
-		if got := st.ApplyFailure(note); got != want || (want != "") != (k.Confidence == "staged") {
+		if got := st.ApplyFailure(note); got != want || k.Confidence != "staged" {
 			t.Errorf("%s: reason %q, want %q; %s", k.Title, got, want, k.Confidence)
 		}
 	}
@@ -200,6 +220,7 @@ func TestTheRuleAllLeavesWhatAClickWouldRefuseAndSaysWhy(t *testing.T) {
 
 // An undo is refused once somebody changed what the rule left.
 func TestAnUndoOfTheRuleAllLeavesWhatChangedSince(t *testing.T) {
+	noStaleDelay(t)
 	e, _ := gardenActEnv(t)
 	st := e.St
 	stale := gardenEntry(t, st, shellProject, "note", "alt", "trusted")
@@ -218,7 +239,7 @@ func TestAnUndoOfTheRuleAllLeavesWhatChangedSince(t *testing.T) {
 		st.UpdateKnowledgeBy(stale, map[string]string{"status": "active"}, "alice"),
 		st.UpdateKnowledgeBy(older, map[string]string{"status": "active"}, "alice"),
 		st.ReopenCriterion(j.crit[0], "nicht belegt", "alice", nil),
-		st.UpdateKnowledgeFromWeb(notes[4], map[string]string{"confidence": "verified", "confirmed_by": "alice"}, "alice"),
+		st.UpdateKnowledgeFromWeb(corrected, map[string]string{"confidence": "verified", "confirmed_by": "alice"}, "alice"),
 	} {
 		if step != nil {
 			t.Fatal(step)
@@ -234,8 +255,8 @@ func TestAnUndoOfTheRuleAllLeavesWhatChangedSince(t *testing.T) {
 	if g, _ := st.GhostFileByPath(shellProject, replaced.Path); !strings.HasPrefix(g.Description, "Von Hand") {
 		t.Errorf("description: %q", g.Description)
 	}
-	if k := mustKnowledge(t, st, notes[4]); k.Status != "active" || k.Confidence != "verified" {
-		t.Errorf("a note a person confirmed: %+v", k)
+	if k := mustKnowledge(t, st, corrected); k.Body != "Der Dienst läuft auf orax." || k.Confidence != "verified" {
+		t.Errorf("a correction a person confirmed: %+v", k)
 	}
 }
 
@@ -319,5 +340,313 @@ func TestTheRuleAllReplacesAVanishedProofWithoutChangingTheCriterion(t *testing.
 	}
 	if c := criterionOf(t, e.St, j, 0); c.State != "met" {
 		t.Fatalf("criterion: %+v", c)
+	}
+}
+
+func undoOnTab(t *testing.T, e shellEnv, id int64, more url.Values) *http.Response {
+	t.Helper()
+	form := url.Values{"id": {idStr(id)}, "csrf_token": {renderedCSRFToken(t, e.Lead, e.Base+"/ui/alpha/gardener")}}
+	for k, v := range more {
+		form[k] = v
+	}
+	resp := sameOriginPostForm(t, e.Lead, e.Base+"/ui/gardener/undo", form)
+	resp.Body.Close()
+	return resp
+}
+
+// An undo holds. It changes the entry, so the gardener files the same proposal
+// again; the rule leaves the new note open and says why.
+func TestAnUndoneChangeIsNotAppliedAgainFromANewProposal(t *testing.T) {
+	noStaleDelay(t)
+	e, _ := gardenActEnv(t)
+	st := e.St
+	entry := func(typ, title string) int64 { return gardenEntry(t, st, shellProject, typ, title, "trusted") }
+	stale, corrected, pitfall, other := entry("note", "alt"), entry("note", "falsch"), entry("pitfall", "mit Test"), entry("note", "anders")
+	older, newest := entry("note", "eins"), entry("note", "zwei")
+	cover := garden.Cover{Kind: garden.CoverExisting, File: "a/b_test.go", Test: "TestDienst"}
+	missing := ghostPath()
+	missing.State, missing.Old = garden.GhostUndescribed, ""
+	propose := func() []int64 {
+		return []int64{gardenVerdictNote(t, st, stale, garden.Stale), gardenVerdictNote(t, st, corrected, garden.Correction),
+			gardenCoverNote(t, st, shellProject, pitfall, cover), gardenDuplicateNote(t, st, shellProject, older, newest), describeNote(t, e, shellProject, missing, ghostNew, nil)}
+	}
+	first := propose()
+	a := New(st).(*appHandler).app
+	g := switchGardener(t, st, store.GardenRuleAll)
+	if n := a.applyGardenAuto(g); n != len(first) {
+		t.Fatalf("applied %d of %d", n, len(first))
+	}
+	log := autoLogOf(t, st)
+	for _, n := range first {
+		if resp := undoOnTab(t, e, log[n].ID, nil); resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("undo of %s: %d", log[n].TargetKind, resp.StatusCode)
+		}
+	}
+	// "alt" was only called outdated: a correction of it is another change.
+	second := propose()
+	fresh := gardenVerdictNote(t, st, other, garden.Stale)
+	if applied, failed := a.applyGardenRules(g, false); applied != 1 || failed != len(second) {
+		t.Fatalf("applied %d, failed %d", applied, failed)
+	}
+	for _, n := range second {
+		if k := mustKnowledge(t, st, n); k.Confidence != "staged" || st.ApplyFailure(n) != store.ApplyUndone {
+			t.Errorf("%s: %s, reason %q", k.Title, k.Confidence, st.ApplyFailure(n))
+		}
+	}
+	if mustKnowledge(t, st, stale).Status != "active" || mustKnowledge(t, st, pitfall).RegressionState != "" || mustKnowledge(t, st, older).Status != "active" {
+		t.Error("a change a person took back was made again")
+	}
+	if mustKnowledge(t, st, fresh).Confidence != "trusted" || mustKnowledge(t, st, other).Status != "stale" {
+		t.Error("an undo held back another target")
+	}
+	// The narrow rule says so as well, and asking for the backlog changes nothing.
+	third := gardenCoverNote(t, st, shellProject, pitfall, cover)
+	if applied, _ := a.applyGardenRules(switchGardener(t, st, store.GardenRuleTest), true); applied != 0 || st.ApplyFailure(third) != store.ApplyUndone {
+		t.Errorf("narrow rule: applied %d, reason %q", applied, st.ApplyFailure(third))
+	}
+}
+
+// A merge, a correction and "outdated" stay open with their reason when a person
+// verified the entry they would change, or it was changed after the note.
+func TestTheRuleAllLeavesVerifiedAndLaterChangedEntries(t *testing.T) {
+	noStaleDelay(t)
+	e, _ := gardenActEnv(t)
+	st := e.St
+	entry := func(title, confidence string) int64 {
+		return gardenEntry(t, st, shellProject, "note", title, confidence)
+	}
+	want := map[int64]string{}
+	verified := entry("geprüft", "verified")
+	want[gardenDuplicateNote(t, st, shellProject, verified, entry("neu", "trusted"))] = store.ApplyVerified
+	want[gardenVerdictNote(t, st, verified, garden.Correction)] = store.ApplyVerified
+	want[gardenVerdictNote(t, st, verified, garden.Stale)] = store.ApplyVerified
+	changedOld, changedKeep := entry("alt geändert", "trusted"), entry("alt", "trusted")
+	keep := entry("neu geändert", "trusted")
+	want[gardenDuplicateNote(t, st, shellProject, changedOld, entry("neu", "trusted"))] = store.ApplyChanged
+	want[gardenDuplicateNote(t, st, shellProject, changedKeep, keep)] = store.ApplyChanged
+	want[gardenVerdictNote(t, st, changedOld, garden.Correction)] = store.ApplyChanged
+	want[gardenVerdictNote(t, st, changedOld, garden.Stale)] = store.ApplyChanged
+	if _, err := st.DB().Exec(`UPDATE knowledge SET updated_at='2999-01-01T00:00:00Z' WHERE id IN (?,?)`, changedOld, keep); err != nil {
+		t.Fatal(err)
+	}
+	// The one that stays may be verified: nothing about it changes.
+	merged := entry("doppelt", "trusted")
+	fine := gardenDuplicateNote(t, st, shellProject, merged, entry("bleibt", "verified"))
+
+	a := New(st).(*appHandler).app
+	if applied, failed := a.applyGardenRules(switchGardener(t, st, store.GardenRuleAll), false); applied != 1 || failed != len(want) {
+		t.Fatalf("applied %d, failed %d", applied, failed)
+	}
+	for note, reason := range want {
+		if k := mustKnowledge(t, st, note); k.Confidence != "staged" || st.ApplyFailure(note) != reason {
+			t.Errorf("%s: %s, reason %q, want %q", k.Title, k.Confidence, st.ApplyFailure(note), reason)
+		}
+	}
+	for _, id := range []int64{verified, changedOld, changedKeep} {
+		if k := mustKnowledge(t, st, id); k.Status != "active" || !strings.HasPrefix(k.Body, "Der Dienst läuft auf dem Server") {
+			t.Errorf("touched: %+v", k)
+		}
+	}
+	if mustKnowledge(t, st, merged).Status != "superseded" || mustKnowledge(t, st, fine).Confidence != "trusted" {
+		t.Error("a merge into a verified entry was refused")
+	}
+}
+
+// A correction replaces the text only when the proposed one can stand for all of
+// it, and keeps the version it replaced in the history.
+func TestACorrectionAppliesOnlyAWholeText(t *testing.T) {
+	long := strings.Repeat("Der Dienst läuft auf dem Server. ", 20)
+	for name, c := range map[string]struct {
+		note, was string
+		ok        bool
+	}{
+		"whole":               {"Begründung: x\n\nVorgeschlagener Text:\n" + strings.Replace(long, "dem Server", "orax", 1) + "\n", long, true},
+		"only a sentence":     {"Begründung: x\n\nVorgeschlagener Text:\nDer Dienst läuft auf orax.\n", long, false},
+		"none":                {"Begründung: x\n", long, false},
+		"empty":               {"Begründung: x\n\nVorgeschlagener Text:\n \n", long, false},
+		"the same":            {"Begründung: x\n\nVorgeschlagener Text:\n" + long + "\n", long, false},
+		"not seen to the end": {"Begründung: x\n\nVorgeschlagener Text:\n" + strings.Repeat("a", gardenEntrySeen) + "\n", strings.Repeat("b", gardenEntrySeen+1), false},
+	} {
+		if _, ok := correctedText(c.note, c.was); ok != c.ok {
+			t.Errorf("%s: usable = %v", name, ok)
+		}
+	}
+	if gardenEntrySeen != garden.MaxBodyLen {
+		t.Errorf("the gardener reads %d of an entry, the rule assumes %d", garden.MaxBodyLen, gardenEntrySeen)
+	}
+
+	e, _ := gardenActEnv(t)
+	st := e.St
+	id := gardenEntry(t, st, shellProject, "note", "lang", "trusted")
+	if err := st.UpdateKnowledgeBy(id, map[string]string{"body": long}, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	note := gardenVerdictNote(t, st, id, garden.Correction) // proposes one sentence
+	a := New(st).(*appHandler).app
+	if applied, _ := a.applyGardenRules(switchGardener(t, st, store.GardenRuleAll), false); applied != 0 || st.ApplyFailure(note) != store.ApplyNeedsPerson {
+		t.Fatalf("applied %d, reason %q", applied, st.ApplyFailure(note))
+	}
+	if k := mustKnowledge(t, st, id); k.Body != long {
+		t.Fatalf("the entry lost its text: %q", k.Body)
+	}
+	_, tab := fetchPage(t, e.Lead, e.Base+"/ui/alpha/gardener")
+	mustContain(t, "tab", tab, "needs a person&#39;s judgement")
+}
+
+// "Outdated" waits a day, as with the machine check.
+func TestTheRuleAllLetsOutdatedWaitADay(t *testing.T) {
+	e, _ := gardenActEnv(t)
+	st := e.St
+	id := gardenEntry(t, st, shellProject, "note", "alt", "trusted")
+	note := gardenVerdictNote(t, st, id, garden.Stale)
+	a := New(st).(*appHandler).app
+	g := switchGardener(t, st, store.GardenRuleAll)
+	if n := a.applyGardenAuto(g); n != 0 || st.ApplyFailure(note) != store.ApplyWaiting {
+		t.Fatalf("applied %d, reason %q", n, st.ApplyFailure(note))
+	}
+	yesterday := time.Now().UTC().Add(-25 * time.Hour).Format(time.RFC3339)
+	if _, err := st.DB().Exec(`UPDATE knowledge SET created_at=?, updated_at=? WHERE id IN (?,?)`, yesterday, yesterday, id, note); err != nil {
+		t.Fatal(err)
+	}
+	if n := a.applyGardenAuto(g); n != 1 || mustKnowledge(t, st, id).Status != "stale" || st.ApplyFailure(note) != "" {
+		t.Fatalf("after a day: applied %d, reason %q", n, st.ApplyFailure(note))
+	}
+}
+
+func sketchNotes(t *testing.T, st *store.Store, n int) []int64 {
+	t.Helper()
+	var out []int64
+	for range n {
+		pitfall := gardenEntry(t, st, shellProject, "pitfall", "Test fehlt", "trusted")
+		out = append(out, gardenCoverNote(t, st, shellProject, pitfall, garden.Cover{Kind: garden.CoverSketch, File: "a/c_test.go", Test: "TestFehlt", Steps: "eins\nzwei"}))
+	}
+	return out
+}
+
+// The rules stop at the owner's cap per repository and day; what the owner asks
+// for with "Apply now" is neither held by it nor uses it up.
+func TestTheRulesStopAtTheCapOfTheDay(t *testing.T) {
+	e, _ := gardenActEnv(t)
+	st := e.St
+	g := switchGardener(t, st, store.GardenRuleAll)
+	if g.AutoPerDay != store.GardenerCheckCaps.PerDay {
+		t.Fatalf("default cap: %d", g.AutoPerDay)
+	}
+	g.AutoPerDay = 2
+	if err := st.SetGardenSettings("person:1", g); err != nil {
+		t.Fatal(err)
+	}
+	g, _ = st.GardenSettingsFor(g.OrgID)
+	a := New(st).(*appHandler).app
+	// An owner's own pass first: it takes all three and leaves the day free.
+	sketchNotes(t, st, 3)
+	if applied, _ := a.applyGardenRules(g, true); applied != 3 {
+		t.Fatalf("backlog: applied %d", applied)
+	}
+	notes := sketchNotes(t, st, 3)
+	if n := a.applyGardenAuto(g); n != 2 {
+		t.Fatalf("applied %d with a cap of 2", n)
+	}
+	if n := a.applyGardenAuto(g); n != 0 || st.ApplyFailure(notes[2]) != store.ApplyDailyCap {
+		t.Fatalf("second pass: applied %d, reason %q", n, st.ApplyFailure(notes[2]))
+	}
+	// Taking one back does not free its place.
+	if resp := undoOnTab(t, e, autoLogOf(t, st)[notes[0]].ID, nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("undo: %d", resp.StatusCode)
+	}
+	if n := a.applyGardenAuto(g); n != 0 {
+		t.Fatalf("after an undo: applied %d", n)
+	}
+	if _, err := st.DB().Exec(`UPDATE garden_auto_log SET created_at='2020-01-01T00:00:00Z'`); err != nil {
+		t.Fatal(err)
+	}
+	if n := a.applyGardenAuto(g); n != 1 || st.ApplyFailure(notes[2]) != "" {
+		t.Fatalf("the next day: applied %d, reason %q", n, st.ApplyFailure(notes[2]))
+	}
+}
+
+// The owner sets the cap in the gardener's settings.
+func TestTheOwnerSetsTheCapOfTheDay(t *testing.T) {
+	e, _ := gardenActEnv(t)
+	org, _ := e.St.OrgByRef("alpha")
+	save := func(limit string) int {
+		return postForm(t, e, e.Owner, "/ui/orgs/garden", url.Values{"org": {"alpha"}, "enabled": {"1"}, "frequency": {"daily"}, "weekday": {"1"}, "at": {"04:30"},
+			"budget_run": {"3"}, "budget_month": {"90"}, "repo": {shellProject}, "rule": {"all"}, "auto_per_day": {limit}}).StatusCode
+	}
+	cur := func() int { g, _ := e.St.GardenSettingsFor(org.ID); return g.AutoPerDay }
+	if code := save("7"); code != http.StatusSeeOther || cur() != 7 {
+		t.Fatalf("saved: %d, cap %d", code, cur())
+	}
+	mustContain(t, "settings", getOrgs(t, e.Owner, e.Base, "?org=alpha"), `name="auto_per_day" min="1" max="1000" step="1" value="7"`)
+	for _, bad := range []string{"0", "-1", "1001", "viele"} {
+		save(bad)
+		if cur() != 7 {
+			t.Fatalf("%q was taken: cap %d", bad, cur())
+		}
+	}
+	if save(""); cur() != 7 {
+		t.Fatalf("a form without the field changed the cap: %d", cur())
+	}
+}
+
+// Every automatic approval stays within reach of its undo, page by page, and
+// rows of a repository the viewer has no role in take no place on a page.
+func TestTheTabPagesThroughEveryAutomaticApproval(t *testing.T) {
+	e, _ := gardenActEnv(t)
+	st := e.St
+	g := switchGardener(t, st, store.GardenRuleAll)
+	record := func(project string, note int64) {
+		if _, err := st.RecordGardenAuto(store.GardenAuto{OrgID: g.OrgID, Rule: store.GardenRuleAll, NoteID: note, Project: project, TargetKind: autoNote, TargetID: "KN-" + idStr(note), EnabledBy: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := sketchNotes(t, st, 1)[0]
+	if n := New(st).(*appHandler).app.applyGardenAuto(g); n != 1 {
+		t.Fatalf("applied %d", n)
+	}
+	for i := range int64(gardenAutoPerPage) {
+		record(shellProject, 5000+i)
+		record("github.com/fremd/geheim", 7000+i)
+	}
+	tab := e.Base + "/ui/alpha/gardener"
+	_, page := fetchPage(t, e.Lead, tab)
+	mustContain(t, "first page", page, "KN-5029", "KN-5000", "auto="+idStr(gardenAutoPerPage)+"#auto")
+	mustNotContain(t, "first page", page, "KN-7000", "geheim", "KN-"+idStr(first)+"<")
+	_, page = fetchPage(t, e.Lead, tab+"?auto="+idStr(gardenAutoPerPage))
+	mustContain(t, "second page", page, "KN-"+idStr(first), `name="auto" value="30"`, `href="/ui/alpha/gardener?#auto"`)
+	mustNotContain(t, "second page", page, "KN-5000", "auto=60")
+	resp := undoOnTab(t, e, autoLogOf(t, st)[first].ID, url.Values{"auto": {"30"}})
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasSuffix(resp.Header.Get("Location"), "/ui/alpha/gardener?auto=30#auto") {
+		t.Fatalf("undo: %d to %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if mustKnowledge(t, st, first).Status != "deprecated" {
+		t.Error("the undo of the oldest approval had no effect")
+	}
+}
+
+// An undo waits for a pass of the rules, and the second of two finds it done.
+func TestAnUndoWaitsForThePassOfTheRules(t *testing.T) {
+	e, _ := gardenActEnv(t)
+	st := e.St
+	note := sketchNotes(t, st, 1)[0]
+	a := New(st).(*appHandler).app
+	if n := a.applyGardenAuto(switchGardener(t, st, store.GardenRuleAll)); n != 1 {
+		t.Fatalf("applied %d", n)
+	}
+	id := autoLogOf(t, st)[note].ID
+	a.autoApply.Lock()
+	done := make(chan error, 2)
+	for range 2 {
+		go func() { done <- a.takeBackGardenAuto(id, "person:1") }()
+	}
+	select {
+	case <-done:
+		t.Fatal("undone in the middle of a pass")
+	case <-time.After(50 * time.Millisecond):
+	}
+	a.autoApply.Unlock()
+	one, two := <-done, <-done
+	if (one == nil) == (two == nil) {
+		t.Fatalf("two undos: %v, %v", one, two)
 	}
 }
