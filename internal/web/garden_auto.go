@@ -259,9 +259,28 @@ func sameTarget(id string) func(store.GardenAuto) bool {
 	return func(e store.GardenAuto) bool { return e.TargetID == id }
 }
 
-// changedSince says whether an entry was changed after a note about it was written.
-func changedSince(k, note store.Knowledge) bool {
-	return parseTime(k.UpdatedAt).After(parseTime(note.CreatedAt))
+// changedSince says whether an entry was changed after the gardener may have read
+// it. It reads the entries when a run starts and files its notes at the end, up to
+// hours later, so what counts is the start of the run and not the note.
+func (a *app) changedSince(k, note store.Knowledge) bool {
+	return parseTime(k.UpdatedAt).After(parseTime(a.store.GardenReadAt(note)))
+}
+
+// mayReadLogged says whether the viewer may read the texts a line of the log
+// quotes: those of the note, and for a correction two versions of its entry. They
+// follow the rule of the history, not that of the project's list.
+func (a *app) mayReadLogged(pa *store.ProjectAccess, e store.GardenAuto) bool {
+	ids := []int64{e.NoteID}
+	if e.TargetKind == autoCorrection {
+		id, _ := knref.Parse(e.TargetID)
+		ids = append(ids, id)
+	}
+	for _, id := range ids {
+		if k, err := a.store.KnowledgeByID(id); err != nil || !pa.CanSeeKnowledgeHistory(k) {
+			return false
+		}
+	}
+	return true
 }
 
 // approveAny applies one note of any kind the way the review page would. A note
@@ -402,7 +421,7 @@ func (a *app) judgedEntry(pa *store.ProjectAccess, note, k store.Knowledge, kind
 	if err := a.takenBack(note.Scope.Project, kind, sameTarget(knref.Format(k.ID))); err != nil {
 		return err
 	}
-	if changedSince(k, note) {
+	if a.changedSince(k, note) {
 		return errTargetChanged
 	}
 	if err := pa.CheckKnowledge(note, store.ActVerify); err != nil {
@@ -568,7 +587,7 @@ func (a *app) approveMerge(pa *store.ProjectAccess, plan mergePlan, by string) (
 		return store.GardenAuto{}, err
 	}
 	for _, k := range append([]store.Knowledge{plan.keep}, plan.replace...) {
-		if changedSince(k, plan.note) {
+		if a.changedSince(k, plan.note) {
 			return store.GardenAuto{}, errTargetChanged
 		}
 	}

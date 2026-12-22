@@ -1021,6 +1021,19 @@ func (s *Store) GardenAutoUndone(project, targetKind string) ([]GardenAuto, erro
 	return scanGardenAutos(rows)
 }
 
+// GardenReadAt is the earliest time the gardener can have read what a note of it
+// is about: the start of the run that filed the note, or the note's own time when
+// no run was recorded (check-knowledge started by hand).
+func (s *Store) GardenReadAt(note Knowledge) string {
+	if s.reader != nil {
+		return s.reader.GardenReadAt(note)
+	}
+	started := note.CreatedAt
+	_ = s.db.QueryRow(`SELECT started_at FROM garden_runs WHERE project=? AND started_at<=? AND (finished_at='' OR finished_at>=?) ORDER BY id DESC LIMIT 1`,
+		note.Scope.Project, note.CreatedAt, note.CreatedAt).Scan(&started)
+	return started
+}
+
 // GardenAutoCountSince counts what the rules applied in a project since a time,
 // taken back or not. What an owner applied with "Apply now" does not count.
 func (s *Store) GardenAutoCountSince(project string, since time.Time) (int, error) {

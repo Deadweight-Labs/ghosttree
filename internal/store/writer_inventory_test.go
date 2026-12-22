@@ -255,6 +255,7 @@ var writerMethodClasses = map[string]string{
 	"GardenAutoProjects":             "read",
 	"GardenAutoUndone":               "read",
 	"GardenAutoCountSince":           "read",
+	"GardenReadAt":                   "read",
 	"UserNamespace":                  "read",
 	"EnsureUserNamespace":            "write",
 	"OrgSlugTarget":                  "read",

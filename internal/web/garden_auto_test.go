@@ -650,3 +650,61 @@ func TestAnUndoWaitsForThePassOfTheRules(t *testing.T) {
 		t.Fatalf("two undos: %v, %v", one, two)
 	}
 }
+
+// The gardener reads the entries when its run starts and files the notes later:
+// what a person wrote in between is not overwritten.
+func TestAnEditDuringTheRunIsNotOverwritten(t *testing.T) {
+	noStaleDelay(t)
+	e, _ := gardenActEnv(t)
+	st := e.St
+	entry := func(title string) int64 { return gardenEntry(t, st, shellProject, "note", title, "trusted") }
+	edited, older, untouched := entry("bearbeitet"), entry("eins"), entry("falsch")
+	want := map[int64]string{gardenVerdictNote(t, st, edited, garden.Correction): store.ApplyChanged, gardenVerdictNote(t, st, edited, garden.Stale): store.ApplyChanged,
+		gardenDuplicateNote(t, st, shellProject, older, edited): store.ApplyChanged, gardenVerdictNote(t, st, untouched, garden.Correction): ""}
+	g := switchGardener(t, st, store.GardenRuleAll)
+	for _, stmt := range []string{
+		`UPDATE knowledge SET created_at='2026-01-01T00:00:00Z', updated_at='2026-01-01T00:00:00Z'`,
+		`UPDATE knowledge SET updated_at='2026-01-02T03:30:00Z' WHERE id=` + idStr(edited),
+		`UPDATE knowledge SET created_at='2026-01-02T04:00:00Z' WHERE harness='gardener'`,
+		`INSERT INTO garden_runs(org_id,project,started_at,finished_at,state) VALUES(` + idStr(g.OrgID) + `,'` + shellProject + `','2026-01-02T03:00:00Z','2026-01-02T04:00:00Z','done')`,
+	} {
+		if _, err := st.DB().Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := New(st).(*appHandler).app
+	if applied, _ := a.applyGardenRules(g, false); applied != 1 {
+		t.Fatalf("applied %d", applied)
+	}
+	for note, reason := range want {
+		if got := st.ApplyFailure(note); got != reason {
+			t.Errorf("%s: reason %q, want %q", mustKnowledge(t, st, note).Title, got, reason)
+		}
+	}
+	if k := mustKnowledge(t, st, edited); k.Status != "active" || k.Body != "Der Dienst läuft auf dem Server bearbeitet" {
+		t.Errorf("the edited entry: %+v", k)
+	}
+}
+
+// A reviewer of one repository who is a guest in another sees there that something
+// was applied, not the versions of the entry the log quotes.
+func TestTheLogQuotesNoVersionsToAGuestOfTheRepository(t *testing.T) {
+	e, _ := gardenActEnv(t)
+	st := e.St
+	g := switchGardener(t, st, store.GardenRuleAll)
+	if err := st.SetProjectRole("person:1", shellHiddenProject, "person:4", store.RoleGuest, false, store.RoleViaCLI); err != nil {
+		t.Fatal(err)
+	}
+	for project, text := range map[string]string{shellProject: "OFFENE-FASSUNG", shellHiddenProject: "INTERNE-FASSUNG"} {
+		id := gardenEntry(t, st, project, "note", "Dienst", "trusted")
+		note := gardenVerdictNote(t, st, id, garden.Correction)
+		if _, err := st.RecordGardenAuto(store.GardenAuto{OrgID: g.OrgID, Rule: store.GardenRuleAll, NoteID: note, Project: project, TargetKind: autoCorrection, TargetID: "KN-" + idStr(id), Before: text, After: text + "-NEU", EnabledBy: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, page := fetchPage(t, e.Lead, e.Base+"/ui/alpha/gardener")
+	mustContain(t, "the lead's tab", page, "OFFENE-FASSUNG-NEU", lastSegment(shellHiddenProject)+" · KN-")
+	mustNotContain(t, "the lead's tab", page, "INTERNE-FASSUNG")
+	_, page = fetchPage(t, e.Owner, e.Base+"/ui/alpha/gardener")
+	mustContain(t, "the owner's tab", page, "INTERNE-FASSUNG-NEU")
+}

@@ -270,6 +270,9 @@ func (a *app) gardenTab(w http.ResponseWriter, r *http.Request, org store.Org) {
 	}
 	for _, e := range log {
 		role := pa.Role(e.Project)
+		if !a.mayReadLogged(pa, e) {
+			e.Before, e.After = "", ""
+		}
 		v.Auto = append(v.Auto, gardenAutoRow{ID: e.ID, Rule: l.msg(gardenRuleKeys[e.Rule]), What: lastSegment(e.Project) + " · " + e.TargetID,
 			Before: e.Before, After: e.After, When: shortAge(l, now, parseTime(e.CreatedAt)), Href: "/ui/knowledge/" + strconv.FormatInt(e.NoteID, 10),
 			Undone: e.UndoneAt != "", CanUndo: e.UndoneAt == "" && reviews(role)})
