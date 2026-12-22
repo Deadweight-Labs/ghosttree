@@ -68,6 +68,7 @@
 <div class="row prow"><span>{{t "gardener.budget_month"}}</span><label class="gfield"><input type="number" name="budget_month" min="0" max="100000" step="1" value="{{printf "%.2f" .G.BudgetMon}}" aria-label="{{t "gardener.budget_month"}}"></label><span class="muted">{{t "gardener.spent" .Spent}}</span></div>
 {{if .Aliases}}<div class="row prow"><span>{{t "gardener.model"}}</span><label class="gfield"><select class="gfield" name="model_alias" aria-label="{{t "gardener.model"}}"><option value="">{{t "gardener.model_server"}}</option>{{range .Aliases}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label></div>{{end}}
 <div class="row prow"><span>{{t "gardener.auto"}}</span><div class="gpicks rules">{{range .Rules}}<label class="gpick"><input type="checkbox" name="rule" value="{{.Key}}"{{if .On}} checked{{end}}> <b>{{.Label}}</b> <span class="muted">{{.Hint}}</span></label>{{end}}<p class="muted">{{t "gardener.never_auto"}}</p></div></div>
+<div class="row prow"><span>{{t "gardener.auto_per_day"}}</span><label class="gfield"><input type="number" name="auto_per_day" min="1" max="1000" step="1" value="{{.G.AutoPerDay}}" aria-label="{{t "gardener.auto_per_day"}}"></label><span class="muted">{{t "gardener.auto_per_day_hint"}}</span></div>
 <div class="row prow"><span>{{if .Next}}{{t "gardener.next_at" .Next}}{{end}}</span><button class="gbtn pri">{{t "gardener.save"}}</button></div>
 </form></div>{{end}}
 
@@ -91,7 +92,7 @@
 <fieldset class="box wfcard"><legend>{{t "wf.policy.forbid_kinds"}}</legend>
 {{range .Kinds}}<label class="wfchk"><input type="checkbox" name="deny_kind" value="{{.Kind}}"{{if .Deny}} checked{{end}}><span>{{t .Key}}{{with .Affects}}<small class="muted">{{.}}</small>{{end}}</span></label>{{end}}</fieldset>
 <fieldset class="box wfcard"><legend>{{t "wf.policy.auto"}}</legend>
-{{range .Kinds}}{{if .CanAuto}}<label class="wfchk"><input type="checkbox" name="auto_kind" value="{{.Kind}}"{{if .Auto}} checked{{end}}><span>{{t .Key}}{{with .Affects}}<small class="muted">{{.}}</small>{{end}}</span></label>{{end}}{{end}}
+{{range .Kinds}}{{if .Always}}<label class="wfchk"><input type="checkbox" checked disabled><span>{{t .Key}}<small class="muted">{{t "wf.policy.always"}}</small></span></label>{{else if .CanAuto}}<label class="wfchk"><input type="checkbox" name="auto_kind" value="{{.Kind}}"{{if .Auto}} checked{{end}}><span>{{t .Key}}{{with .Affects}}<small class="muted">{{.}}</small>{{end}}</span></label>{{end}}{{end}}
 <label class="wfchk"><input type="checkbox" name="release_knowledge" value="1"{{if .ReleaseKnowledge}} checked{{end}}><span>{{t "wf.policy.release_knowledge"}}</span></label>
 <p class="muted">{{t "wf.policy.check_gardener"}}</p>
 {{range .CheckGardener}}<label class="wfchk"><input type="checkbox" name="check_gardener" value="{{.Kind}}"{{if .On}} checked{{end}}><span>{{t .Key}}</span></label>{{end}}
@@ -102,7 +103,9 @@
 <p class="muted">{{t "wf.policy.auto_members"}}</p></fieldset>
 </div>
 {{if $.Interactive}}<div class="wfpolact"><button class="gbtn pri">{{t "wf.retention.save"}}</button></div>{{end}}
-</form>{{end}}{{end}}
+</form>
+{{if $.Interactive}}<div class="box"><form class="gform" method="post" action="/ui/orgs/apply-open">{{template "orgs_hidden" $}}
+<div class="row prow"><span>{{t "wf.apply.open"}}</span><button class="gbtn">{{t "wf.apply.open_now"}}</button></div></form></div>{{end}}{{end}}{{end}}
 {{template "orgs_ai" .}}
 {{if .Orgs.ModelsOwner}}<div class="sh2" id="models"><h2>{{t "models.title"}}</h2></div>
 <div class="box"><form class="gform" method="post" action="/ui/orgs/models">{{template "orgs_hidden" $}}

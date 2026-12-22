@@ -607,10 +607,15 @@ func (w writer) applyPainClose(r Result) (string, error) {
 		return "", sql.ErrNoRows
 	}
 	if _, err := w.access().SetPainState(r.PainID, pain.Mitigated, r.Body, pain.Evidence{Kind: kind, Ref: ref},
-		fmt.Sprintf("proposed by the merge close, run %d", w.run.ID), pain.Actor{AccountID: w.account, Person: w.person}); err != nil {
+		painCloseNote(w.run.ID), pain.Actor{AccountID: w.account, Person: w.person}); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("PAIN-%d", r.PainID), nil
+}
+
+// painCloseNote is the note of the change; the undo finds the run's own by it.
+func painCloseNote(runID int64) string {
+	return fmt.Sprintf("proposed by the merge close, run %d", runID)
 }
 
 // applyCriterionMet makes a proposal effective: the criterion is met, with the

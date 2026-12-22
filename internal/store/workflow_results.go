@@ -38,11 +38,42 @@ const (
 	// ResultExists: the result is already there (a wish that an open issue
 	// carries); the record points to it in ref instead of proposing it again.
 	ResultExists = "exists"
+	// ResultForeignEvidence is no refusal: it stands on a result that applied by
+	// itself although its quote is from text a stranger may have written (a pull
+	// request, a web page), so that whoever reads the run sees it.
+	ResultForeignEvidence = "foreign_evidence"
+)
+
+// Reasons an open proposal could not be applied by a switched-on rule; it
+// stays open for a person (RecordApplyFailure).
+const (
+	ApplyOutdated   = "outdated"
+	ApplyChanged    = "changed"
+	ApplyUnvouched  = "unvouched"
+	ApplyNoRight    = "no_right"
+	ApplyPrivate    = "private"
+	ApplyAuthorGone = "author_gone"
+	ApplyPurged     = "purged"
+	ApplyLocked     = "locked"
+	ApplyFailed     = "failed"
+	// ApplyVerified: a person verified the entry; no rule overrides that.
+	ApplyVerified = "verified"
+	// ApplyNeedsPerson: the proposal asks for a judgement and has no effect of
+	// its own (a contradiction, a correction without a whole text).
+	ApplyNeedsPerson = "needs_person"
+	// ApplyUndone: a person took the same change to the same target back before.
+	ApplyUndone = "undone"
+	// ApplyWaiting: a proposal of "outdated" waits a day (GardenerCheckStaleDelay).
+	ApplyWaiting = "waiting"
+	// ApplyDailyCap: the rules applied as many as the owner allows for a day.
+	ApplyDailyCap = "daily_cap"
 )
 
 // WorkflowAutoKinds are the kinds of result an owner may let apply without a
-// person's acceptance.
-var WorkflowAutoKinds = []string{"knowledge", "issue", "criterion", "relation", "idea", "pain", "followup"}
+// person's acceptance. The chronicle and the review are not among them: they
+// have no proposal an owner could switch off (workflow.ReleasePolicy).
+var WorkflowAutoKinds = []string{"knowledge", "issue", "criterion", "relation", "idea", "pain", "followup",
+	"criterion_met", "pain_close", "requirement", "comment", "description", "knowledge_retire", "knowledge_promote", "hint"}
 
 var (
 	ErrWorkflowResult = errors.New("unknown or settled workflow result")
@@ -131,6 +162,11 @@ CREATE TABLE IF NOT EXISTS workflow_run_results(
   undone_by INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS workflow_run_results_run ON workflow_run_results(run_id, id);
 CREATE INDEX IF NOT EXISTS workflow_run_results_note ON workflow_run_results(note_id) WHERE note_id>0;
+CREATE TABLE IF NOT EXISTS proposal_apply_failures(
+  note_id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  created_at TEXT NOT NULL);
 `
 
 func ensureWorkflowResults(db *sql.DB) error {
@@ -354,6 +390,42 @@ func (s *Store) SettleWorkflowResult(id int64, from, to, ref string, by int64) e
 		return ErrWorkflowResult
 	}
 	return nil
+}
+
+// ClaimWorkflowResult reserves a waiting proposal for whoever is about to apply
+// it: it moves to the state it will end in before anything is written, so that of
+// two who accept it at once only one applies it (ErrWorkflowResult for the
+// other). SettleWorkflowResult from that state to itself records what it created;
+// UnclaimWorkflowResult lets it wait again when it could not be applied. The
+// owner of a private proposal stays on it until it is settled.
+func (s *Store) ClaimWorkflowResult(id int64, to string, by int64) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{id, to, by}, func(d *Store, p []any) error {
+			return d.ClaimWorkflowResult(p[0].(int64), p[1].(string), p[2].(int64))
+		})
+	}
+	if to != ResultAccepted && to != ResultAuto {
+		return ErrWorkflowResult
+	}
+	res, err := s.db.Exec(`UPDATE workflow_run_results SET state=?, decided_by=? WHERE id=? AND state='proposed'`, to, by, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrWorkflowResult
+	}
+	return nil
+}
+
+// UnclaimWorkflowResult puts a claimed proposal back among the waiting ones.
+func (s *Store) UnclaimWorkflowResult(id int64, claimed string) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{id, claimed}, func(d *Store, p []any) error {
+			return d.UnclaimWorkflowResult(p[0].(int64), p[1].(string))
+		})
+	}
+	_, err := s.db.Exec(`UPDATE workflow_run_results SET state='proposed', decided_by=0 WHERE id=? AND state=?`, id, claimed)
+	return err
 }
 
 // WorkflowRunAccount is the account a run acts for: the author of the version

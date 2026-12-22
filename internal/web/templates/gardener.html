@@ -5,8 +5,9 @@
 {{range .Rows}}{{template "rvrow" .}}{{else}}<div class="box-empty">{{t "gardener.none_open"}}</div>{{end}}</div>
 <h2 class="gt-sec" id="auto">{{t "gardener.auto"}}</h2>
 <div class="box">{{range .Auto}}<div class="row prow">{{mi "check"}}<div><b>{{.Rule}}</b> <a href="{{.Href}}">{{.What}}</a><div class="muted">{{if .Before}}{{.Before}} → {{end}}{{.After}} · {{.When}}</div></div>
-{{if .Undone}}<span class="lb out">{{t "gardener.undone"}}</span>{{else if .CanUndo}}<form method="post" action="/ui/gardener/undo"><input type="hidden" name="csrf_token" value="{{$.GardenTabV.Token}}"><input type="hidden" name="id" value="{{.ID}}"><button class="gbtn sm">{{t "gardener.undo"}}</button></form>{{end}}</div>
+{{if .Undone}}<span class="lb out">{{t "gardener.undone"}}</span>{{else if .CanUndo}}<form method="post" action="/ui/gardener/undo"><input type="hidden" name="csrf_token" value="{{$.GardenTabV.Token}}"><input type="hidden" name="id" value="{{.ID}}">{{if $.GardenTabV.AutoAt}}<input type="hidden" name="auto" value="{{$.GardenTabV.AutoAt}}">{{end}}<button class="gbtn sm">{{t "gardener.undo"}}</button></form>{{end}}</div>
 {{else}}<div class="box-empty">{{t "gardener.no_auto"}}</div>{{end}}</div>
+{{if or .Newer .Older}}<div class="pager">{{if .Newer}}<a class="gbtn" href="{{.Newer}}">{{t "commits.newer"}}</a>{{end}}{{if .Older}}<a class="gbtn" href="{{.Older}}">{{t "commits.older"}}</a>{{end}}</div>{{end}}
 <h2 class="gt-sec">{{t "gardener.runs"}}</h2>
 <div class="box">{{range .Runs}}<div class="row prow">{{mi "clock"}}<div>{{if .Href}}<a href="{{.Href}}"><b>{{.Repo}}</b></a>{{else}}<b>{{.Repo}}</b>{{end}} <span class="lb {{if .Tone}}warn{{else}}out{{end}}">{{.State}}</span><div class="muted">{{.When}} · {{t "gardener.proposals" .Proposals}}</div></div><span class="mono">{{.Cost}}</span></div>
 {{else}}<div class="box-empty">{{t "gardener.no_runs"}}</div>{{end}}{{if .WorkflowsHref}}<div class="row prow"><a class="gbtn sm" href="{{.WorkflowsHref}}">{{mi "sprout"}}{{t "gardener.all_runs"}}</a></div>{{end}}</div>

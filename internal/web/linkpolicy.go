@@ -145,6 +145,7 @@ var linkRules = map[string]linkRule{
 	"POST /ui/orgs/garden":                      linkProof,
 	"POST /ui/orgs/workflows":                   linkProof,
 	"POST /ui/orgs/workflow-policy":             linkProof,
+	"POST /ui/orgs/apply-open":                  linkProof,
 	"POST /ui/orgs/session-sharing":             linkProof,
 	"POST /ui/orgs/models":                      linkProof,
 	"POST /ui/orgs/ai/connection":               linkProof,

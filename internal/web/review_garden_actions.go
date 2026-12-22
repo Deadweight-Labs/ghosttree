@@ -475,6 +475,20 @@ func (a *app) confirmGardenNote(note store.Knowledge, person string, by int64) e
 	return err
 }
 
+// applyMerge supersedes the older entries of a plan; how says who decided it.
+func (a *app) applyMerge(plan mergePlan, how string, actor store.RelationActor) error {
+	return a.store.SupersedeKnowledge(plan.keep.ID, plan.replaced(), fmt.Sprintf("Gärtner-Vorschlag %s, %s", knref.Format(plan.note.ID), how), actor)
+}
+
+// replaced are the numbers of the entries a merge supersedes.
+func (p mergePlan) replaced() []int64 {
+	var ids []int64
+	for _, k := range p.replace {
+		ids = append(ids, k.ID)
+	}
+	return ids
+}
+
 // reviewMerge merges the duplicates a note of the gardener names: the newest entry
 // supersedes the older ones, with the reason "Gärtner-Vorschlag KN-<note>, bestätigt
 // von <person>". The right is that of superseding; the store call is that of
@@ -490,13 +504,8 @@ func (a *app) reviewMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	person := personOf(r)
-	var old []int64
-	for _, k := range plan.replace {
-		old = append(old, k.ID)
-	}
-	reason := fmt.Sprintf("Gärtner-Vorschlag %s, bestätigt von %s", knref.Format(note.ID), person)
 	account, _ := store.AccountNumericID(browserPrincipal(r).ID)
-	err = a.store.SupersedeKnowledge(plan.keep.ID, old, reason, store.RelationActor{Name: person, AccountID: account, Via: "web"})
+	err = a.applyMerge(plan, "bestätigt von "+person, store.RelationActor{Name: person, AccountID: account, Via: "web"})
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrNotCurrent), errors.Is(err, store.ErrNotDeliverable), errors.Is(err, store.ErrScopeMismatch),

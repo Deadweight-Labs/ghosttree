@@ -14,10 +14,10 @@ import (
 // one place; release_policy_test.go holds it to what Gate.autoApplies really
 // does, so the table cannot drift from the behaviour.
 //
-// The rule that sits above every row: nothing is decided, closed or declared
-// done by itself, nothing is changed because it is old, and nothing taken from
-// a session its owner did not open to the members is applied without that
-// owner (KN-5650).
+// The rule that sits above every row: nothing is deleted, nothing is set to
+// verified by itself, nothing is changed because it is old, and nothing taken
+// from a session its owner did not open to the members is applied without that
+// owner (KN-5650, KN-6055).
 
 // Release says how a result of one kind comes into effect.
 type Release string
@@ -25,9 +25,9 @@ type Release string
 const (
 	// ReleaseAlways: the result needs no decision (a hint asks for nothing).
 	ReleaseAlways Release = "always"
-	// ReleaseOptIn: an owner may switch the kind on; then it applies when its
-	// quotes stand in text the project's members wrote (KN-4923). Without that,
-	// or without the switch, it is a proposal.
+	// ReleaseOptIn: an owner may switch the kind on; then every result that
+	// passes the gate applies (KN-6055), marked where its quote is not in text
+	// the project's members wrote. Without the switch it is a proposal.
 	ReleaseOptIn Release = "owner"
 	// ReleaseRule: it is released by a rule that is checked on stored evidence,
 	// by a scheduled pass of the server and not by the run that made it (see
@@ -53,19 +53,19 @@ type KindRelease struct {
 var ReleasePolicy = []KindRelease{
 	{ResultHint, ReleaseAlways, "none: a note that asks for nothing", "read or expires after 14 days"},
 	{ResultKnowledge, ReleaseOptIn, "a quote found in the inputs; the entry starts quarantined and nothing delivers it", "undo retires the entry"},
-	{ResultIssue, ReleaseOptIn, "a quote in text of a member", "undo from the run page"},
-	{ResultIdea, ReleaseOptIn, "a quote in text of a member", "undo from the run page"},
-	{ResultPain, ReleaseOptIn, "a quote in text of a member", "undo from the run page"},
-	{ResultCriterion, ReleaseOptIn, "a quote in text of a member", "undo from the run page"},
-	{ResultRelation, ReleaseOptIn, "a quote in text of a member", "undo removes the relation"},
-	{ResultFollowUp, ReleaseOptIn, "a quote in text of a member", "undo from the run page"},
-	{ResultCriterionMet, ReleaseNever, "", ""},
-	{ResultPainClose, ReleaseNever, "", ""},
-	{ResultRequirement, ReleaseNever, "", ""},
-	{ResultComment, ReleaseNever, "", ""},
-	{ResultDescription, ReleaseNever, "", ""},
-	{ResultKnowledgeRetire, ReleaseNever, "", ""},
-	{ResultKnowledgePromote, ReleaseNever, "", ""},
+	{ResultIssue, ReleaseOptIn, "a quote found in the inputs", "undo from the run page"},
+	{ResultIdea, ReleaseOptIn, "a quote found in the inputs", "undo from the run page"},
+	{ResultPain, ReleaseOptIn, "a quote found in the inputs", "undo from the run page"},
+	{ResultCriterion, ReleaseOptIn, "a quote found in the inputs", "undo from the run page"},
+	{ResultRelation, ReleaseOptIn, "a quote found in the inputs", "undo removes the relation"},
+	{ResultFollowUp, ReleaseOptIn, "a quote found in the inputs", "undo from the run page"},
+	{ResultCriterionMet, ReleaseOptIn, "a commit or file of the change as proof, checked by the block", "undo opens the criterion again while that proof is its latest"},
+	{ResultPainClose, ReleaseOptIn, "a commit or file of the change as proof, and what remains; only mitigated, never resolved", "undo puts back the state, the rest and the proof from before"},
+	{ResultRequirement, ReleaseOptIn, "a quote found in the inputs; an approved idea refuses it", "undo writes a version of the concept without it"},
+	{ResultComment, ReleaseOptIn, "a quote found in the inputs", "undo withdraws the comment"},
+	{ResultDescription, ReleaseOptIn, "a quote found in the inputs; only a file without a description", "undo removes the description while it is the run's"},
+	{ResultKnowledgeRetire, ReleaseOptIn, "a quote of the entry itself; the entry is archived, not deleted", "undo makes the entry active again"},
+	{ResultKnowledgePromote, ReleaseOptIn, "a quote of the entry itself", "undo puts the entry back on its branch"},
 	{ResultChronicle, ReleaseAlways, "none: the chronicle is a small newsletter, published without acceptance; what came from a private session is a proposal of its owner", "an owner withdraws the entry (undo or the chronicle page) or edits it"},
 	{ResultReview, ReleaseNever, "", ""},
 	{GardenerProposalKind, ReleaseRule, gardenerCheckEvidence(), "undo from the run page puts the effect back (the description it wrote is removed, the pitfall is unjudged, the entry is active again) and the proposal waits for a person again; what a person changed since is left alone"},

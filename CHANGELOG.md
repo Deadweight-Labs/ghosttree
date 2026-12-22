@@ -8,6 +8,17 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Changed
 
+- Every kind of workflow result can apply without review: met criteria,
+  mitigated pains, archived and lifted knowledge, requirements and comments
+  join the seven kinds there were. A kind that is switched on now
+  applies all its results, also those whose evidence is from a pull request or
+  the web; the run page marks these. Results from private sessions still wait
+  for their owner. Each result can be undone on the run page, and an undo is
+  refused once somebody changed the object since.
+- Automatic approvals of the gardener end a proposal as trusted without a
+  confirmer instead of verified, and undoing one archives its note.
+- A hint of a workflow that read a private session goes to the owner of the
+  session alone.
 - Workflows read a session in turns: a typed message and everything until
   the next. A turn counts for a pull request only when it shows work on it
   (a git event, a `gh pr` command or address, an issue or package of the pull
@@ -26,6 +37,16 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Added
 
+- The gardener rule "Everything": every open proposal is applied through the
+  checks of the review page, logged, and can be undone. A correction becomes a
+  new version of its entry. Proposals that cannot be applied stay open with their
+  reason: contradictions, corrections without a whole text, entries a person
+  verified or changed since, and changes a person took back before.
+- A cap for the rules of the gardener per repository and day, 25 unless the
+  owner sets another. "Apply now" is exempt.
+- The Gardener tab pages through all automatic approvals.
+- "Apply now" in the workflow policy: the owner applies once what was open before
+  a kind or a rule was switched on.
 - The read tools `issue.search`, `idea.search` and `pain.search` for own
   workflow prompts, and the input `wishes.related`.
 

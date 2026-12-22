@@ -18,9 +18,9 @@ import (
 // runs, and reports each run back. Every automatic approval is logged with
 // what it changed and can be undone.
 
-// Rules of automatic approval. Each changes nothing a person wrote and can be
-// undone; everything else (corrections, staleness, merges, contradictions)
-// always waits for a person.
+// Rules of automatic approval, each of which can be undone. The first three
+// change nothing a person wrote; without GardenRuleAll everything else
+// (corrections, staleness, merges, contradictions) waits for a person.
 const (
 	// GardenRuleProof: a criterion whose proof went missing gets the new proof
 	// the gardener found (the commit or test exists, the gardener checked it).
@@ -31,16 +31,22 @@ const (
 	// GardenRuleTest: the named test that covers a pitfall exists; only the link
 	// is recorded.
 	GardenRuleTest = "test"
+	// GardenRuleAll: every open proposal is applied through the plan of the
+	// review page, also those filed before the rule was switched on (KN-6055).
+	// What needs a judgement (a contradiction, a correction without a whole text)
+	// stays open with its reason.
+	GardenRuleAll = "all"
 
 	GardenDaily    = "daily"
 	GardenWeekdays = "weekdays"
 	GardenWeekly   = "weekly"
 
-	gardenMaxRepos = 200
+	gardenMaxRepos      = 200
+	gardenMaxAutoPerDay = 1000
 )
 
 // GardenRules lists the rules in the order the settings show them.
-var GardenRules = []string{GardenRuleProof, GardenRuleDescription, GardenRuleTest}
+var GardenRules = []string{GardenRuleProof, GardenRuleDescription, GardenRuleTest, GardenRuleAll}
 
 var (
 	ErrGardenSettings = errors.New("invalid gardener settings")
@@ -67,16 +73,19 @@ type GardenSettings struct {
 	// Distill: the distiller of finished sessions works for this namespace
 	// (the system workflow ghosttree/distill-sessions). Off by default; kept in
 	// its own table, so the gardener's rows and their readers stay as they are.
-	Distill   bool   `json:"distill,omitempty"`
-	UpdatedBy int64  `json:"updated_by,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
+	Distill bool `json:"distill,omitempty"`
+	// AutoPerDay is how many proposals the rules apply per repository in 24
+	// hours; 0 when it is stored means the default (GardenerCheckCaps.PerDay).
+	AutoPerDay int    `json:"auto_per_day,omitempty"`
+	UpdatedBy  int64  `json:"updated_by,omitempty"`
+	UpdatedAt  string `json:"updated_at,omitempty"`
 }
 
 // DefaultGardenSettings is what a namespace gets when the gardener is first
 // switched on: daily at 03:05 UTC, 3 USD a run, 90 a month, no automatic
 // approvals.
 func DefaultGardenSettings(orgID int64) GardenSettings {
-	return GardenSettings{OrgID: orgID, Frequency: GardenDaily, AtMinute: 3*60 + 5, Weekday: 1, BudgetRun: 3, BudgetMon: 90}
+	return GardenSettings{OrgID: orgID, Frequency: GardenDaily, AtMinute: 3*60 + 5, Weekday: 1, BudgetRun: 3, BudgetMon: 90, AutoPerDay: GardenerCheckCaps.PerDay}
 }
 
 // HasRule says whether the rule of automatic approval is on.
@@ -150,12 +159,14 @@ const (
 // GardenAuto is one automatic approval: which rule, which proposal, what it
 // changed (before and after), on whose authority, and whether it was undone.
 type GardenAuto struct {
-	ID         int64  `json:"id"`
-	OrgID      int64  `json:"org_id"`
-	Rule       string `json:"rule"`
-	NoteID     int64  `json:"note_id"`
-	Project    string `json:"project"`
-	TargetKind string `json:"target_kind"` // criterion, ghost, regression
+	ID      int64  `json:"id"`
+	OrgID   int64  `json:"org_id"`
+	Rule    string `json:"rule"`
+	NoteID  int64  `json:"note_id"`
+	Project string `json:"project"`
+	// TargetKind: criterion (a proof added), criterion_met, ghost, regression,
+	// merge, stale, correction, note (the proposal itself took effect).
+	TargetKind string `json:"target_kind"`
 	TargetID   string `json:"target_id"`
 	Before     string `json:"before,omitempty"`
 	After      string `json:"after,omitempty"`
@@ -163,6 +174,11 @@ type GardenAuto struct {
 	CreatedAt  string `json:"created_at"`
 	UndoneAt   string `json:"undone_at,omitempty"`
 	UndoneBy   int64  `json:"undone_by,omitempty"`
+	// Undo is what the undo needs beyond Before and After, as JSON.
+	Undo string `json:"-"`
+	// Backlog: an owner asked for it with "Apply now"; it does not count towards
+	// the day's cap of the rules.
+	Backlog bool `json:"backlog,omitempty"`
 }
 
 const gardenSettingsSchema = `
@@ -196,23 +212,74 @@ CREATE TABLE IF NOT EXISTS garden_merge_wishes(
   UNIQUE(project, pr));
 CREATE INDEX IF NOT EXISTS garden_merge_wishes_open ON garden_merge_wishes(project) WHERE taken_at='';
 CREATE INDEX IF NOT EXISTS garden_runs_org ON garden_runs(org_id, id DESC);
-CREATE TABLE IF NOT EXISTS garden_auto_log(
+`
+
+// gardenAutoLogCols are the columns of the log; the rebuild uses them again.
+const gardenAutoLogCols = `(
   id INTEGER PRIMARY KEY,
   org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE RESTRICT,
   rule TEXT NOT NULL, note_id INTEGER NOT NULL, project TEXT NOT NULL,
-  target_kind TEXT NOT NULL CHECK(target_kind IN ('criterion','ghost','regression')),
+  target_kind TEXT NOT NULL CHECK(target_kind IN ('criterion','ghost','regression','criterion_met','merge','stale','note','correction')),
   target_id TEXT NOT NULL,
   before TEXT NOT NULL DEFAULT '', after TEXT NOT NULL DEFAULT '',
   enabled_by INTEGER NOT NULL, created_at TEXT NOT NULL,
-  undone_at TEXT NOT NULL DEFAULT '', undone_by INTEGER NOT NULL DEFAULT 0);
+  undone_at TEXT NOT NULL DEFAULT '', undone_by INTEGER NOT NULL DEFAULT 0,
+  undo TEXT NOT NULL DEFAULT '',
+  backlog INTEGER NOT NULL DEFAULT 0)`
+
+const gardenAutoLogIndexes = `
 CREATE UNIQUE INDEX IF NOT EXISTS garden_auto_note ON garden_auto_log(note_id);
 CREATE INDEX IF NOT EXISTS garden_auto_org ON garden_auto_log(org_id, id DESC);
+CREATE INDEX IF NOT EXISTS garden_auto_project ON garden_auto_log(project, created_at);
 CREATE TRIGGER IF NOT EXISTS garden_auto_log_no_delete BEFORE DELETE ON garden_auto_log
   BEGIN SELECT RAISE(ABORT, 'garden_auto_log is append-only'); END;
 `
 
+// ensureGardenAutoLog creates the log, or rebuilds one whose CHECK does not know
+// every target kind yet. Every row is kept, with the columns it has.
+func ensureGardenAutoLog(db *sql.DB) error {
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS garden_auto_log` + gardenAutoLogCols + `;` + gardenAutoLogIndexes); err != nil {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var ddl string
+	if err := tx.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='garden_auto_log'`).Scan(&ddl); err != nil {
+		return err
+	}
+	if strings.Contains(ddl, "'correction'") {
+		return nil
+	}
+	cols := `id, org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at, undone_at, undone_by`
+	var hasUndo int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('garden_auto_log') WHERE name='undo'`).Scan(&hasUndo); err != nil {
+		return err
+	}
+	if hasUndo > 0 {
+		cols += `, undo`
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE garden_auto_log_new` + gardenAutoLogCols,
+		`INSERT INTO garden_auto_log_new(` + cols + `) SELECT ` + cols + ` FROM garden_auto_log`,
+		`DROP TABLE garden_auto_log`,
+		`ALTER TABLE garden_auto_log_new RENAME TO garden_auto_log`,
+		gardenAutoLogIndexes,
+	} {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func ensureGardenSettings(db *sql.DB) error {
 	if _, err := db.Exec(gardenSettingsSchema + distillSettingsSchema); err != nil {
+		return err
+	}
+	if err := ensureGardenAutoLog(db); err != nil {
 		return err
 	}
 	if err := addColumnIfMissing(db, "garden_runs", "workflow_run_id", "INTEGER NOT NULL DEFAULT 0"); err != nil {
@@ -221,6 +288,9 @@ func ensureGardenSettings(db *sql.DB) error {
 	// "merge" for a run a merge asked for; such a run does not count as the
 	// scheduled one, or a merge in the morning would skip the night.
 	if err := addColumnIfMissing(db, "garden_runs", "cause", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "garden_settings", "auto_per_day", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 	// The model alias the gardener's runs use (REQ-695); empty keeps the
@@ -232,10 +302,13 @@ func scanGardenSettings(r rowScanner) (GardenSettings, error) {
 	var g GardenSettings
 	var enabled int
 	var repos, rules string
-	if err := r.Scan(&g.OrgID, &enabled, &g.Frequency, &g.AtMinute, &g.Weekday, &repos, &g.BudgetRun, &g.BudgetMon, &rules, &g.UpdatedBy, &g.UpdatedAt, &g.ModelAlias); err != nil {
+	if err := r.Scan(&g.OrgID, &enabled, &g.Frequency, &g.AtMinute, &g.Weekday, &repos, &g.BudgetRun, &g.BudgetMon, &rules, &g.UpdatedBy, &g.UpdatedAt, &g.ModelAlias, &g.AutoPerDay); err != nil {
 		return GardenSettings{}, err
 	}
 	g.Enabled = enabled == 1
+	if g.AutoPerDay <= 0 {
+		g.AutoPerDay = GardenerCheckCaps.PerDay
+	}
 	g.Repos, g.Rules = gardenLines(repos), gardenLines(rules)
 	return g, nil
 }
@@ -250,7 +323,7 @@ func gardenLines(s string) []string {
 	return out
 }
 
-const gardenSettingsCols = `org_id, enabled, frequency, at_minute, weekday, repos, budget_run_usd, budget_month_usd, rules, updated_by, updated_at, model_alias`
+const gardenSettingsCols = `org_id, enabled, frequency, at_minute, weekday, repos, budget_run_usd, budget_month_usd, rules, updated_by, updated_at, model_alias, auto_per_day`
 
 func gardenSettingsTx(q rowQuerier, orgID int64) (GardenSettings, bool) {
 	g, err := scanGardenSettings(q.QueryRow(`SELECT `+gardenSettingsCols+` FROM garden_settings WHERE org_id=?`, orgID))
@@ -300,12 +373,12 @@ func (s *Store) SetGardenSettings(actorPrincipal string, in GardenSettings) erro
 	if old, ok := gardenSettingsTx(tx, in.OrgID); ok && old.Enabled {
 		before = old.Repos
 	}
-	_, err = tx.Exec(`INSERT INTO garden_settings(`+gardenSettingsCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err = tx.Exec(`INSERT INTO garden_settings(`+gardenSettingsCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(org_id) DO UPDATE SET enabled=excluded.enabled, frequency=excluded.frequency, at_minute=excluded.at_minute,
 		weekday=excluded.weekday, repos=excluded.repos, budget_run_usd=excluded.budget_run_usd, budget_month_usd=excluded.budget_month_usd,
-		rules=excluded.rules, updated_by=excluded.updated_by, updated_at=excluded.updated_at, model_alias=excluded.model_alias`,
+		rules=excluded.rules, updated_by=excluded.updated_by, updated_at=excluded.updated_at, model_alias=excluded.model_alias, auto_per_day=excluded.auto_per_day`,
 		in.OrgID, boolInt(in.Enabled), in.Frequency, in.AtMinute, in.Weekday, strings.Join(in.Repos, "\n"), in.BudgetRun, in.BudgetMon,
-		strings.Join(in.Rules, "\n"), actor, now(), in.ModelAlias)
+		strings.Join(in.Rules, "\n"), actor, now(), in.ModelAlias, in.AutoPerDay)
 	if err != nil {
 		return err
 	}
@@ -340,7 +413,7 @@ func (s *Store) SetGardenSettings(actorPrincipal string, in GardenSettings) erro
 		}
 	}
 	if err := orgEvent(tx, in.OrgID, "garden_settings", principalOfID(actor), fmt.Sprintf("enabled=%t", in.Enabled),
-		fmt.Sprintf("%s %02d:%02d run=%.2f month=%.2f rules=%s repos=%d", in.Frequency, in.AtMinute/60, in.AtMinute%60, in.BudgetRun, in.BudgetMon, strings.Join(in.Rules, ","), len(in.Repos))); err != nil {
+		fmt.Sprintf("%s %02d:%02d run=%.2f month=%.2f rules=%s auto_per_day=%d repos=%d", in.Frequency, in.AtMinute/60, in.AtMinute%60, in.BudgetRun, in.BudgetMon, strings.Join(in.Rules, ","), in.AutoPerDay, len(in.Repos))); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -409,7 +482,7 @@ func checkGardenSettingsTx(q rowQuerier, in *GardenSettings) error {
 	if !slices.Contains([]string{GardenDaily, GardenWeekdays, GardenWeekly}, in.Frequency) ||
 		in.AtMinute < 0 || in.AtMinute > 1439 || in.Weekday < 0 || in.Weekday > 6 ||
 		in.BudgetRun < 0 || in.BudgetRun > 1000 || in.BudgetMon < 0 || in.BudgetMon > 100000 || in.BudgetRun != in.BudgetRun || in.BudgetMon != in.BudgetMon ||
-		len(in.Repos) > gardenMaxRepos {
+		in.AutoPerDay < 0 || in.AutoPerDay > gardenMaxAutoPerDay || len(in.Repos) > gardenMaxRepos {
 		return ErrGardenSettings
 	}
 	var rules []string
@@ -855,8 +928,8 @@ func (s *Store) RecordGardenAuto(in GardenAuto) (int64, error) {
 	if !slices.Contains(GardenRules, in.Rule) || in.NoteID <= 0 || in.EnabledBy <= 0 {
 		return 0, ErrGardenSettings
 	}
-	res, err := s.db.Exec(`INSERT INTO garden_auto_log(org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?)`, in.OrgID, in.Rule, in.NoteID, in.Project, in.TargetKind, in.TargetID, in.Before, in.After, in.EnabledBy, now())
+	res, err := s.db.Exec(`INSERT INTO garden_auto_log(org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at, undo, backlog)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, in.OrgID, in.Rule, in.NoteID, in.Project, in.TargetKind, in.TargetID, in.Before, in.After, in.EnabledBy, now(), in.Undo, boolInt(in.Backlog))
 	if err != nil {
 		return 0, err
 	}
@@ -865,11 +938,11 @@ func (s *Store) RecordGardenAuto(in GardenAuto) (int64, error) {
 
 func scanGardenAuto(r rowScanner) (GardenAuto, error) {
 	var g GardenAuto
-	err := r.Scan(&g.ID, &g.OrgID, &g.Rule, &g.NoteID, &g.Project, &g.TargetKind, &g.TargetID, &g.Before, &g.After, &g.EnabledBy, &g.CreatedAt, &g.UndoneAt, &g.UndoneBy)
+	err := r.Scan(&g.ID, &g.OrgID, &g.Rule, &g.NoteID, &g.Project, &g.TargetKind, &g.TargetID, &g.Before, &g.After, &g.EnabledBy, &g.CreatedAt, &g.UndoneAt, &g.UndoneBy, &g.Undo, &g.Backlog)
 	return g, err
 }
 
-const gardenAutoCols = `id, org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at, undone_at, undone_by`
+const gardenAutoCols = `id, org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at, undone_at, undone_by, undo, backlog`
 
 // GardenAutoLog lists the automatic approvals of a namespace, newest first.
 func (s *Store) GardenAutoLog(orgID int64, limit int) ([]GardenAuto, error) {
@@ -883,6 +956,96 @@ func (s *Store) GardenAutoLog(orgID int64, limit int) ([]GardenAuto, error) {
 	if err != nil {
 		return nil, err
 	}
+	return scanGardenAutos(rows)
+}
+
+// GardenAutoPage is a page of the automatic approvals of a namespace in the
+// given projects, newest first, and how many there are. The caller names the
+// projects the viewer may see, so that a page never shrinks or ends early
+// because of rows the viewer does not get.
+func (s *Store) GardenAutoPage(orgID int64, projects []string, limit, offset int) ([]GardenAuto, int, error) {
+	if s.reader != nil {
+		return s.reader.GardenAutoPage(orgID, projects, limit, offset)
+	}
+	if len(projects) == 0 || limit <= 0 {
+		return nil, 0, nil
+	}
+	args := []any{orgID}
+	for _, p := range projects {
+		args = append(args, p)
+	}
+	where := ` FROM garden_auto_log WHERE org_id=? AND project IN (` + placeholders(len(projects)) + `)`
+	var total int
+	if err := s.db.QueryRow(`SELECT COUNT(*)`+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.Query(`SELECT `+gardenAutoCols+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, limit, max(0, offset))...)
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := scanGardenAutos(rows)
+	return out, total, err
+}
+
+// GardenAutoProjects are the projects the log of a namespace speaks of.
+func (s *Store) GardenAutoProjects(orgID int64) ([]string, error) {
+	if s.reader != nil {
+		return s.reader.GardenAutoProjects(orgID)
+	}
+	rows, err := s.db.Query(`SELECT DISTINCT project FROM garden_auto_log WHERE org_id=? ORDER BY project`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// GardenAutoUndone lists the approvals of a target kind in a project that a
+// person took back: what a rule does not do to the same target again.
+func (s *Store) GardenAutoUndone(project, targetKind string) ([]GardenAuto, error) {
+	if s.reader != nil {
+		return s.reader.GardenAutoUndone(project, targetKind)
+	}
+	rows, err := s.db.Query(`SELECT `+gardenAutoCols+` FROM garden_auto_log WHERE project=? AND target_kind=? AND undone_at<>'' ORDER BY id`, scopeNormalize(project), targetKind)
+	if err != nil {
+		return nil, err
+	}
+	return scanGardenAutos(rows)
+}
+
+// GardenReadAt is the earliest time the gardener can have read what a note of it
+// is about: the start of the run that filed the note, or the note's own time when
+// no run was recorded (check-knowledge started by hand).
+func (s *Store) GardenReadAt(note Knowledge) string {
+	if s.reader != nil {
+		return s.reader.GardenReadAt(note)
+	}
+	started := note.CreatedAt
+	_ = s.db.QueryRow(`SELECT started_at FROM garden_runs WHERE project=? AND started_at<=? AND (finished_at='' OR finished_at>=?) ORDER BY id DESC LIMIT 1`,
+		note.Scope.Project, note.CreatedAt, note.CreatedAt).Scan(&started)
+	return started
+}
+
+// GardenAutoCountSince counts what the rules applied in a project since a time,
+// taken back or not. What an owner applied with "Apply now" does not count.
+func (s *Store) GardenAutoCountSince(project string, since time.Time) (int, error) {
+	if s.reader != nil {
+		return s.reader.GardenAutoCountSince(project, since)
+	}
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM garden_auto_log WHERE project=? AND created_at>=? AND backlog=0`, scopeNormalize(project), since.UTC().Format(time.RFC3339)).Scan(&n)
+	return n, err
+}
+
+func scanGardenAutos(rows *sql.Rows) ([]GardenAuto, error) {
 	defer rows.Close()
 	var out []GardenAuto
 	for rows.Next() {

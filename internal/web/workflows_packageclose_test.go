@@ -3,6 +3,8 @@ package web
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -298,15 +300,12 @@ func TestMergeCloseJudgesEveryOpenCriterionAndProposesTheRest(t *testing.T) {
 // AC-834.3, automatic way: where the owner lets follow-ups apply at once, the
 // follow-up exists after the run, the package names it, the message is a task on
 // it, and a second run by hand points to it instead of making another. A met
-// criterion is never applied by itself: its proof comes from the pull request.
+// criterion, whose kind is not switched on, still waits for a person.
 func TestMergeCloseAppliesTheFollowUpAtOnceWhereThePolicyAllowsIt(t *testing.T) {
 	e := closeEnv(t)
 	e.fromTemplate(t, "merge-abschluss")
 	if err := e.St.SetWorkflowPolicy("person:1", e.org.ID, store.WorkflowPolicy{AutoKinds: []string{"followup"}}); err != nil {
 		t.Fatal(err)
-	}
-	if err := e.St.SetWorkflowPolicy("person:1", e.org.ID, store.WorkflowPolicy{AutoKinds: []string{"criterion_met"}}); err == nil {
-		t.Fatal("the owner may let a met criterion apply by itself")
 	}
 	w := newCloseWorld(t, e, 52, true)
 	e.provider.answer = func(string, string) string { return closeAnswerOf(t, w) }
@@ -784,5 +783,46 @@ func TestMergeCloseIgnoresAnIssueMadeWithAGuessedIdempotencyKey(t *testing.T) {
 	d, err := e.St.RequestByID(follow)
 	if err != nil || follow <= squatted || !strings.HasPrefix(d.Request.Title, "Folgeauftrag zu PR #62") || len(d.Criteria) != 2 || d.Criteria[0].Description != closeCriterionProof {
 		t.Fatalf("follow-up: %+v %v (squatted up to %d)", d, err, squatted)
+	}
+}
+
+// AC-910.1: where the owner lets met criteria apply at once, the merge close
+// meets them with their proof; the undo opens the criterion again, and a package
+// that counted as complete is unchecked.
+func TestMergeCloseMeetsACriterionAtOnceAndTheUndoReopensIt(t *testing.T) {
+	e := closeEnv(t)
+	e.fromTemplate(t, "merge-abschluss")
+	if err := e.St.SetWorkflowPolicy("person:1", e.org.ID, store.WorkflowPolicy{AutoKinds: []string{"criterion_met"}}); err != nil {
+		t.Fatal(err)
+	}
+	w := newCloseWorld(t, e, 53, true)
+	e.provider.answer = func(string, string) string { return closeAnswerOf(t, w) }
+	e.tick(t)
+	run := e.lastRunOf(t, "merge-abschluss")
+	met, ok := resultWith(e.resultsOf(t, run), "criterion_met", store.ResultAuto, store.ResultForeignEvidence)
+	if !ok {
+		t.Fatalf("results: %+v", e.resultsOf(t, run))
+	}
+	state := func() string {
+		d, err := e.St.RequestByID(w.a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Criteria[0].State
+	}
+	if state() != "met" {
+		t.Fatalf("criterion: %s", state())
+	}
+	if err := e.St.SetPackageClose(w.pkg, requestdomain.CloseComplete, 0, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	runHref := "/ui/x/shell/workflows/runs/" + itoa(run.ID)
+	_, page := fetchPage(t, e.Owner, e.Base+runHref)
+	mustContain(t, "run page", page, "Evidence from a pull request or the web", `action="/ui/workflows/undo"`)
+	if r := postForm(t, e.shellEnv, e.Owner, "/ui/workflows/undo", url.Values{"id": {itoa(met.ID)}}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("undo: %d", r.StatusCode)
+	}
+	if p := e.packageOf(t, w); state() != "open" || p.CloseState != requestdomain.CloseUnchecked {
+		t.Fatalf("after the undo: criterion %s, package %s", state(), p.CloseState)
 	}
 }
