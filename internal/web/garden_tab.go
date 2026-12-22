@@ -80,6 +80,7 @@ type gardenRunRow struct {
 
 type gardenAutoRow struct {
 	ID                 int64
+	Icon               string
 	Rule, What, Before string
 	After, When, Href  string
 	Undone, CanUndo    bool
@@ -273,7 +274,11 @@ func (a *app) gardenTab(w http.ResponseWriter, r *http.Request, org store.Org) {
 		if !a.mayReadLogged(pa, e) {
 			e.Before, e.After = "", ""
 		}
-		v.Auto = append(v.Auto, gardenAutoRow{ID: e.ID, Rule: l.msg(gardenRuleKeys[e.Rule]), What: lastSegment(e.Project) + " · " + e.TargetID,
+		rule, icon := l.msg(gardenRuleKeys[e.Rule]), "check"
+		if e.TargetKind == store.GardenAutoClosed {
+			rule, icon, e.After = l.msg("wf.result.closed"), "x", l.msg(applyFailureKeys[store.ApplyOutdated])
+		}
+		v.Auto = append(v.Auto, gardenAutoRow{ID: e.ID, Icon: icon, Rule: rule, What: lastSegment(e.Project) + " · " + e.TargetID,
 			Before: e.Before, After: e.After, When: shortAge(l, now, parseTime(e.CreatedAt)), Href: "/ui/knowledge/" + strconv.FormatInt(e.NoteID, 10),
 			Undone: e.UndoneAt != "", CanUndo: e.UndoneAt == "" && reviews(role)})
 	}

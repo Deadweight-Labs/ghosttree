@@ -45,8 +45,10 @@ const (
 )
 
 // Reasons an open proposal could not be applied by a switched-on rule; it
-// stays open for a person (RecordApplyFailure).
+// stays open for a person (RecordApplyFailure), except for ApplyOutdated.
 const (
+	// ApplyOutdated: the target is settled or gone. The proposal is closed
+	// (CloseOutdatedProposal), and its result carries the same reason.
 	ApplyOutdated   = "outdated"
 	ApplyChanged    = "changed"
 	ApplyUnvouched  = "unvouched"
@@ -67,6 +69,8 @@ const (
 	ApplyWaiting = "waiting"
 	// ApplyDailyCap: the rules applied as many as the owner allows for a day.
 	ApplyDailyCap = "daily_cap"
+	// ApplyUnsynced: the commit it names as proof is not synchronized (yet).
+	ApplyUnsynced = "unsynced"
 )
 
 // WorkflowAutoKinds are the kinds of result an owner may let apply without a

@@ -156,6 +156,9 @@ const (
 	GardenAINoPrice     = "no_price"
 )
 
+// GardenAutoClosed is the target kind of a proposal the rules closed as outdated.
+const GardenAutoClosed = "closed"
+
 // GardenAuto is one automatic approval: which rule, which proposal, what it
 // changed (before and after), on whose authority, and whether it was undone.
 type GardenAuto struct {
@@ -165,7 +168,8 @@ type GardenAuto struct {
 	NoteID  int64  `json:"note_id"`
 	Project string `json:"project"`
 	// TargetKind: criterion (a proof added), criterion_met, ghost, regression,
-	// merge, stale, correction, note (the proposal itself took effect).
+	// merge, stale, correction, note (the proposal itself took effect), closed
+	// (GardenAutoClosed: nothing was applied, the proposal was outdated).
 	TargetKind string `json:"target_kind"`
 	TargetID   string `json:"target_id"`
 	Before     string `json:"before,omitempty"`
@@ -219,7 +223,7 @@ const gardenAutoLogCols = `(
   id INTEGER PRIMARY KEY,
   org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE RESTRICT,
   rule TEXT NOT NULL, note_id INTEGER NOT NULL, project TEXT NOT NULL,
-  target_kind TEXT NOT NULL CHECK(target_kind IN ('criterion','ghost','regression','criterion_met','merge','stale','note','correction')),
+  target_kind TEXT NOT NULL CHECK(target_kind IN ('criterion','ghost','regression','criterion_met','merge','stale','note','correction','closed')),
   target_id TEXT NOT NULL,
   before TEXT NOT NULL DEFAULT '', after TEXT NOT NULL DEFAULT '',
   enabled_by INTEGER NOT NULL, created_at TEXT NOT NULL,
@@ -250,16 +254,18 @@ func ensureGardenAutoLog(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='garden_auto_log'`).Scan(&ddl); err != nil {
 		return err
 	}
-	if strings.Contains(ddl, "'correction'") {
+	if strings.Contains(ddl, "'closed'") {
 		return nil
 	}
 	cols := `id, org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at, undone_at, undone_by`
-	var hasUndo int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('garden_auto_log') WHERE name='undo'`).Scan(&hasUndo); err != nil {
-		return err
-	}
-	if hasUndo > 0 {
-		cols += `, undo`
+	for _, col := range []string{"undo", "backlog"} {
+		var has int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('garden_auto_log') WHERE name=?`, col).Scan(&has); err != nil {
+			return err
+		}
+		if has > 0 {
+			cols += `, ` + col
+		}
 	}
 	for _, stmt := range []string{
 		`CREATE TABLE garden_auto_log_new` + gardenAutoLogCols,
@@ -925,10 +931,14 @@ func (s *Store) RecordGardenAuto(in GardenAuto) (int64, error) {
 	if s.writer != nil {
 		return queueValue(s, []any{in}, func(d *Store, p []any) (int64, error) { return d.RecordGardenAuto(p[0].(GardenAuto)) })
 	}
+	return recordGardenAutoTx(s.db, in)
+}
+
+func recordGardenAutoTx(q txExec, in GardenAuto) (int64, error) {
 	if !slices.Contains(GardenRules, in.Rule) || in.NoteID <= 0 || in.EnabledBy <= 0 {
 		return 0, ErrGardenSettings
 	}
-	res, err := s.db.Exec(`INSERT INTO garden_auto_log(org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at, undo, backlog)
+	res, err := q.Exec(`INSERT INTO garden_auto_log(org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at, undo, backlog)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, in.OrgID, in.Rule, in.NoteID, in.Project, in.TargetKind, in.TargetID, in.Before, in.After, in.EnabledBy, now(), in.Undo, boolInt(in.Backlog))
 	if err != nil {
 		return 0, err
@@ -1035,13 +1045,14 @@ func (s *Store) GardenReadAt(note Knowledge) string {
 }
 
 // GardenAutoCountSince counts what the rules applied in a project since a time,
-// taken back or not. What an owner applied with "Apply now" does not count.
+// taken back or not. What an owner applied with "Apply now" does not count, nor
+// does an outdated proposal the rules closed.
 func (s *Store) GardenAutoCountSince(project string, since time.Time) (int, error) {
 	if s.reader != nil {
 		return s.reader.GardenAutoCountSince(project, since)
 	}
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM garden_auto_log WHERE project=? AND created_at>=? AND backlog=0`, scopeNormalize(project), since.UTC().Format(time.RFC3339)).Scan(&n)
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM garden_auto_log WHERE project=? AND created_at>=? AND backlog=0 AND target_kind<>?`, scopeNormalize(project), since.UTC().Format(time.RFC3339), GardenAutoClosed).Scan(&n)
 	return n, err
 }
 
@@ -1209,6 +1220,10 @@ func leadingSHA(ref string) string {
 // proof is no synchronized commit. The rule acts on nothing else.
 var ErrNotVanished = errors.New("only a met criterion whose commit proof vanished gets a new, synchronized commit as proof")
 
+// ErrProofUnsynced is the ErrNotVanished that may pass: the old proof vanished,
+// but the new commit is not among the synchronized ones (yet).
+var ErrProofUnsynced = fmt.Errorf("the new proof is no synchronized commit: %w", ErrNotVanished)
+
 // ReplaceVanishedEvidence is the gardener's rule "missing proof, new proof"
 // (REQ-624): a criterion that is met and whose every commit proof is no longer
 // among the synchronized commits gets the proposed commit as an added proof.
@@ -1228,10 +1243,12 @@ func (s *Store) ReplaceVanishedEvidence(criterionID int64, project, ref, person 
 	defer tx.Rollback()
 	var requestID int64
 	var state, reqProject string
-	if err := tx.QueryRow(`SELECT c.request_id, c.state, r.project FROM request_criteria c JOIN requests r ON r.id=c.request_id WHERE c.id=?`, criterionID).Scan(&requestID, &state, &reqProject); err != nil {
+	if err := tx.QueryRow(`SELECT c.request_id, c.state, r.project FROM request_criteria c JOIN requests r ON r.id=c.request_id WHERE c.id=?`, criterionID).Scan(&requestID, &state, &reqProject); errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotVanished
+	} else if err != nil {
+		return 0, err
 	}
-	if state != "met" || reqProject != project || !commitKnownTx(tx, project, leadingSHA(ref)) {
+	if state != "met" || reqProject != project {
 		return 0, ErrNotVanished
 	}
 	rows, err := tx.Query(`SELECT kind, ref FROM request_evidence WHERE criterion_id=?`, criterionID)
@@ -1242,7 +1259,11 @@ func (s *Store) ReplaceVanishedEvidence(criterionID int64, project, ref, person 
 	vanished := true
 	for rows.Next() {
 		var kind, r string
-		if rows.Scan(&kind, &r) != nil || kind != "commit" {
+		if err := rows.Scan(&kind, &r); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if kind != "commit" {
 			continue
 		}
 		commits++
@@ -1251,8 +1272,14 @@ func (s *Store) ReplaceVanishedEvidence(criterionID int64, project, ref, person 
 		}
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
 	if commits == 0 || !vanished {
 		return 0, ErrNotVanished
+	}
+	if !commitKnownTx(tx, project, leadingSHA(ref)) {
+		return 0, ErrProofUnsynced
 	}
 	ts := now()
 	res, err := tx.Exec(`INSERT INTO request_evidence(request_id,criterion_id,kind,ref,person,created_at) VALUES(?,?,?,?,?,?)`, requestID, criterionID, "commit", ref, person, ts)

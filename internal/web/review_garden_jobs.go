@@ -244,8 +244,7 @@ func (a *app) planCriterion(pa *store.ProjectAccess, note store.Knowledge) (crit
 
 // gardenerNote says whether a note is the gardener's: harness and reference are
 // only a claim, so the account that wrote it has to be the one the server names
-// as the gardener's, and nobody may have changed it since (a note is archived
-// before every change, so a note with a history was edited).
+// as the gardener's, and nobody may have changed what it says since.
 func (a *app) gardenerNote(note store.Knowledge) error {
 	return a.vouch(note, func() bool { return true })
 }
@@ -254,6 +253,8 @@ func (a *app) gardenerNote(note store.Knowledge) error {
 // with the proof the note holds. The call is that of request_record_progress
 // criterion_met; the evidence says whose proposal it was and who confirmed it.
 func (a *app) reviewCriterion(w http.ResponseWriter, r *http.Request) {
+	a.autoApply.Lock()
+	defer a.autoApply.Unlock()
 	note, ok := a.lookupKnowledge(w, r, store.ActRead)
 	if !ok {
 		return
@@ -408,6 +409,8 @@ func (a *app) planDescribe(pa *store.ProjectAccess, note store.Knowledge) (descr
 // is that of context_describe_file (PutGhostFile); the ghost carries the mark
 // that says it was proposed by the gardener and confirmed by this person.
 func (a *app) reviewDescribe(w http.ResponseWriter, r *http.Request) {
+	a.autoApply.Lock()
+	defer a.autoApply.Unlock()
 	note, ok := a.lookupKnowledge(w, r, store.ActRead)
 	if !ok {
 		return

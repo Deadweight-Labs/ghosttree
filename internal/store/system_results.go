@@ -100,11 +100,14 @@ func recordSystemResultsTx(tx *sql.Tx, runID int64, project, since, column, valu
 	rows.Close()
 	ts := now()
 	for _, f := range list {
-		state, ref := ResultProposed, knowledgeRef(f.id)
+		state, ref, reason, by := ResultProposed, knowledgeRef(f.id), "", int64(0)
 		switch {
 		case f.status != "active" && f.status != "stale":
 			// Ended before the run was recorded (archived, deprecated, superseded).
 			state = ResultRejected
+			if tx.QueryRow(`SELECT enabled_by FROM garden_auto_log WHERE note_id=? AND target_kind=? AND undone_at=''`, f.id, GardenAutoClosed).Scan(&by) == nil {
+				reason = ApplyOutdated
+			}
 		case f.status == "active" && f.confid != "quarantined" && f.confid != "staged":
 			// Approved already (by a rule, or by a person before the run ended).
 			state = ResultAuto
@@ -115,8 +118,8 @@ func recordSystemResultsTx(tx *sql.Tx, runID int64, project, since, column, valu
 				state = ResultUndone
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO workflow_run_results(run_id,project,kind,state,ref,note_id,created_at,owner) VALUES(?,?,?,?,?,?,?,?)`,
-			runID, project, systemResultKind(f.ref), state, ref, f.id, ts, privateSessionOwnerTx(tx, f.ref)); err != nil {
+		if _, err := tx.Exec(`INSERT INTO workflow_run_results(run_id,project,kind,state,reason,ref,note_id,decided_by,created_at,owner) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			runID, project, systemResultKind(f.ref), state, reason, ref, f.id, by, ts, privateSessionOwnerTx(tx, f.ref)); err != nil {
 			return 0, err
 		}
 	}

@@ -116,7 +116,7 @@ func TestTheRuleAllAppliesEveryKindOfProposalAndEachCanBeUndone(t *testing.T) {
 	// All of them are older than the switch.
 	g := switchGardener(t, st, store.GardenRuleAll)
 	a := New(st).(*appHandler).app
-	if applied, failed := a.applyGardenRules(g, false); applied != len(checks) || failed != 1 {
+	if applied, _, failed := a.applyGardenRules(g, false); applied != len(checks) || failed != 1 {
 		for _, c := range checks {
 			if r := st.ApplyFailure(c.note); r != "" {
 				t.Logf("%s: %s", mustKnowledge(t, st, c.note).Title, r)
@@ -168,8 +168,8 @@ func TestTheRuleAllAppliesEveryKindOfProposalAndEachCanBeUndone(t *testing.T) {
 }
 
 // The checks of the click hold for the rule: what is not the gardener's own
-// word, what is settled and what is held back stays open with its reason. An
-// entry a person verified is not marked stale.
+// word and what is held back stays open with its reason, what is settled is closed.
+// An entry a person verified is not marked stale.
 func TestTheRuleAllLeavesWhatAClickWouldRefuseAndSaysWhy(t *testing.T) {
 	e, _ := gardenActEnv(t)
 	st := e.St
@@ -199,13 +199,18 @@ func TestTheRuleAllLeavesWhatAClickWouldRefuseAndSaysWhy(t *testing.T) {
 
 	g := switchGardener(t, st, store.GardenRuleAll)
 	a := New(st).(*appHandler).app
-	if applied, failed := a.applyGardenRules(g, false); applied != 0 || failed != 5 {
-		t.Fatalf("applied %d, failed %d", applied, failed)
+	if applied, closed, failed := a.applyGardenRules(g, false); applied != 0 || closed != 1 || failed != 4 {
+		t.Fatalf("applied %d, closed %d, failed %d", applied, closed, failed)
 	}
 	for note, want := range map[int64]string{edited: store.ApplyUnvouched, forged: store.ApplyUnvouched, gone: store.ApplyOutdated, private: store.ApplyPrivate, calledStale: store.ApplyVerified} {
 		k := mustKnowledge(t, st, note)
 		if got := st.ApplyFailure(note); got != want || k.Confidence != "staged" {
 			t.Errorf("%s: reason %q, want %q; %s", k.Title, got, want, k.Confidence)
+		}
+	}
+	for note, want := range map[int64]string{edited: "active", forged: "active", gone: "deprecated", private: "active", calledStale: "active"} {
+		if k := mustKnowledge(t, st, note); k.Status != want {
+			t.Errorf("%s: %s, want %s", k.Title, k.Status, want)
 		}
 	}
 	if k := mustKnowledge(t, st, verified); k.Status != "active" || k.Confidence != "verified" {
@@ -215,7 +220,7 @@ func TestTheRuleAllLeavesWhatAClickWouldRefuseAndSaysWhy(t *testing.T) {
 		t.Errorf("a held entry was touched: %+v", k)
 	}
 	_, tab := fetchPage(t, e.Lead, e.Base+"/ui/alpha/gardener")
-	mustContain(t, "tab", tab, "Not applied automatically: the target is settled or gone")
+	mustContain(t, "tab", tab, "Not applied automatically: a person verified the entry", "Closed automatically", "the target is settled or gone")
 }
 
 // An undo is refused once somebody changed what the rule left.
@@ -296,7 +301,7 @@ func TestTheOwnerAppliesTheBacklogFromTheSettings(t *testing.T) {
 		t.Fatalf("owner: %d", r.StatusCode)
 	}
 	_, page := fetchPage(t, e.Owner, e.Base+r.Header.Get("Location"))
-	mustContain(t, "settings", page, "2 applied, 0 could not be applied")
+	mustContain(t, "settings", page, "2 applied, 0 closed as outdated, 0 could not be applied")
 	if got, _ := st.WorkflowResultByID(proposal); got.State != store.ResultAuto {
 		t.Errorf("workflow proposal: %+v", got)
 	}
@@ -385,7 +390,7 @@ func TestAnUndoneChangeIsNotAppliedAgainFromANewProposal(t *testing.T) {
 	// "alt" was only called outdated: a correction of it is another change.
 	second := propose()
 	fresh := gardenVerdictNote(t, st, other, garden.Stale)
-	if applied, failed := a.applyGardenRules(g, false); applied != 1 || failed != len(second) {
+	if applied, _, failed := a.applyGardenRules(g, false); applied != 1 || failed != len(second) {
 		t.Fatalf("applied %d, failed %d", applied, failed)
 	}
 	for _, n := range second {
@@ -401,7 +406,7 @@ func TestAnUndoneChangeIsNotAppliedAgainFromANewProposal(t *testing.T) {
 	}
 	// The narrow rule says so as well, and asking for the backlog changes nothing.
 	third := gardenCoverNote(t, st, shellProject, pitfall, cover)
-	if applied, _ := a.applyGardenRules(switchGardener(t, st, store.GardenRuleTest), true); applied != 0 || st.ApplyFailure(third) != store.ApplyUndone {
+	if applied, _, _ := a.applyGardenRules(switchGardener(t, st, store.GardenRuleTest), true); applied != 0 || st.ApplyFailure(third) != store.ApplyUndone {
 		t.Errorf("narrow rule: applied %d, reason %q", applied, st.ApplyFailure(third))
 	}
 }
@@ -434,7 +439,7 @@ func TestTheRuleAllLeavesVerifiedAndLaterChangedEntries(t *testing.T) {
 	fine := gardenDuplicateNote(t, st, shellProject, merged, entry("bleibt", "verified"))
 
 	a := New(st).(*appHandler).app
-	if applied, failed := a.applyGardenRules(switchGardener(t, st, store.GardenRuleAll), false); applied != 1 || failed != len(want) {
+	if applied, _, failed := a.applyGardenRules(switchGardener(t, st, store.GardenRuleAll), false); applied != 1 || failed != len(want) {
 		t.Fatalf("applied %d, failed %d", applied, failed)
 	}
 	for note, reason := range want {
@@ -483,7 +488,7 @@ func TestACorrectionAppliesOnlyAWholeText(t *testing.T) {
 	}
 	note := gardenVerdictNote(t, st, id, garden.Correction) // proposes one sentence
 	a := New(st).(*appHandler).app
-	if applied, _ := a.applyGardenRules(switchGardener(t, st, store.GardenRuleAll), false); applied != 0 || st.ApplyFailure(note) != store.ApplyNeedsPerson {
+	if applied, _, _ := a.applyGardenRules(switchGardener(t, st, store.GardenRuleAll), false); applied != 0 || st.ApplyFailure(note) != store.ApplyNeedsPerson {
 		t.Fatalf("applied %d, reason %q", applied, st.ApplyFailure(note))
 	}
 	if k := mustKnowledge(t, st, id); k.Body != long {
@@ -540,7 +545,7 @@ func TestTheRulesStopAtTheCapOfTheDay(t *testing.T) {
 	a := New(st).(*appHandler).app
 	// An owner's own pass first: it takes all three and leaves the day free.
 	sketchNotes(t, st, 3)
-	if applied, _ := a.applyGardenRules(g, true); applied != 3 {
+	if applied, _, _ := a.applyGardenRules(g, true); applied != 3 {
 		t.Fatalf("backlog: applied %d", applied)
 	}
 	notes := sketchNotes(t, st, 3)
@@ -673,7 +678,7 @@ func TestAnEditDuringTheRunIsNotOverwritten(t *testing.T) {
 		}
 	}
 	a := New(st).(*appHandler).app
-	if applied, _ := a.applyGardenRules(g, false); applied != 1 {
+	if applied, _, _ := a.applyGardenRules(g, false); applied != 1 {
 		t.Fatalf("applied %d", applied)
 	}
 	for note, reason := range want {

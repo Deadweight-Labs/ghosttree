@@ -1,6 +1,7 @@
 package web
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,7 +72,7 @@ var applyFailureKeys = map[string]string{
 	store.ApplyNoRight: "wf.apply.why.no_right", store.ApplyPrivate: "wf.apply.why.private", store.ApplyAuthorGone: "wf.apply.why.author_gone",
 	store.ApplyPurged: "wf.apply.why.purged", store.ApplyLocked: "wf.apply.why.locked", store.ApplyFailed: "wf.apply.why.failed",
 	store.ApplyVerified: "wf.apply.why.verified", store.ApplyNeedsPerson: "wf.apply.why.needs_person", store.ApplyUndone: "wf.apply.why.undone",
-	store.ApplyWaiting: "wf.apply.why.waiting", store.ApplyDailyCap: "wf.apply.why.daily_cap",
+	store.ApplyWaiting: "wf.apply.why.waiting", store.ApplyDailyCap: "wf.apply.why.daily_cap", store.ApplyUnsynced: "wf.apply.why.unsynced",
 }
 
 func gardenFailure(err error) string {
@@ -82,7 +83,7 @@ func gardenFailure(err error) string {
 		return store.ApplyVerified
 	case errors.Is(err, errTargetChanged), errors.Is(err, store.ErrNotCurrent):
 		return store.ApplyChanged
-	case errors.Is(err, errNeedsPerson):
+	case errors.Is(err, errNeedsPerson), errors.Is(err, errKeepUnconfirmed):
 		return store.ApplyNeedsPerson
 	case errors.Is(err, errTakenBack):
 		return store.ApplyUndone
@@ -90,6 +91,8 @@ func gardenFailure(err error) string {
 		return store.ApplyWaiting
 	case errors.Is(err, errNotGardens):
 		return store.ApplyUnvouched
+	case errors.Is(err, store.ErrProofUnsynced):
+		return store.ApplyUnsynced
 	case errors.Is(err, errNothingToDo):
 		return store.ApplyOutdated
 	case errors.Is(err, store.ErrAccessForbidden), errors.Is(err, store.ErrAccessNotFound):
@@ -101,7 +104,7 @@ func gardenFailure(err error) string {
 // applyGardenAuto approves, for one namespace, the open proposals of the
 // gardener that a switched-on rule covers, and returns how many.
 func (a *app) applyGardenAuto(g store.GardenSettings) int {
-	applied, _ := a.applyGardenRules(g, false)
+	applied, _, _ := a.applyGardenRules(g, false)
 	return applied
 }
 
@@ -111,20 +114,22 @@ func (a *app) applyGardenAuto(g store.GardenSettings) int {
 // rules take only proposals filed after the rules were last set, unless an owner
 // asks for the backlog; GardenRuleAll takes every open one. By themselves the
 // rules apply at most g.AutoPerDay proposals per repository in 24 hours; the
-// backlog an owner asks for neither has nor uses up that cap.
-func (a *app) applyGardenRules(g store.GardenSettings, backlog bool) (applied, failed int) {
+// backlog an owner asks for neither has nor uses up that cap. A proposal whose
+// target is settled or gone is closed (REQ-918); any other that cannot be applied
+// stays open and counts as failed.
+func (a *app) applyGardenRules(g store.GardenSettings, backlog bool) (applied, closed, failed int) {
 	// The rules act only on repositories an owner picked by name; "all
 	// repositories" approves nothing on its own.
 	if !g.Enabled || len(g.Rules) == 0 || g.UpdatedBy <= 0 || len(g.Repos) == 0 {
-		return 0, 0
+		return 0, 0, 0
 	}
 	enabler := "person:" + strconv.FormatInt(g.UpdatedBy, 10)
 	if !store.OrgRoleHas(a.store.OrgRole(g.OrgID, enabler), store.RightOrgAI) {
-		return 0, 0
+		return 0, 0, 0
 	}
 	acct, err := a.store.AccountByPrincipalID(enabler)
 	if err != nil {
-		return 0, 0
+		return 0, 0, 0
 	}
 	a.autoApply.Lock()
 	defer a.autoApply.Unlock()
@@ -173,15 +178,47 @@ func (a *app) applyGardenRules(g store.GardenSettings, backlog bool) (applied, f
 				err = a.logGardenAuto(e, g, note, by, enabler)
 			}
 			if err != nil {
-				failed++
-				_ = a.store.RecordApplyFailure(note.ID, note.Scope.Project, gardenFailure(err))
+				reason := gardenFailure(err)
+				_ = a.store.RecordApplyFailure(note.ID, note.Scope.Project, reason)
+				if reason == store.ApplyOutdated && a.closeOutdated(pa, g, note, by, backlog) == nil {
+					closed++
+				} else {
+					failed++
+				}
 				continue
 			}
 			applied, used = applied+1, used+1
 			_ = a.store.ClearApplyFailure(note.ID)
 		}
 	}
-	return applied, failed
+	return applied, closed, failed
+}
+
+// closeOutdated closes a note whose target is settled or gone, with the right and
+// the effect of a person's no on the review page, and logs it in the same step: the
+// log is the way back and keeps the rules from closing again what a person reopened.
+func (a *app) closeOutdated(pa *store.ProjectAccess, g store.GardenSettings, note store.Knowledge, by string, backlog bool) error {
+	plan := planDecision(pa, note, "reject", by, "")
+	if err := pa.CheckKnowledge(note, plan.act); err != nil {
+		return err
+	}
+	return a.store.CloseOutdatedProposal(note.ID, g.UpdatedBy, by, &store.GardenAuto{OrgID: g.OrgID, Rule: store.GardenRuleAll, NoteID: note.ID, Project: note.Scope.Project,
+		TargetKind: store.GardenAutoClosed, TargetID: knref.Format(note.ID), After: store.ApplyOutdated, EnabledBy: g.UpdatedBy, Backlog: backlog})
+}
+
+// reopenClosed opens a proposal again that was closed as outdated, before a person
+// restores its note; any other note passes unchanged.
+func (a *app) reopenClosed(r *http.Request, note store.Knowledge) error {
+	if e, ok := a.store.SystemResultAuto(store.WorkflowResult{NoteID: note.ID}); ok {
+		if e.TargetKind != store.GardenAutoClosed || e.UndoneAt != "" {
+			return nil
+		}
+		return a.takeBackGardenAuto(e.ID, browserPrincipal(r).ID)
+	}
+	if _, err := a.store.ClosedResultOfNote(note.ID); err != nil {
+		return nil
+	}
+	return a.store.ReopenOutdatedProposal(note.ID, a.accountNumber(r), personOf(r))
 }
 
 // logGardenAuto logs an applied proposal and closes its note. Without a log
@@ -356,7 +393,10 @@ func (a *app) approveAny(pa *store.ProjectAccess, note store.Knowledge, by strin
 	if err := pa.CheckKnowledge(note, plan.act); err != nil {
 		return none, err
 	}
-	if plan.conflict || plan.act != store.ActVerify {
+	if plan.act != store.ActVerify {
+		return none, errPrivateTarget // held back: its owner releases it
+	}
+	if plan.conflict {
 		return none, errNothingToDo
 	}
 	return store.GardenAuto{TargetKind: autoNote, TargetID: knref.Format(note.ID), After: ellipsize(gardenReason(note.Body), 200)}, nil
@@ -375,8 +415,11 @@ func (a *app) gardenTargets(note store.Knowledge) ([]store.Knowledge, error) {
 	var out []store.Knowledge
 	for _, id := range ids {
 		k, err := a.store.KnowledgeByID(id)
-		if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errNothingToDo
+		}
+		if err != nil {
+			return nil, err
 		}
 		if k.Scope.Project != note.Scope.Project {
 			return nil, errNotGardens
@@ -409,10 +452,12 @@ const gardenCheckRef = "gardener:check-knowledge:"
 
 // judgedEntry holds the entry a note judged to what every rule needs: it is in
 // force, no person verified it, nobody changed it after the note was written, no
-// person took the same change back before, and the owner may edit it.
+// person took the same change back before, and the owner may edit it. A stale
+// entry settles only a note that calls it outdated; what else is said about it is
+// a person's to judge.
 func (a *app) judgedEntry(pa *store.ProjectAccess, note, k store.Knowledge, kind string) error {
 	switch {
-	case k.Status != "active":
+	case !currentEntry(k), k.Status == "stale" && kind == autoStale:
 		return errNothingToDo
 	case k.Confidence == "verified":
 		return errVerified
@@ -423,6 +468,9 @@ func (a *app) judgedEntry(pa *store.ProjectAccess, note, k store.Knowledge, kind
 	}
 	if a.changedSince(k, note) {
 		return errTargetChanged
+	}
+	if k.Status == "stale" {
+		return errNeedsPerson
 	}
 	if err := pa.CheckKnowledge(note, store.ActVerify); err != nil {
 		return err
@@ -506,8 +554,11 @@ func (a *app) approveProof(pa *store.ProjectAccess, note store.Knowledge, by str
 	// the reference names, in the note's project, and the enabler may read and
 	// work on that request.
 	cref, err := a.store.RequestRef(store.RefCriterion, criterion)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return none, errNothingToDo
+	}
+	if err != nil {
+		return none, err
 	}
 	if cref.ID != reqID || cref.Project == "" || cref.Project != note.Scope.Project {
 		return none, errNotGardens
@@ -534,7 +585,7 @@ func (a *app) approveProof(pa *store.ProjectAccess, note store.Knowledge, by str
 	}
 	evidence := fmt.Sprintf("%s (Gärtner-Vorschlag %s, automatisch freigegeben, Regel von %s)", ref, knref.Format(note.ID), by)
 	evID, err := a.store.ReplaceVanishedEvidence(criterion, note.Scope.Project, evidence, by)
-	if errors.Is(err, store.ErrNotVanished) {
+	if errors.Is(err, store.ErrNotVanished) && !errors.Is(err, store.ErrProofUnsynced) {
 		return none, errNothingToDo
 	}
 	if err != nil {
@@ -606,6 +657,14 @@ func (a *app) approveMerge(pa *store.ProjectAccess, plan mergePlan, by string) (
 // result of the run it belongs to. Callers check the right first (the gardener's
 // tab and the run page of the tab Workflows) and hold a.autoApply.
 func (a *app) undoGardenAuto(e store.GardenAuto, actor string) error {
+	if e.TargetKind == store.GardenAutoClosed {
+		// Nothing was applied: the proposal is open again, for a person.
+		by, ok := store.AccountNumericID(actor)
+		if !ok {
+			return store.ErrAccessForbidden
+		}
+		return a.store.ReopenOutdatedProposal(e.NoteID, by, a.actorName(actor))
+	}
 	if err := a.revertGardenAuto(e, actor); err != nil {
 		return err
 	}
@@ -732,7 +791,7 @@ func (a *app) orgApplyOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g, _ := a.store.GardenSettingsFor(o.ID)
-	applied, failed := a.applyGardenRules(g, true)
+	applied, closed, failed := a.applyGardenRules(g, true)
 	projects, err := a.store.ListProjects(me, o.ID)
 	if err != nil {
 		a.orgFailure(w, r, err)
@@ -746,7 +805,7 @@ func (a *app) orgApplyOpen(w http.ResponseWriter, r *http.Request) {
 			a.orgFailure(w, r, err)
 			return
 		}
-		applied, failed = applied+rep.Applied, failed+rep.Failed
+		applied, closed, failed = applied+rep.Applied, closed+rep.Closed, failed+rep.Failed
 	}
-	a.orgDone(w, r, o.Slug, "applied", doneNote{Text: a.langFor(r).msg("wf.apply.done", applied, failed)})
+	a.orgDone(w, r, o.Slug, "applied", doneNote{Text: a.langFor(r).msg("wf.apply.done", applied, closed, failed)})
 }

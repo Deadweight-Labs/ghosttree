@@ -2,9 +2,9 @@ package workflow
 
 import (
 	"context"
-	"database/sql"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -557,7 +557,7 @@ func validPackageClose(st *store.Store, project string, r Result) string {
 		if !openRequestIn(st, project, r.RequestID) {
 			return store.ResultBadTarget
 		}
-		if _, state, ok := st.CriterionIDOf(r.RequestID, r.Criterion); !ok || state != "open" {
+		if _, state, err := st.CriterionIDOf(r.RequestID, r.Criterion); err != nil || state != "open" {
 			return store.ResultBadTarget
 		}
 		if kind, _ := splitProof(r.Proof); kind == "" {
@@ -599,12 +599,15 @@ func validPainClose(st *store.Store, project string, r Result) string {
 	return ""
 }
 
+// errNoProof: the proposal names no proof that could be recorded.
+var errNoProof = errors.New("the proposal names no proof")
+
 // applyPainClose makes a proposal effective: the pain becomes mitigated, never
 // resolved, with the proof the block checked and the sentence on what remains.
 func (w writer) applyPainClose(r Result) (string, error) {
 	kind, ref := splitProof(r.Proof)
 	if kind == "" {
-		return "", sql.ErrNoRows
+		return "", errNoProof
 	}
 	if _, err := w.access().SetPainState(r.PainID, pain.Mitigated, r.Body, pain.Evidence{Kind: kind, Ref: ref},
 		painCloseNote(w.run.ID), pain.Actor{AccountID: w.account, Person: w.person}); err != nil {
@@ -621,10 +624,16 @@ func painCloseNote(runID int64) string {
 // applyCriterionMet makes a proposal effective: the criterion is met, with the
 // commit or file the block checked as its proof.
 func (w writer) applyCriterionMet(r Result) (string, error) {
-	id, state, ok := w.st.CriterionIDOf(r.RequestID, r.Criterion)
 	kind, ref := splitProof(r.Proof)
-	if !ok || state != "open" || kind == "" {
-		return "", sql.ErrNoRows
+	if kind == "" {
+		return "", errNoProof
+	}
+	id, state, err := w.st.CriterionIDOf(r.RequestID, r.Criterion)
+	if err != nil {
+		return "", err
+	}
+	if state != "open" {
+		return "", requestdomain.NewRuleError("criterion_terminal", "the criterion is "+state, "reopen it first", nil)
 	}
 	if err := w.st.SetCriterionState(id, "met", requestdomain.Evidence{Kind: kind, Ref: ref, Person: w.actor()}); err != nil {
 		return "", err

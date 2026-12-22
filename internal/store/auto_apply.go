@@ -35,7 +35,7 @@ func (s *Store) OpenGardenerNotes(project string) ([]Knowledge, error) {
 }
 
 // RecordApplyFailure notes why the proposal behind a staged entry could not be
-// applied; the latest reason stands. The proposal stays open.
+// applied; the latest reason stands. It changes nothing about the proposal.
 func (s *Store) RecordApplyFailure(noteID int64, project, reason string) error {
 	if s.writer != nil {
 		return queueWrite(s, []any{noteID, project, reason}, func(d *Store, p []any) error {

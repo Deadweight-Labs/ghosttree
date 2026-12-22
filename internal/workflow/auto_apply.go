@@ -65,12 +65,14 @@ func (w writer) applyDescription(r Result) (string, error) {
 }
 
 // SweepReport counts what ApplyOpenProposals did.
-type SweepReport struct{ Applied, Failed int }
+type SweepReport struct{ Applied, Closed, Failed int }
 
 // ApplyOpenProposals applies the open proposals of a project whose kind applies
 // by itself now, as an accepting click of the owner by would, but as automatic
 // results. Only proposals of workflow runs are touched, and none from a private
-// session. One that cannot be applied stays open with its reason.
+// session. One whose target is settled or gone is closed (REQ-918), unless a
+// person reopened it before; any other that cannot be applied stays open with
+// its reason.
 func ApplyOpenProposals(st *store.Store, project string, by int64) (SweepReport, error) {
 	var rep SweepReport
 	policy := st.WorkflowPolicyOfProject(project)
@@ -90,8 +92,20 @@ func ApplyOpenProposals(st *store.Store, project string, by int64) (SweepReport,
 			continue
 		}
 		if err := applyOpen(st, pa, res, note, by); err != nil {
-			rep.Failed++
-			if err := st.RecordApplyFailure(res.NoteID, project, applyFailure(err)); err != nil {
+			reason := applyFailure(st, res, err)
+			if err := st.RecordApplyFailure(res.NoteID, project, reason); err != nil {
+				return rep, err
+			}
+			if reason != store.ApplyOutdated || res.UndoneAt != "" || pa.CheckKnowledge(note, store.ActEdit) != nil {
+				rep.Failed++
+				continue
+			}
+			switch err := st.CloseOutdatedProposal(note.ID, by, note.SessionRef+" (automatic)", nil); {
+			case err == nil:
+				rep.Closed++
+			case errors.Is(err, store.ErrNotCurrent), errors.Is(err, store.ErrWorkflowResult):
+				rep.Failed++ // somebody decided it meanwhile
+			default:
 				return rep, err
 			}
 			continue
@@ -135,8 +149,60 @@ func applyOpen(st *store.Store, pa *store.ProjectAccess, res store.WorkflowResul
 	return st.UpdateKnowledgeBy(note.ID, patch, note.SessionRef+" (automatic)")
 }
 
+// settledCodes are the refusals that say the target of a proposal is closed. Any
+// other refusal is about the proposal itself (its text holds a secret, it is too
+// long) or passes (somebody else wrote at the same moment) and closes nothing.
+var settledCodes = []string{"request_terminal", "criterion_terminal", "idea_closed", "feature_retired"}
+
+// targetMissing says whether something the proposal is about no longer exists. It
+// asks the store and not the refusal: "not found" is also the answer to an account
+// that may not read the target, and to a read that failed.
+func targetMissing(st *store.Store, res store.WorkflowResult) (bool, error) {
+	var r Result
+	if err := json.Unmarshal([]byte(res.Payload), &r); err != nil {
+		return false, err
+	}
+	pkg := r.PackageID
+	if r.Kind != ResultFollowUp {
+		pkg = 0 // any other kind applies without its package
+	}
+	for _, t := range []struct {
+		kind string
+		id   int64
+	}{{"request", r.RequestID}, {"request", r.OtherID}, {"idea", r.IdeaID}, {"feature", r.FeatureID}, {"knowledge", r.KnowledgeID}, {"pain", r.PainID}, {"package", pkg}} {
+		if t.id <= 0 {
+			continue
+		}
+		if there, err := st.ObjectExists(t.kind, t.id); err != nil || !there {
+			return err == nil, err
+		}
+	}
+	if r.Kind != ResultCriterionMet {
+		return false, nil
+	}
+	_, _, err := st.CriterionIDOf(r.RequestID, r.Criterion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	return false, err
+}
+
+// notFound is the reason when an application found something missing: outdated
+// only when the target really is gone.
+func notFound(st *store.Store, res store.WorkflowResult, refused bool) string {
+	missing, err := targetMissing(st, res)
+	switch {
+	case err == nil && missing:
+		return store.ApplyOutdated
+	case err == nil && refused:
+		return store.ApplyNoRight
+	}
+	return store.ApplyFailed
+}
+
 // applyFailure is the code of the reason a proposal could not be applied.
-func applyFailure(err error) string {
+func applyFailure(st *store.Store, res store.WorkflowResult, err error) string {
+	code := requestdomain.Code(err)
 	switch {
 	case errors.Is(err, errChronicleLocked):
 		return store.ApplyLocked
@@ -148,8 +214,12 @@ func applyFailure(err error) string {
 		return store.ApplyChanged
 	case errors.Is(err, store.ErrAccessForbidden), errors.Is(err, store.ErrAccessNotFound):
 		return store.ApplyNoRight
-	case errors.Is(err, sql.ErrNoRows), requestdomain.Code(err) != "":
+	case slices.Contains(settledCodes, code):
 		return store.ApplyOutdated
+	case strings.HasSuffix(code, "_not_found"):
+		return notFound(st, res, true)
+	case errors.Is(err, sql.ErrNoRows):
+		return notFound(st, res, false)
 	}
 	return store.ApplyFailed
 }

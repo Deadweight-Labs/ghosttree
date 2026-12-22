@@ -25,7 +25,10 @@ import (
 //     pitfall: the pitfall gets its regression verdict (covered with the test, or
 //     not applicable), the same call and the same right as the regression tool.
 //
-// Both close the note as confirmed by the person. Nothing here is reachable
+// Both close the note as confirmed by the person, and like those of
+// review_garden_jobs.go they hold a.autoApply from reading the note to closing it:
+// a pass of the rules in between would find the target settled and close the note
+// as outdated. Nothing here is reachable
 // without a person: the gardener has no call for it, and the page offers the
 // button only to someone who may do what it does.
 //
@@ -57,6 +60,10 @@ const (
 // errNothingToDo: the note no longer asks for anything (the entries changed, or
 // somebody was quicker).
 var errNothingToDo = errors.New("nothing to change")
+
+// errKeepUnconfirmed: the newest entry of a duplicate is not approved yet. There
+// is nothing to merge until a person approves it, but the note is not out of date.
+var errKeepUnconfirmed = fmt.Errorf("the entry that stays is not approved: %w", errNothingToDo)
 
 // errNotGardens: the note is not what it says it is, and no action is taken on it.
 var errNotGardens = errors.New("the note does not come from the gardener")
@@ -126,9 +133,8 @@ func sameIDs(a, b []int64) bool {
 
 // gardenerVouches says whether a note is the gardener's: harness and reference
 // are only a claim, so the account that wrote it has to be the one the server
-// names as the gardener's, and nobody may have changed it since (a note is
-// archived before every change, so a note with a history was edited). A failure
-// to look is returned as it is.
+// names as the gardener's, and nobody may have changed what it says since. A
+// failure to look is returned as it is.
 func (a *app) gardenerVouches(note store.Knowledge, ids []int64) error {
 	return a.vouch(note, func() bool {
 		got, ok := titleIDs(note.Title)
@@ -149,7 +155,11 @@ func (a *app) vouch(note store.Knowledge, titleHolds func() bool) error {
 	if err != nil {
 		return err
 	}
-	if len(history) > 0 {
+	// Every change archives a version, also one of the status alone, such as
+	// closing and reopening the note. Only another wording is an edit.
+	if slices.ContainsFunc(history, func(v store.KnowledgeVersion) bool {
+		return v.Title != note.Title || v.Body != note.Body || v.Type != note.Type
+	}) {
 		return errNotGardens
 	}
 	return nil
@@ -295,7 +305,7 @@ func (a *app) planMerge(pa *store.ProjectAccess, note store.Knowledge) (mergePla
 		}
 	}
 	if p.keep.Confidence != "trusted" && p.keep.Confidence != "verified" {
-		return p, errNothingToDo
+		return p, errKeepUnconfirmed
 	}
 	for _, k := range entries {
 		if err := pa.CheckKnowledge(k, store.ActEdit); err != nil {
@@ -494,6 +504,8 @@ func (p mergePlan) replaced() []int64 {
 // von <person>". The right is that of superseding; the store call is that of
 // context_supersede.
 func (a *app) reviewMerge(w http.ResponseWriter, r *http.Request) {
+	a.autoApply.Lock()
+	defer a.autoApply.Unlock()
 	note, ok := a.lookupKnowledge(w, r, store.ActRead)
 	if !ok {
 		return
@@ -527,6 +539,8 @@ func (a *app) reviewMerge(w http.ResponseWriter, r *http.Request) {
 // covered by the test it names, or not applicable. The call and the right are
 // those of the regression tool.
 func (a *app) reviewCover(w http.ResponseWriter, r *http.Request) {
+	a.autoApply.Lock()
+	defer a.autoApply.Unlock()
 	note, ok := a.lookupKnowledge(w, r, store.ActRead)
 	if !ok {
 		return

@@ -17,6 +17,9 @@ Versioning, with pre-1.0 compatibility rules described in
   refused once somebody changed the object since.
 - Automatic approvals of the gardener end a proposal as trusted without a
   confirmer instead of verified, and undoing one archives its note.
+- An open proposal whose target is settled or gone is closed when the gardener's
+  rule "Everything" or "Apply now" finds it, instead of staying open. Its reason
+  stays visible, and it can be opened again.
 - A hint of a workflow that read a private session goes to the owner of the
   session alone.
 - Workflows read a session in turns: a typed message and everything until
