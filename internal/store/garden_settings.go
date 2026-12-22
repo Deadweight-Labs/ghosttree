@@ -931,10 +931,14 @@ func (s *Store) RecordGardenAuto(in GardenAuto) (int64, error) {
 	if s.writer != nil {
 		return queueValue(s, []any{in}, func(d *Store, p []any) (int64, error) { return d.RecordGardenAuto(p[0].(GardenAuto)) })
 	}
+	return recordGardenAutoTx(s.db, in)
+}
+
+func recordGardenAutoTx(q txExec, in GardenAuto) (int64, error) {
 	if !slices.Contains(GardenRules, in.Rule) || in.NoteID <= 0 || in.EnabledBy <= 0 {
 		return 0, ErrGardenSettings
 	}
-	res, err := s.db.Exec(`INSERT INTO garden_auto_log(org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at, undo, backlog)
+	res, err := q.Exec(`INSERT INTO garden_auto_log(org_id, rule, note_id, project, target_kind, target_id, before, after, enabled_by, created_at, undo, backlog)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, in.OrgID, in.Rule, in.NoteID, in.Project, in.TargetKind, in.TargetID, in.Before, in.After, in.EnabledBy, now(), in.Undo, boolInt(in.Backlog))
 	if err != nil {
 		return 0, err
@@ -1239,8 +1243,10 @@ func (s *Store) ReplaceVanishedEvidence(criterionID int64, project, ref, person 
 	defer tx.Rollback()
 	var requestID int64
 	var state, reqProject string
-	if err := tx.QueryRow(`SELECT c.request_id, c.state, r.project FROM request_criteria c JOIN requests r ON r.id=c.request_id WHERE c.id=?`, criterionID).Scan(&requestID, &state, &reqProject); err != nil {
+	if err := tx.QueryRow(`SELECT c.request_id, c.state, r.project FROM request_criteria c JOIN requests r ON r.id=c.request_id WHERE c.id=?`, criterionID).Scan(&requestID, &state, &reqProject); errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotVanished
+	} else if err != nil {
+		return 0, err
 	}
 	if state != "met" || reqProject != project {
 		return 0, ErrNotVanished
@@ -1253,7 +1259,11 @@ func (s *Store) ReplaceVanishedEvidence(criterionID int64, project, ref, person 
 	vanished := true
 	for rows.Next() {
 		var kind, r string
-		if rows.Scan(&kind, &r) != nil || kind != "commit" {
+		if err := rows.Scan(&kind, &r); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if kind != "commit" {
 			continue
 		}
 		commits++
@@ -1262,6 +1272,9 @@ func (s *Store) ReplaceVanishedEvidence(criterionID int64, project, ref, person 
 		}
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
 	if commits == 0 || !vanished {
 		return 0, ErrNotVanished
 	}

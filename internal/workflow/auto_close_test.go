@@ -1,6 +1,8 @@
 package workflow
 
 import (
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -73,13 +75,72 @@ func TestTheSweepClosesAnOutdatedProposalWhichCanBeReopened(t *testing.T) {
 }
 
 // Only a settled or missing target is "outdated". A refusal of the text, or one
-// that passes, closes nothing.
+// that passes, closes nothing. "Not found" counts only when the store has no such
+// target either: it is also the answer to an account that may not read it.
 func TestOnlyASettledTargetCountsAsOutdated(t *testing.T) {
+	w := newAutoWorld(t)
+	about := func(r Result) store.WorkflowResult {
+		payload, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store.WorkflowResult{Kind: r.Kind, Payload: string(payload)}
+	}
+	rule := func(code string) error {
+		return fmt.Errorf("apply: %w", requestdomain.NewRuleError(code, "no", "", nil))
+	}
+	there := about(Result{Kind: ResultComment, IdeaID: w.idea})
 	for code, want := range map[string]string{"request_terminal": store.ApplyOutdated, "criterion_terminal": store.ApplyOutdated, "idea_closed": store.ApplyOutdated,
-		"feature_retired": store.ApplyOutdated, "feature_not_found": store.ApplyOutdated,
+		"feature_retired": store.ApplyOutdated, "comment_target_not_found": store.ApplyNoRight, "idea_not_found": store.ApplyNoRight,
 		"secret_detected": store.ApplyFailed, "text_changed": store.ApplyFailed, "comment_too_long": store.ApplyFailed, "evidence_invalid": store.ApplyFailed} {
-		if got := applyFailure(fmt.Errorf("apply: %w", requestdomain.NewRuleError(code, "no", "", nil))); got != want {
+		if got := applyFailure(w.st, there, rule(code)); got != want {
 			t.Errorf("%s: %q, want %q", code, got, want)
 		}
+	}
+	const gone = 999
+	for name, r := range map[string]Result{
+		"request": {Kind: ResultCriterion, RequestID: gone}, "other request": {Kind: ResultRelation, RequestID: w.req, OtherID: gone},
+		"idea": {Kind: ResultRequirement, IdeaID: gone}, "feature": {Kind: ResultRelation, IdeaID: w.idea, FeatureID: gone},
+		"pain": {Kind: ResultPainClose, PainID: gone}, "knowledge": {Kind: ResultKnowledgeRetire, KnowledgeID: gone},
+		"package": {Kind: ResultFollowUp, PackageID: gone}, "criterion": {Kind: ResultCriterionMet, RequestID: w.req, Criterion: gone},
+	} {
+		for _, err := range []error{rule("x_not_found"), sql.ErrNoRows} {
+			if got := applyFailure(w.st, about(r), err); got != store.ApplyOutdated {
+				t.Errorf("%s gone, %v: %q", name, err, got)
+			}
+		}
+	}
+	met := about(Result{Kind: ResultCriterionMet, RequestID: w.req, Criterion: w.criterion().Number, PackageID: gone})
+	if got := applyFailure(w.st, met, sql.ErrNoRows); got != store.ApplyFailed {
+		t.Errorf("nothing it is about is gone: %q", got)
+	}
+	// A check that fails is no proof that the target is gone.
+	if _, err := w.st.DB().Exec(`ALTER TABLE ideas RENAME TO ideas_away`); err != nil {
+		t.Fatal(err)
+	}
+	if got := applyFailure(w.st, there, rule("comment_target_not_found")); got != store.ApplyFailed {
+		t.Errorf("unreadable: %q", got)
+	}
+}
+
+// A target the account of the run may not read is there all the same: the
+// proposal stays open for somebody who may.
+func TestTheSweepKeepsAProposalWhoseTargetTheAccountCannotRead(t *testing.T) {
+	for _, kind := range []string{ResultRequirement, ResultComment} {
+		t.Run(kind, func(t *testing.T) {
+			w := newAutoWorld(t)
+			w.st.SetAccessMode(store.AccessMode{Enforce: true})
+			res := w.run(autoCases(w)[kind].r)[0]
+			if _, err := w.st.DB().Exec(`INSERT INTO held_entries(kind, entry_id, project, author_id, held_at) VALUES('idea',?,?,2,'2026-12-22T00:00:00Z')`, w.idea, project); err != nil {
+				t.Fatal(err)
+			}
+			w.policy(kind)
+			if rep, err := ApplyOpenProposals(w.st, project, 1); err != nil || rep != (SweepReport{Failed: 1}) {
+				t.Fatalf("sweep: %+v %v", rep, err)
+			}
+			if r, _ := w.st.WorkflowResultByID(res.ID); r.State != store.ResultProposed || w.st.ApplyFailure(res.NoteID) != store.ApplyNoRight {
+				t.Fatalf("%+v, reason %q", r, w.st.ApplyFailure(res.NoteID))
+			}
+		})
 	}
 }

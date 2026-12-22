@@ -26,7 +26,8 @@ import (
 var files embed.FS
 
 type app struct {
-	// autoApply lets one pass of the automatic approvals run at a time.
+	// autoApply lets one pass of the automatic approvals run at a time, and none
+	// while a person acts on a proposal of the gardener.
 	autoApply      sync.Mutex
 	store          *store.Store
 	sessions       *sessions

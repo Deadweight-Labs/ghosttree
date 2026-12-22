@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+	"time"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/garden"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 	"github.com/Deadweight-Labs/ghosttree/internal/workflow"
@@ -192,5 +194,134 @@ func TestRestoringAClosedNoteOfTheGardenerMarksTheLog(t *testing.T) {
 	}
 	if l := autoLogOf(t, st)[note]; l.UndoneAt == "" || l.UndoneBy != 1 || mustKnowledge(t, st, note).Status != "active" {
 		t.Fatalf("log: %+v", l)
+	}
+}
+
+// gardenAction is a note of the gardener with an action of its own, how its target
+// is settled and opened again, and whether the action took effect.
+type gardenAction struct {
+	note         int64
+	path         string
+	settle, open func()
+	done         func() bool
+}
+
+func gardenActions(t *testing.T, e shellEnv) map[string]gardenAction {
+	t.Helper()
+	st := e.St
+	exec := func(stmt string, args ...any) func() {
+		return func() {
+			t.Helper()
+			if _, err := st.DB().Exec(stmt, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	older, newest := gardenEntry(t, st, shellProject, "note", "eins", "trusted"), gardenEntry(t, st, shellProject, "note", "zwei", "trusted")
+	pitfall := gardenEntry(t, st, shellProject, "pitfall", "Falle", "trusted")
+	j := newJobRequest(t, e, shellProject)
+	g := ghostPath()
+	seedGhost(t, st, shellProject, g.Path, ghostOld)
+	described := func() string { f, _ := st.GhostFileByPath(shellProject, g.Path); return f.Description }
+	return map[string]gardenAction{
+		"merge": {gardenDuplicateNote(t, st, shellProject, older, newest), "merge",
+			exec(`UPDATE knowledge SET status='deprecated' WHERE id=?`, older), exec(`UPDATE knowledge SET status='active' WHERE id=?`, older),
+			func() bool { return mustKnowledge(t, st, older).Status == "superseded" }},
+		"cover": {gardenCoverNote(t, st, shellProject, pitfall, garden.Cover{Kind: garden.CoverUntestable, Reason: "Nur am Gerät."}), "cover",
+			exec(`UPDATE knowledge SET regression_state='uncovered' WHERE id=?`, pitfall), exec(`UPDATE knowledge SET regression_state='' WHERE id=?`, pitfall),
+			func() bool { return mustKnowledge(t, st, pitfall).RegressionState == "not_applicable" }},
+		"criterion": {criterionNote(t, e, shellProject, j.proof(), nil), "criterion",
+			exec(`UPDATE requests SET state='dropped' WHERE id=?`, j.req), exec(`UPDATE requests SET state='open' WHERE id=?`, j.req),
+			func() bool { return criterionOf(t, st, j, 0).State == "met" }},
+		"describe": {describeNote(t, e, shellProject, g, ghostNew, nil), "describe",
+			exec(`UPDATE ghost_files SET description='Von Hand geschrieben.' WHERE path=?`, g.Path), exec(`UPDATE ghost_files SET description=? WHERE path=?`, ghostOld, g.Path),
+			func() bool { return described() == ghostNew }},
+	}
+}
+
+// Closing and reopening archive a version of the note, but its text is still the
+// gardener's: a person can accept it, whichever way it was reopened.
+func TestAReopenedNoteCanStillBeAccepted(t *testing.T) {
+	e, _ := gardenActEnv(t)
+	st := e.St
+	actions := gardenActions(t, e)
+	for _, c := range actions {
+		c.settle()
+	}
+	a := New(st).(*appHandler).app
+	if applied, closed, failed := a.applyGardenRules(switchGardener(t, st, store.GardenRuleAll), false); applied != 0 || closed != len(actions) || failed != 0 {
+		t.Fatalf("applied %d, closed %d, failed %d", applied, closed, failed)
+	}
+	for name, c := range actions {
+		c.open()
+		if name == "merge" {
+			if r := postForm(t, e, e.Owner, "/ui/review/"+idStr(c.note)+"/restore", url.Values{"next": {"review"}}); r.StatusCode != http.StatusSeeOther {
+				t.Fatalf("restore: %d", r.StatusCode)
+			}
+		} else if err := a.takeBackGardenAuto(autoLogOf(t, st)[c.note].ID, "person:1"); err != nil {
+			t.Fatal(err)
+		}
+		if offered, _ := offers(t, e, c.note, c.path); !offered {
+			t.Errorf("%s: the reopened note offers no action", name)
+		}
+		if code := postGardenAction(t, e, e.Lead, "/ui/review/"+idStr(c.note)+"/"+c.path); code != http.StatusSeeOther || !c.done() || mustKnowledge(t, st, c.note).Confidence != "verified" {
+			t.Errorf("%s: %d, done %v", name, code, c.done())
+		}
+	}
+}
+
+// A person's action and a pass of the rules take turns: a pass between the effect
+// and the confirmation would find the target settled and close the note.
+func TestAPersonsActionWaitsForThePassOfTheRules(t *testing.T) {
+	e, _ := gardenActEnv(t)
+	a := e.Srv.Config.Handler.(*appHandler).app
+	for name, c := range gardenActions(t, e) {
+		token := renderedCSRFToken(t, e.Lead, e.Base+"/ui/review")
+		a.autoApply.Lock()
+		code := make(chan int, 1)
+		go func() {
+			resp := sameOriginPostForm(t, e.Lead, e.Base+"/ui/review/"+idStr(c.note)+"/"+c.path, url.Values{"csrf_token": {token}})
+			resp.Body.Close()
+			code <- resp.StatusCode
+		}()
+		early := false
+		select {
+		case <-code:
+			early = true
+		case <-time.After(100 * time.Millisecond):
+		}
+		if early || c.done() {
+			a.autoApply.Unlock()
+			t.Fatalf("%s: acted in the middle of a pass", name)
+		}
+		a.autoApply.Unlock()
+		if got := <-code; got != http.StatusSeeOther || !c.done() || mustKnowledge(t, e.St, c.note).Confidence != "verified" {
+			t.Errorf("%s: %d, done %v", name, got, c.done())
+		}
+	}
+}
+
+// A stale entry is still in force: only a note that calls it outdated has nothing
+// left to do. A correction of it stays open for a person.
+func TestACorrectionOfAStaleEntryStaysOpen(t *testing.T) {
+	noStaleDelay(t)
+	e, _ := gardenActEnv(t)
+	st := e.St
+	stale, later := gardenEntry(t, st, shellProject, "note", "veraltet", "trusted"), gardenEntry(t, st, shellProject, "note", "danach veraltet", "trusted")
+	correction, outdated, changed := gardenVerdictNote(t, st, stale, garden.Correction), gardenVerdictNote(t, st, stale, garden.Stale), gardenVerdictNote(t, st, later, garden.Correction)
+	for _, stmt := range []string{`UPDATE knowledge SET status='stale' WHERE id IN (` + idStr(stale) + `,` + idStr(later) + `)`,
+		`UPDATE knowledge SET updated_at='2999-01-01T00:00:00Z' WHERE id=` + idStr(later)} {
+		if _, err := st.DB().Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := New(st).(*appHandler).app
+	if applied, closed, failed := a.applyGardenRules(switchGardener(t, st, store.GardenRuleAll), false); applied != 0 || closed != 1 || failed != 2 {
+		t.Fatalf("applied %d, closed %d, failed %d", applied, closed, failed)
+	}
+	for note, want := range map[int64][2]string{correction: {"active", store.ApplyNeedsPerson}, changed: {"active", store.ApplyChanged}, outdated: {"deprecated", store.ApplyOutdated}} {
+		if k := mustKnowledge(t, st, note); k.Status != want[0] || st.ApplyFailure(note) != want[1] {
+			t.Errorf("%s: %s, reason %q, want %v", k.Title, k.Status, st.ApplyFailure(note), want)
+		}
 	}
 }

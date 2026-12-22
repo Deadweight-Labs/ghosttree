@@ -261,10 +261,10 @@ func (s *Store) WorkflowVerdictsOf(runID int64) ([]WorkflowVerdict, error) {
 
 // CriterionIDOf übersetzt AC-n.m in die Nummer der Zeile, mit der ein Kriterium
 // angesprochen wird; ok ist false, wenn es das Kriterium nicht gibt.
-func (s *Store) CriterionIDOf(requestID int64, number int) (id int64, state string, ok bool) {
+func (s *Store) CriterionIDOf(requestID int64, number int) (id int64, state string, err error) {
 	if s.reader != nil {
 		return s.reader.CriterionIDOf(requestID, number)
 	}
-	err := s.db.QueryRow(`SELECT id, state FROM request_criteria WHERE request_id=? AND number=?`, requestID, number).Scan(&id, &state)
-	return id, strings.TrimSpace(state), err == nil
+	err = s.db.QueryRow(`SELECT id, state FROM request_criteria WHERE request_id=? AND number=?`, requestID, number).Scan(&id, &state)
+	return id, strings.TrimSpace(state), err
 }

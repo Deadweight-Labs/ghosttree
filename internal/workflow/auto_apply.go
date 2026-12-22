@@ -92,7 +92,7 @@ func ApplyOpenProposals(st *store.Store, project string, by int64) (SweepReport,
 			continue
 		}
 		if err := applyOpen(st, pa, res, note, by); err != nil {
-			reason := applyFailure(err)
+			reason := applyFailure(st, res, err)
 			if err := st.RecordApplyFailure(res.NoteID, project, reason); err != nil {
 				return rep, err
 			}
@@ -100,7 +100,7 @@ func ApplyOpenProposals(st *store.Store, project string, by int64) (SweepReport,
 				rep.Failed++
 				continue
 			}
-			switch err := st.CloseOutdatedProposal(note.ID, by, note.SessionRef+" (automatic)"); {
+			switch err := st.CloseOutdatedProposal(note.ID, by, note.SessionRef+" (automatic)", nil); {
 			case err == nil:
 				rep.Closed++
 			case errors.Is(err, store.ErrNotCurrent), errors.Is(err, store.ErrWorkflowResult):
@@ -154,15 +154,55 @@ func applyOpen(st *store.Store, pa *store.ProjectAccess, res store.WorkflowResul
 // long) or passes (somebody else wrote at the same moment) and closes nothing.
 var settledCodes = []string{"request_terminal", "criterion_terminal", "idea_closed", "feature_retired"}
 
-// targetGone says whether an application failed because what the proposal is
-// about is settled or no longer exists.
-func targetGone(err error) bool {
-	code := requestdomain.Code(err)
-	return errors.Is(err, sql.ErrNoRows) || strings.HasSuffix(code, "_not_found") || slices.Contains(settledCodes, code)
+// targetMissing says whether something the proposal is about no longer exists. It
+// asks the store and not the refusal: "not found" is also the answer to an account
+// that may not read the target, and to a read that failed.
+func targetMissing(st *store.Store, res store.WorkflowResult) (bool, error) {
+	var r Result
+	if err := json.Unmarshal([]byte(res.Payload), &r); err != nil {
+		return false, err
+	}
+	pkg := r.PackageID
+	if r.Kind != ResultFollowUp {
+		pkg = 0 // any other kind applies without its package
+	}
+	for _, t := range []struct {
+		kind string
+		id   int64
+	}{{"request", r.RequestID}, {"request", r.OtherID}, {"idea", r.IdeaID}, {"feature", r.FeatureID}, {"knowledge", r.KnowledgeID}, {"pain", r.PainID}, {"package", pkg}} {
+		if t.id <= 0 {
+			continue
+		}
+		if there, err := st.ObjectExists(t.kind, t.id); err != nil || !there {
+			return err == nil, err
+		}
+	}
+	if r.Kind != ResultCriterionMet {
+		return false, nil
+	}
+	_, _, err := st.CriterionIDOf(r.RequestID, r.Criterion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	return false, err
+}
+
+// notFound is the reason when an application found something missing: outdated
+// only when the target really is gone.
+func notFound(st *store.Store, res store.WorkflowResult, refused bool) string {
+	missing, err := targetMissing(st, res)
+	switch {
+	case err == nil && missing:
+		return store.ApplyOutdated
+	case err == nil && refused:
+		return store.ApplyNoRight
+	}
+	return store.ApplyFailed
 }
 
 // applyFailure is the code of the reason a proposal could not be applied.
-func applyFailure(err error) string {
+func applyFailure(st *store.Store, res store.WorkflowResult, err error) string {
+	code := requestdomain.Code(err)
 	switch {
 	case errors.Is(err, errChronicleLocked):
 		return store.ApplyLocked
@@ -174,8 +214,12 @@ func applyFailure(err error) string {
 		return store.ApplyChanged
 	case errors.Is(err, store.ErrAccessForbidden), errors.Is(err, store.ErrAccessNotFound):
 		return store.ApplyNoRight
-	case targetGone(err):
+	case slices.Contains(settledCodes, code):
 		return store.ApplyOutdated
+	case strings.HasSuffix(code, "_not_found"):
+		return notFound(st, res, true)
+	case errors.Is(err, sql.ErrNoRows):
+		return notFound(st, res, false)
 	}
 	return store.ApplyFailed
 }

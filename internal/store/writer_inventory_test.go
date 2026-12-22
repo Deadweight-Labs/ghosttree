@@ -245,6 +245,7 @@ var writerMethodClasses = map[string]string{
 	"CloseOutdatedProposal":          "write",
 	"ReopenOutdatedProposal":         "write",
 	"ClosedResultOfNote":             "read",
+	"ObjectExists":                   "read",
 	"UndoMetCriterion":               "write",
 	"RestoreGardenGhost":             "write",
 	"SupersededLinks":                "read",

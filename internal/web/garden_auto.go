@@ -195,22 +195,15 @@ func (a *app) applyGardenRules(g store.GardenSettings, backlog bool) (applied, c
 }
 
 // closeOutdated closes a note whose target is settled or gone, with the right and
-// the effect of a person's no on the review page, and logs it: the log is the way
-// back and keeps the rules from closing again what a person reopened.
+// the effect of a person's no on the review page, and logs it in the same step: the
+// log is the way back and keeps the rules from closing again what a person reopened.
 func (a *app) closeOutdated(pa *store.ProjectAccess, g store.GardenSettings, note store.Knowledge, by string, backlog bool) error {
 	plan := planDecision(pa, note, "reject", by, "")
 	if err := pa.CheckKnowledge(note, plan.act); err != nil {
 		return err
 	}
-	if err := a.store.CloseOutdatedProposal(note.ID, g.UpdatedBy, by); err != nil {
-		return err
-	}
-	_, err := a.store.RecordGardenAuto(store.GardenAuto{OrgID: g.OrgID, Rule: store.GardenRuleAll, NoteID: note.ID, Project: note.Scope.Project,
+	return a.store.CloseOutdatedProposal(note.ID, g.UpdatedBy, by, &store.GardenAuto{OrgID: g.OrgID, Rule: store.GardenRuleAll, NoteID: note.ID, Project: note.Scope.Project,
 		TargetKind: store.GardenAutoClosed, TargetID: knref.Format(note.ID), After: store.ApplyOutdated, EnabledBy: g.UpdatedBy, Backlog: backlog})
-	if err != nil {
-		return errors.Join(err, a.store.ReopenOutdatedProposal(note.ID, g.UpdatedBy, by))
-	}
-	return nil
 }
 
 // reopenClosed opens a proposal again that was closed as outdated, before a person
@@ -459,10 +452,12 @@ const gardenCheckRef = "gardener:check-knowledge:"
 
 // judgedEntry holds the entry a note judged to what every rule needs: it is in
 // force, no person verified it, nobody changed it after the note was written, no
-// person took the same change back before, and the owner may edit it.
+// person took the same change back before, and the owner may edit it. A stale
+// entry settles only a note that calls it outdated; what else is said about it is
+// a person's to judge.
 func (a *app) judgedEntry(pa *store.ProjectAccess, note, k store.Knowledge, kind string) error {
 	switch {
-	case k.Status != "active":
+	case !currentEntry(k), k.Status == "stale" && kind == autoStale:
 		return errNothingToDo
 	case k.Confidence == "verified":
 		return errVerified
@@ -473,6 +468,9 @@ func (a *app) judgedEntry(pa *store.ProjectAccess, note, k store.Knowledge, kind
 	}
 	if a.changedSince(k, note) {
 		return errTargetChanged
+	}
+	if k.Status == "stale" {
+		return errNeedsPerson
 	}
 	if err := pa.CheckKnowledge(note, store.ActVerify); err != nil {
 		return err
@@ -661,11 +659,11 @@ func (a *app) approveMerge(pa *store.ProjectAccess, plan mergePlan, by string) (
 func (a *app) undoGardenAuto(e store.GardenAuto, actor string) error {
 	if e.TargetKind == store.GardenAutoClosed {
 		// Nothing was applied: the proposal is open again, for a person.
-		by, _ := store.AccountNumericID(actor)
-		if err := a.store.ReopenOutdatedProposal(e.NoteID, by, a.actorName(actor)); err != nil {
-			return err
+		by, ok := store.AccountNumericID(actor)
+		if !ok {
+			return store.ErrAccessForbidden
 		}
-		return a.store.MarkGardenAutoUndone(e.ID, actor)
+		return a.store.ReopenOutdatedProposal(e.NoteID, by, a.actorName(actor))
 	}
 	if err := a.revertGardenAuto(e, actor); err != nil {
 		return err
