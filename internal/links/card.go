@@ -2,6 +2,7 @@ package links
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -143,6 +144,12 @@ func (b Builder) RequestCard(d requestdomain.Detail) Card {
 		c.Who = "human"
 	case open > 0:
 		c.Next = fmt.Sprintf("%d of %d criteria open, first %s %s", open, total, firstOpen.HumanID(), Clean(firstOpen.Description, 60))
+		c.Who = "agent"
+	case d.ReadyPR > 0:
+		c.Next = fmt.Sprintf("ready to complete: no criterion open, PR #%d merged", d.ReadyPR)
+		if slices.ContainsFunc(d.Work, func(w requestdomain.Work) bool { return w.State == "active" }) {
+			c.Next += "; finish the running work first"
+		}
 		c.Who = "agent"
 	case total > 0:
 		c.Next = "all criteria settled, complete the request"

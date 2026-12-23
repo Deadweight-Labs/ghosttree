@@ -48,6 +48,14 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Added
 
+- A request that only waits to be completed says so: at least one criterion is
+  met, none is open and the pull request of its work package is merged. The
+  `next` line of `request action=get` and of the answer to the last criterion
+  says "ready to complete", the briefing names up to five such requests to an
+  account that may complete them, and the issue page says it beside "Done".
+  Nothing is closed by it.
+- `request action=get` lists the knowledge entries that mention the request, as
+  far as the reader may be given them.
 - "Copy for chat" on a document: title, address and the marked text as a quote,
   with what an agent needs to add the answer as a new revision.
 - A copy button says when the browser did not take the text, and tells a screen
@@ -75,6 +83,12 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Fixed
 
+- What a Claude Code subagent writes from a worktree of its own carries the
+  commit of that worktree, not that of the main session. Where the directory of
+  a call is not known, the entry has no commit. This needs the hooks of
+  `ctx install claude`; `ctx doctor` says so when the hook is missing.
+- A late or repeated GitHub delivery no longer puts a pull request back to an
+  older state, and never changes the head or base of a merged one.
 - "Connect a device" shows the command right after "Install" instead of leading
   members, and owners of an instance in use, to the inbox.
 - A task opened in a session of `ctx web` has a link to the full sign-in, and

@@ -229,7 +229,8 @@ func (s *Store) RequestByID(id int64) (requestdomain.Detail, error) {
 	if err := sightingRows.Err(); err != nil {
 		return d, err
 	}
-	return d, nil
+	d.ReadyPR, err = s.readyPR(id)
+	return d, err
 }
 
 // snippetChars bounds the description a search hit carries. Enough to tell two

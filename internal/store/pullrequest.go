@@ -288,10 +288,25 @@ func (s *Store) RecordPullRequest(c PullRequestChange) (PullRequestResult, error
 	res := PullRequestResult{Project: remote, Applied: true}
 
 	ts := now()
-	var prevState string
-	prevErr := tx.QueryRow(`SELECT state FROM git_pull_requests WHERE project=? AND number=?`, remote, c.Number).Scan(&prevState)
+	var prevState, prevHead, prevBase, prevTitle, prevAt string
+	prevErr := tx.QueryRow(`SELECT state, head_ref, base_ref, title, head_at FROM git_pull_requests WHERE project=? AND number=?`, remote, c.Number).
+		Scan(&prevState, &prevHead, &prevBase, &prevTitle, &prevAt)
 	if prevErr != nil && !errors.Is(prevErr, sql.ErrNoRows) {
 		return res, prevErr
+	}
+	// Deliveries come late and twice. An event older than the stored state (every
+	// webhook carries the head commit, so head_at is the time of the newest one)
+	// changes nothing about it. A merge is final whatever the times say: GitHub
+	// moves neither head nor base afterwards.
+	at := normalizeEventTime(c.HeadAt)
+	stale := prevErr == nil && at != "" && at < prevAt
+	switch {
+	case prevState == "merged" && stale:
+		return res, tx.Commit()
+	case prevState == "merged":
+		head, base = prevHead, prevBase
+	case stale && state != "merged":
+		state, head, base, title = prevState, prevHead, prevBase, prevTitle
 	}
 	justMerged := state == "merged" && prevState != "merged"
 	// Ein gemergter PR bleibt gemergt, auch wenn ein verspätetes Ereignis
