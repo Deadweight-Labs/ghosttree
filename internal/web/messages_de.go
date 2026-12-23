@@ -792,6 +792,7 @@ var messagesDE = map[string]string{
 	"search.label":                    "Alles durchsuchen",
 	"cards.copy":                      "Kopieren",
 	"cards.copied":                    "Kopiert",
+	"cards.copy_failed":               "Nicht kopiert. Der Browser hat es nicht zugelassen, versuch es noch einmal.",
 	"tasks.result.changed":            "Das hat schon jemand geändert. Nichts wurde gespeichert.",
 	"tasks.result.failed":             "Konnte nicht speichern.",
 	"tasks.result.too_long":           "Die Notiz ist zu lang: höchstens 500 Zeichen. Nichts wurde gespeichert, dein Text steht noch im Feld.",

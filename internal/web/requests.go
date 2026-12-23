@@ -126,6 +126,9 @@ type activityLine struct {
 type requestResult struct {
 	Text, Kind string
 	Fail       bool
+	// Note: the line says whom a text did not reach. It floats over the page, which
+	// opens at the new comment and not at its top.
+	Note bool
 }
 
 type requestView struct {

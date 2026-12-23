@@ -502,6 +502,8 @@ type copyBtn struct {
 	From, Text, Tip string
 	Label           string // the word on the button when it is not "Copy"
 	Page            bool   // copies the address of the page itself
+	Href            string // with Page: this address instead, with its query
+	Icon            string // the sign in front when it is not the two sheets
 }
 
 // cmdURLRE finds an address in a command.

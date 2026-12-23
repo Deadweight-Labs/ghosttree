@@ -122,7 +122,9 @@ type setupView struct {
 	PairCommand string
 	// PairOpen links to the pairing page once a machine reported itself and
 	// waits for approval there.
-	PairOpen          bool
+	PairOpen bool
+	// Connect: the page was asked for (?connect=1); the way back keeps that.
+	Connect           bool
 	Person, CSRFToken string
 }
 
@@ -806,7 +808,7 @@ func (a *app) setupFor(r *http.Request, who viewer, hasContent bool, now time.Ti
 	}
 	view := &setupView{State: "waiting", Title: l.msg("setup.title_first"), Command: a.loginCommand(r), Code: fromSignIn(r)}
 	if forced {
-		view.Title = l.msg("setup.title")
+		view.Title, view.Connect = l.msg("setup.title"), true
 	}
 	tokens, err := a.deviceTokens(r)
 	if err != nil {

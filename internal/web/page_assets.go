@@ -36,6 +36,6 @@ var pageAssets = map[string]struct{ CSS, JS []string }{
 	"chronicle":    {CSS: []string{"ui-chronicle.css"}},
 	"search":       {CSS: []string{"ui-search.css"}},
 	"docs":         {CSS: []string{"ui-docs.css"}},
-	"doc":          {CSS: []string{"ui-docs.css"}},
+	"doc":          {CSS: []string{"ui-docs.css"}, JS: []string{"ui-docs.js"}},
 	"newissue":     {CSS: []string{"ui-labels.css", "ui-issues.css", "ui-newissue.css", "ui-manage.css"}, JS: []string{"ui-newissue.js"}},
 }

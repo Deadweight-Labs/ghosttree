@@ -789,6 +789,7 @@ var messages = map[string]string{
 	"search.label":                    "Search everything",
 	"cards.copy":                      "Copy",
 	"cards.copied":                    "Copied",
+	"cards.copy_failed":               "Not copied. The browser did not allow it, please try again.",
 	"tasks.result.changed":            "Someone changed this already. Nothing was saved.",
 	"tasks.result.failed":             "Could not save.",
 	"tasks.result.too_long":           "The note is too long: 500 characters at most. Nothing was saved, your text is still in the field.",

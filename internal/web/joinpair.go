@@ -210,7 +210,13 @@ func (a *app) joinPairCreate(w http.ResponseWriter, r *http.Request) {
 	// Die Einrichtung (/ui/overview) holt den Code von hier und zeigt den Befehl
 	// selbst; sie schickt "to_overview" mit, damit die Person dort bleibt.
 	if r.FormValue("to_overview") == "1" {
-		http.Redirect(w, r, "/ui/overview", http.StatusSeeOther)
+		target := "/ui/overview"
+		if r.FormValue("connect") == "1" {
+			// Without it the page leads everyone but the owner of an empty
+			// instance on to the inbox, past the command.
+			target += "?connect=1"
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/join/pair", http.StatusSeeOther)

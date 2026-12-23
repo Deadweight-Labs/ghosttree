@@ -8,9 +8,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/actor"
+	"github.com/Deadweight-Labs/ghosttree/internal/links"
 	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
@@ -59,13 +61,16 @@ type docPageView struct {
 	// The first heading is left out when it says what the title of the page says.
 	Body template.HTML
 	Revs []docRevRow
-	// Href is the permanent address of the document, Link the same with the
-	// public origin when the server knows it (what "Copy link" copies),
-	// RawHref its text.
+	// Href is the permanent address of the document, Link the one of the shown
+	// revision, with the public origin when the server knows it, RawHref its text.
 	Href, Link, RawHref string
-	Person, At          string
-	Actor               actorView
-	Diff                *docDiffView
+	// Chat is what the copy button takes along for a chat: which document this is
+	// and how an answer becomes its next revision, then a line where the answer
+	// starts. ui-docs.js puts the quote between the two.
+	Chat       string
+	Person, At string
+	Actor      actorView
+	Diff       *docDiffView
 	// CmpFrom and CmpTo are the revisions the compare form starts with.
 	CmpFrom, CmpTo int
 }
@@ -78,7 +83,7 @@ func docHref(project, slug string) string {
 }
 
 // visibleDocs are the active documents of a project the viewer may read, in
-// the order of the store (kind, then slug).
+// the order of the store (the newest revision first).
 func (a *app) visibleDocs(pa *store.ProjectAccess, project string) []store.Document {
 	ds, err := a.store.Documents(project, "", false)
 	if err != nil {
@@ -220,7 +225,9 @@ func (a *app) docPage(w http.ResponseWriter, r *http.Request, remote, slug strin
 	v.RawHref = base + "?raw=1"
 	if v.Old {
 		v.RawHref += "&rev=" + strconv.Itoa(revNo)
+		v.Link += "?rev=" + strconv.Itoa(revNo)
 	}
+	v.Chat = l.msg("docs.chat", chatTitle(d.Title), revNo, repoFullName(remote), v.Link, d.Slug)
 	v.Actor = a.actorViewOf(l, pa, actor.DocRevision, rev.ID, rev.Person, true)
 	if from, to, ok := docCompare(q, d.HeadRevision); ok {
 		older, err1 := a.store.DocumentRevision(d.ID, from)
@@ -255,6 +262,21 @@ func (a *app) docPage(w http.ResponseWriter, r *http.Request, remote, slug strin
 	}
 	r = a.withRepoBand(r, remote, "docs")
 	a.renderBrowser(w, r, "doc", pageData{Title: d.Title, Project: remote, DocV: v})
+}
+
+// chatTitle is the title of a document inside the quotation marks of the text for
+// a chat: one short line without invisible characters, that cannot close the
+// quotation and go on as if it were the instruction.
+func chatTitle(title string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case strings.ContainsRune("\"“”„‟«»", r):
+			return '\''
+		case unicode.Is(unicode.Variation_Selector, r) && r != '\ufe0f':
+			return -1
+		}
+		return r
+	}, links.Clean(title, 120))
 }
 
 // docCompare reads ?from=&to= : two different revisions of the document, the

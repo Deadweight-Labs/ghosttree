@@ -158,3 +158,38 @@ func TestPagesTellTheScriptWhichProjectTheirMentionsBelongTo(t *testing.T) {
 		t.Errorf("the room of a project does not name it: %.200s", room)
 	}
 }
+
+// REQ-927: whoever names their own agent in a comment is told that no running agent
+// was reached; a person who was reached is not in that line, and a forged address
+// shows nothing.
+func TestMentionOfAnAgentInACommentSaysThatNoRunningAgentWasReached(t *testing.T) {
+	e := ovEnv(t)
+	ovAgent(t, e.St, shellProject, "claude:own", "annas-helfer", "person:2")
+	id := rqMake(t, e.St, rqSpec{Title: "Spool begrenzen"}).Request.ID
+	resp := postForm(t, e, e.Member, "/ui/requests/"+itoa(id)+"/close", url.Values{"mode": {"comment"},
+		"reason": {"@annas-helfer schau bitte, @lars auch, @nobody noch"}})
+	loc := resp.Header.Get("Location")
+	_, page := fetchPage(t, e.Member, e.Base+loc)
+	// The page opens at the comment, so the line floats instead of standing at the top.
+	if !strings.Contains(part(t, page, `<div class="flash fly note" role="status"`, "</div>"), "Comment added. @nobody reached no one. @annas-helfer: no running agent was reached.") {
+		t.Fatalf("the writer is not told (%s)", loc)
+	}
+	c, err := e.St.Access(store.Principal{ID: "person:2", Label: "anna"}).AddComment(store.CommentOnRequest, id, "Erst ohne", store.CommentActor{Person: "anna"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp = postForm(t, e, e.Member, "/ui/comments/"+itoa(c.ID)+"/edit", url.Values{"body": {"Jetzt @annas-helfer"}})
+	_, page = fetchPage(t, e.Member, e.Base+resp.Header.Get("Location"))
+	if !strings.Contains(page, "Comment updated. @annas-helfer: no running agent was reached.") {
+		t.Error("an edit that names the agent does not say so")
+	}
+	_, page = fetchPage(t, e.Member, e.Base+"/ui/x/shell/issues/"+itoa(id)+"?comment=added&agents="+url.QueryEscape("<b>x</b>"))
+	if strings.Contains(page, "no running agent") {
+		t.Error("an address that names no agent shows the line")
+	}
+	resp = postForm(t, e, e.Member, "/ui/issues/create", url.Values{"project": {shellProject}, "kind": {"idea"}, "title": {"Neues Thema"}, "body": {"@annas-helfer was meinst du?"}})
+	_, page = fetchPage(t, e.Member, e.Base+resp.Header.Get("Location"))
+	if !strings.Contains(page, "Created. @annas-helfer: no running agent was reached.") {
+		t.Errorf("a new idea that names the agent does not say so: %s", resp.Header.Get("Location"))
+	}
+}
