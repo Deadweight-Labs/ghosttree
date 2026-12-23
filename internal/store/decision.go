@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/idea"
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 )
@@ -269,6 +270,8 @@ type DecisionFilter struct {
 	// NeedsHuman: nur offene der Art human, also der Posteingang.
 	NeedsHuman bool
 	Limit      int
+	// Dates begrenzt auf created: und updated: der Suchzeile.
+	Dates query.Dates
 }
 
 // SearchDecisions liefert die Entscheidungen des Projekts, die der Betrachter
@@ -301,6 +304,10 @@ func (a *ProjectAccess) SearchDecisions(f DecisionFilter) ([]idea.Decision, erro
 		default:
 			return nil, requestdomain.NewRuleError("way_invalid", fmt.Sprintf("unknown way %q", f.Way), "use human, agent, deferred or dropped", nil)
 		}
+	}
+	if d, dArgs := f.Dates.Where("created_at", "updated_at"); d != "" {
+		where += ` AND ` + d
+		args = append(args, dArgs...)
 	}
 	// Mehr holen, als die Seite braucht: der Sichtfilter entfernt danach Zeilen.
 	list, err := a.st.decisionsWhere(where+` ORDER BY id DESC LIMIT ?`, append(args, f.Limit*4)...)

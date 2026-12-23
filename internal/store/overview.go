@@ -50,10 +50,10 @@ type KnowledgeWindow struct {
 	Since   string
 	// Restrict begrenzt auf Einträge ohne Projekt und auf Projects; Unclaimed*
 	// wie bei der Request-Suche.
-	Restrict        bool
-	Projects        []string
-	UnclaimedAuthor string
-	UnclaimedAll    bool
+	Restrict         bool
+	Projects         []string
+	UnclaimedAccount int64
+	UnclaimedAll     bool
 	// GlobalAccount und GlobalPersons: Einträge ohne Projekt gehören ihrem Autor,
 	// dem Konto aus knowledge_authors oder, ohne diese Zeile, dem Label.
 	GlobalAccount int64
@@ -95,9 +95,9 @@ func (s *Store) KnowledgeWindow(w KnowledgeWindow) ([]Knowledge, error) {
 		switch {
 		case w.UnclaimedAll:
 			clause += ` OR (project!='' AND project NOT IN (SELECT remote FROM projects))`
-		case w.UnclaimedAuthor != "":
-			clause += ` OR (person=? AND project!='' AND project NOT IN (SELECT remote FROM projects))`
-			args = append(args, w.UnclaimedAuthor)
+		case w.UnclaimedAccount != 0:
+			clause += ` OR (id IN (SELECT knowledge_id FROM knowledge_authors WHERE account_id=?) AND project!='' AND project NOT IN (SELECT remote FROM projects))`
+			args = append(args, w.UnclaimedAccount)
 		}
 		where = append(where, `(`+clause+`)`)
 	}

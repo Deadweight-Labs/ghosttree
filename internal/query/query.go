@@ -425,6 +425,13 @@ func Parse(line string, now time.Time) (Query, error) {
 			continue
 		}
 		canon, known := keyAlias[key]
+		if !known && value == "" && !neg {
+			// "dev: Vorschläge" ist ein Satz mit Doppelpunkt, kein Qualifier: der
+			// Wert eines Qualifiers steht ohne Leerzeichen dahinter. Titel werden so
+			// abgeschrieben gesucht. flavor:sweet bleibt ein Fehler.
+			text = append(text, w)
+			continue
+		}
 		if !known {
 			e := fail(w, "unknown qualifier %q; known qualifiers: %s", key+":", strings.Join(KnownKeys(), ", ")).(*Error)
 			e.Unknown = key

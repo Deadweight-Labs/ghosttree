@@ -2,6 +2,8 @@ package store
 
 import (
 	"strings"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 )
 
 // MessageHit ist eine Raum-Nachricht als Treffer der Suche (REQ-600): so viel,
@@ -30,7 +32,7 @@ const maxMessageHitBody = 600
 // räume bleiben draußen: sie gehören zu keinem Projekt, und ihre Namen sind Rechnernamen.
 // project beschränkt den Projektraum; Direkt- und Gruppenräume stehen daneben.
 // Neueste zuerst, höchstens limit (begrenzt auf 500).
-func (a CoordAccess) SearchMessages(project, text string, limit int) ([]MessageHit, error) {
+func (a CoordAccess) SearchMessages(project, text string, limit int, dates query.Dates) ([]MessageHit, error) {
 	limit = min(max(limit, 1), 500)
 	rooms, err := a.Rooms()
 	if err != nil {
@@ -70,6 +72,10 @@ func (a CoordAccess) SearchMessages(project, text string, limit int) ([]MessageH
 		}
 		where = append(where, `body LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+likeEscape(w)+"%")
+	}
+	if d, dArgs := dates.Where("created_at", "created_at"); d != "" {
+		where = append(where, d)
+		args = append(args, dArgs...)
 	}
 	args = append(args, limit)
 	rows, err := reader.db.Query(`SELECT id,destination_id,sequence,sender_external_id,author_kind,body,created_at

@@ -1,7 +1,5 @@
 package store
 
-import "strings"
-
 // Standing sagt einem Leser, von wem ein Text stammt, der in den Kontext seines
 // Agenten geht: Person, Rolle im Projekt und ob der Text verbindlich gelten
 // darf. Verbindlich ist er nur, wenn der Autor jetzt das Recht hat, jedes Wissen
@@ -43,10 +41,9 @@ func standingOf(name string, role RoleInfo, own bool) Standing {
 // Abfragen, die dabei anfallen, für die Dauer einer Antwort. Er wird je Anfrage
 // aus dem ProjectAccess des Lesers gebildet.
 type StandingReader struct {
-	a           *ProjectAccess
-	names       map[int64]string
-	roles       map[authorRoleKey]RoleInfo
-	rolesByName map[string]map[string]RoleInfo
+	a     *ProjectAccess
+	names map[int64]string
+	roles map[authorRoleKey]RoleInfo
 }
 
 // Standings bildet den Leser für den Stand von Autoren.
@@ -86,21 +83,19 @@ func (r *StandingReader) GhostStanding(g GhostFile) Standing {
 	return st
 }
 
-// StandingByName ist der Stand eines Kontos nach seinem Namen im Projekt, für
-// Runbooks und andere Texte, die den Autor als Namen führen.
+// StandingByName ist der Stand eines Kontos nach einem Namen, den es trägt oder
+// trug, für Runbooks und andere Texte, die den Autor als Namen führen. Ein Name,
+// den mehrere Konten trugen, bestimmt keines: er hat keine Rolle.
 func (r *StandingReader) StandingByName(project, name string) Standing {
-	if name == "" {
-		return Standing{}
+	account := r.a.bearers().sole(name)
+	if name == "" || account == 0 {
+		return Standing{Name: name}
 	}
-	if r.rolesByName == nil {
-		r.rolesByName = map[string]map[string]RoleInfo{}
+	today := r.accountName(account)
+	if today == "" {
+		return Standing{Name: name}
 	}
-	roles, ok := r.rolesByName[project]
-	if !ok {
-		roles = r.a.st.ProjectRolesByName(project)
-		r.rolesByName[project] = roles
-	}
-	return standingOf(name, roles[name], r.a.IsAuthor(name))
+	return standingOf(today, r.authorRole(project, account), r.a.valid && account == r.a.account)
 }
 
 func (r *StandingReader) accountName(account int64) string {
@@ -129,38 +124,4 @@ func (r *StandingReader) authorRole(project string, account int64) RoleInfo {
 type authorRoleKey struct {
 	project string
 	account int64
-}
-
-// ProjectRolesByName nennt zu jedem Konto der Organisation des Projekts die
-// Rolle dort (Org-Owner implizit als owner). Dieselbe Ableitung wie
-// ProjectRole; Konten ohne Rolle fehlen.
-func (s *Store) ProjectRolesByName(remote string) map[string]RoleInfo {
-	if s.reader != nil {
-		return s.reader.ProjectRolesByName(remote)
-	}
-	out := map[string]RoleInfo{}
-	rows, err := s.db.QueryContext(s.ctx(), `SELECT p.name, om.role, COALESCE(pm.role,''), COALESCE(pm.can_review,0),
-			EXISTS(SELECT 1 FROM shared_projects sp WHERE sp.project_id=pr.id)
-			AND NOT EXISTS(SELECT 1 FROM org_guests og WHERE og.org_id=pr.org_id AND og.account_id=om.account_id)
-			AND p.kind<>'service'
-		FROM projects pr
-		JOIN org_members om ON om.org_id=pr.org_id
-		JOIN persons p ON p.id=om.account_id
-		LEFT JOIN project_members pm ON pm.project_id=pr.id AND pm.account_id=om.account_id
-		WHERE pr.remote=?`, strings.TrimSpace(remote))
-	if err != nil {
-		return out
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var name, orgRole, role string
-		var review int
-		var share bool
-		if rows.Scan(&name, &orgRole, &role, &review, &share) == nil {
-			if info := deriveRole(orgRole, role, review == 1, share); info.Any() {
-				out[name] = info
-			}
-		}
-	}
-	return out
 }

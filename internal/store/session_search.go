@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/embed"
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/transcript"
 )
@@ -35,8 +36,10 @@ type SessionSearch struct {
 	Filter         scope.Axes
 	ExcludeSession string
 	Limit          int
-	Keep           func(Session) bool
-	Prefilter      SessionPrefilter
+	// Dates begrenzt auf created: (Beginn) und updated: (zuletzt gesehen).
+	Dates     query.Dates
+	Keep      func(Session) bool
+	Prefilter SessionPrefilter
 	// Mode is SearchAuto in production, and see SearchMode for the others. Without a
 	// vector ranking (not configured, not switched on for sessions, a query of
 	// ordinary words, the embedding server failing) the answer is that of
@@ -52,6 +55,13 @@ type SessionSearch struct {
 func (s *Store) SearchSessionsWith(q string, o SessionSearch) ([]SessionHit, error) {
 	if s.reader != nil {
 		return s.reader.SearchSessionsWith(q, o)
+	}
+	// Der Zeitraum gehört zur lesbaren Menge, die vor beiden Rangfolgen feststeht.
+	if d, dArgs := o.Dates.Where("started_at", "last_seen_at"); d != "" {
+		if o.Prefilter.Where != "" {
+			d = `(` + o.Prefilter.Where + `) AND ` + d
+		}
+		o.Prefilter.Where, o.Prefilter.Args = d, append(slices.Clone(o.Prefilter.Args), dArgs...)
 	}
 	qvec, cfg, err := s.queryVector(q, o.Mode, KindSession)
 	if err != nil {

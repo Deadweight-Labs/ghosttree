@@ -8,6 +8,10 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Changed
 
+- The merge close no longer makes a follow-up issue or a task. Required criteria
+  that stay open stay on their issue, and the package shows "Merged with rest". A
+  saved workflow that declares `followup` keeps running; a follow-up that still
+  waits as a proposal is closed by "Apply now".
 - Every kind of workflow result can apply without review: met criteria,
   mitigated pains, archived and lifted knowledge, requirements and comments
   join the seven kinds there were. A kind that is switched on now
@@ -40,11 +44,14 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Added
 
+- `ctx knowledge unmerge <id>` takes back a merge the gardener's rule
+  "Everything" applied, with the right the undo on the gardener's tab needs.
 - The gardener rule "Everything": every open proposal is applied through the
   checks of the review page, logged, and can be undone. A correction becomes a
   new version of its entry. Proposals that cannot be applied stay open with their
-  reason: contradictions, corrections without a whole text, entries a person
-  verified or changed since, and changes a person took back before.
+  reason: contradictions, corrections without a whole text, merges whose older
+  entry says something the newer one does not carry, entries a person verified or
+  changed since, and changes a person took back before.
 - A cap for the rules of the gardener per repository and day, 25 unless the
   owner sets another. "Apply now" is exempt.
 - The Gardener tab pages through all automatic approvals.
@@ -75,6 +82,21 @@ Versioning, with pre-1.0 compatibility rules described in
   commits were left out.
 - A workflow whose monthly budget is used up starts no further run: it is
   recorded in the state budget with the cap as reason.
+- Knowledge, file descriptions and feature pages reach agents again after their
+  author renamed the account. Whether a text is delivered depends on the account
+  that wrote it, not on the name it had. The same goes for who confirmed an entry
+  and for the author line of descriptions.
+- `created:` and `updated:` find an old entry however many younger ones there
+  are: in the search of agents, the command line and the search page, the period
+  is part of the query for every kind but sessions on that page.
+- A word with a colon at its end (`dev: proposals`), as in a pasted title, is
+  searched as text instead of being refused as an unknown qualifier.
+
+### Security
+
+- Whoever takes over a placeholder name another account gave up ("user",
+  "admin") no longer vouches for the texts that account wrote, and hooks, briefing
+  and search no longer deliver texts and confirmations of a disabled account.
 
 ## 0.1.1 — 2026-12-14
 

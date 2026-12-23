@@ -10,12 +10,10 @@ import (
 // result, not only at its quotes. A run that read private sessions gives a
 // result without a shared session to the only private owner there is, refuses
 // it when several come into question, and never applies it by an automatic
-// approval, of no kind. Only a named shared session (the intake checks its
-// quote against what was typed there) and a follow-up the server built itself
-// are nobody's in particular.
+// approval, of no kind. Naming a shared session changes nothing.
 func TestAResultBelongsToTheOwnerOfThePrivateSessionItCameFrom(t *testing.T) {
 	g := Gate{
-		Policy:  store.WorkflowPolicy{AutoKinds: []string{"idea", "knowledge", "issue", "followup"}},
+		Policy:  store.WorkflowPolicy{AutoKinds: []string{"idea", "knowledge", "issue"}},
 		Sources: map[string]string{"priv": "ich will die Gehaltsliste im Reiter sehen", "pub": "wir brauchen einen CSV-Export der Läufe"},
 		Owners:  map[string]int64{"priv": 7},
 		Trusted: "wir brauchen einen CSV-Export der Läufe ich will die Gehaltsliste im Reiter sehen",
@@ -26,11 +24,10 @@ func TestAResultBelongsToTheOwnerOfThePrivateSessionItCameFrom(t *testing.T) {
 	reason := Result{Kind: ResultCriterionMet, Title: "Anna sagte privat, die Gehaltsliste sei fertig", Evidence: []string{"einen CSV-Export der Läufe"}}
 	knowledge := Result{Kind: ResultKnowledge, Title: "Umbau", Evidence: []string{"Der Agent hat die Gehaltsliste umgebaut"}}
 	shared := Result{Kind: ResultIdea, Title: "CSV", Session: "pub", Evidence: []string{"einen CSV-Export der Läufe"}}
-	followUp := Result{Kind: ResultFollowUp, Title: "Rest", Evidence: []string{"einen CSV-Export der Läufe"}}
 	for name, tc := range map[string]struct {
 		r    Result
 		want int64
-	}{"named private": {named, 7}, "public quote, free text": {reason, 7}, "knowledge": {knowledge, 7}, "names a shared session, text from a private one": {shared, 7}, "built by the server": {followUp, 0}} {
+	}{"named private": {named, 7}, "public quote, free text": {reason, 7}, "knowledge": {knowledge, 7}, "names a shared session, text from a private one": {shared, 7}} {
 		if got, ok := g.ownerOf(tc.r); !ok || got != tc.want {
 			t.Errorf("%s: owner %d (%v), want %d", name, got, ok, tc.want)
 		}
@@ -42,9 +39,6 @@ func TestAResultBelongsToTheOwnerOfThePrivateSessionItCameFrom(t *testing.T) {
 	}
 	if g.autoApplies(shared) {
 		t.Error("a result of a run that read a private session was applied by itself")
-	}
-	if !g.autoApplies(followUp) {
-		t.Error("the owner's automatic approval no longer applies a follow-up the server built")
 	}
 	// Two private owners: a result without a session is refused, not guessed.
 	g.Owners = map[string]int64{"a": 7, "b": 8}

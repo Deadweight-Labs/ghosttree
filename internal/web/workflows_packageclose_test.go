@@ -130,14 +130,13 @@ func verdictsOf(t *testing.T, e e3Env, run store.WorkflowRun) map[string]store.W
 
 // AC-834.1 to .4, proposal way: the merge starts the block; the model sees the
 // package, the diff and the session of the branch; a criterion is proposed as
-// met only with a checked proof; the required rest becomes a follow-up issue
-// that waits for a click, with a message in the inbox; the click makes it, with
-// exactly the open criteria, derived from the issue, in the package; the package
-// and the pull request page show the state.
-func TestMergeCloseJudgesEveryOpenCriterionAndProposesTheRest(t *testing.T) {
+// met only with a checked proof; the required rest stays where it is, open on its
+// issue; the package and the pull request page show the state.
+func TestMergeCloseJudgesEveryOpenCriterionAndLeavesTheRestOnItsIssue(t *testing.T) {
 	e := closeEnv(t)
 	e.fromTemplate(t, "merge-abschluss")
 	w := newCloseWorld(t, e, 51, false)
+	tasks := len(e.openTasks(t))
 	// The session of the branch, shared with the project.
 	sid, err := e.St.UpsertSession(store.Session{Harness: "claude-code", ExternalID: "s-close-51", AccountID: 1, Scope: scope.Axes{Project: shellProject}})
 	if err != nil {
@@ -211,75 +210,24 @@ func TestMergeCloseJudgesEveryOpenCriterionAndProposesTheRest(t *testing.T) {
 		t.Errorf("a proof that names no file of the change: %+v", v)
 	}
 	results := e.resultsOf(t, run)
-	if got := countResults(results, "criterion_met", store.ResultProposed); got != 1 || len(results) != 2 {
+	if got := countResults(results, "criterion_met", store.ResultProposed); got != 1 || len(results) != 1 {
 		t.Fatalf("results: %+v", results)
 	}
 
-	// AC-834.3: one follow-up for the required rest, nothing yet written, a message to the maker of the package.
-	fu, ok := resultWith(results, "followup", store.ResultProposed, "")
-	if !ok {
-		t.Fatalf("results: %+v", results)
-	}
+	// AC-926.2, AC-926.3: the rest is no second issue and no task.
 	if p := e.packageOf(t, w); p.CloseState != requestdomain.CloseRemainder || p.CloseFollowUp != 0 || p.CloseRun != run.ID {
 		t.Fatalf("package after the run: %+v", p)
 	}
-	noRequestTitled(t, e.St, "Folgeauftrag zu PR")
-	var task humantask.Task
-	for _, tk := range e.openTasks(t) {
-		if strings.Contains(tk.Title, "Folgeauftrag bestätigen") {
-			task = tk
-		}
-	}
-	if task.ID == 0 || task.RequestID != w.a || task.Assignee != "alice" {
-		t.Fatalf("the message in the inbox: %+v", task)
-	}
+	noFollowUp(t, e, tasks)
 	_, review := fetchPage(t, e.Owner, e.Base+"/ui/review")
-	mustContain(t, "review", review, "[Workflow] Folgeauftrag? Folgeauftrag zu PR #51: Merge-Abschluss", "[Workflow] Kriterium erfüllt? AC-"+fmt.Sprint(w.a)+".1")
+	mustContain(t, "review", review, "[Workflow] Kriterium erfüllt? AC-"+fmt.Sprint(w.a)+".1")
 	_, runPage := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/workflows/runs/"+itoa(run.ID))
-	mustContain(t, "run page", runPage, "Verdicts on the open criteria", fmt.Sprintf("AC-%d.1", w.a), "commit "+w.sha[:12], "Follow-up issue", "Criterion met")
-
-	// The click: exactly the open required criteria, derived from the issue, in the package.
-	e.approve(t, fu.NoteID)
-	settled, _ := e.St.WorkflowResultByID(fu.ID)
-	var follow int64
-	fmt.Sscan(strings.TrimPrefix(settled.Ref, "REQ-"), &follow)
-	if follow == 0 || settled.State != store.ResultAccepted {
-		t.Fatalf("accepted follow-up: %+v", settled)
-	}
-	d, err := e.St.RequestByID(follow)
-	if err != nil || d.Request.State != "open" || !strings.Contains(d.Request.Description, fmt.Sprintf("AC-%d.3", w.a)) {
-		t.Fatalf("follow-up: %+v %v", d, err)
-	}
-	var texts []string
-	for _, c := range d.Criteria {
-		texts = append(texts, c.Description)
-	}
-	if strings.Join(texts, "|") != closeCriterionProof+"|"+closeCriterionProd {
-		t.Errorf("criteria of the follow-up: %v", texts)
-	}
-	derived := false
-	for _, r := range d.Relations {
-		derived = derived || (r.Kind == "derived" && r.OtherRequestID == w.a)
-	}
-	if !derived || len(d.Relations) != 1 {
-		t.Errorf("relations: %+v", d.Relations)
-	}
-	pk, _ := e.St.PackageByID(w.pkg)
-	member := false
-	for _, m := range pk.Members {
-		member = member || m.RequestID == follow
-	}
-	if !member || pk.CloseState != requestdomain.CloseRemainder || pk.CloseFollowUp != follow {
-		t.Errorf("package after the click: %+v", pk)
-	}
-	// Accepting it twice, or a second run, makes no second one.
-	if _, err := workflow.AcceptProposal(e.St, fu.NoteID, 1); err == nil {
-		t.Error("the follow-up was accepted twice")
-	}
+	mustContain(t, "run page", runPage, "Verdicts on the open criteria", fmt.Sprintf("AC-%d.1", w.a), "commit "+w.sha[:12], "Criterion met")
 
 	// AC-834.4: the package board and the page of the pull request show the state.
 	_, board := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/packages/"+itoa(w.pkg))
-	mustContain(t, "package board", board, "Merged with rest", fmt.Sprintf("Follow-up REQ-%d", follow), fmt.Sprintf("Run %d", run.ID))
+	mustContain(t, "package board", board, "Merged with rest", "1 of 1 still open", fmt.Sprintf("Run %d", run.ID))
+	mustNotContain(t, "package board", board, "ollow-up")
 	_, list := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/packages?state=closed")
 	mustContain(t, "package list", list, "Merged with rest")
 	_, pull := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/pulls/51")
@@ -297,92 +245,81 @@ func TestMergeCloseJudgesEveryOpenCriterionAndProposesTheRest(t *testing.T) {
 	}
 }
 
-// AC-834.3, automatic way: where the owner lets follow-ups apply at once, the
-// follow-up exists after the run, the package names it, the message is a task on
-// it, and a second run by hand points to it instead of making another. A met
-// criterion, whose kind is not switched on, still waits for a person.
-func TestMergeCloseAppliesTheFollowUpAtOnceWhereThePolicyAllowsIt(t *testing.T) {
+// noFollowUp says that a merge close made neither an issue for the rest nor a task.
+func noFollowUp(t *testing.T, e e3Env, tasks int) {
+	t.Helper()
+	noRequestTitled(t, e.St, "Folgeauftrag")
+	if got := e.openTasks(t); len(got) != tasks {
+		t.Errorf("tasks: %d, before the run %d: %+v", len(got), tasks, got)
+	}
+}
+
+// AC-926.2, AC-926.3: a workflow saved from the earlier template still declares
+// follow-ups and its owner may have let them apply at once. It keeps running, but
+// what is open stands on its issue already, and what is met there is done: neither
+// comes back as a second issue, in the first run or in a later one, and no run
+// makes a task.
+func TestMergeCloseMakesNoFollowUpAndNoTask(t *testing.T) {
 	e := closeEnv(t)
-	e.fromTemplate(t, "merge-abschluss")
+	text := "---\non: pr.merged\nuses: ghosttree/package-close@v1\nresults:\n  criterion_met: 40\n  followup: 1\nmodel: mittel\n---\n"
+	if _, err := e.St.SaveWorkflowDef("person:1", store.WorkflowDefSave{Project: shellProject, Name: "merge-abschluss", Text: text, Event: store.EventPRMerged, Uses: "ghosttree/package-close@v1"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := e.St.SetWorkflowPolicy("person:1", e.org.ID, store.WorkflowPolicy{AutoKinds: []string{"followup"}}); err != nil {
 		t.Fatal(err)
 	}
 	w := newCloseWorld(t, e, 52, true)
+	tasks := len(e.openTasks(t))
 	e.provider.answer = func(string, string) string { return closeAnswerOf(t, w) }
 	e.tick(t)
-
 	run := e.lastRunOf(t, "merge-abschluss")
-	results := e.resultsOf(t, run)
-	fu, ok := resultWith(results, "followup", store.ResultAuto, "")
-	if !ok || countResults(results, "criterion_met", store.ResultProposed) != 1 {
-		t.Fatalf("results: %+v", results)
+	if results := e.resultsOf(t, run); run.State != store.RunDone || len(results) != 1 || results[0].Kind != "criterion_met" {
+		t.Fatalf("run %+v, results: %+v", run, results)
 	}
-	var follow int64
-	fmt.Sscan(strings.TrimPrefix(fu.Ref, "REQ-"), &follow)
-	if p := e.packageOf(t, w); p.CloseState != requestdomain.CloseRemainder || p.CloseFollowUp != follow || follow == 0 {
-		t.Fatalf("package: %+v (follow-up %d)", p, follow)
-	}
-	d, err := e.St.RequestByID(follow)
-	if err != nil || len(d.Criteria) != 2 || len(d.Relations) != 1 || d.Relations[0].Kind != "derived" || d.Relations[0].OtherRequestID != w.a {
-		t.Fatalf("follow-up: %+v %v", d, err)
-	}
-	// KN-4923: what the model wrote never reaches an issue that applies by itself.
-	for _, model := range []string{"A trial run on production", "cannot be seen in the diff", "looks tested"} {
-		if strings.Contains(d.Request.Description, model) {
-			t.Errorf("model text in the follow-up: %q", d.Request.Description)
-		}
-	}
-	if !strings.Contains(d.Request.Description, fmt.Sprintf("AC-%d.3 %s", w.a, closeCriterionProd)) {
-		t.Errorf("the follow-up names its criteria: %q", d.Request.Description)
-	}
-	var task humantask.Task
-	for _, tk := range e.openTasks(t) {
-		if strings.Contains(tk.Title, fmt.Sprintf("Folgeauftrag REQ-%d prüfen", follow)) {
-			task = tk
-		}
-	}
-	if task.ID == 0 || task.RequestID != follow {
-		t.Fatalf("the message in the inbox: %+v", task)
-	}
-	// Undo takes it back: the issue is dropped.
-	if err := workflow.UndoAuto(e.St, fu.ID, 1, "alice"); err != nil {
+	noFollowUp(t, e, tasks)
+
+	// One of the open criteria is met on its issue; a run by hand finds the other.
+	d, _ := e.St.RequestByID(w.a)
+	if err := e.St.SetCriterionState(d.Criteria[1].ID, "met", requestdomain.Evidence{Kind: "test", Ref: "TestX", Person: "alice"}); err != nil {
 		t.Fatal(err)
-	}
-	if d, _ := e.St.RequestByID(follow); d.Request.State != "dropped" {
-		t.Fatalf("follow-up after undo: %+v", d.Request)
-	}
-	// A second run makes a new one: the first was dropped. With one open, it points to it.
-	if _, err := e.St.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: shellProject, Workflow: "merge-abschluss", PR: 52}); err != nil {
-		t.Fatal(err)
-	}
-	e.tick(t)
-	run2 := e.lastRunOf(t, "merge-abschluss")
-	if run2.ID == run.ID || run2.State != store.RunDone {
-		t.Fatalf("second run: %+v", run2)
-	}
-	fu2, ok := resultWith(e.resultsOf(t, run2), "followup", store.ResultAuto, "")
-	if !ok || fu2.Ref == fu.Ref {
-		t.Fatalf("second follow-up: %+v", e.resultsOf(t, run2))
 	}
 	if _, err := e.St.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: shellProject, Workflow: "merge-abschluss", PR: 52}); err != nil {
 		t.Fatal(err)
 	}
 	e.tick(t)
-	run3 := e.lastRunOf(t, "merge-abschluss")
-	linked, ok := resultWith(e.resultsOf(t, run3), "followup", store.ResultRejected, store.ResultExists)
-	if !ok || linked.Ref != fu2.Ref {
-		t.Fatalf("third run: %+v", e.resultsOf(t, run3))
+	if again := e.lastRunOf(t, "merge-abschluss"); again.ID == run.ID || again.State != store.RunDone {
+		t.Fatalf("second run: %+v", again)
 	}
-	if p := e.packageOf(t, w); p.CloseState != requestdomain.CloseRemainder || fmt.Sprintf("REQ-%d", p.CloseFollowUp) != fu2.Ref {
-		t.Fatalf("package after the third run: %+v", p)
+	noFollowUp(t, e, tasks)
+	if p := e.packageOf(t, w); p.CloseState != requestdomain.CloseRemainder || p.CloseFollowUp != 0 {
+		t.Fatalf("package: %+v", p)
+	}
+	if d, _ = e.St.RequestByID(w.a); d.Request.State != "open" || d.Criteria[2].State != "open" {
+		t.Errorf("the rest is no longer open on its issue: %+v", d.Criteria)
 	}
 }
 
-// A follow-up comes only from open required criteria: with every required
-// criterion met with a proof, and only an optional one open, there is none, and
-// the package is complete and closed. A package without anything open needs no
+// An issue that was dropped was given up on purpose: its open criteria are no rest.
+func TestMergeCloseCountsNoRestOfADroppedIssue(t *testing.T) {
+	e := closeEnv(t)
+	e.fromTemplate(t, "merge-abschluss")
+	w := newCloseWorld(t, e, 63, true)
+	if err := e.St.DropRequest(w.a, "wird nicht gebaut", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	tasks := len(e.openTasks(t))
+	e.provider.answer = func(string, string) string { return closeAnswerOf(t, w) }
+	e.tick(t)
+	noFollowUp(t, e, tasks)
+	if p := e.packageOf(t, w); p.CloseState != requestdomain.CloseComplete {
+		t.Fatalf("package: %+v", p)
+	}
+}
+
+// The state follows the required criteria: with every one of them met with a
+// proof, and only an optional one open, the package is complete and closed. A package without anything open needs no
 // model call.
-func TestMergeCloseMakesNoFollowUpWithoutOpenRequiredCriteria(t *testing.T) {
+func TestMergeCloseIsCompleteWithoutOpenRequiredCriteria(t *testing.T) {
 	e := closeEnv(t)
 	e.fromTemplate(t, "merge-abschluss")
 	w := newCloseWorld(t, e, 53, true)
@@ -406,7 +343,7 @@ func TestMergeCloseMakesNoFollowUpWithoutOpenRequiredCriteria(t *testing.T) {
 		t.Errorf("optional verdict: %+v", v)
 	}
 	// The proposals wait for a person: the criteria are still open, so the package is
-	// not complete yet (B1), and no follow-up is made.
+	// not complete yet (B1).
 	if p := e.packageOf(t, w); p.CloseState != requestdomain.CloseUnchecked || p.CloseFollowUp != 0 {
 		t.Fatalf("package while the proposals wait: %+v", p)
 	}
@@ -492,11 +429,11 @@ func TestMergeCloseDryRunWritesNothingIntoTheProject(t *testing.T) {
 	}
 	e.tick(t)
 	run := e.lastRunOf(t, "merge-abschluss")
-	if run.ID != dry.ID || run.State != store.RunDone || !run.DryRun || !strings.Contains(run.Result, "dry run: 2 would be proposed") {
+	if run.ID != dry.ID || run.State != store.RunDone || !run.DryRun || !strings.Contains(run.Result, "dry run: 1 would be proposed") {
 		t.Fatalf("run: %+v", run)
 	}
 	notes, err := e.St.WorkflowDryResultsOf(run.ID)
-	if err != nil || len(notes) != 2 {
+	if err != nil || len(notes) != 1 {
 		t.Fatalf("notes of the gate: %+v %v", notes, err)
 	}
 	kinds := map[string]string{}
@@ -506,7 +443,7 @@ func TestMergeCloseDryRunWritesNothingIntoTheProject(t *testing.T) {
 			t.Errorf("the quotes of %s stand in the inputs: %+v", n.Kind, n)
 		}
 	}
-	if kinds["followup"] != store.DryWouldPropose || kinds["criterion_met"] != store.DryWouldPropose {
+	if kinds["criterion_met"] != store.DryWouldPropose {
 		t.Errorf("outcomes: %v", kinds)
 	}
 	if len(e.resultsOf(t, run)) != 0 {
@@ -522,7 +459,7 @@ func TestMergeCloseDryRunWritesNothingIntoTheProject(t *testing.T) {
 	if len(e.openTasks(t)) != tasks {
 		t.Error("a dry run wrote a message")
 	}
-	noRequestTitled(t, e.St, "Folgeauftrag zu PR")
+	noRequestTitled(t, e.St, "Folgeauftrag")
 	d, _ := e.St.RequestByID(w.a)
 	for _, c := range d.Criteria {
 		if c.State != "open" {
@@ -530,7 +467,7 @@ func TestMergeCloseDryRunWritesNothingIntoTheProject(t *testing.T) {
 		}
 	}
 	_, review := fetchPage(t, e.Owner, e.Base+"/ui/review")
-	mustNotContain(t, "review", review, "[Workflow] Folgeauftrag?", "[Workflow] Kriterium erfüllt?")
+	mustNotContain(t, "review", review, "[Workflow] Kriterium erfüllt?")
 	_, runPage := fetchPage(t, e.Owner, e.Base+"/ui/x/shell/workflows/runs/"+itoa(run.ID))
 	mustContain(t, "run page of the dry run", runPage, "Verdicts on the open criteria", fmt.Sprintf("AC-%d.3", w.a), "Uncertain")
 }
@@ -704,85 +641,6 @@ func TestMergeCloseTakesNoProofFromACommitMessage(t *testing.T) {
 	}
 	if countResults(e.resultsOf(t, run), "criterion_met", store.ResultProposed) != 0 {
 		t.Error("a criterion was proposed as met on a forged proof")
-	}
-}
-
-// A second run does not make a second proposal of a follow-up while one waits for a
-// person, and a run that finds an open follow-up never calls the package complete.
-func TestMergeCloseMakesOneFollowUpProposalAndKeepsTheRestOpen(t *testing.T) {
-	e := closeEnv(t)
-	e.fromTemplate(t, "merge-abschluss")
-	w := newCloseWorld(t, e, 61, true)
-	e.provider.answer = func(string, string) string { return closeAnswerOf(t, w) }
-	e.tick(t)
-	if _, err := e.St.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: shellProject, Workflow: "merge-abschluss", PR: 61}); err != nil {
-		t.Fatal(err)
-	}
-	e.tick(t)
-	run2 := e.lastRunOf(t, "merge-abschluss")
-	if countResults(e.resultsOf(t, run2), "followup", store.ResultProposed) != 0 {
-		t.Errorf("a second proposal of the follow-up: %+v", e.resultsOf(t, run2))
-	}
-	n := 0
-	for _, tk := range e.openTasks(t) {
-		if strings.Contains(tk.Title, "Folgeauftrag bestätigen") {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Errorf("%d messages", n)
-	}
-	// Accept the proposal of the first run; then a run that judges everything "met" finds the follow-up open.
-	first, _ := e.St.WorkflowRunsIn(shellProject, store.WorkflowRunFilter{Workflow: "merge-abschluss", Limit: 5})
-	var noteID int64
-	for _, r := range first {
-		if fu, ok := resultWith(e.resultsOf(t, r), "followup", store.ResultProposed, ""); ok {
-			noteID = fu.NoteID
-		}
-	}
-	e.approve(t, noteID)
-	e.provider.answer = func(string, string) string { return allMetAnswer(w) }
-	if _, err := e.St.StartWorkflowRun("person:1", store.WorkflowStartInput{Project: shellProject, Workflow: "merge-abschluss", PR: 61}); err != nil {
-		t.Fatal(err)
-	}
-	e.tick(t)
-	p := e.packageOf(t, w)
-	if p.CloseState != requestdomain.CloseRemainder || p.CloseFollowUp == 0 {
-		t.Fatalf("package with an open follow-up: %+v", p)
-	}
-}
-
-// The follow-up does not depend on the public idempotency key: an issue made earlier
-// through the API with the key a guess would give neither blocks the follow-up nor
-// is taken for it.
-func TestMergeCloseIgnoresAnIssueMadeWithAGuessedIdempotencyKey(t *testing.T) {
-	e := closeEnv(t)
-	e.fromTemplate(t, "merge-abschluss")
-	if err := e.St.SetWorkflowPolicy("person:1", e.org.ID, store.WorkflowPolicy{AutoKinds: []string{"followup"}}); err != nil {
-		t.Fatal(err)
-	}
-	w := newCloseWorld(t, e, 62, true)
-	var squatted int64
-	for run := int64(1); run <= 3; run++ {
-		d, err := e.St.CreateRequest(requestdomain.CreateInput{Request: requestdomain.Request{Type: "feature", Title: fmt.Sprintf("Besetzt %d", run), Scope: scope.Axes{Project: shellProject}, Person: "alice"},
-			Criteria: []string{"Fremdes Kriterium"}, AuthorID: 1, IdempotencyKey: fmt.Sprintf("workflow-run-%d-followup-%d", run, w.pkg)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		squatted = d.Request.ID
-	}
-	e.provider.answer = func(string, string) string { return closeAnswerOf(t, w) }
-	e.tick(t)
-	run := e.lastRunOf(t, "merge-abschluss")
-	fu, ok := resultWith(e.resultsOf(t, run), "followup", store.ResultAuto, "")
-	if !ok {
-		t.Fatalf("results: %+v", e.resultsOf(t, run))
-	}
-	var follow int64
-	fmt.Sscan(strings.TrimPrefix(fu.Ref, "REQ-"), &follow)
-	d, err := e.St.RequestByID(follow)
-	if err != nil || follow <= squatted || !strings.HasPrefix(d.Request.Title, "Folgeauftrag zu PR #62") || len(d.Criteria) != 2 || d.Criteria[0].Description != closeCriterionProof {
-		t.Fatalf("follow-up: %+v %v (squatted up to %d)", d, err, squatted)
 	}
 }
 
