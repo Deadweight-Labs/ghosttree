@@ -21,6 +21,11 @@ import (
 //
 //   - no package with a merged pull request: a number in a title or a proof is
 //     a reference, not a binding;
+//   - the binding was made up afterwards: the pull request has to come from the
+//     package's own branch, and the request has to have been required in it before
+//     the merge. Whoever works on a request may bind packages and meet criteria,
+//     but not complete another person's request; an old merge must not lend them
+//     that right;
 //   - another package of the request is open without a pull request, or its pull
 //     request is open or unknown: more work is announced;
 //   - a pull request of the request was closed unmerged and none after it merged;
@@ -105,10 +110,13 @@ func closeSettledRequestTx(tx *sql.Tx, id int64, ts string) error {
 func settlingPullTx(tx *sql.Tx, id int64, project string) (settlingPull, map[string]bool, error) {
 	type row struct {
 		pkgState, role, prState, head, def string
+		branch, required                   string
 		pull                               settlingPull
 	}
 	rows, err := tx.Query(`SELECT p.state, m.role, COALESCE(p.pr,0), COALESCE(g.state,''), COALESCE(g.head_ref,''),
-			COALESCE(g.base_ref,''), COALESCE(g.default_branch,''), COALESCE(g.merge_sha,''), COALESCE(g.merged_at,'')
+			COALESCE(g.base_ref,''), COALESCE(g.default_branch,''), COALESCE(g.merge_sha,''), COALESCE(g.merged_at,''),
+			p.branch, MAX(m.added_at, COALESCE((SELECT MAX(a.created_at) FROM request_activity a WHERE a.request_id=m.request_id
+				AND a.kind='package.role' AND a.data LIKE 'PKG-'||p.id||' %'),''))
 		FROM work_package_requests m JOIN work_packages p ON p.id=m.package_id
 		LEFT JOIN git_pull_requests g ON g.project=p.project AND g.number=p.pr
 		WHERE m.request_id=? AND p.project=?`, id, project)
@@ -118,7 +126,7 @@ func settlingPullTx(tx *sql.Tx, id int64, project string) (settlingPull, map[str
 	var all []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.pkgState, &r.role, &r.pull.number, &r.prState, &r.head, &r.pull.base, &r.def, &r.pull.sha, &r.pull.mergedAt); err != nil {
+		if err := rows.Scan(&r.pkgState, &r.role, &r.pull.number, &r.prState, &r.head, &r.pull.base, &r.def, &r.pull.sha, &r.pull.mergedAt, &r.branch, &r.required); err != nil {
 			rows.Close()
 			return settlingPull{}, nil, err
 		}
@@ -141,8 +149,8 @@ func settlingPullTx(tx *sql.Tx, id int64, project string) (settlingPull, map[str
 			lastClosed = max(lastClosed, r.pull.number)
 		case r.prState != "merged":
 			return settlingPull{}, nil, nil
-		case r.role != requestdomain.RolePflicht:
-			// Carried along, not promised by that pull request.
+		case r.role != requestdomain.RolePflicht, r.head != r.branch, r.required > r.pull.mergedAt:
+			// Carried along, or bound to it only afterwards: not promised by it.
 		default:
 			landed, err := branchLandedTx(tx, project, r.pull.base, r.def)
 			if err != nil || !landed {

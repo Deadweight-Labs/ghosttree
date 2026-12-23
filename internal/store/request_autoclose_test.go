@@ -334,3 +334,48 @@ func TestCatchingUpOnAnOldMergeClosesNothing(t *testing.T) {
 	f.event(7, "sync", "merged", "feat/a", "main")
 	f.want("open", "history starts nothing")
 }
+
+// A member may bind packages and meet criteria, but not complete a request of
+// somebody else: an old merge must not become the way around that.
+func TestAMergeBoundAfterwardsClosesNothing(t *testing.T) {
+	bind := func(f *closeFixture, id int64, pr int64) {
+		f.t.Helper()
+		if _, err := f.st.UpdatePackage(id, requestdomain.PackagePatch{PR: &pr}); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	past := func(f *closeFixture) { f.exec(`UPDATE git_pull_requests SET merged_at='2026-01-01T00:00:00Z'`) }
+
+	f := newCloseFixture(t)
+	f.open(7, "feat/old")
+	f.merge(7, "feat/old")
+	past(f)
+	f.exec(`UPDATE work_packages SET pr=NULL`)
+	id := f.pkg("feat/old", "")
+	bind(f, id, 7)
+	f.settle()
+	f.want("open", "added after the merge")
+
+	g := newCloseFixture(t)
+	g.open(7, "feat/old")
+	g.merge(7, "feat/old")
+	g.exec(`UPDATE work_packages SET pr=NULL`)
+	id = g.pkg("feat/mine", "")
+	g.exec(`UPDATE work_package_requests SET added_at='2025-01-01T00:00:00Z'`)
+	bind(g, id, 7)
+	g.settle()
+	g.want("open", "the pull request of another branch")
+
+	h := newCloseFixture(t)
+	id = h.pkg("feat/a", requestdomain.RoleOptional)
+	h.open(7, "feat/a")
+	h.merge(7, "feat/a")
+	past(h)
+	h.exec(`UPDATE work_package_requests SET added_at='2025-01-01T00:00:00Z'`)
+	h.exec(`UPDATE work_packages SET state='open'`)
+	if _, err := h.st.AddPackageRequests(id, []requestdomain.PackageMember{{RequestID: h.req, Role: requestdomain.RolePflicht}}, "", "robin"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	h.want("open", "made required after the merge")
+}
