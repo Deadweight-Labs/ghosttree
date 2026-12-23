@@ -5,12 +5,13 @@ import (
 	"bytes"
 	"embed"
 	"errors"
-	"github.com/Deadweight-Labs/ghosttree/internal/forge"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/forge"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/explain"
 	"github.com/Deadweight-Labs/ghosttree/internal/llmusage"
@@ -371,6 +372,7 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "POST /ui/labels/assign", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.labelAssign)))))
 	a.registerPainTaskPages(mux)
 	a.registerChroniclePages(mux)
+	a.handle(mux, "GET /ui/presets/{scope}/{name}", a.requirePerson(http.HandlerFunc(a.presetAddress)))
 	a.handle(mux, "GET /ui/search", a.requirePerson(http.HandlerFunc(a.searchPage)))
 	a.handle(mux, "GET /ui/palette", a.requirePerson(http.HandlerFunc(a.palette)))
 	a.handle(mux, "GET /ui/new", a.requirePerson(http.HandlerFunc(a.newPickPage)))
@@ -798,6 +800,7 @@ var webRoutes = map[string]webClass{
 	"POST /ui/knowledge/{id}/move":              webAdmin,
 	"GET /ui/review":                            webProject,
 	"GET /ui/review/held/{kind}/{id}":           webProject,
+	"GET /ui/presets/{scope}/{name}":            webProject,
 	"GET /ui/search":                            webProject,
 	"GET /ui/search/stream":                     webProject,
 	"GET /ui/search/suggest":                    webProject,
