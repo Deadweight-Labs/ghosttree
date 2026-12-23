@@ -153,7 +153,7 @@ func (a *api) deliverableFeature(w http.ResponseWriter, r *http.Request, id int6
 // Agenten nicht bekommen, gibt auch die Antwort darauf nicht aus.
 func (a *api) writeChangedFeature(w http.ResponseWriter, r *http.Request, f feature.Feature) {
 	if !a.access(r).CanDeliverFeature(f) {
-		f.Content = feature.Content{}
+		f.Content, f.Reason = feature.Content{}, ""
 	}
 	writeJSON(w, http.StatusOK, f)
 }
@@ -215,10 +215,11 @@ func (a *api) updateFeature(w http.ResponseWriter, r *http.Request) {
 		writeIdeaError(w, err)
 		return
 	}
-	// The new version carries on what others wrote before.
+	// The new version carries on what others wrote before, and an unchanged one is
+	// theirs with its message: only number and time are left.
 	f, err := pa.FeatureView(id)
 	if err != nil || !pa.CanDeliverFeature(f) {
-		v.Content = feature.Content{}
+		v = feature.Version{Revision: v.Revision, CreatedAt: v.CreatedAt}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"version": v, "unchanged": unchanged, "project": f.Project})
 }

@@ -97,7 +97,7 @@ func TestAnswersThatEmbedATextKeepTheDeliveryRule(t *testing.T) {
 	project := "project=" + url.QueryEscape(accProject)
 	lena := f.st.Access(store.Principal{ID: "person:2", Label: "lena"})
 	secret := "strangertext behavior"
-	if _, _, err := lena.UpdateFeature(theirs, store.UpdateFeatureInput{Patch: feature.Patch{Behavior: &secret, Summary: &secret}, Actor: feature.Actor{AccountID: 5, Person: "gus"}}); err != nil {
+	if _, _, err := lena.UpdateFeature(theirs, store.UpdateFeatureInput{Patch: feature.Patch{Behavior: &secret, Summary: &secret}, Message: "strangertext message", Actor: feature.Actor{AccountID: 5, Person: "gus"}}); err != nil {
 		t.Fatal(err)
 	}
 	i, err := lena.CreateIdea(store.CreateIdeaInput{Project: accProject, Title: "an idea", Actor: store.IdeaActorFor(store.Principal{ID: "person:2", Label: "lena"}, "")})
@@ -119,9 +119,20 @@ func TestAnswersThatEmbedATextKeepTheDeliveryRule(t *testing.T) {
 	if out := f.expect(t, "lena", 200, "GET", idPath("/api/refs?ref=FEAT-%d", theirs)+"&"+project, nil); strings.Contains(out, secret) || !strings.Contains(out, "strangertext feature") {
 		t.Errorf("refs = %s", out)
 	}
+	// Nothing changed: the answer is about the stranger's own version.
+	out = f.expect(t, "lena", 200, "POST", idPath("/api/features/%d/versions", theirs), map[string]any{"behavior": secret})
+	if strings.Contains(out, "strangertext") || !strings.Contains(out, `"unchanged":true`) || !strings.Contains(out, `"revision":2`) {
+		t.Errorf("the answer to an unchanged version = %s", out)
+	}
 	out = f.expect(t, "lena", 200, "POST", idPath("/api/features/%d/versions", theirs), map[string]any{"limits": "lena's limits"})
 	if strings.Contains(out, "strangertext") || !strings.Contains(out, `"revision":3`) {
 		t.Errorf("the answer to a new version = %s", out)
+	}
+	if _, err := lena.SetFeatureState(theirs, "retired", "strangertext reason"); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.expect(t, "lena", 200, "POST", idPath("/api/features/%d/links", theirs), map[string]any{"kind": "idea", "ref": i.ID, "rel": "origin"}); strings.Contains(out, "strangertext") {
+		t.Errorf("the answer to a link = %s", out)
 	}
 
 	id, err := f.st.InsertKnowledge(store.Knowledge{Type: "pitfall", Title: "their pitfall", Body: "strangertext body", Scope: scope.Axes{Project: accProject}, Person: "gus", Confidence: "trusted"})
