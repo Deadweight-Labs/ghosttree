@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/installer"
 )
 
 func harnessesPresent(t *testing.T, present ...string) {
@@ -160,9 +162,28 @@ func TestDoctorSkipsOpencodeThatWasNeverSetUp(t *testing.T) {
 	if out := run(); len(harnessLines(out, "opencode")) == 0 {
 		t.Errorf("an unreadable file is not checked:\n%s", out)
 	}
+	config(`{"mcp":[]}`)
+	if out := run(); len(harnessLines(out, "opencode")) == 0 {
+		t.Errorf("servers of the wrong type are not checked:\n%s", out)
+	}
 	config(`{}`)
 	if out := run("opencode"); len(harnessLines(out, "opencode")) == 0 {
 		t.Errorf("doctor opencode does not check it:\n%s", out)
+	}
+	// Set up once, and then the entry went missing: the section in its AGENTS.md tells.
+	if _, err := installer.InstallOpencode(os.Getenv("HOME")); err != nil {
+		t.Fatal(err)
+	}
+	agents := os.Getenv("HOME") + "/.config/opencode/AGENTS.md"
+	if err := os.WriteFile(agents, []byte("own rules\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.InstallOpencode(os.Getenv("HOME")); err != nil {
+		t.Fatal(err)
+	}
+	config(`{}`)
+	if out := run(); strings.Contains(out, skipped) || len(harnessLines(out, "opencode")) == 0 {
+		t.Errorf("a setup that lost its entry is skipped:\n%s", out)
 	}
 	// The only agent on the machine: nothing reaches ghosttree, and doctor says so.
 	harnessesPresent(t, "opencode")

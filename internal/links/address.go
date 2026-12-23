@@ -18,7 +18,8 @@ import (
 //
 // The id of the last form is not percent-encoded slash by slash because proxies and
 // routers disagree about %2F, and an empty segment ("ai//opt/x") does not survive
-// their path cleaning at all. No owner, host or organization is called "-" or "~".
+// their path cleaning at all. GitHub has no owner called "-" or "~"; a project somebody
+// named that way keeps its host in the address.
 const (
 	hostGitHub   = "github.com"
 	markHostless = "-"
@@ -44,7 +45,9 @@ func ProjectPath(remote string) string {
 	if len(parts) != 3 || !strings.Contains(parts[0], ".") || !plainSegments(parts) {
 		return markOther + "/" + esc(idEscaper.Replace(id))
 	}
-	if parts[0] == hostGitHub && !strings.Contains(parts[1], ".") {
+	// An owner that reads as one of the marks keeps its host: the short form would be
+	// the address of another project.
+	if parts[0] == hostGitHub && !strings.Contains(parts[1], ".") && parts[1] != markHostless && parts[1] != markOther {
 		parts = parts[1:]
 	}
 	for i, p := range parts {

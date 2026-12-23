@@ -10,6 +10,8 @@ func TestProjectPathAndItsWayBack(t *testing.T) {
 		"git@github.com:Acme/Shop.git":      "acme/shop",
 		"https://gitlab.example.com/a/b":    "gitlab.example.com/a/b",
 		"github.com/acme/.github":           "acme/.github",
+		"github.com/~/ai~1~1opt~1assistant": "github.com/~/ai~1~1opt~1assistant",
+		"github.com/-/acme":                 "github.com/-/acme",
 		"acme/infra":                        "-/acme/infra",
 		"ai:/opt/assistant":                 "~/ai~1~1opt~1assistant",
 		"ai/opt/assistant":                  "~/ai~1opt~1assistant",

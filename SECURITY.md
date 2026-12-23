@@ -122,7 +122,10 @@ here, in `deploy/downloads/ghosttree/minisign.pub`, in the `pubkey='...'` line o
 The release workflow refuses to publish unless this file carries the same key, so
 compare the key of an `install.sh` you were handed with the one here. The script is
 an asset of the GitHub release and this file is part of the repository: replacing
-the asset does not change it, and a change here stands in the Git history.
+the asset does not change it, and a change here stands in the Git history. Both hang
+on the same GitHub organization: whoever controls it can replace script, archives and
+the key shown here together. A copy of the key kept elsewhere is the only check
+against that.
 
 What checks what:
 
