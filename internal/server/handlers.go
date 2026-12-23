@@ -1533,20 +1533,23 @@ func (a *api) ghostsMove(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"from": in.From, "to": in.To})
 }
 
+// ghostHistory beliefert den Hook, context_search und den Gärtner: jede Fassung
+// geht einzeln durch die Auslieferungsregel.
 func (a *api) ghostHistory(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	pa := a.access(r)
 	if !a.listGate(w, r, scope.NormalizeRemote(q.Get("project")), store.ResGhost) {
 		return
 	}
 	// Der Hook will nur die Zahl. Den ganzen Text zu übertragen, um ihn dann
 	// zu zählen, wäre auf einem Pfad mit 900-ms-Budget die falsche Rechnung.
 	if q.Get("count") != "" {
-		n, err := a.st.GhostHistoryCount(q.Get("project"), q.Get("path"))
+		versions, err := a.st.GhostFileHistory(q.Get("project"), q.Get("path"), 0)
 		if err != nil {
 			writeStoreError(w, http.StatusInternalServerError, err)
 			return
 		}
-		writeJSON(w, 200, map[string]int{"count": n})
+		writeJSON(w, 200, map[string]int{"count": len(pa.DeliverableGhostVersions(versions))})
 		return
 	}
 	limit := intParam(r, "limit", 0)
@@ -1557,14 +1560,24 @@ func (a *api) ghostHistory(w http.ResponseWriter, r *http.Request) {
 	if q.Get("chain") != "" {
 		read = a.st.GhostFileChain
 	}
-	versions, err := read(q.Get("project"), q.Get("path"), limit)
+	versions, err := read(q.Get("project"), q.Get("path"), 0)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
+	versions = pa.DeliverableGhostVersions(versions)
+	if limit > 0 {
+		// Die aktuelle Fassung an der Spitze zählt nicht zur Historie.
+		if len(versions) > 0 && versions[0].ReplacedAt == "" {
+			limit++
+		}
+		versions = versions[:min(limit, len(versions))]
+	}
 	writeJSON(w, 200, versions)
 }
 
+// ghostTree beliefert Agenten: der Spiegel schreibt daraus .ghosttree/tree/, und
+// context_get antwortet daraus. Es gilt die Auslieferungsregel, nicht nur das Leserecht.
 func (a *api) ghostTree(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if !a.listGateEntries(w, r, scope.NormalizeRemote(q.Get("project")), store.ResGhost) {
@@ -1576,7 +1589,8 @@ func (a *api) ghostTree(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, 200, filterTo(entries, 0, a.access(r).CanSeeGhost))
+	pa := a.access(r)
+	writeJSON(w, 200, filterTo(entries, 0, func(g store.GhostFile) bool { return pa.CanSeeGhost(g) && pa.CanDeliverGhost(g) }))
 }
 
 func (a *api) searchGhosts(w http.ResponseWriter, r *http.Request) {
@@ -1676,7 +1690,11 @@ func (a *api) gardenerDescribes(w http.ResponseWriter, r *http.Request, g store.
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return false
 	}
-	if len(chain) == 0 {
+	// The gardener reads the tree and the history through the same rule: what it is
+	// not given it cannot keep, and keeping it would hand a stranger's text on under
+	// the gardener's name.
+	chain = a.access(r).DeliverableGhostVersions(chain)
+	if len(chain) == 0 || chain[0].ReplacedAt != "" {
 		return true
 	}
 	if missing := ghost.MissingKept(ghost.Attribute(chain[0].Description, chain), g.Description); len(missing) > 0 {

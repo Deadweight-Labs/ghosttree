@@ -15,7 +15,8 @@
 // Ein Qualifier ist ein Wort, das mit Kleinbuchstaben, ":" und einem Wert
 // beginnt. Ein unbekannter Schlüssel ist ein Fehler und wird nie still zu
 // Text, denn "is:oen" als Text zu suchen ergäbe eine leere, scheinbar
-// gültige Antwort. Eine URL (https://…) bleibt Text.
+// gültige Antwort. Eine URL (https://…) bleibt Text, ebenso, was in einem
+// eingefügten Titel kein Qualifier sein kann (siehe Parse und split).
 //
 // Qualifier verschiedener Schlüssel gelten gemeinsam (UND), Alternativen eines
 // Schlüssels mit Komma oder durch Wiederholen (ODER), "-" davor kehrt um.
@@ -28,6 +29,7 @@ package query
 import (
 	"fmt"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -324,6 +326,8 @@ func fail(tok, format string, a ...any) error {
 	return &Error{Token: tok, Msg: fmt.Sprintf(format, a...)}
 }
 
+var quotedValue = regexp.MustCompile(`[a-z]:[^\s"]*"`)
+
 // split zerlegt die Zeile in Wörter. Ein Anführungszeichen schließt Leerzeichen
 // ein, auch mitten im Wort (label:"good first").
 func split(s string) ([]string, error) {
@@ -348,7 +352,14 @@ func split(s string) ([]string, error) {
 		}
 	}
 	if inQuote {
-		return nil, fail(s, "a quotation mark is not closed")
+		// Ein offenes Anführungszeichen im Text (27" breit) ist ein Zeichen und zählt
+		// nicht. Fasst eines den Wert eines Qualifiers zusammen (label:"good first),
+		// ist unklar, wo der Wert endet: das bleibt ein Fehler.
+		if quotedValue.MatchString(s) {
+			return nil, fail(s, "a quotation mark is not closed")
+		}
+		i := strings.LastIndexByte(s, '"')
+		return split(s[:i] + " " + s[i+1:])
 	}
 	if started {
 		out = append(out, cur.String())
@@ -409,7 +420,7 @@ func Parse(line string, now time.Time) (Query, error) {
 	}
 	var q Query
 	var text []string
-	for _, w := range words {
+	for i, w := range words {
 		neg := false
 		body := w
 		if strings.HasPrefix(body, "-") && len(body) > 1 {
@@ -418,7 +429,9 @@ func Parse(line string, now time.Time) (Query, error) {
 		}
 		key, value, ok := keyOf(body)
 		if !ok {
-			if neg {
+			// "--json" und ein Strich vor dem ersten Wort eines Titels verneinen nichts:
+			// eine Ausnahme steht hinter dem, was gesucht wird.
+			if neg && !strings.HasPrefix(body, "-") && (i > 0 || len(words) == 1) {
 				return Query{}, fail(w, "a word cannot be negated, only a qualifier such as -label:bug")
 			}
 			text = append(text, w)
@@ -432,8 +445,14 @@ func Parse(line string, now time.Time) (Query, error) {
 			text = append(text, w)
 			continue
 		}
+		if known && value == "" && !neg && numKeys[canon] && i+1 < len(words) && isWord(words[i+1]) {
+			// "feature: Suche im Kopf" ist ein Titel: hinter feature: gehört eine Zahl.
+			// "feature: 12" bleibt ein Fehler, ebenso "label: bug".
+			text = append(text, w)
+			continue
+		}
 		if !known {
-			e := fail(w, "unknown qualifier %q; known qualifiers: %s", key+":", strings.Join(KnownKeys(), ", ")).(*Error)
+			e := fail(w, "unknown qualifier %q; to search for the text put it in quotes; known qualifiers: %s", key+":", strings.Join(KnownKeys(), ", ")).(*Error)
 			e.Unknown = key
 			return Query{}, e
 		}
@@ -447,6 +466,15 @@ func Parse(line string, now time.Time) (Query, error) {
 	return q, nil
 }
 
+// numKeys sind die Schlüssel, deren Wert eine Zahl ist.
+var numKeys = map[string]bool{KeyPR: true, KeyPackage: true, KeyReq: true, KeyTask: true, KeyPain: true, KeyIdea: true, KeyFeature: true, KeyParent: true, KeyBlocks: true}
+
+// isWord sagt, dass w weder eine Zahl enthält noch ein Qualifier ist.
+func isWord(w string) bool {
+	_, _, qualifier := keyOf(strings.TrimPrefix(w, "-"))
+	return !qualifier && !strings.ContainsFunc(w, unicode.IsDigit)
+}
+
 func parseTerm(key string, neg bool, value, word string, now time.Time) (Term, error) {
 	t := Term{Key: key, Neg: neg, Raw: unquote(value)}
 	if t.Raw == "" {
@@ -458,7 +486,7 @@ func parseTerm(key string, neg bool, value, word string, now time.Time) (Term, e
 			return Term{}, fail(word, "%s: empty alternative", key)
 		}
 		switch key {
-		case KeyPR, KeyPackage, KeyReq, KeyTask, KeyPain, KeyIdea, KeyFeature, KeyParent, KeyBlocks:
+		case KeyPR, KeyPackage, KeyReq, KeyTask, KeyPain, KeyIdea, KeyFeature, KeyParent, KeyBlocks: // numKeys
 			n, err := parseNum(key, alt)
 			if err != nil {
 				return Term{}, fail(word, "%v", err)

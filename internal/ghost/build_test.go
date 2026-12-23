@@ -64,9 +64,10 @@ func TestBuildDocsPutsTheProvenanceInTheHeader(t *testing.T) {
 // (REQ-457), sagt das im Kopf: vorgeschlagen vom Gärtner, bestätigt von der
 // Person. Andere Beschreibungen bleiben, wie sie waren.
 func TestBuildDocsSaysWhenTheGardenerProposedADescriptionAndWhoConfirmedIt(t *testing.T) {
-	entries := []Entry{{Path: "a.go", Kind: "file"}, {Path: "b.go", Kind: "file"}, {Path: "c.go", Kind: "file"}}
+	entries := []Entry{{Path: "a.go", Kind: "file"}, {Path: "b.go", Kind: "file"}, {Path: "c.go", Kind: "file"}, {Path: "d.go", Kind: "file"}}
 	described := map[string]store.GhostFile{
 		"a.go": {Path: "a.go", Kind: "file", Description: "text", DescribedAt: "2026-10-20T10:00:00Z", Person: "robin", Harness: "gardener"},
+		"d.go": {Path: "d.go", Kind: "file", Description: "text", DescribedAt: "2026-10-20T10:00:00Z", Person: store.RuleAuthor("robin"), Harness: "gardener"},
 		"b.go": {Path: "b.go", Kind: "file", Description: "text", DescribedAt: "2026-10-20T10:00:00Z", Person: "alice", Harness: "mcp"},
 		"c.go": {Path: "c.go", Kind: "file", Description: "text", DescribedAt: "2026-10-20T10:00:00Z", Harness: "gardener"},
 	}
@@ -76,6 +77,9 @@ func TestBuildDocsSaysWhenTheGardenerProposedADescriptionAndWhoConfirmedIt(t *te
 	}
 	if !strings.Contains(byPath["a.go.md"], "beschrieben 2026-10-20 vom Gärtner vorgeschlagen, bestätigt von robin") {
 		t.Errorf("the origin of an adopted proposal is not in the header:\n%s", byPath["a.go.md"])
+	}
+	if !strings.Contains(byPath["d.go.md"], "vom Gärtner vorgeschlagen, automatisch übernommen: robin (Regel, automatisch)") || strings.Contains(byPath["d.go.md"], "bestätigt") {
+		t.Errorf("a description a rule applied reads as confirmed by a person:\n%s", byPath["d.go.md"])
 	}
 	if !strings.Contains(byPath["b.go.md"], "beschrieben 2026-10-20 von alice") || strings.Contains(byPath["b.go.md"], "Gärtner") {
 		t.Errorf("an ordinary description changed its header:\n%s", byPath["b.go.md"])

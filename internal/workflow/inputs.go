@@ -830,7 +830,7 @@ func (a *assembler) relatedFeatures(i idea.Idea) string {
 	hits := map[int64]int{}
 	byID := map[int64]feature.Feature{}
 	for _, w := range keywords(i.Title, 6) {
-		list, err := a.pa.SearchFeatures(feature.Filter{Project: i.Project, Query: w, Limit: 10})
+		list, err := a.pa.DeliverableFeatures(feature.Filter{Project: i.Project, Query: w, Limit: 10})
 		if err != nil {
 			continue
 		}

@@ -398,7 +398,10 @@ func (a *app) planDescribe(pa *store.ProjectAccess, note store.Knowledge) (descr
 	if p.hadOld && strings.TrimSpace(old.Description) != "" {
 		was = store.GhostDescriptionHash(old.Description)
 	}
-	if p.hadOld && old.Kind == "dir" || was != facts.Was {
+	// The gardener is not given a description by an account without write access and
+	// calls the path undescribed; whoever decides sees both texts.
+	unseen := p.hadOld && facts.Was == "keine" && !pa.CanDeliverGhost(old)
+	if p.hadOld && old.Kind == "dir" || was != facts.Was && !unseen {
 		return p, errNothingToDo
 	}
 	p.path, p.facts, p.project = path, facts, note.Scope.Project

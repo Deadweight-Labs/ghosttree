@@ -134,7 +134,7 @@ func (a *app) applyGardenRules(g store.GardenSettings, backlog bool) (applied, c
 	a.autoApply.Lock()
 	defer a.autoApply.Unlock()
 	pa := a.store.Access(store.Principal{ID: enabler, Label: acct.Name, TokenKind: store.WebSessionKind})
-	by := acct.Name + " (Regel, automatisch)"
+	by := store.RuleAuthor(acct.Name)
 	all := g.HasRule(store.GardenRuleAll)
 	projects, _ := a.store.ListProjects(enabler, g.OrgID)
 	for _, p := range projects {

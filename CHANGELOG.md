@@ -79,12 +79,25 @@ Versioning, with pre-1.0 compatibility rules described in
   is part of the query for every kind but sessions on that page.
 - A word with a colon at its end (`dev: proposals`), as in a pasted title, is
   searched as text instead of being refused as an unknown qualifier.
+- More pasted titles are searched as text: a dash before the first word
+  (`-race fails`), a flag (`--json`), a single quotation mark (`27" wide`) and
+  `feature: …` or `task: …` before a word. An unknown qualifier such as
+  `continue:false` stays an error, which now says to put the text in quotes.
+- Descriptions that a rule of the gardener or its automatic check applied reach
+  agents. They count as written by the account that switched the rule on, or by
+  the gardener's account for the check, the ones already there included, and
+  still say that nobody confirmed them.
+- The knowledge list in the web interface takes `created:` and `updated:`.
 
 ### Security
 
 - Whoever takes over a placeholder name another account gave up ("user",
   "admin") no longer vouches for the texts that account wrote, and hooks, briefing
   and search no longer deliver texts and confirmations of a disabled account.
+- The mirror in `.ghosttree/tree/`, the history of a description, the feature
+  search, list, page and export of the API, and the inputs of workflows follow the
+  same delivery rule as search and hooks: agents get no text of an account that
+  may not write in the project. The web interface still shows everything.
 
 ## 0.1.1 — 2026-12-14
 

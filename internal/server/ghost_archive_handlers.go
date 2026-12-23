@@ -26,6 +26,9 @@ func (a *api) ghostArchiveCandidate(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, status, err)
 		return
 	}
+	if !a.access(r).CanDeliverGhost(out.File) {
+		out.File.Description = ""
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 

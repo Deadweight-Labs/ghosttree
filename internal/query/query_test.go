@@ -384,3 +384,31 @@ func TestColonAtTheEndOfAWordIsText(t *testing.T) {
 		}
 	}
 }
+
+// Eingefügte Titel: was kein Qualifier sein kann, ist Text. Was wie ein vertippter
+// oder unvollständiger Qualifier aussieht, bleibt ein Fehler.
+func TestPastedTitlesAreText(t *testing.T) {
+	for _, tc := range []struct{ line, text string }{
+		{"-race im CI scheitert", "-race im CI scheitert"},
+		{"ctx schweigt bei --json", "ctx schweigt bei --json"},
+		{`Fenster 27" breit`, "Fenster 27  breit"},
+		{`"good first`, "good first"},
+		{`"a b" und 27"`, `"a b" und 27`},
+		{"feature: Suche im Kopf", "feature: Suche im Kopf"},
+		{`"continue:false" im Hook`, `"continue:false" im Hook`},
+	} {
+		q, err := Parse(tc.line+" is:open", testNow)
+		if err != nil || strings.Join(strings.Fields(q.Text), " ") != strings.Join(strings.Fields(tc.text), " ") || len(q.Terms) != 1 {
+			t.Errorf("Parse(%q) = %+v, %v", tc.line, q, err)
+		}
+	}
+	for _, line := range []string{"-hello", "foo -bar", `label:"good first`, `27" label:"good first"`, "feature: 12", "feature:",
+		"feature: is:open", "label: bug", "is: open", "continue:false", "-feature: x"} {
+		if q, err := Parse(line, testNow); err == nil {
+			t.Errorf("Parse(%q) accepted a bad line: %+v", line, q)
+		}
+	}
+	if _, err := Parse("continue:false", testNow); !strings.Contains(err.Error(), "put it in quotes") {
+		t.Errorf("the error does not say how to search for the text: %v", err)
+	}
+}

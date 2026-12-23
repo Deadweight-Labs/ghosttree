@@ -63,6 +63,7 @@ func TestTheRuleAllAppliesEveryKindOfProposalAndEachCanBeUndone(t *testing.T) {
 	noStaleDelay(t)
 	e, _ := gardenActEnv(t)
 	st := e.St
+	st.SetAccessMode(store.AccessMode{Enforce: true})
 	entry := func(typ, title string) int64 { return gardenEntry(t, st, shellProject, typ, title, "trusted") }
 
 	stale, corrected := entry("note", "alt"), entry("note", "falsch")
@@ -136,6 +137,12 @@ func TestTheRuleAllAppliesEveryKindOfProposalAndEachCanBeUndone(t *testing.T) {
 		}
 		if !c.applied() {
 			t.Errorf("%s: not applied", note.Title)
+		}
+		if c.kind == autoGhost {
+			g, err := st.GhostFileByPath(shellProject, log[c.note].TargetID)
+			if err != nil || !store.AppliedAutomatically(g.Person) || !st.Access(store.Principal{ID: "person:1"}).CanDeliverGhost(g) {
+				t.Errorf("%s: by %q, not delivered to agents (%v)", g.Path, g.Person, err)
+			}
 		}
 	}
 	if k := mustKnowledge(t, st, newest); k.Status != "active" || k.Confidence == "verified" {

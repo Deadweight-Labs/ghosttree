@@ -129,19 +129,6 @@ func (s *Store) GhostFileChain(project, path string, limit int) ([]GhostVersion,
 	return append([]GhostVersion{head}, hist...), nil
 }
 
-// GhostHistoryCount ist die Zahl ohne den Text. Die Auslieferung im Hook nennt
-// nur, DASS es Vorfassungen gibt — den Text dorthin zu kippen wäre genau das
-// Kontextrauschen, gegen das die Entdopplung antritt.
-func (s *Store) GhostHistoryCount(project, path string) (int, error) {
-	if s.reader != nil {
-		return s.reader.GhostHistoryCount(project, path)
-	}
-	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM ghost_file_versions WHERE project=? AND path=?`,
-		project, path).Scan(&n)
-	return n, err
-}
-
 // MoveGhostFile hängt eine Beschreibung auf einen neuen Pfad um und nimmt ihre
 // Historie mit. Ohne das Mitnehmen zerfiele die Geschichte einer Datei an jeder
 // Umbenennung, und gerade die langlebigen Dateien werden umbenannt.
