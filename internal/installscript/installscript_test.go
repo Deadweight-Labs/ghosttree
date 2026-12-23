@@ -886,7 +886,7 @@ func TestTheInstallLineNamesTheReleaseAssetEverywhere(t *testing.T) {
 		}
 		n := 0
 		for _, m := range line.FindAllStringSubmatch(string(b), -1) {
-			if strings.HasPrefix(m[1], "https://ghosttree.example") {
+			if strings.HasPrefix(m[1], "https://<server>/") {
 				continue // the installer a server of one's own hands out
 			}
 			n++

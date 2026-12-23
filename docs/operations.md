@@ -533,7 +533,7 @@ profile. What a harness does with that differs:
 The profile is set on purpose only: without the variable, and with a value other
 than `lean` or `full`, the session is `full`. `ctx status` shows which profile
 applies to the shell it runs in, and `ctx doctor --only budget` names the hook
-budget of both profiles ("bis zu 24.000 (lean: 6.000)") next to the profile of
+budget of both profiles ("up to 24,000, lean: 6,000") next to the profile of
 that shell; a budget receipt does not record the profile of its session. The
 profile of a session that a harness started with its own environment is not
 visible from there.

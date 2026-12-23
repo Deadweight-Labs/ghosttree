@@ -20,7 +20,7 @@ func TestDoctorReportsActualHookTextAndPendingReservations(t *testing.T) {
 	if code := cmdDoctor([]string{"--only", "budget"}, &out); code != 0 {
 		t.Fatalf("exit %d: %s", code, &out)
 	}
-	for _, want := range []string{"321 Zeichen ausgegeben (von bis zu 24.000 (lean: 6.000))", "4 unbestätigt", "seit", "UNVERIFIED", "Profil dieser Shell: full"} {
+	for _, want := range []string{"321 characters delivered (of up to 24,000, lean: 6,000)", "4 reserved without confirmation", "since", "UNVERIFIED", "profile of this shell: full"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q: %s", want, &out)
 		}
@@ -43,7 +43,7 @@ func TestDoctorBudgetWithoutReceiptsIsExplicitlyUnknown(t *testing.T) {
 	if code := cmdDoctor([]string{"--only", "budget"}, &out); code != 0 {
 		t.Fatalf("exit %d: %s", code, &out)
 	}
-	for _, want := range []string{"UNVERIFIED", "bis zu 24.000 (lean: 6.000)", "keine", "unbekannt"} {
+	for _, want := range []string{"UNVERIFIED", "up to 24,000, lean: 6,000", "no local receipts", "unknown"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q: %s", want, &out)
 		}
@@ -55,19 +55,19 @@ func TestDoctorBudgetWithoutReceiptsIsExplicitlyUnknown(t *testing.T) {
 // is said to be one.
 func TestDoctorNamesTheBudgetOfEveryProfile(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	for value, want := range map[string]string{"": "Profil dieser Shell: full", "lean": "Profil dieser Shell: lean"} {
+	for value, want := range map[string]string{"": "profile of this shell: full", "lean": "profile of this shell: lean"} {
 		t.Setenv(profile.EnvVar, value)
 		var out bytes.Buffer
 		if code := cmdDoctor([]string{"--only", "budget"}, &out); code != 0 {
 			t.Fatalf("exit %d: %s", code, &out)
 		}
-		for _, w := range []string{"bis zu 24.000 (lean: 6.000)", want} {
+		for _, w := range []string{"up to 24,000, lean: 6,000", want} {
 			if !strings.Contains(out.String(), w) {
 				t.Errorf("%s=%q: missing %q:\n%s", profile.EnvVar, value, w, &out)
 			}
 		}
 	}
-	for n, want := range map[int]string{0: "0", 999: "999", 6000: "6.000", 24000: "24.000", 1234567: "1.234.567"} {
+	for n, want := range map[int]string{0: "0", 999: "999", 6000: "6,000", 24000: "24,000", 1234567: "1,234,567"} {
 		if got := groupThousands(n); got != want {
 			t.Errorf("groupThousands(%d) = %q, want %q", n, got, want)
 		}

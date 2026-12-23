@@ -117,3 +117,56 @@ func TestDoctorFixWithoutAnyInstalledHarnessDoesNotClaimToHaveRunInstallers(t *t
 		t.Fatalf("--fix output:\n%s", text)
 	}
 }
+
+// OpenCode on the machine is no order to set it up: after ctx install claude its missing
+// entry is not a failure, as long as another agent is there that reaches ghosttree.
+func TestDoctorSkipsOpencodeThatWasNeverSetUp(t *testing.T) {
+	run := func(args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		cmdDoctor(args, &out)
+		return out.String()
+	}
+	config := func(text string) {
+		t.Helper()
+		dir := os.Getenv("HOME") + "/.config/opencode"
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dir+"/opencode.json", []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	harnessesPresent(t, "claude", "opencode")
+	const skipped = "opencode: not set up for ghosttree (skipped"
+	if out := run(); !strings.Contains(out, skipped) || len(harnessLines(out, "opencode")) != 0 {
+		t.Errorf("no config file:\n%s", out)
+	}
+	config(`{"mcp":{"other":{"type":"local"}}}`)
+	if out := run(); !strings.Contains(out, skipped) || len(harnessLines(out, "opencode")) != 0 {
+		t.Errorf("config of its own:\n%s", out)
+	}
+	// --fix repairs what is set up; it does not write into a tool nobody asked for.
+	run("--fix")
+	if b, err := os.ReadFile(os.Getenv("HOME") + "/.config/opencode/opencode.json"); err != nil || strings.Contains(string(b), "ghosttree") {
+		t.Errorf("--fix set OpenCode up: %s %v", b, err)
+	}
+	// A broken entry, an unreadable file and the explicit question are still checked.
+	config(`{"mcp":{"ghosttree":{"type":"remote"}}}`)
+	if out := run(); len(harnessLines(out, "opencode")) == 0 {
+		t.Errorf("an outdated entry is not checked:\n%s", out)
+	}
+	config(`{broken`)
+	if out := run(); len(harnessLines(out, "opencode")) == 0 {
+		t.Errorf("an unreadable file is not checked:\n%s", out)
+	}
+	config(`{}`)
+	if out := run("opencode"); len(harnessLines(out, "opencode")) == 0 {
+		t.Errorf("doctor opencode does not check it:\n%s", out)
+	}
+	// The only agent on the machine: nothing reaches ghosttree, and doctor says so.
+	harnessesPresent(t, "opencode")
+	if out := run(); len(harnessLines(out, "opencode")) == 0 {
+		t.Errorf("the only agent is skipped:\n%s", out)
+	}
+}
