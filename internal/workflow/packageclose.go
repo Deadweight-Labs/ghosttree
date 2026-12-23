@@ -564,7 +564,7 @@ func (w writer) applyCriterionMet(r Result) (string, error) {
 	if state != "open" {
 		return "", requestdomain.NewRuleError("criterion_terminal", "the criterion is "+state, "reopen it first", nil)
 	}
-	if err := w.st.SetCriterionState(id, "met", requestdomain.Evidence{Kind: kind, Ref: ref, Person: w.actor()}); err != nil {
+	if err := w.st.SetCriterionState(id, "met", requestdomain.Evidence{ByCloser: w.mayComplete(r.RequestID), Kind: kind, Ref: ref, Person: w.actor()}); err != nil {
 		return "", err
 	}
 	if r.PackageID > 0 {

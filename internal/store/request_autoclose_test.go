@@ -43,7 +43,7 @@ func newCloseFixture(t *testing.T, criteria ...string) *closeFixture {
 
 func (f *closeFixture) pkg(branch, role string) int64 {
 	f.t.Helper()
-	d, err := f.st.CreatePackage(requestdomain.PackageInput{Project: prProject, Branch: branch, Members: []requestdomain.PackageMember{{RequestID: f.req, Role: role}}})
+	d, err := f.st.CreatePackage(requestdomain.PackageInput{Project: prProject, Branch: branch, Members: []requestdomain.PackageMember{{RequestID: f.req, Role: role, ByCloser: true}}})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func (f *closeFixture) pkg(branch, role string) int64 {
 
 func (f *closeFixture) set(i int, state string) {
 	f.t.Helper()
-	if err := f.st.SetCriterionState(f.acs[i], state, requestdomain.Evidence{Kind: "test", Ref: "TestX", Person: "robin"}); err != nil {
+	if err := f.st.SetCriterionState(f.acs[i], state, requestdomain.Evidence{Kind: "test", Ref: "TestX", Person: "robin", ByCloser: true}); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -258,7 +258,7 @@ func TestAMergeIntoAWorkBranchCountsOnlyWhenThatBranchLands(t *testing.T) {
 	f.merge(20, "pkg/all")
 	f.want("done", "the branch landed")
 
-	// A branch that lives on, without a pull request of its own, is a landing.
+	// The development branch is a landing without a pull request of its own.
 	g := newCloseFixture(t)
 	g.pkg("feat/a", "")
 	g.settle()
@@ -267,7 +267,7 @@ func TestAMergeIntoAWorkBranchCountsOnlyWhenThatBranchLands(t *testing.T) {
 	g.want("done", "merged into dev")
 }
 
-func TestLiveWorkOnAnotherBranchHoldsTheRequest(t *testing.T) {
+func TestWorkOnAnotherBranchHoldsTheRequest(t *testing.T) {
 	start := func(f *closeFixture, branch, anchorBranch string) int64 {
 		sess := autoSession(f.t, f.st, "s-"+branch, prProject, branch)
 		var a *gitanchor.Anchor
@@ -290,7 +290,10 @@ func TestLiveWorkOnAnotherBranchHoldsTheRequest(t *testing.T) {
 	if _, err := f.st.FinishRequestWork(work, "completed", "fertig", "robin"); err != nil {
 		t.Fatal(err)
 	}
-	f.want("done", "the work ended")
+	f.want("open", "the work ended, but feat/b has not landed")
+	f.open(8, "feat/b")
+	f.merge(8, "feat/b")
+	f.want("done", "feat/b landed")
 
 	// Work left active on the merged branch, by its anchor, holds nothing.
 	g := newCloseFixture(t)
@@ -301,7 +304,7 @@ func TestLiveWorkOnAnotherBranchHoldsTheRequest(t *testing.T) {
 	g.merge(7, "feat/a")
 	g.want("done", "work on the merged branch")
 
-	// A session that went silent does not hold it for ever.
+	// A session that went silent leaves its branch behind all the same.
 	h := newCloseFixture(t)
 	h.pkg("feat/a", "")
 	start(h, "feat/b", "")
@@ -309,7 +312,7 @@ func TestLiveWorkOnAnotherBranchHoldsTheRequest(t *testing.T) {
 	h.open(7, "feat/a")
 	h.settle()
 	h.merge(7, "feat/a")
-	h.want("done", "the session is gone")
+	h.want("open", "the session is gone, its branch has not landed")
 }
 
 func TestAReopenedRequestWaitsForALaterMerge(t *testing.T) {
@@ -380,7 +383,7 @@ func TestAMergeBoundAfterwardsClosesNothing(t *testing.T) {
 	past(h)
 	h.exec(`UPDATE work_package_requests SET added_at='2025-01-01T00:00:00Z'`)
 	h.exec(`UPDATE work_packages SET state='open'`)
-	if _, err := h.st.AddPackageRequests(id, []requestdomain.PackageMember{{RequestID: h.req, Role: requestdomain.RolePflicht}}, "", "robin"); err != nil {
+	if _, err := h.st.AddPackageRequests(id, []requestdomain.PackageMember{{RequestID: h.req, Role: requestdomain.RolePflicht, ByCloser: true}}, "", "robin"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
@@ -408,4 +411,184 @@ func TestAnOldMergeCaughtUpOnAfterTheBindingClosesNothing(t *testing.T) {
 	f.event(7, "sync", "merged", "feat/a", "main")
 	f.set(1, "met")
 	f.want("done", "a merge after the binding, heard of late")
+}
+
+func (f *closeFixture) work(session, branch string) int64 {
+	f.t.Helper()
+	sess := autoSession(f.t, f.st, session, prProject, branch)
+	w, _, err := f.st.StartRequestWork(f.req, sess, "primary", "robin", anchorAt(commitA, branch))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return w.ID
+}
+
+func (f *closeFixture) finish(work int64, state string) {
+	f.t.Helper()
+	if _, err := f.st.FinishRequestWork(work, state, "PR folgt", "robin"); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// The second part is finished on a new branch before its pull request exists.
+func TestFinishedWorkOnABranchThatHasNotLandedHolds(t *testing.T) {
+	for _, state := range []string{"completed", "paused"} {
+		f := newCloseFixture(t)
+		f.pkg("feat/a", "")
+		f.open(7, "feat/a")
+		f.set(0, "met")
+		f.merge(7, "feat/a")
+		w := f.work("s-b", "feat/b")
+		f.set(1, "met")
+		f.want("open", "work on feat/b")
+		f.finish(w, state)
+		f.want("open", state+" on feat/b, which has no pull request")
+		f.open(8, "feat/b")
+		f.want("open", "the pull request of feat/b is open")
+		f.merge(8, "feat/b")
+		f.want("done", "feat/b landed")
+	}
+}
+
+// One session goes on with a second branch: taking the work up again counts there.
+func TestWorkTakenUpAgainOnAnotherBranchHolds(t *testing.T) {
+	f := newCloseFixture(t)
+	f.pkg("feat/a", "")
+	f.finish(f.work("s", "feat/a"), "paused")
+	f.open(7, "feat/a")
+	f.set(0, "met")
+	f.merge(7, "feat/a")
+	sess := autoSession(t, f.st, "s", prProject, "feat/a")
+	w, _, err := f.st.StartRequestWork(f.req, sess, "primary", "robin", anchorAt(commitA, "feat/b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.finish(w.ID, "completed")
+	f.set(1, "met")
+	f.want("open", "taken up again on feat/b")
+}
+
+// A merge does not cover what was begun on the same branch after it.
+func TestWorkBegunAfterTheMergeOfItsBranchHolds(t *testing.T) {
+	f := newCloseFixture(t)
+	f.pkg("feat/a", "")
+	f.open(7, "feat/a")
+	f.set(0, "met")
+	f.exec(`UPDATE work_package_requests SET added_at='2026-01-01T00:00:00Z'`)
+	f.mergedAt = "2026-01-02T00:00:00Z"
+	f.merge(7, "feat/a")
+	f.finish(f.work("s", "feat/a"), "completed")
+	f.set(1, "met")
+	f.want("open", "feat/a goes on after its merge")
+}
+
+// A redelivered old event must not move a merged pull request to another base.
+func TestALateDeliveryChangesNothingAboutAMergedPullRequest(t *testing.T) {
+	f := newCloseFixture(t)
+	f.pkg("feat/b", "")
+	f.open(20, "feat/a")
+	f.event(7, "opened", "open", "feat/b", "main")
+	f.set(0, "met")
+	f.event(7, "edited", "open", "feat/b", "feat/a")
+	f.event(7, "closed", "merged", "feat/b", "feat/a")
+	f.event(7, "opened", "open", "feat/b", "main")
+	if head, base := f.refs(7); head != "feat/b" || base != "feat/a" {
+		t.Fatalf("a late delivery moved the merged pull request to %s -> %s", head, base)
+	}
+	f.set(1, "met")
+	f.want("open", "feat/a is still open")
+}
+
+func TestAnOlderEventLosesAgainstTheNewerState(t *testing.T) {
+	f := newCloseFixture(t)
+	send := func(at, action, state, base, title string) {
+		t.Helper()
+		e := prEvent(7, action, state, "feat/a")
+		e.Base, e.Title, e.HeadSHA, e.HeadAt = base, title, commitA, at
+		if res, err := f.st.RecordPullRequest(e); err != nil || !res.Applied {
+			t.Fatalf("%+v %v", res, err)
+		}
+	}
+	read := func() (state, base, title string) {
+		t.Helper()
+		if err := f.st.db.QueryRow(`SELECT state,base_ref,title FROM git_pull_requests WHERE number=7`).Scan(&state, &base, &title); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	send("2026-01-01T00:00:03Z", "edited", "open", "pkg/all", "neu")
+	send("2026-01-01T00:00:01Z", "opened", "open", "main", "alt")
+	if state, base, title := read(); state != "open" || base != "pkg/all" || title != "neu" {
+		t.Fatalf("after a late opened: %s %s %s", state, base, title)
+	}
+	send("2026-01-01T00:00:05Z", "closed", "closed", "pkg/all", "neu")
+	send("2026-01-01T00:00:04Z", "synchronize", "open", "pkg/all", "neu")
+	if state, _, _ := read(); state != "closed" {
+		t.Fatalf("a late event opened a closed pull request: %s", state)
+	}
+	send("2026-01-01T00:00:06Z", "reopened", "open", "main", "neuer")
+	if state, base, title := read(); state != "open" || base != "main" || title != "neuer" {
+		t.Fatalf("after reopening: %s %s %s", state, base, title)
+	}
+}
+
+func (f *closeFixture) refs(n int64) (head, base string) {
+	f.t.Helper()
+	if err := f.st.db.QueryRow(`SELECT head_ref,base_ref FROM git_pull_requests WHERE number=?`, n).Scan(&head, &base); err != nil {
+		f.t.Fatal(err)
+	}
+	return head, base
+}
+
+// Landed is only what is in the default branch or the development branch.
+func TestAMergeIntoABranchNobodyKnowsHasNotLanded(t *testing.T) {
+	f := newCloseFixture(t)
+	f.pkg("feat/b", "")
+	f.settle()
+	f.event(7, "opened", "open", "feat/b", "feat/a")
+	f.event(7, "closed", "merged", "feat/b", "feat/a")
+	f.want("open", "feat/a has no pull request and no package")
+	f.open(8, "feat/a")
+	f.merge(8, "feat/a")
+	f.want("done", "feat/a landed")
+
+	// An earlier merge of the base does not carry what came into it afterwards.
+	g := newCloseFixture(t)
+	g.pkg("feat/b", "")
+	g.settle()
+	g.mergedAt = "2026-01-01T00:00:00Z"
+	g.open(8, "feat/a")
+	g.merge(8, "feat/a")
+	g.mergedAt = ""
+	g.event(7, "opened", "open", "feat/b", "feat/a")
+	g.event(7, "closed", "merged", "feat/b", "feat/a")
+	g.want("open", "feat/a was merged before")
+
+	// Without a reported default branch nothing is known to have landed.
+	h := newCloseFixture(t)
+	h.pkg("feat/a", "")
+	h.settle()
+	e := prEvent(7, "closed", "merged", "feat/a")
+	e.DefaultBranch, e.MergedAt = "", time.Now().Add(time.Hour).Format(time.RFC3339)
+	if _, err := h.st.RecordPullRequest(e); err != nil {
+		t.Fatal(err)
+	}
+	h.want("open", "no default branch reported")
+}
+
+// The binding is old enough here, so only the reopening keeps the request open.
+func TestAReopeningAloneHoldsAgainstTheOldMerge(t *testing.T) {
+	f := newCloseFixture(t)
+	f.pkg("feat/a", "")
+	f.open(7, "feat/a")
+	f.exec(`UPDATE work_package_requests SET added_at='2026-01-01T00:00:00Z'`)
+	f.mergedAt = "2026-01-02T00:00:00Z"
+	f.settle()
+	f.merge(7, "feat/a")
+	f.want("done", "closed by the rule")
+	if err := f.st.ReopenCriterion(f.acs[1], "hält nicht", "robin", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.set(1, "met")
+	f.want("open", "met again, but only the old merge is there")
 }

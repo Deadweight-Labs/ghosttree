@@ -44,10 +44,12 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Added
 
-- A request closes by itself once a criterion is met, none is open and the pull
-  request of its work package is merged, in either order. The reason stands in
-  its history. An open package or pull request, or live work on another branch,
-  keeps it open; after a reopening only a later merge closes it.
+- A request closes by itself once a criterion is met, none is open, the pull
+  request of its work package is merged and every branch it was worked on has
+  landed in the default or development branch, in any order. Only criteria and
+  package entries of someone who could complete the request count, so those from
+  before this version do not. The reason stands in its history. After a
+  reopening only a later merge closes it.
 - `request action=get` lists the knowledge entries that mention the request, as
   far as the reader may be given them.
 - `ctx knowledge unmerge <id>` takes back a merge the gardener's rule
@@ -71,7 +73,9 @@ Versioning, with pre-1.0 compatibility rules described in
 - What a Claude Code subagent writes from a worktree of its own carries the
   commit of that worktree, not that of the main session. Where the directory of
   a call is not known, the entry has no commit. This needs the hooks of
-  `ctx install claude`.
+  `ctx install claude`; `ctx doctor` says so when the hook is missing.
+- A late or repeated GitHub delivery no longer puts a pull request back to an
+  older state, and never changes the head or base of a merged one.
 - Workflows no longer run on release promotions (head `release/*`, or a
   back-merge of `main` into `dev`) except the chronicle; the other runs show as
   skipped with the reason.

@@ -919,7 +919,7 @@ func (a *app) requestResolve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid input", http.StatusBadRequest)
 		return
 	}
-	if err := a.store.SetCriterionState(cid, state, requestdomain.Evidence{Kind: kind, Ref: ref, Person: personOf(r), GitAnchor: gitanchor.Web()}); err != nil {
+	if err := a.store.SetCriterionState(cid, state, requestdomain.Evidence{ByCloser: a.access(r).MayComplete(detail.Request.ID), Kind: kind, Ref: ref, Person: personOf(r), GitAnchor: gitanchor.Web()}); err != nil {
 		a.requestFail(w, r, detail.Request.ID, err)
 		return
 	}

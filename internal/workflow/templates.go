@@ -50,7 +50,7 @@ func BranchesFor(def string, known []string) []string {
 		return nil
 	}
 	out := []string{def}
-	for _, dev := range []string{"dev", "develop", "development"} {
+	for _, dev := range store.DevelopmentBranches {
 		if dev != def && slices.Contains(known, dev) {
 			return append(out, dev)
 		}

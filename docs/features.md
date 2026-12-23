@@ -18,13 +18,21 @@ The complete list of what Ghosttree does in the current development version. The
 - Harness installation and diagnostics for Claude Code, Codex, and OpenCode.
 - A work ledger with acceptance criteria, relationships, evidence, and
   interrupted-session handoff. A request closes by itself, by a fixed rule and
-  not by a model: at least one criterion is met, none is open, and the pull
-  request of its work package is merged. It stays open while another of its
-  packages or pull requests is open, while a session works on it on another
-  branch, and when it was merged only into a branch that has not landed. The
-  reason stands in its history. Reopening a criterion reopens it, and only a
-  later merge closes it again. `request_get` names the knowledge entries that
-  mention the request.
+  not by a model: at least one criterion is met, none is open, the pull request
+  of its work package is merged, and every branch it was worked on has landed in
+  the default branch GitHub reports or in `dev`, `develop` or `development`. Only
+  criteria and package entries count that come from someone who could complete
+  the request, or package entries the server derived itself. It stays open while
+  another of its packages or pull requests is open. The reason stands in its
+  history. Reopening a criterion reopens it, and only a later merge closes it
+  again. In every other case a person or agent completes it. `request_get` names
+  the knowledge entries that mention the request.
+- Git anchors: what is written through the MCP tools or `ctx` records the commit
+  and branch of the directory the call was made in. Under Claude Code the
+  directory comes from the hooks of `ctx install claude`; without them there is no
+  anchor. Limit: a Claude Code subagent that starts in the repository of the main
+  session and only changes into a worktree with `cd` in Bash is anchored to the
+  directory it started in. Start it in the worktree instead.
 - Work packages: a branch (later a pull request) carries its requests as a
   requirements list, each request mandatory (`pflicht`) or `optional`. A session
   on the branch is briefed with the package at start, a branch cut from another

@@ -461,7 +461,7 @@ func (s *Store) SetCriterionState(id int64, state string, evidence requestdomain
 	if state == "waived" {
 		closedColumn = "waived_at"
 	}
-	if _, err := tx.Exec(`UPDATE request_criteria SET state=?,updated_at=?,`+closedColumn+`=? WHERE id=?`, state, ts, ts, id); err != nil {
+	if _, err := tx.Exec(`UPDATE request_criteria SET state=?,updated_at=?,`+closedColumn+`=?,by_closer=? WHERE id=?`, state, ts, ts, boolInt(evidence.ByCloser), id); err != nil {
 		return err
 	}
 	// Ein Anker je Vorgang, von Nachweis und Aktivität geteilt: beide halten
@@ -690,7 +690,7 @@ func (s *Store) StartRequestWork(requestID, sessionID int64, role, person string
 		}
 		// Resuming is what picking the request up again means. Leaving the row
 		// finished would show a session with no active work while it works.
-		return s.resumeRequestWork(existing, person)
+		return s.resumeRequestWork(existing, person, firstAnchor(anchor))
 	}
 	if err != sql.ErrNoRows {
 		return requestdomain.Work{}, nil, err
@@ -749,7 +749,7 @@ func (s *Store) StartRequestWork(requestID, sessionID int64, role, person string
 // resumeRequestWork puts a finished association back to active. The handoff
 // summary is kept: it describes the stretch that ended, and overwriting it
 // would erase the one record of why the work was put down.
-func (s *Store) resumeRequestWork(work requestdomain.Work, person string) (requestdomain.Work, []string, error) {
+func (s *Store) resumeRequestWork(work requestdomain.Work, person string, anchor *gitanchor.Anchor) (requestdomain.Work, []string, error) {
 	if work.Role == "primary" {
 		var blocking int64
 		err := s.db.QueryRow(`SELECT request_id FROM request_work
@@ -770,8 +770,12 @@ func (s *Store) resumeRequestWork(work requestdomain.Work, person string) (reque
 	if _, err := tx.Exec(`UPDATE request_work SET state='active', ended_at='' WHERE id=?`, work.ID); err != nil {
 		return requestdomain.Work{}, nil, err
 	}
-	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,session_id) VALUES(?,'work.resumed',?,?,?,?)`,
-		work.RequestID, person, fmt.Sprintf("session:%d role:%s from:%s", work.SessionID, work.Role, work.State), ts, work.SessionID); err != nil {
+	anchorID, originID, err := insertWriteMetaTx(tx, anchor, nil)
+	if err != nil {
+		return requestdomain.Work{}, nil, err
+	}
+	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,session_id,anchor_id,origin_id) VALUES(?,'work.resumed',?,?,?,?,?,?)`,
+		work.RequestID, person, fmt.Sprintf("session:%d role:%s from:%s", work.SessionID, work.Role, work.State), ts, work.SessionID, anchorID, originID); err != nil {
 		return requestdomain.Work{}, nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -781,7 +785,7 @@ func (s *Store) resumeRequestWork(work requestdomain.Work, person string) (reque
 	return work, nil, nil
 }
 
-func (s *Store) FinishRequestWork(workID int64, state, summary, person string) (requestdomain.Work, error) {
+func (s *Store) FinishRequestWork(workID int64, state, summary, person string, anchor ...*gitanchor.Anchor) (requestdomain.Work, error) {
 	if state != "paused" && state != "completed" && state != "abandoned" {
 		return requestdomain.Work{}, requestdomain.NewRuleError("invalid_work_state", "finished work state must be paused, completed, or abandoned", "choose paused, completed, or abandoned", nil)
 	}
@@ -792,8 +796,8 @@ func (s *Store) FinishRequestWork(workID int64, state, summary, person string) (
 		return requestdomain.Work{}, err
 	}
 	if s.writer != nil {
-		return queueValue(s, []any{workID, state, summary, person}, func(d *Store, p []any) (requestdomain.Work, error) {
-			return d.FinishRequestWork(p[0].(int64), p[1].(string), p[2].(string), p[3].(string))
+		return queueValue(s, []any{workID, state, summary, person, firstAnchor(anchor)}, func(d *Store, p []any) (requestdomain.Work, error) {
+			return d.FinishRequestWork(p[0].(int64), p[1].(string), p[2].(string), p[3].(string), p[4].(*gitanchor.Anchor))
 		})
 	}
 
@@ -818,7 +822,11 @@ func (s *Store) FinishRequestWork(workID int64, state, summary, person string) (
 	if _, err := tx.Exec(`UPDATE request_work SET state=?,ended_at=?,summary=? WHERE id=?`, state, ts, summary, workID); err != nil {
 		return requestdomain.Work{}, err
 	}
-	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,session_id) VALUES(?,'work.finished',?,?,?,?)`, current.RequestID, person, summary, ts, current.SessionID); err != nil {
+	anchorID, originID, err := insertWriteMetaTx(tx, firstAnchor(anchor), nil)
+	if err != nil {
+		return requestdomain.Work{}, err
+	}
+	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,session_id,anchor_id,origin_id) VALUES(?,'work.finished',?,?,?,?,?,?)`, current.RequestID, person, summary, ts, current.SessionID, anchorID, originID); err != nil {
 		return requestdomain.Work{}, err
 	}
 	if err := closeSettledRequestTx(tx, current.RequestID, ts); err != nil {

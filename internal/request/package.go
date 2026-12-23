@@ -67,6 +67,9 @@ type PackageMember struct {
 	Role      string `json:"role"`
 	AddedBy   string `json:"added_by,omitempty"`
 	AddedAt   string `json:"added_at,omitempty"`
+	// ByCloser: whoever binds the request could complete it too, or the server
+	// derived the binding. Only the server sets it (see Evidence.ByCloser).
+	ByCloser bool `json:"-"`
 }
 
 // PackageMemberView ist ein Mitglied samt dem, was der Betrachter vom Request

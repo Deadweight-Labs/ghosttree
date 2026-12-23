@@ -54,6 +54,13 @@ func ensureWorkPackages(db *sql.DB) error {
 	if err := ensureColumn(db, "request_relations", "package_id", `INTEGER REFERENCES work_packages(id)`); err != nil {
 		return err
 	}
+	// Who bound the request and who settled the criterion could complete it
+	// (request_autoclose.go). What is older than the column counts as unknown.
+	for _, table := range []string{"work_package_requests", "request_criteria"} {
+		if err := ensureColumn(db, table, "by_closer", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+	}
 	// Der Stand nach dem Merge-Abschluss (REQ-834), siehe package_close.go.
 	for _, c := range [][2]string{{"close_state", "TEXT NOT NULL DEFAULT ''"}, {"close_followup", "INTEGER NOT NULL DEFAULT 0"}, {"close_run", "INTEGER NOT NULL DEFAULT 0"}} {
 		if err := ensureColumn(db, "work_packages", c[0], c[1]); err != nil {
@@ -315,13 +322,13 @@ func addMemberTx(tx *sql.Tx, pkg requestdomain.Package, m requestdomain.PackageM
 	case err == nil && have == role:
 		return memberAlready, nil
 	case err == nil:
-		if _, err := tx.Exec(`UPDATE work_package_requests SET role=? WHERE package_id=? AND request_id=?`, role, pkg.ID, m.RequestID); err != nil {
+		if _, err := tx.Exec(`UPDATE work_package_requests SET role=?, by_closer=? WHERE package_id=? AND request_id=?`, role, boolInt(m.ByCloser), pkg.ID, m.RequestID); err != nil {
 			return "", err
 		}
 		kind, result = "package.role", memberRoleChanged
 	case err == sql.ErrNoRows:
-		if _, err := tx.Exec(`INSERT INTO work_package_requests(package_id,request_id,role,added_by,added_at) VALUES(?,?,?,?,?)`,
-			pkg.ID, m.RequestID, role, person, ts); err != nil {
+		if _, err := tx.Exec(`INSERT INTO work_package_requests(package_id,request_id,role,added_by,added_at,by_closer) VALUES(?,?,?,?,?,?)`,
+			pkg.ID, m.RequestID, role, person, ts, boolInt(m.ByCloser)); err != nil {
 			return "", err
 		}
 	default:

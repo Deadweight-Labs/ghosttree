@@ -61,16 +61,26 @@ func TestWritesOfTwoDirectoriesTakeTurns(t *testing.T) {
 	if s.CallDir() != "/b" {
 		t.Fatalf("dir = %q, want /b", s.CallDir())
 	}
-	// Who waited too long runs, and then nobody gets a directory.
-	leaveC := s.calls.enter("/c")
+	leaveB()
+	if s.CallDir() != "" {
+		t.Fatalf("dir after all left = %q", s.CallDir())
+	}
+}
+
+// Who waited too long runs beside the other, and then neither gets a directory:
+// no anchor rather than the one of the other call.
+func TestTwoDirectoriesAtOnceGetNoAnchor(t *testing.T) {
+	s := &Server{}
+	leaveA := s.calls.enter("/a")
+	leaveB := s.calls.enter("/b")
 	if s.CallDir() != "" {
 		t.Fatalf("two directories at once gave %q", s.CallDir())
 	}
-	leaveB()
-	if s.CallDir() != "/c" {
-		t.Fatalf("dir = %q, want /c", s.CallDir())
+	leaveA()
+	if s.CallDir() != "/b" {
+		t.Fatalf("dir = %q, want /b", s.CallDir())
 	}
-	leaveC()
+	leaveB()
 }
 
 func TestTheDirectoryIsAskedByTheIdOfTheCall(t *testing.T) {

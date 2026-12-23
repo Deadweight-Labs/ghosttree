@@ -179,6 +179,7 @@ func partialIssues(ids []int64, err error) error {
 }
 
 func (a *ProjectAccess) packageForIdeaBranch(i idea.Idea, branch string, in IdeaIssuesInput, members []requestdomain.PackageMember) (requestdomain.PackageDetail, error) {
+	members = a.MarkClosers(members)
 	if existing, err := a.st.PackageForBranch(i.Project, branch, nil); err == nil && existing.State == requestdomain.PackageOpen && existing.InheritedFrom == "" {
 		return a.st.AddPackageRequests(existing.ID, members, "from "+i.HumanID(), in.Actor.Person)
 	}

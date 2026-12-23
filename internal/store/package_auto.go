@@ -136,7 +136,7 @@ func autoPackageTx(tx *sql.Tx, project string, number int64, head, title, ts str
 		return true, 0, nil
 	}
 	for _, d := range found {
-		if _, err := addMemberTx(tx, pkg, requestdomain.PackageMember{RequestID: d.id, Role: requestdomain.RolePflicht}, d.reason, autoPackagePerson); err != nil {
+		if _, err := addMemberTx(tx, pkg, requestdomain.PackageMember{RequestID: d.id, Role: requestdomain.RolePflicht, ByCloser: true}, d.reason, autoPackagePerson); err != nil {
 			return false, 0, err
 		}
 		members++

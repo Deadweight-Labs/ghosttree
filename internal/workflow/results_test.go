@@ -362,3 +362,33 @@ func TestTrustedTextLeavesOutForeignToolsAndInputs(t *testing.T) {
 		t.Fatalf("trusted text: %q", got)
 	}
 }
+
+// A criterion met through a proposal counts for closing a request only when the
+// person who accepted it could complete the request, whatever the account of the
+// run may do (REQ-928).
+func TestAnAcceptedCriterionCountsByTheRightOfWhoAccepts(t *testing.T) {
+	st := engineStore(t)
+	st.SetAccessMode(store.AccessMode{Enforce: true})
+	if _, err := st.AddAccount("lena", "", false); err != nil {
+		t.Fatal(err)
+	}
+	code, _, err := st.CreateInvitation("person:1", 1, "", store.OrgMember, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AcceptInvitation("person:2", code); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProjectRole("person:1", project, "person:2", store.RoleMember, false, store.RoleViaAPI); err != nil {
+		t.Fatal(err)
+	}
+	seedMemberText(t, st)
+	for _, c := range []struct {
+		by   int64
+		want bool
+	}{{0, true}, {1, true}, {2, false}} {
+		if got := (writer{st: st, account: 1, by: c.by}).mayComplete(1); got != c.want {
+			t.Errorf("accepted by %d: %v, want %v", c.by, got, c.want)
+		}
+	}
+}

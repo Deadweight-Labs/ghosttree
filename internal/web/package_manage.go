@@ -148,6 +148,7 @@ func (a *app) packageCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		in.Members = append(in.Members, requestdomain.PackageMember{RequestID: n, Role: role})
 	}
+	in.Members = pa.MarkClosers(in.Members)
 	detail, err := a.store.CreatePackage(in)
 	if err != nil {
 		fail(err)
@@ -213,7 +214,7 @@ func (a *app) packageAdd(w http.ResponseWriter, r *http.Request) {
 		a.failFormTo(w, r, back, http.StatusUnprocessableEntity, l.msg("packages.fail.issue", n), "issue")
 		return
 	}
-	if _, err := a.store.AddPackageRequests(id, []requestdomain.PackageMember{{RequestID: n, Role: packageRoleOf(r.FormValue("role"))}}, "", personOf(r)); err != nil {
+	if _, err := a.store.AddPackageRequests(id, pa.MarkClosers([]requestdomain.PackageMember{{RequestID: n, Role: packageRoleOf(r.FormValue("role"))}}), "", personOf(r)); err != nil {
 		text, field := packageFailText(l, err)
 		a.failFormTo(w, r, back, http.StatusUnprocessableEntity, text, field)
 		return

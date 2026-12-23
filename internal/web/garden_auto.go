@@ -343,7 +343,7 @@ func (a *app) approveAny(pa *store.ProjectAccess, note store.Knowledge, by strin
 		if err := a.takenBack(note.Scope.Project, autoCriterion, sameTarget(strconv.FormatInt(plan.criterion.ID, 10))); err != nil {
 			return none, err
 		}
-		evidence, err := a.applyCriterion(plan, "automatisch freigegeben, Regel von "+by, by)
+		evidence, err := a.applyCriterion(pa, plan, "automatisch freigegeben, Regel von "+by, by)
 		if err != nil {
 			return none, err
 		}

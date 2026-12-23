@@ -87,6 +87,10 @@ type Evidence struct {
 	// Origin ist der Entstehungskontext des Nachweises (REQ-600), vom Server aus
 	// der Session des Clients gesetzt. Er wird gespeichert, nicht ausgeliefert.
 	Origin *originctx.Context `json:"-"`
+	// ByCloser: whoever settles the criterion could complete the request too. Only
+	// the server sets it, from the rights of the caller; only such criteria count
+	// for closing a request by itself (REQ-928).
+	ByCloser bool `json:"-"`
 	// Via nennt den Weg, wenn es keinen Anker geben kann: "web" für einen Nachweis
 	// aus der Weboberfläche (REQ-597). Wird beim Lesen gesetzt.
 	Via string `json:"via,omitempty"`

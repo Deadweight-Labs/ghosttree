@@ -102,6 +102,11 @@ func sweepCallDirs() {
 // not certain. Only Claude Code shares the process with subagents: other
 // harnesses send no id and get the directory of the process. Under Claude Code a
 // call without a record could be a subagent's, so it gets none.
+//
+// Limit: the hook reports the directory the harness keeps for the agent. A
+// subagent started in the main checkout that changes into a worktree with cd in
+// Bash keeps the main checkout there, so its writes are anchored to that one.
+// Neither the hook nor the call says more.
 func mcpCallDir(id string) string {
 	own, err := os.Getwd()
 	if err != nil {
