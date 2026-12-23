@@ -20,7 +20,6 @@ func init() {
 		{"packages.close.complete", "Complete", "Abgeschlossen"},
 		{"packages.close.remainder", "Merged with rest", "Gemergt mit Rest"},
 		{"packages.close.followup", "Follow-up REQ-%d", "Folgeauftrag REQ-%d"},
-		{"packages.close.waiting", "The follow-up waits for a confirmation", "Der Folgeauftrag wartet auf Bestätigung"},
 		{"packages.close.run", "Run %d", "Lauf %d"},
 	} {
 		messages[m[0]] = m[1]

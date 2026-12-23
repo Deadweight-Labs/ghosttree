@@ -217,7 +217,7 @@ func autoCases(w *autoWorld) map[string]struct {
 // automatic, and the undo takes exactly its effect back, once.
 func TestEveryKindAppliesAtTheRunAndCanBeUndone(t *testing.T) {
 	elsewhere := map[string]string{
-		ResultFollowUp:         "TestMergeCloseAppliesTheFollowUpAtOnceWhereThePolicyAllowsIt (internal/web)",
+		ResultFollowUp:         "never applied since REQ-926: TestTheSweepClosesAFollowUpAnEarlierVersionProposed",
 		ResultKnowledgeRetire:  "TestAVerdictOnAnEntryAppliesOnlyWhereTheOwnerSwitchedItOn",
 		ResultKnowledgePromote: "TestAVerdictOnAnEntryAppliesOnlyWhereTheOwnerSwitchedItOn",
 		ResultChronicle:        "TestAChronicleEntryAppliesWithoutAcceptance",

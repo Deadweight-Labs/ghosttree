@@ -62,14 +62,13 @@ type Result struct {
 	Target      string `json:"target,omitempty"`
 	// The merge close (REQ-834): a met criterion names its number in the issue
 	// (RequestID) and the proof the block checked, "commit:<sha>" or
-	// "file:<path>"; a follow-up names the package and the pull request it
-	// leaves, the issues the rest comes from and the open criteria it carries.
-	Criterion int      `json:"criterion,omitempty"`
-	Proof     string   `json:"proof,omitempty"`
-	PackageID int64    `json:"package_id,omitempty"`
-	PR        int64    `json:"pr,omitempty"`
-	Origins   []int64  `json:"origins,omitempty"`
-	Criteria  []string `json:"criteria,omitempty"`
+	// "file:<path>". Origins are the issues a follow-up of an earlier version
+	// came from.
+	Criterion int     `json:"criterion,omitempty"`
+	Proof     string  `json:"proof,omitempty"`
+	PackageID int64   `json:"package_id,omitempty"`
+	PR        int64   `json:"pr,omitempty"`
+	Origins   []int64 `json:"origins,omitempty"`
 	// PainID is the pain a pain_close result is about (REQ-849): Body is the
 	// sentence on what remains, Proof the commit or file of the change.
 	PainID int64 `json:"pain_id,omitempty"`
@@ -150,12 +149,11 @@ func (g Gate) usedCount() map[string]int {
 // text of the result (title, body, reason), not at its quotes or the session it
 // names: the model may quote one session and write from another. A run that
 // read any private session gives every result to the only private owner there
-// is, and refuses it when several come into question. Only text the server
-// built itself (a follow-up) is nobody's in particular, and a run that read no
+// is, and refuses it when several come into question. A run that read no
 // private session leaves everything public. -1 owns what belongs to a private
 // session of nobody: it is read by no one.
 func (g Gate) ownerOf(r Result) (owner int64, ok bool) {
-	if len(g.Owners) == 0 || r.Kind == ResultFollowUp {
+	if len(g.Owners) == 0 {
 		return 0, true
 	}
 	all := map[int64]bool{}
@@ -358,7 +356,7 @@ func (g Gate) verdict(r Result, used map[string]int, account int64, person strin
 		return store.ResultInvalid
 	case account == 0 || person == "":
 		return store.ResultInvalid
-	case (r.Kind == ResultIssue || r.Kind == ResultFollowUp) && r.SameAs > 0:
+	case r.Kind == ResultIssue && r.SameAs > 0:
 		// The wish is already an open issue: the record points to it, and
 		// nothing is proposed a second time.
 		if openRequestIn(g.Store, g.Run.Project, r.SameAs) {
@@ -465,8 +463,8 @@ func validResult(st *store.Store, project string, r Result) string {
 		if r.KnowledgeID <= 0 || strings.TrimSpace(r.Body) == "" {
 			return store.ResultInvalid
 		}
-	case ResultFollowUp, ResultCriterionMet:
-		return validPackageClose(st, project, r)
+	case ResultCriterionMet:
+		return validCriterionMet(st, project, r)
 	case ResultPainClose:
 		return validPainClose(st, project, r)
 	case ResultComment:
@@ -533,11 +531,7 @@ func (w writer) propose(r Result) (int64, error) {
 	if w.run.DryRun {
 		return 0, errDryRunWrite
 	}
-	id, err := w.st.InsertKnowledge(w.note(r))
-	if err == nil && r.Kind == ResultFollowUp {
-		w.notifyFollowUp(r, 0)
-	}
-	return id, err
+	return w.st.InsertKnowledge(w.note(r))
 }
 
 // note is the staged entry of a proposal. Acceptance compares the entry with
@@ -558,8 +552,6 @@ func (w writer) note(r Result) store.Knowledge {
 		k.Title = ResultTitlePrefix + "Pain? " + r.Title
 	case ResultCriterion:
 		k.Title = fmt.Sprintf("%sKriterium? REQ-%d: %s", ResultTitlePrefix, r.RequestID, r.Title)
-	case ResultFollowUp:
-		k.Title = ResultTitlePrefix + "Folgeauftrag? " + r.Title
 	case ResultCriterionMet:
 		k.Title = fmt.Sprintf("%sKriterium erfüllt? AC-%d.%d: %s", ResultTitlePrefix, r.RequestID, r.Criterion, r.Title)
 	case ResultPainClose:
@@ -643,8 +635,6 @@ func (w writer) apply(r Result, noteID int64) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("REQ-%d#%d", r.RequestID, c.ID), nil
-	case ResultFollowUp:
-		return w.applyFollowUp(r, noteID)
 	case ResultCriterionMet:
 		return w.applyCriterionMet(r)
 	case ResultPainClose:
@@ -740,6 +730,9 @@ func acceptProposal(st *store.Store, noteID, by int64, state string) (string, er
 	// A proposal from a private session is accepted by its owner alone.
 	if res.Owner != 0 && (auto || res.Owner != by) {
 		return "", ErrNotProposal
+	}
+	if r.Kind == ResultFollowUp {
+		return "", errFollowUpCovered
 	}
 	run, _, err := st.WorkflowRunByID(res.RunID)
 	if err != nil {

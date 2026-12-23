@@ -745,9 +745,9 @@ func (a *app) wfPolicyViewOf(r *http.Request, org store.Org, p store.WorkflowPol
 	for _, k := range workflow.ResultKinds {
 		release, _ := workflow.ReleaseOf(k)
 		v.Kinds = append(v.Kinds, wfPolicyKind{Kind: k, Always: release.Release == workflow.ReleaseAlways, Key: wfKindKeys[k], Deny: slices.Contains(p.DenyKinds, k), Auto: p.Auto(k),
-			// No block produces a description, and an own prompt may not (check.go):
-			// a switch for it would do nothing.
-			CanAuto: slices.Contains(store.WorkflowAutoKinds, k) && k != workflow.ResultDescription, Affects: wfAffects(l, use.kinds[k])})
+			// No block produces a description, and an own prompt may not (check.go);
+			// no block makes a follow-up any more. A switch for them would do nothing.
+			CanAuto: slices.Contains(store.WorkflowAutoKinds, k) && k != workflow.ResultDescription && k != workflow.ResultFollowUp, Affects: wfAffects(l, use.kinds[k])})
 	}
 	return v
 }
