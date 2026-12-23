@@ -173,6 +173,9 @@ func (s *Store) DocumentBySlug(project, slug string) (Document, error) {
 		FROM documents WHERE project=? AND slug=?`, project, slug))
 }
 
+// Documents lists the documents of a project, the one with the newest revision
+// first. The date of the revision counts and not updated_at, which a rename or
+// an archiving moves too; the id keeps the order of one second stable.
 func (s *Store) Documents(project, kind string, includeArchived bool) ([]Document, error) {
 	if s.reader != nil {
 		return s.reader.Documents(project, kind, includeArchived)
@@ -186,7 +189,8 @@ func (s *Store) Documents(project, kind string, includeArchived bool) ([]Documen
 	if !includeArchived {
 		q += ` AND status='active'`
 	}
-	q += ` ORDER BY kind, slug`
+	q += ` ORDER BY (SELECT r.created_at FROM document_revisions r
+		WHERE r.document_id=documents.id AND r.revision=documents.head_revision) DESC, id DESC`
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err

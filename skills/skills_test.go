@@ -318,3 +318,24 @@ func TestGtSkillCarriesTheShortCommandsAndTheirTools(t *testing.T) {
 		}
 	}
 }
+
+// REQ-927: /ghost idea is a conversation. What makes it one, and what has to be
+// left behind at the end, must not get lost in a rewrite.
+func TestGhostIdeaIsAConversationThatLeavesSomethingBehind(t *testing.T) {
+	body := string(mustFiles(t, "ghost")["SKILL.md"])
+	_, section, found := strings.Cut(body, "\n## idea ")
+	if !found {
+		t.Fatal("the ghost skill has no idea command")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	section = strings.Join(strings.Fields(section), " ")
+	for _, must := range []string{
+		"at most three sentences", "dismissed", "One question at a time", "Have an opinion", "Disagree",
+		"No forms", "word for word", "part=raw", "part=summary",
+		"matches words, not meaning", "no `query`", "A dismissed idea takes no text", "action=reopen", "in brackets", "Two to four sentences", "At most three open decisions", "action=decision_open", "`variants`", "the link to the idea",
+	} {
+		if !strings.Contains(section, must) {
+			t.Errorf("the idea command lost %q", must)
+		}
+	}
+}

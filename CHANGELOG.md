@@ -41,9 +41,22 @@ Versioning, with pre-1.0 compatibility rules described in
   pull request. Pull request notices and messages of other sessions no longer
   count as typed. A long session is read from its newest end, and the turns of
   a session are kept between runs while it has no new line.
+- Lists of documents (web, `ctx doc ls`, API) start with the newest revision
+  instead of being sorted by kind and slug.
+- On a narrow screen the outline of a document is folded, so the text starts on
+  the first screen.
 
 ### Added
 
+- "Copy for chat" on a document: title, address and the marked text as a quote,
+  with what an agent needs to add the answer as a new revision.
+- A copy button says when the browser did not take the text, and tells a screen
+  reader when it did.
+- `/ghost idea <topic or IDEA-n>`: think an idea through in a conversation; the
+  original words, a summary and the open decisions end up on the idea. Run
+  `ctx install` again to update the installed skill.
+- A comment, issue, idea or pain that mentions an agent says that no running
+  agent was reached.
 - `ctx knowledge unmerge <id>` takes back a merge the gardener's rule
   "Everything" applied, with the right the undo on the gardener's tab needs.
 - The gardener rule "Everything": every open proposal is applied through the
@@ -62,6 +75,11 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Fixed
 
+- "Connect a device" shows the command right after "Install" instead of leading
+  members, and owners of an instance in use, to the inbox.
+- A task opened in a session of `ctx web` has a link to the full sign-in, and
+  back, where the button to report it done is missing.
+- "Copy link" on a document copies, on an older revision the link to that one.
 - Links from the command line and the tools open again: commits, saved searches
   and the checklist of a pull request led to pages that do not exist. Links that
   were handed out before redirect.

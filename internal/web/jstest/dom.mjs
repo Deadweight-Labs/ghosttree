@@ -107,6 +107,7 @@ export class Element extends Node {
     });
   }
   get localName() { return this.tagName.toLowerCase(); }
+  get nodeType() { return 1; }
   cloneNode(deep) {
     const copy = new this.constructor(this.tagName, this.ownerDocument);
     for (const [n, v] of this.attrs) copy.attrs.set(n, v);
@@ -499,6 +500,49 @@ export function loadPage(html, { url = "http://localhost/ui/", scripts = [], bod
     frame() { const due = [...frames]; frames.clear(); for (const [, fn] of due) fn(0); },
     key(key, init = {}, target = doc.activeElement) { const ev = new Event("keydown", { bubbles: true, cancelable: true, key, ...init }); target.dispatchEvent(ev); return ev; },
   };
+}
+
+// Range is a part of the page between two places (a node and an offset in it, as
+// in a browser), as far as the scripts read one: moving its ends, its text, and
+// which nodes lie in it. It has no layout.
+const length = (n) => (n instanceof Text ? n.data.length : n.childNodes.length);
+const pathOf = (n) => { const out = []; for (; n.parentNode; n = n.parentNode) out.unshift(n.parentNode.childNodes.indexOf(n)); return out; };
+// Before (-1), at (0) or behind (1): a place inside a child lies behind the offset of the child.
+function comparePlaces(a, i, b, j) {
+  const x = [...pathOf(a), i], y = [...pathOf(b), j];
+  for (let k = 0; k < Math.min(x.length, y.length); k++) if (x[k] !== y[k]) return x[k] < y[k] ? -1 : 1;
+  return Math.sign(x.length - y.length);
+}
+export class Range {
+  constructor(startContainer, startOffset, endContainer, endOffset) { Object.assign(this, { startContainer, startOffset, endContainer, endOffset }); }
+  static around(first, last = first) { return new Range(first, 0, last, length(last)); }
+  setStart(n, i) { this.startContainer = n; this.startOffset = i; }
+  setEnd(n, i) { this.endContainer = n; this.endOffset = i; }
+  cloneRange() { return new Range(this.startContainer, this.startOffset, this.endContainer, this.endOffset); }
+  get commonAncestorContainer() {
+    const up = new Set();
+    for (let n = this.startContainer; n; n = n.parentNode) up.add(n);
+    let n = this.endContainer;
+    while (!up.has(n)) n = n.parentNode;
+    return n;
+  }
+  intersectsNode(n) {
+    const p = n.parentNode;
+    if (!p) return true;
+    const i = p.childNodes.indexOf(n);
+    return comparePlaces(p, i, this.endContainer, this.endOffset) < 0 && comparePlaces(p, i + 1, this.startContainer, this.startOffset) > 0;
+  }
+  getClientRects() { return []; }
+  toString() {
+    let out = "";
+    const walk = (n) => {
+      if (!this.intersectsNode(n)) return;
+      if (n instanceof Text) out += n.data.slice(n === this.startContainer ? this.startOffset : 0, n === this.endContainer ? this.endOffset : undefined);
+      else n.childNodes.forEach(walk);
+    };
+    walk(this.commonAncestorContainer);
+    return out;
+  }
 }
 
 export { FakeEventSource };

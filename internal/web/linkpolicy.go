@@ -222,5 +222,10 @@ func reloginHref(r *http.Request) string {
 			target = next
 		}
 	}
+	return reloginTo(target)
+}
+
+// reloginTo is the sign-in with a proof that comes back to target.
+func reloginTo(target string) string {
 	return "/ui/login?relogin=1&next=" + url.QueryEscape(target)
 }

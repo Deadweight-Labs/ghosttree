@@ -230,17 +230,16 @@ func (a *app) commentFail(w http.ResponseWriter, r *http.Request, back string, e
 func commentResult(r *http.Request, l lang) *requestResult {
 	switch r.URL.Query().Get("comment") {
 	case "added":
-		if note := coordUnreachedNote(l, r.URL.Query().Get("unreached"), false); note != "" {
-			return &requestResult{Text: l.msg("comments.result.added_unreached", note), Kind: "done"}
-		}
-		return &requestResult{Text: l.msg("comments.result.added"), Kind: "done"}
+		note := mentionNote(r, l)
+		return &requestResult{Text: l.msg("comments.result.added") + note, Kind: "done", Note: note != ""}
 	case "created":
-		if note := coordUnreachedNote(l, r.URL.Query().Get("unreached"), false); note != "" {
-			return &requestResult{Text: l.msg("comments.result.created_unreached", note), Kind: "done"}
+		if note := mentionNote(r, l); note != "" {
+			return &requestResult{Text: l.msg("comments.result.created") + note, Kind: "done", Note: true}
 		}
 		return nil
 	case "edited":
-		return &requestResult{Text: l.msg("comments.result.edited"), Kind: "done"}
+		note := mentionNote(r, l)
+		return &requestResult{Text: l.msg("comments.result.edited") + note, Kind: "done", Note: note != ""}
 	case "deleted":
 		return &requestResult{Text: l.msg("comments.result.deleted"), Kind: "done"}
 	case "empty":
@@ -253,10 +252,23 @@ func commentResult(r *http.Request, l lang) *requestResult {
 	return nil
 }
 
+// mentionNote says whom the @names of the text just written did not reach: a
+// name that fits nobody, and an agent, which only a room reaches.
+func mentionNote(r *http.Request, l lang) string {
+	note := ""
+	if s := coordUnreachedNote(l, r.URL.Query().Get("unreached"), false); s != "" {
+		note += " " + s + "."
+	}
+	if names := mentionNames(r.URL.Query().Get("agents")); names != "" {
+		note += " " + l.msg("comments.result.no_agent", names)
+	}
+	return note
+}
+
 // commentAddedURL is where a comment just written leads: its place on the page of
-// its object, and the @names of the text that reached nobody, so the page can say so.
+// its object, and whom the @names of the text did not reach, so the page can say so.
 func commentAddedURL(pa *store.ProjectAccess, c store.Comment) string {
-	return commentPage(c) + "?comment=added" + unreachedParam(pa.UnreachedTextMentions(c.Project, c.Body)) + "#comment-" + strconv.FormatInt(c.ID, 10)
+	return commentPage(c) + "?comment=added" + mentionParams(pa, c.Project, c.Body) + "#comment-" + strconv.FormatInt(c.ID, 10)
 }
 
 // commentEdit is POST /ui/comments/{id}/edit: a new version of the text.
@@ -284,7 +296,7 @@ func (a *app) commentEdit(w http.ResponseWriter, r *http.Request) {
 		a.commentFail(w, r, back, err)
 		return
 	}
-	http.Redirect(w, r, commentPage(c)+"?comment=edited#comment-"+strconv.FormatInt(c.ID, 10), http.StatusSeeOther)
+	http.Redirect(w, r, commentPage(c)+"?comment=edited"+mentionParams(pa, c.Project, c.Body)+"#comment-"+strconv.FormatInt(c.ID, 10), http.StatusSeeOther)
 }
 
 // commentDelete is POST /ui/comments/{id}/delete: soft delete, a placeholder stays.

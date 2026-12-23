@@ -141,9 +141,14 @@ func (a *app) inboxMentionReply(w http.ResponseWriter, r *http.Request) {
 	http.NotFound(w, r)
 }
 
-// unreachedParam is the query a redirect after writing carries so the page can
-// tell the sender which @names reached nobody.
-func unreachedParam(names []string) string {
+// mentionParams is the query a redirect after writing carries so the page can
+// tell the sender which @names of the text reached nobody, and which mean an
+// agent, that no text outside the rooms reaches.
+func mentionParams(pa *store.ProjectAccess, project, body string) string {
+	return namesParam("unreached", pa.UnreachedTextMentions(project, body)) + namesParam("agents", pa.AgentTextMentions(project, body))
+}
+
+func namesParam(key string, names []string) string {
 	out := ""
 	for i, n := range names {
 		if i == 5 {
@@ -157,5 +162,5 @@ func unreachedParam(names []string) string {
 	if out == "" {
 		return ""
 	}
-	return "&unreached=" + url.QueryEscape(out)
+	return "&" + key + "=" + url.QueryEscape(out)
 }
