@@ -159,21 +159,21 @@ func TestFeatureImportOfThisRepositorysFeaturesPage(t *testing.T) {
 	}
 	md, mp := "../../docs/features.md", "../../docs/features-map.json"
 	code, out := run("feature", "import", md, "--map", mp)
-	if code != 0 || !strings.Contains(out, "dry run: 15 items") || !strings.Contains(out, "create  Work packages, 4 paths") || strings.Contains(out, "no entry in the map") {
+	if code != 0 || !strings.Contains(out, "dry run: 16 items") || !strings.Contains(out, "create  Work packages, 4 paths") || strings.Contains(out, "no entry in the map") {
 		t.Fatalf("dry run: %d %s", code, out)
 	}
 	if code, out := run("feature", "list"); !strings.Contains(out, "no features") {
 		t.Fatalf("a dry run wrote: %d %s", code, out)
 	}
-	if code, out := run("feature", "import", md, "--map", mp, "--apply"); code != 0 || strings.Contains(out, "dry run") || strings.Count(out, "create FEAT-") != 15 {
+	if code, out := run("feature", "import", md, "--map", mp, "--apply"); code != 0 || strings.Contains(out, "dry run") || strings.Count(out, "create FEAT-") != 16 {
 		t.Fatalf("apply: %d %s", code, out)
 	}
-	if code, out := run("feature", "list"); code != 0 || strings.Count(out, "[active]") != 15 || !strings.Contains(out, "Runbooks") {
+	if code, out := run("feature", "list"); code != 0 || strings.Count(out, "[active]") != 16 || !strings.Contains(out, "Runbooks") {
 		t.Fatalf("list after the import: %d %s", code, out)
 	}
 	// Zweiter Lauf: aktualisiert über den Namen, legt nichts doppelt an.
 	code, out = run("feature", "import", md, "--map", mp, "--apply")
-	if code != 0 || strings.Contains(out, "create") || strings.Count(out, "update FEAT-") != 15 {
+	if code != 0 || strings.Contains(out, "create") || strings.Count(out, "update FEAT-") != 16 {
 		t.Fatalf("second run: %d %s", code, out)
 	}
 	if code, out := run("feature", "show", "FEAT-8", "--versions"); code != 0 || strings.Contains(out, "v2 ") {
