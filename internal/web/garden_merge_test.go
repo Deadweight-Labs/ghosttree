@@ -79,3 +79,16 @@ func TestTheRuleAllMergesOnlyWhatTheSuccessorCarries(t *testing.T) {
 		t.Errorf("part of a merge was applied: %+v", k)
 	}
 }
+
+// A successor that is not in force is not delivered, so it carries nothing, even
+// with the same words.
+func TestOnlyAnEntryInForceCarriesAnother(t *testing.T) {
+	old := store.Knowledge{Type: "note", Title: "Dienst", Body: "Er hört auf Port 80", Status: "active"}
+	for status, want := range map[string]bool{"active": true, "stale": false, "archived": false, "superseded": false} {
+		keep := old
+		keep.Status = status
+		if got := carries(keep, old); got != want {
+			t.Errorf("successor %s: carries = %v, want %v", status, got, want)
+		}
+	}
+}

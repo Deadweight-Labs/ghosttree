@@ -89,8 +89,9 @@ Takes back the merge by which the gardener's rule "Everything" replaced the entr
 <id>. The entry is in force again, together with others the same merge replaced;
 the entry that replaced it is not changed, and the rule does not merge them again.
 You need the right to verify knowledge in the project, as for the undo on the
-gardener's tab. It refuses when an entry changed since, and it does not take back
-what a person or an agent superseded.`
+gardener's tab. It refuses when an entry was replaced again, moved or put in force
+since; a text edited since stays as edited. It does not take back what a person or
+an agent superseded.`
 
 const retireUsage = `usage: ctx knowledge retire <id> --reason R
 

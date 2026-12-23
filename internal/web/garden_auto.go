@@ -624,11 +624,12 @@ func (a *app) approveCover(plan coverPlan) (store.GardenAuto, error) {
 // carries says whether an entry holds everything an older one says: its title and
 // its text stand in it word for word (line breaks aside), it is of the same type,
 // and it applies in the same places. A test recorded for the older one has to be
-// recorded here, too.
+// recorded here, too. An entry that is not in force carries nothing: it is not
+// delivered.
 func carries(keep, old store.Knowledge) bool {
 	words := func(s string) string { return " " + strings.Join(strings.Fields(s), " ") + " " }
 	text := words(keep.Title + "\n" + keep.Body)
-	return keep.Type == old.Type && slices.Equal(keep.Activation.Paths, old.Activation.Paths) &&
+	return keep.Status == "active" && keep.Type == old.Type && slices.Equal(keep.Activation.Paths, old.Activation.Paths) &&
 		(old.RegressionState == "" || (keep.RegressionState == old.RegressionState && keep.RegressionTest == old.RegressionTest)) &&
 		strings.Contains(text, words(old.Title)) && strings.Contains(text, words(old.Body))
 }
