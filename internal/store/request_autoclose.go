@@ -19,7 +19,8 @@ import (
 //   - The pull request is merged: it is bound to a work package that required the
 //     request before the merge, by GitHub's time, and comes from the branch of
 //     that package. The binding was made by the server or by someone who could
-//     complete the request; whoever changes the number of the pull request binds anew.
+//     complete the request; whoever changes the number of the pull request binds
+//     anew. Any other binding is a doubt.
 //   - Everything has landed: the merge, and every branch the request was worked on
 //     (branchLandedTx).
 //
@@ -140,6 +141,10 @@ func settlingPullTx(tx *sql.Tx, id int64, project string) (settlingPull, error) 
 	var lastMerged, lastClosed int64
 	for _, r := range all {
 		switch {
+		case !r.byCloser:
+			// Bound or moved by someone who could not complete the request: what
+			// it stands for is not known.
+			return settlingPull{}, nil
 		case r.pull.number == 0:
 			if r.pkgState == requestdomain.PackageOpen {
 				return settlingPull{}, nil
@@ -148,9 +153,8 @@ func settlingPullTx(tx *sql.Tx, id int64, project string) (settlingPull, error) 
 			lastClosed = max(lastClosed, r.pull.number)
 		case r.prState != "merged":
 			return settlingPull{}, nil
-		case r.role != requestdomain.RolePflicht, !r.byCloser, r.head != r.branch, r.required >= r.pull.mergedAt:
-			// Carried along, bound by someone who could not close it, or bound only
-			// afterwards: not promised by it.
+		case r.role != requestdomain.RolePflicht, r.head != r.branch, r.required >= r.pull.mergedAt:
+			// Carried along, or bound only afterwards: not promised by it.
 			// A merge without a known time (empty) is never late enough.
 		default:
 			if r.goesOn {

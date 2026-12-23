@@ -606,3 +606,31 @@ func TestAnOpenPullRequestOfTheSameBranchHolds(t *testing.T) {
 	f.merge(8, "feat/a")
 	f.want("done", "feat/a landed again")
 }
+
+// Taking the open pull request off a package by someone who could not complete
+// the request must not lift the doubt that pull request was.
+func TestAHoldingPackageDetachedByAMemberStillHolds(t *testing.T) {
+	for _, to := range []int64{0, 9} {
+		for _, closer := range []bool{false, true} {
+			f := newCloseFixture(t)
+			f.pkg("feat/a", "")
+			b := f.pkg("feat/b", "")
+			f.open(7, "feat/a")
+			f.open(8, "feat/b")
+			f.event(9, "sync", "merged", "feat/other", "main")
+			f.settle()
+			f.merge(7, "feat/a")
+			f.want("open", "PR 8 is open")
+			closed := requestdomain.PackageClosed
+			patch := requestdomain.PackagePatch{PR: &to, State: &closed}
+			want := "open"
+			if closer {
+				patch.Closers, want = []int64{f.req}, "done"
+			}
+			if _, err := f.st.UpdatePackage(b, patch); err != nil {
+				t.Fatal(err)
+			}
+			f.want(want, "package of feat/b moved to another pull request")
+		}
+	}
+}
