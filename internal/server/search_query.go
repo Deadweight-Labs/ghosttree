@@ -412,7 +412,7 @@ func (a *api) qualifiedFeatures(r *http.Request, res *searchResult, q query.Quer
 	}
 	// Eingestellte Features bleiben suchbar (is:retired); ohne Zustandsangabe
 	// stehen alle in der Liste und die Zeile entscheidet.
-	list, err := pa.SearchFeatures(feature.Filter{Project: project, State: "all", Query: text, Limit: fetchBase, Dates: q.Dates()})
+	list, err := pa.DeliverableFeatures(feature.Filter{Project: project, State: "all", Query: text, Limit: fetchBase, Dates: q.Dates()})
 	if err != nil {
 		return err
 	}

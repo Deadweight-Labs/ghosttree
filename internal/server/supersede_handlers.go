@@ -96,6 +96,13 @@ func writeSupersedeError(w http.ResponseWriter, err error) bool {
 	return true
 }
 
+// changedKnowledge ist ein Eintrag als Antwort auf eine Änderung: ohne den Text,
+// wenn Agenten ihn nicht bekommen (wie writeChangedFeature).
+func (a *api) changedKnowledge(r *http.Request, k store.Knowledge) store.Knowledge {
+	pa := a.access(r)
+	return pa.WithholdKnowledge(pa.KnowledgeView(k))
+}
+
 // retireKnowledge zieht einen Eintrag zurück, dessen beschriebener Zustand
 // nicht mehr existiert. Recht und Wirkung wie Zurückziehen im Web (ActEdit,
 // Status deprecated), dazu die Begründung als Pflicht.
@@ -135,7 +142,7 @@ func (a *api) retireKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.access(r).KnowledgeView(saved))
+	writeJSON(w, http.StatusOK, a.changedKnowledge(r, saved))
 }
 
 // supersedeKnowledge macht einen bestehenden Eintrag zum Ablöser älterer
@@ -179,7 +186,7 @@ func (a *api) supersedeKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.access(r).KnowledgeView(saved))
+	writeJSON(w, http.StatusOK, a.changedKnowledge(r, saved))
 }
 
 // unmergeKnowledge takes back the merge by which the gardener's rule "Everything"

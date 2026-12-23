@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"path/filepath"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/client"
@@ -27,7 +28,7 @@ func WriteTree(c *client.Client, project, repoRoot, home string) error {
 	if err != nil {
 		return err
 	}
-	stored, err := c.GhostTree(project, "")
+	stored, err := c.GhostTreeWithheld(project)
 	if err != nil {
 		return err
 	}
@@ -49,6 +50,9 @@ func WriteTree(c *client.Client, project, repoRoot, home string) error {
 		described[to] = g
 		delete(described, from)
 	}
+
+	// Zurückgehaltene Beschreibungen ziehen mit ihrer Datei um, im Baum stehen sie nicht.
+	maps.DeleteFunc(described, func(_ string, g store.GhostFile) bool { return g.Withheld })
 
 	if err := ghost.EnsureExcluded(repoRoot); err != nil {
 		return err

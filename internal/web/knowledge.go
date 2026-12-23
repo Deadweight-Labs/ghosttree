@@ -417,7 +417,7 @@ func typeOptions(l lang, current string) []filterOption {
 // (REQ-842). "Closed" is an entry that left circulation: retired, superseded or
 // archived; is:retired and the other two say which, and imply closed.
 var knowledgeListSpec = listSpec{
-	Keys:   []string{query.KeyType, query.KeyAuthor, query.KeyArea, query.KeyHarness},
+	Keys:   []string{query.KeyType, query.KeyAuthor, query.KeyArea, query.KeyHarness, query.KeyCreated, query.KeyUpdated},
 	States: []string{"open", "closed"},
 	Closes: []string{"retired", "superseded", "archived"},
 	Allowed: map[string][]string{
@@ -526,10 +526,10 @@ func (a *app) knowledgePage(w http.ResponseWriter, r *http.Request) {
 		if ll.Q.Text != "" {
 			found, err = a.store.SearchKnowledgeWith(ll.Q.Text, store.KnowledgeSearch{
 				Axes: scope.Axes{Project: project}, Operator: true,
-				Limit: a.overfetch(knowledgeShown), Viewer: pa.Viewer(), Keep: keepFn, Prefilter: pa.KnowledgePrefilter(),
+				Limit: a.overfetch(knowledgeShown), Viewer: pa.Viewer(), Keep: keepFn, Prefilter: pa.KnowledgePrefilter(), Dates: ll.Q.Dates(),
 			})
 		} else {
-			found, err = a.store.BrowseKnowledgeIn(project, typ, level, closed, a.overfetch(knowledgeShown), pa.Viewer())
+			found, err = a.store.BrowseKnowledgeIn(project, typ, level, closed, ll.Q.Dates(), a.overfetch(knowledgeShown), pa.Viewer())
 		}
 		if err != nil {
 			return nil, false, err

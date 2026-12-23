@@ -112,7 +112,7 @@ func (a *api) searchFeatures(w http.ResponseWriter, r *http.Request) {
 	if !a.listGateEntries(w, r, project, store.ResFeature) {
 		return
 	}
-	list, err := a.access(r).SearchFeatures(feature.Filter{Project: project, State: q.Get("state"), Query: q.Get("q"), Path: q.Get("path"), Limit: intParam(r, "limit", 100)})
+	list, err := a.access(r).DeliverableFeatures(feature.Filter{Project: project, State: q.Get("state"), Query: q.Get("q"), Path: q.Get("path"), Limit: intParam(r, "limit", 100)})
 	if err != nil {
 		writeIdeaError(w, err)
 		return
@@ -125,10 +125,35 @@ func (a *api) getFeature(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	f, err := a.access(r).FeatureView(id)
+	f, ok := a.deliverableFeature(w, r, id)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, f)
+}
+
+// deliverableFeature lädt ein Feature für einen Leser der API, also einen Agenten
+// oder ctx. Wer es lesen darf, dessen Agent es aber nicht bekommt, erfährt das statt
+// "gibt es nicht": in der Weboberfläche steht es ja.
+func (a *api) deliverableFeature(w http.ResponseWriter, r *http.Request, id int64) (feature.Feature, bool) {
+	pa := a.access(r)
+	f, err := pa.FeatureView(id)
 	if err != nil {
 		writeIdeaError(w, err)
-		return
+		return f, false
+	}
+	if !pa.CanDeliverFeature(f) {
+		writeCoded(w, http.StatusForbidden, "not_delivered", "an account without write access to the project wrote part of this feature, so agents do not get its text; a person can read it in the web interface")
+		return f, false
+	}
+	return f, true
+}
+
+// writeChangedFeature beantwortet eine Änderung. Den Text eines Features, das
+// Agenten nicht bekommen, gibt auch die Antwort darauf nicht aus.
+func (a *api) writeChangedFeature(w http.ResponseWriter, r *http.Request, f feature.Feature) {
+	if !a.access(r).CanDeliverFeature(f) {
+		f.Content, f.Reason = feature.Content{}, ""
 	}
 	writeJSON(w, http.StatusOK, f)
 }
@@ -136,6 +161,9 @@ func (a *api) getFeature(w http.ResponseWriter, r *http.Request) {
 func (a *api) featureVersions(w http.ResponseWriter, r *http.Request) {
 	id, ok := featureIDFrom(w, r)
 	if !ok {
+		return
+	}
+	if _, ok := a.deliverableFeature(w, r, id); !ok {
 		return
 	}
 	list, err := a.access(r).FeatureVersions(id, r.URL.Query().Get("full") == "1")
@@ -149,6 +177,9 @@ func (a *api) featureVersions(w http.ResponseWriter, r *http.Request) {
 func (a *api) featureVersion(w http.ResponseWriter, r *http.Request) {
 	id, ok := featureIDFrom(w, r)
 	if !ok {
+		return
+	}
+	if _, ok := a.deliverableFeature(w, r, id); !ok {
 		return
 	}
 	v, err := a.access(r).FeatureVersion(id, intParam(r, "revision", 0))
@@ -177,13 +208,20 @@ func (a *api) updateFeature(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusBadRequest, err)
 		return
 	}
-	v, unchanged, err := a.access(r).UpdateFeature(id, store.UpdateFeatureInput{Patch: body.Patch, Message: body.Message, Base: body.Base,
+	pa := a.access(r)
+	v, unchanged, err := pa.UpdateFeature(id, store.UpdateFeatureInput{Patch: body.Patch, Message: body.Message, Base: body.Base,
 		Idea: body.Idea, Requests: body.Requests, PR: body.PR, Actor: a.featureActor(r, body.SessionID)})
 	if err != nil {
 		writeIdeaError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"version": v, "unchanged": unchanged})
+	// The new version carries on what others wrote before, and an unchanged one is
+	// theirs with its message: only number and time are left.
+	f, err := pa.FeatureView(id)
+	if err != nil || !pa.CanDeliverFeature(f) {
+		v = feature.Version{Revision: v.Revision, CreatedAt: v.CreatedAt}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"version": v, "unchanged": unchanged, "project": f.Project})
 }
 
 func (a *api) setFeatureState(w http.ResponseWriter, r *http.Request) {
@@ -204,7 +242,7 @@ func (a *api) setFeatureState(w http.ResponseWriter, r *http.Request) {
 		writeIdeaError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, f)
+	a.writeChangedFeature(w, r, f)
 }
 
 func (a *api) linkFeature(w http.ResponseWriter, r *http.Request) {
@@ -229,7 +267,7 @@ func (a *api) linkFeature(w http.ResponseWriter, r *http.Request) {
 		writeIdeaError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, f)
+	a.writeChangedFeature(w, r, f)
 }
 
 func (a *api) unlinkFeature(w http.ResponseWriter, r *http.Request) {
@@ -248,7 +286,7 @@ func (a *api) unlinkFeature(w http.ResponseWriter, r *http.Request) {
 		writeIdeaError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, f)
+	a.writeChangedFeature(w, r, f)
 }
 
 func (a *api) confirmFeature(w http.ResponseWriter, r *http.Request) {
@@ -337,7 +375,7 @@ func (a *api) exportFeatures(w http.ResponseWriter, r *http.Request) {
 	if !a.listGateEntries(w, r, project, store.ResFeature) {
 		return
 	}
-	list, err := a.access(r).SearchFeatures(feature.Filter{Project: project, Limit: 500})
+	list, err := a.access(r).DeliverableFeatures(feature.Filter{Project: project, Limit: 500})
 	if err != nil {
 		writeIdeaError(w, err)
 		return

@@ -228,6 +228,8 @@ func renderDoc(e Entry, g store.GhostFile, described bool, f Freshness, reviewed
 		fmt.Fprintf(&b, " vom Gärtner nach Merge %s", shortRef(strings.TrimPrefix(g.SessionRef, GardenerMergeRef)))
 	case g.Harness == "gardener" && strings.HasPrefix(g.SessionRef, GardenerRunRef):
 		b.WriteString(" vom Gärtner")
+	case g.Harness == "gardener" && store.AppliedAutomatically(g.Person):
+		fmt.Fprintf(&b, " vom Gärtner vorgeschlagen, automatisch übernommen: %s", g.Person)
 	case g.Harness == "gardener" && g.Person != "":
 		// The server sets this mark only when a person adopted a proposal of the
 		// gardener on the review page, so it says who confirmed it.

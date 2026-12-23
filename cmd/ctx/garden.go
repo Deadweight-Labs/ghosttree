@@ -196,7 +196,7 @@ type gardenOpts struct {
 	// What a run of job 1 needs to write: HEAD and the branch of the checkout,
 	// and what to do with the descriptions written (all: none was refused).
 	ghostHead, ghostBranch string
-	afterGhosts            func(written []garden.GhostProposalData, all bool)
+	afterGhosts            func(done garden.GhostsWritten, all bool)
 }
 
 func cmdGarden(args []string, stdout io.Writer) int { return cmdGardenWith(args, stdout, nil) }
@@ -616,9 +616,14 @@ func runGardenAgent(st gardenStore, repo *garden.Repo, project string, opts gard
 		}
 		// The merge mark moves to HEAD once every path the merges brought has
 		// been written or found right; until then the next run takes them first again.
-		opts.afterGhosts = func(written []garden.GhostProposalData, all bool) {
-			for _, g := range written {
+		// A description left to a person is remembered too, or every run would
+		// describe the unchanged file again.
+		opts.afterGhosts = func(done garden.GhostsWritten, all bool) {
+			for _, g := range done.Written {
 				remember(garden.GhostState(project), garden.GhostKey(g.Path), store.GardenCheck{EntryHash: g.Stamp(), Verdict: "described"})
+			}
+			for _, g := range done.Withheld {
+				remember(garden.GhostState(project), garden.GhostKey(g.Path), store.GardenCheck{EntryHash: g.Stamp(), Verdict: "withheld"})
 			}
 			if !all || !jobs.MergesDone || head == "" {
 				return
@@ -786,9 +791,13 @@ func proposeGarden(st gardenStore, project string, opts gardenOpts, res garden.R
 		fmt.Fprintf(stdout, "%v (%d proposals filed before the failure; the report above is complete)\n", err, n+rn+cn+pn)
 		return 1
 	}
-	gn, err := garden.WriteGhosts(st, project, opts.ghostHead, opts.ghostBranch, res.GhostDescribed)
+	done, err := garden.WriteGhosts(st, project, opts.ghostHead, opts.ghostBranch, res.GhostDescribed)
 	if opts.afterGhosts != nil {
-		opts.afterGhosts(res.GhostDescribed[:gn], err == nil)
+		opts.afterGhosts(done, err == nil)
+	}
+	gn := len(done.Written)
+	for _, g := range done.Withheld {
+		fmt.Fprintf(stdout, "description of %s left as it is: an account without write access wrote it or part of it, a person decides\n", g.Path)
 	}
 	if err != nil {
 		fmt.Fprintf(stdout, "%v (%d descriptions written before the failure; the report above is complete)\n", err, gn)

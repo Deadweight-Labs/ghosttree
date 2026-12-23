@@ -11,6 +11,7 @@ import (
 
 	"github.com/Deadweight-Labs/ghosttree/internal/client"
 	"github.com/Deadweight-Labs/ghosttree/internal/garden"
+	"github.com/Deadweight-Labs/ghosttree/internal/ghost"
 	"github.com/Deadweight-Labs/ghosttree/internal/llmusage"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
@@ -344,5 +345,30 @@ func TestGardenRemembersADescriptionOnlyOnceItIsWritten(t *testing.T) {
 	out.Reset()
 	if code := runGardenAgent(st, repo, gardenProject, opts, gardenPrice, "", &out); code != 0 || len(st.described) != 2 {
 		t.Fatalf("the next run: exit %d, %d descriptions\n%s", code, len(st.described), out.String())
+	}
+}
+
+// A description only a person may replace does not fail the run, and the unchanged
+// file is not described again the next night.
+func TestGardenGoesOnPastAWithheldDescription(t *testing.T) {
+	repo := gardenRepo(t)
+	head, _ := repo.Head()
+	st := jobsStore()
+	st.putErr = &client.APIError{Status: 409, Code: ghost.WithheldCode, Message: "a person decides"}
+	state, err := openFileState(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := jobsOpts(jobsRunner(head))
+	opts.State = state
+	var out bytes.Buffer
+	if code := runGardenAgent(st, repo, gardenProject, opts, gardenPrice, "", &out); code != 0 || !strings.Contains(out.String(), "a person decides") {
+		t.Fatalf("exit %d:\n%s", code, out.String())
+	}
+	if got, _ := state.GardenChecks(garden.GhostState(gardenProject)); len(got) != 2 {
+		t.Errorf("remembered %+v, want both files", got)
+	}
+	if got, _ := state.GardenChecks(garden.GhostMergeState(gardenProject)); len(got) != 1 {
+		t.Errorf("the merge mark did not move: %+v", got)
 	}
 }

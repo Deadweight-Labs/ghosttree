@@ -273,6 +273,22 @@ func TestADescriptionThatFitsTheBlobAndIsQuotedIsTakenOver(t *testing.T) {
 	if err != nil || g.Description != gcDesc || g.GitBlob != blobOf([]byte(gcGoCode)) || g.Person != store.GardenerCheckBy {
 		t.Fatalf("ghost = %+v %v", g, err)
 	}
+	// It is the text of the gardener's account and reaches agents only while that
+	// account may write.
+	st.SetAccessMode(store.AccessMode{Enforce: true})
+	delivered := func() bool { return st.Access(store.Principal{ID: "person:1"}).CanDeliverGhost(g) }
+	if !delivered() {
+		t.Fatal("not delivered although the gardener's account may write")
+	}
+	if err := st.SetProjectRole("person:1", project, "person:3", store.RoleGuest, false, store.RoleViaAPI); err != nil {
+		t.Fatal(err)
+	}
+	if delivered() {
+		t.Fatal("delivered although the gardener's account is a guest")
+	}
+	if err := st.SetProjectRole("person:1", project, "person:3", store.RoleMember, false, store.RoleViaAPI); err != nil {
+		t.Fatal(err)
+	}
 	k := gcNote(t, st, ids[0])
 	if k.Confidence != "trusted" || k.Confidence == "verified" || k.ConfirmedBy != "" {
 		t.Fatalf("note = %s by %q", k.Confidence, k.ConfirmedBy)

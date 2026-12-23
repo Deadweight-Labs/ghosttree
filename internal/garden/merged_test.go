@@ -1,6 +1,7 @@
 package garden
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"strings"
@@ -232,8 +233,8 @@ func TestWriteGhostsMarksTheGardenerAndAnchorsOnTheMerge(t *testing.T) {
 		{GhostPath: GhostPath{Path: "neu", Dir: true, SHA: "d", Merge: &Merge{Commit: merge}}, Description: goodText},
 		{GhostPath: GhostPath{Path: "alt.go", SHA: "s2", Blob: "b2", Lines: 9}, Description: goodText},
 	})
-	if err != nil || n != 3 {
-		t.Fatalf("WriteGhosts = %d, %v", n, err)
+	if err != nil || len(n.Written) != 3 {
+		t.Fatalf("WriteGhosts = %+v, %v", n, err)
 	}
 	for i, want := range []struct{ ref, commit, kind string }{
 		{"gardener:merge:" + merge, merge, "file"}, {"gardener:merge:" + merge, merge, "dir"}, {"gardener:run:" + head, head, "file"},
@@ -294,11 +295,12 @@ func TestGhostSessionsUseTheirModelAndADryRunPricesThem(t *testing.T) {
 type refusingGhostWriter struct {
 	recordingGhostWriter
 	refuse string
+	code   string
 }
 
 func (w *refusingGhostWriter) PutGhostAnchored(g store.GhostFile, a gitanchor.Anchor) (int64, error) {
 	if g.Path == w.refuse {
-		return 0, &client.APIError{Status: 422, Code: "secret_detected", Message: "refused"}
+		return 0, &client.APIError{Status: 422, Code: cmp.Or(w.code, "secret_detected"), Message: "refused"}
 	}
 	return w.recordingGhostWriter.PutGhostAnchored(g, a)
 }
@@ -311,7 +313,20 @@ func TestWriteGhostsGoesOnWhenOneDescriptionIsRefusedAsASecret(t *testing.T) {
 		{GhostPath: GhostPath{Path: "b.go", SHA: "s", Blob: "bl", Lines: 4}, Description: goodText},
 		{GhostPath: GhostPath{Path: "c.go", SHA: "s", Blob: "bl", Lines: 4}, Description: goodText},
 	})
-	if n != 2 || err == nil || !strings.Contains(err.Error(), "b.go") {
-		t.Fatalf("WriteGhosts = %d, %v; want 2 written and the refusal named", n, err)
+	if len(n.Written) != 2 || n.Written[1].Path != "c.go" || err == nil || !strings.Contains(err.Error(), "b.go") {
+		t.Fatalf("WriteGhosts = %+v, %v; want 2 written and the refusal named", n, err)
+	}
+}
+
+// A description only a person may replace is left out and named; it is no failure
+// of the run.
+func TestWriteGhostsLeavesAWithheldDescriptionToAPerson(t *testing.T) {
+	w := &refusingGhostWriter{refuse: "a.go", code: ghost.WithheldCode}
+	done, err := WriteGhosts(w, "github.com/o/r", strings.Repeat("a", 40), "main", []GhostProposalData{
+		{GhostPath: GhostPath{Path: "a.go", SHA: "s", Blob: "bl", Lines: 4}, Description: goodText},
+		{GhostPath: GhostPath{Path: "b.go", SHA: "s", Blob: "bl", Lines: 4}, Description: goodText},
+	})
+	if err != nil || len(done.Written) != 1 || done.Written[0].Path != "b.go" || len(done.Withheld) != 1 || done.Withheld[0].Path != "a.go" {
+		t.Fatalf("WriteGhosts = %+v, %v", done, err)
 	}
 }
