@@ -66,7 +66,8 @@ func TestTheRuleAllAppliesEveryKindOfProposalAndEachCanBeUndone(t *testing.T) {
 	entry := func(typ, title string) int64 { return gardenEntry(t, st, shellProject, typ, title, "trusted") }
 
 	stale, corrected := entry("note", "alt"), entry("note", "falsch")
-	older, newest := entry("note", "eins"), entry("note", "zwei")
+	older := entry("note", "eins")
+	newest := gardenSuccessor(t, st, older, "trusted")
 	left, right := entry("note", "links"), entry("note", "rechts")
 	covered, untestable, sketched := entry("pitfall", "mit Test"), entry("pitfall", "ohne Test"), entry("pitfall", "Test fehlt")
 	j := newJobRequest(t, e, shellProject)
@@ -229,7 +230,8 @@ func TestAnUndoOfTheRuleAllLeavesWhatChangedSince(t *testing.T) {
 	e, _ := gardenActEnv(t)
 	st := e.St
 	stale := gardenEntry(t, st, shellProject, "note", "alt", "trusted")
-	older, newest := gardenEntry(t, st, shellProject, "note", "eins", "trusted"), gardenEntry(t, st, shellProject, "note", "zwei", "trusted")
+	older := gardenEntry(t, st, shellProject, "note", "eins", "trusted")
+	newest := gardenSuccessor(t, st, older, "trusted")
 	corrected := gardenEntry(t, st, shellProject, "note", "falsch", "trusted")
 	j := newJobRequest(t, e, shellProject)
 	replaced := ghostPath()
@@ -367,7 +369,8 @@ func TestAnUndoneChangeIsNotAppliedAgainFromANewProposal(t *testing.T) {
 	st := e.St
 	entry := func(typ, title string) int64 { return gardenEntry(t, st, shellProject, typ, title, "trusted") }
 	stale, corrected, pitfall, other := entry("note", "alt"), entry("note", "falsch"), entry("pitfall", "mit Test"), entry("note", "anders")
-	older, newest := entry("note", "eins"), entry("note", "zwei")
+	older := entry("note", "eins")
+	newest := gardenSuccessor(t, st, older, "trusted")
 	cover := garden.Cover{Kind: garden.CoverExisting, File: "a/b_test.go", Test: "TestDienst"}
 	missing := ghostPath()
 	missing.State, missing.Old = garden.GhostUndescribed, ""
@@ -436,7 +439,7 @@ func TestTheRuleAllLeavesVerifiedAndLaterChangedEntries(t *testing.T) {
 	}
 	// The one that stays may be verified: nothing about it changes.
 	merged := entry("doppelt", "trusted")
-	fine := gardenDuplicateNote(t, st, shellProject, merged, entry("bleibt", "verified"))
+	fine := gardenDuplicateNote(t, st, shellProject, merged, gardenSuccessor(t, st, merged, "verified"))
 
 	a := New(st).(*appHandler).app
 	if applied, _, failed := a.applyGardenRules(switchGardener(t, st, store.GardenRuleAll), false); applied != 1 || failed != len(want) {

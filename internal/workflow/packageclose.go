@@ -10,23 +10,22 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Deadweight-Labs/ghosttree/internal/humantask"
 	"github.com/Deadweight-Labs/ghosttree/internal/pain"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
-	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 // The merge close (REQ-834): when a pull request with a work package is merged,
 // one run judges every open criterion of the package once against the change
-// that was merged, and what stays open becomes a follow-up issue. The model
+// that was merged. What stays open stays on its issue: an issue is completed only
+// with every criterion met or waived, and dropped only on purpose, so nothing is
+// lost that a second issue would have to carry (REQ-926). The model
 // proposes, the block checks what it can before the gate does: a criterion is
 // proposed as met only with a proof that names a commit or a file of the
 // change and a passage that stands word for word in the diff or the commits;
 // without both the verdict is "uncertain". Those proofs come from the pull
 // request, which a stranger may have written, so the gate never applies such a
-// proposal by itself. The follow-up is built from the criteria of the package,
-// text that members wrote, so the owner's policy may let it apply at once.
+// proposal by itself.
 
 // PackageCloseName is the block of the merge close.
 const PackageCloseName = "ghosttree/package-close"
@@ -52,15 +51,13 @@ const (
 // criteria.
 type ClosePackage struct {
 	ID, PR int64
-	// FollowUp is the follow-up issue the package already has and that is still
-	// open: a second run points to it instead of making another.
+	// FollowUp is the follow-up issue an earlier version made for the package,
+	// while it is still open.
 	FollowUp int64
 	Members  []CloseMember
 	// Hidden counts required issues the members may not read: they are not
 	// judged, and a package with one is never called complete.
 	Hidden int
-	// FollowUpProposed: a proposal of a follow-up already waits for a person.
-	FollowUpProposed bool
 	// Truncated counts issues and criteria left out because the package is
 	// larger than the input may be; like Hidden, it keeps the package from being
 	// called complete.
@@ -99,8 +96,8 @@ type CloseCriterion struct {
 	Proofs []string
 }
 
-// Line is how the criterion stands in the input; a quote of it is the evidence
-// of a follow-up, so the block builds it and the model cannot choose it.
+// Line is how the criterion stands in the input; a quote of it is evidence of
+// the proposal, so the block builds it.
 func (c CloseCriterion) Line(request int64) string {
 	return fmt.Sprintf("AC-%d.%d [%s] %s", request, c.Number, c.State, cut(oneLine(c.Text), 240))
 }
@@ -156,11 +153,9 @@ func (o closeOpen) ref() string {
 // CloseOutcome is what the block found, for the step after the gate.
 type CloseOutcome struct {
 	PackageID int64
-	// Remainder: required criteria stayed open in the verdicts, or the package
-	// already has an open follow-up. Whether the package is complete is decided
-	// after the gate from the criteria in the store (afterPackageClose).
-	Remainder bool
-	// FollowUp is an open follow-up the package already had.
+	// FollowUp is an open follow-up the package already had. Whether the package
+	// is complete is decided after the gate from the criteria in the store
+	// (afterPackageClose).
 	FollowUp int64
 	// Judged are the criteria the model judged in this run.
 	Judged map[store.CriterionRef]bool
@@ -185,7 +180,6 @@ func (a *assembler) closePackage() *ClosePackage {
 	if id, ok := a.st.PackageCloseFollowUpOpen(d.ID); ok {
 		p.FollowUp = id
 	}
-	p.FollowUpProposed = a.st.PackageFollowUpProposed(a.run.Project, d.ID)
 	for _, m := range d.Members {
 		if !a.membersReadRequest(m.RequestID) {
 			if m.Role == requestdomain.RolePflicht {
@@ -332,7 +326,7 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 	open := pk.open()
 	if len(open) == 0 && len(pk.Pains) == 0 {
 		// Nothing to judge: no call, no cost.
-		in.Data.Close = &CloseOutcome{PackageID: pk.ID, Remainder: pk.FollowUp > 0, FollowUp: pk.FollowUp}
+		in.Data.Close = &CloseOutcome{PackageID: pk.ID, FollowUp: pk.FollowUp}
 		return done("", "", "no open criteria in the package"), nil
 	}
 	var ans struct {
@@ -380,7 +374,6 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 	change := normalizeSpace(strings.Join(addedLines, "\n"))
 	var (
 		verdicts            []store.WorkflowVerdict
-		remain              []closeOpen
 		met, notMet, unsure int
 	)
 	for _, o := range open {
@@ -417,9 +410,6 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 			unsure++
 		}
 		verdicts = append(verdicts, row)
-		if verdict != store.VerdictMet && o.Member.Role == requestdomain.RolePflicht {
-			remain = append(remain, o)
-		}
 	}
 	in.Data.Verdicts = verdicts
 	painProposals, painRefused := painCloseResults(pk, ans.Pains, shas, paths, painChange)
@@ -430,11 +420,7 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 	for _, v := range verdicts {
 		judged[store.CriterionRef{RequestID: v.RequestID, Number: v.Number}] = true
 	}
-	in.Data.Close = &CloseOutcome{PackageID: pk.ID, Remainder: len(remain) > 0 || pk.FollowUp > 0, FollowUp: pk.FollowUp, Judged: judged}
-	// One follow-up per package: not while a proposal of one waits for a person.
-	if len(remain) > 0 && !pk.FollowUpProposed {
-		in.Propose(followUpOf(pk, remain))
-	}
+	in.Data.Close = &CloseOutcome{PackageID: pk.ID, FollowUp: pk.FollowUp, Judged: judged}
 	summary := fmt.Sprintf("%d open criteria: %d met with proof, %d not met, %d uncertain; %d answers discarded",
 		len(open), met, notMet, unsure, discarded)
 	if len(pk.Pains) > 0 {
@@ -443,45 +429,12 @@ var PackageClose = BlockFunc(func(ctx context.Context, in Input) (store.Workflow
 	return done(prompt, answer, summary), nil
 })
 
-// followUpOf is the follow-up issue for the required criteria that stayed open:
-// exactly those. Its text is built from what members wrote (criteria, titles)
-// and numbers (REQ, PKG, PR), never from the model's words, so that the owner's
-// automatic approval applies no model text (KN-4923); the model's reasons stay
-// with the verdicts on the run page. Its evidence is the lines of the criteria
-// in the package input, which the block builds.
-func followUpOf(pk *ClosePackage, remain []closeOpen) Result {
-	r := Result{Kind: ResultFollowUp, PackageID: pk.ID, PR: pk.PR, SameAs: pk.FollowUp}
-	var body strings.Builder
-	fmt.Fprintf(&body, "Aus PKG-%d, PR #%d (gemergt). Nach dem Merge sind diese Pflichtkriterien offen:\n", pk.ID, pk.PR)
-	seen := map[int64]bool{}
-	for _, o := range remain {
-		r.Criteria = append(r.Criteria, o.Criterion.Text)
-		r.Evidence = append(r.Evidence, o.Criterion.Line(o.Member.RequestID))
-		fmt.Fprintf(&body, "\n- %s %s", o.ref(), cut(oneLine(o.Criterion.Text), 240))
-		if !seen[o.Member.RequestID] {
-			seen[o.Member.RequestID] = true
-			r.Origins = append(r.Origins, o.Member.RequestID)
-		}
-	}
-	title := cut(oneLine(remain[0].Member.Title), 80)
-	if len(r.Origins) > 1 {
-		title += fmt.Sprintf(" (+%d weitere)", len(r.Origins)-1)
-	}
-	if n := pk.Hidden + pk.Truncated; n > 0 {
-		fmt.Fprintf(&body, "\n\nHinweis: %d Issues oder Kriterien des Pakets konnten nicht geprüft werden.", n)
-	}
-	r.Title = fmt.Sprintf("Folgeauftrag zu PR #%d: %s", pk.PR, title)
-	r.Body = body.String()
-	return r
-}
-
 // afterPackageClose settles the state of the package once the gate has written
 // the results, from the criteria as the store has them now, not from the
 // verdicts: a proposal that nobody accepted, or that the gate refused, leaves
 // its criterion open.
-//   - remainder: a follow-up was made or exists, or a required criterion the
-//     model judged is still open and no proposal waits for it (the gate refused
-//     it); the follow-up is linked when there is one;
+//   - remainder: a required criterion the model judged is still open and no
+//     proposal waits for it, or an earlier follow-up is open, which is linked;
 //   - unchecked: a required criterion is open because a proposal waits for a
 //     person, or because nobody judged it (not read, truncated);
 //   - complete: no required criterion is open.
@@ -497,15 +450,9 @@ func afterPackageClose(st *store.Store, run store.WorkflowRun, data *Data) error
 	if err != nil {
 		return err
 	}
-	followUp := c.FollowUp
 	waiting := map[store.CriterionRef]bool{}
 	for _, res := range results {
-		switch {
-		case res.Kind == ResultFollowUp && (res.State == store.ResultAuto || res.State == store.ResultAccepted):
-			if id, err := strconv.ParseInt(strings.TrimPrefix(res.Ref, "REQ-"), 10, 64); err == nil {
-				followUp = id
-			}
-		case res.Kind == ResultCriterionMet && res.State == store.ResultProposed:
+		if res.Kind == ResultCriterionMet && res.State == store.ResultProposed {
 			var r Result
 			if json.Unmarshal([]byte(res.Payload), &r) == nil {
 				waiting[store.CriterionRef{RequestID: r.RequestID, Number: r.Criterion}] = true
@@ -517,10 +464,9 @@ func afterPackageClose(st *store.Store, run store.WorkflowRun, data *Data) error
 		return err
 	}
 	state := requestdomain.CloseComplete
-	switch {
-	case c.Remainder:
+	if c.FollowUp > 0 {
 		state = requestdomain.CloseRemainder
-	default:
+	} else {
 		for _, o := range open {
 			switch {
 			case waiting[o] || !c.Judged[o]:
@@ -532,10 +478,7 @@ func afterPackageClose(st *store.Store, run store.WorkflowRun, data *Data) error
 			}
 		}
 	}
-	if state != requestdomain.CloseRemainder {
-		followUp = 0
-	}
-	return st.SetPackageClose(c.PackageID, state, followUp, run.ID)
+	return st.SetPackageClose(c.PackageID, state, c.FollowUp, run.ID)
 }
 
 // settlePackage moves an unchecked package to complete once its last required
@@ -550,38 +493,24 @@ func (w writer) settlePackage(packageID int64) {
 	}
 }
 
-// validPackageClose checks what a follow-up or a met criterion is about.
-func validPackageClose(st *store.Store, project string, r Result) string {
-	switch r.Kind {
-	case ResultCriterionMet:
-		if !openRequestIn(st, project, r.RequestID) {
-			return store.ResultBadTarget
-		}
-		if _, state, err := st.CriterionIDOf(r.RequestID, r.Criterion); err != nil || state != "open" {
-			return store.ResultBadTarget
-		}
-		if kind, _ := splitProof(r.Proof); kind == "" {
-			return store.ResultInvalid
-		}
-	case ResultFollowUp:
-		if len(r.Criteria) == 0 || len(r.Origins) == 0 {
-			return store.ResultInvalid
-		}
-		if p, err := st.PackageRef(r.PackageID); err != nil || p != project {
-			return store.ResultBadTarget
-		}
-		for _, o := range r.Origins {
-			if d, err := st.RequestByID(o); err != nil || d.Request.Scope.Project != project {
-				return store.ResultBadTarget
-			}
-		}
-		if _, open := st.PackageCloseFollowUpOpen(r.PackageID); open {
-			// The package already has its follow-up (a proposal accepted twice).
-			return store.ResultBadTarget
-		}
+// validCriterionMet checks what a met criterion is about: an open criterion of an
+// open issue of the project, with a proof that names a commit or a file.
+func validCriterionMet(st *store.Store, project string, r Result) string {
+	if !openRequestIn(st, project, r.RequestID) {
+		return store.ResultBadTarget
+	}
+	if _, state, err := st.CriterionIDOf(r.RequestID, r.Criterion); err != nil || state != "open" {
+		return store.ResultBadTarget
+	}
+	if kind, _ := splitProof(r.Proof); kind == "" {
+		return store.ResultInvalid
 	}
 	return ""
 }
+
+// errFollowUpCovered refuses a follow-up that an earlier version proposed and that
+// still waits: its criteria stand on the issues they come from.
+var errFollowUpCovered = requestdomain.NewRuleError("followup_covered", "the criteria of the follow-up stand on the issues they come from", "work on them there", nil)
 
 // validPainClose checks what a pain proposal is about: a pain of the project that
 // is still open work, a sentence on what remains, and a proof of the change.
@@ -642,109 +571,4 @@ func (w writer) applyCriterionMet(r Result) (string, error) {
 		w.settlePackage(r.PackageID)
 	}
 	return fmt.Sprintf("REQ-%d#%d", r.RequestID, id), nil
-}
-
-// applyFollowUp makes the follow-up issue: its criteria are exactly the open
-// ones, it is derived from every issue the rest comes from, it joins the
-// package, and the package names it. A person who confirmed a proposal has
-// already been told (notifyFollowUp at the proposal); an automatic approval
-// tells them now.
-func (w writer) applyFollowUp(r Result, noteID int64) (string, error) {
-	// A retry finds the issue the package already names as its follow-up from this
-	// run, through the package's own column; the public idempotency key is not
-	// used, since anyone may take a key that can be guessed.
-	var d requestdomain.Detail
-	var err error
-	reused := false
-	if pk, perr := w.st.PackageByID(r.PackageID); perr == nil && pk.CloseFollowUp > 0 {
-		if det, derr := w.st.RequestByID(pk.CloseFollowUp); derr == nil && det.Request.State == "open" && det.Request.SessionRef == w.ref() {
-			d, reused = det, true
-		}
-	}
-	if !reused {
-		d, err = w.st.CreateRequest(requestdomain.CreateInput{Request: requestdomain.Request{Type: "change", Title: r.Title, Description: r.Body,
-			Scope: scope.Axes{Project: w.run.Project}, Person: w.person, SessionRef: w.ref()}, Criteria: r.Criteria, AuthorID: w.account})
-	}
-	if err != nil {
-		return "", err
-	}
-	id := d.Request.ID
-	if err := w.st.SetPackageFollowUp(r.PackageID, id, w.person); err != nil {
-		return "", err
-	}
-	have := map[int64]bool{}
-	for _, rel := range d.Relations {
-		if rel.Kind == "derived" {
-			have[rel.OtherRequestID] = true
-		}
-	}
-	for _, o := range r.Origins {
-		if have[o] {
-			continue
-		}
-		if _, err := w.st.AddRequestRelation(id, requestdomain.Relation{Kind: "derived", OtherRequestID: o}, w.actor()); err != nil {
-			return "", err
-		}
-	}
-	if noteID == 0 {
-		w.notifyFollowUp(r, id)
-	}
-	return fmt.Sprintf("REQ-%d", id), nil
-}
-
-// notifyFollowUp puts a message in the inbox of the person responsible for the
-// package: the one who made it, else the one who asked for the first issue the
-// rest comes from, else the account the run acts for (the owner or a lead). The
-// message is a task of kind action on the follow-up, or, while the follow-up
-// waits for a confirmation, on the first issue it comes from. It is best
-// effort: the follow-up and its package state stand without it.
-func (w writer) notifyFollowUp(r Result, created int64) {
-	request := created
-	for _, o := range r.Origins {
-		if request == 0 && openRequestIn(w.st, w.run.Project, o) {
-			request = o
-		}
-	}
-	if request == 0 {
-		return
-	}
-	in := humantask.CreateInput{RequestID: request, Project: w.run.Project, Kind: "action"}
-	if created > 0 {
-		in.Title = fmt.Sprintf("Folgeauftrag REQ-%d prüfen (Rest von PR #%d)", created, r.PR)
-		in.Description = r.Body
-		in.CheckHint = "Der Folgeauftrag trägt genau die offenen Kriterien."
-		in.Steps = []humantask.Step{{Text: fmt.Sprintf("REQ-%d öffnen und die Kriterien lesen", created)}, {Text: "Erledigen lassen oder verwerfen"}}
-	} else {
-		in.Title = fmt.Sprintf("Folgeauftrag bestätigen (Rest von PR #%d, %d offene Kriterien)", r.PR, len(r.Criteria))
-		in.Description = r.Body
-		in.CheckHint = "Der Folgeauftrag ist angelegt."
-		in.Steps = []humantask.Step{{Text: fmt.Sprintf("Lauf %d unter Workflows öffnen", w.run.ID)}, {Text: "Den Vorschlag Folgeauftrag annehmen (ein Klick) oder verwerfen"}}
-	}
-	pa := w.access()
-	actor := humantask.Actor{AccountID: w.account, Person: w.person}
-	for _, who := range w.responsible(r) {
-		in.Assignee = who
-		if _, err := pa.CreateHumanTask(in, actor); err == nil {
-			return
-		}
-	}
-	in.Assignee = ""
-	_, _ = pa.CreateHumanTask(in, actor)
-}
-
-// responsible are the people to ask, in order: the maker of the package, then
-// the author of the first issue the rest comes from. The task falls back to the
-// account the run acts for when none of them is a member of the project.
-func (w writer) responsible(r Result) []string {
-	var out []string
-	if d, err := w.st.PackageByID(r.PackageID); err == nil && d.CreatedBy != "" {
-		out = append(out, d.CreatedBy)
-	}
-	for _, o := range r.Origins {
-		if d, err := w.st.RequestByID(o); err == nil && d.Request.Person != "" {
-			out = append(out, d.Request.Person)
-			break
-		}
-	}
-	return out
 }
