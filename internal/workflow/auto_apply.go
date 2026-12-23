@@ -152,7 +152,7 @@ func applyOpen(st *store.Store, pa *store.ProjectAccess, res store.WorkflowResul
 // settledCodes are the refusals that say the target of a proposal is closed. Any
 // other refusal is about the proposal itself (its text holds a secret, it is too
 // long) or passes (somebody else wrote at the same moment) and closes nothing.
-var settledCodes = []string{"request_terminal", "criterion_terminal", "idea_closed", "feature_retired"}
+var settledCodes = []string{"request_terminal", "criterion_terminal", "idea_closed", "feature_retired", "followup_covered"}
 
 // targetMissing says whether something the proposal is about no longer exists. It
 // asks the store and not the refusal: "not found" is also the answer to an account
@@ -162,14 +162,10 @@ func targetMissing(st *store.Store, res store.WorkflowResult) (bool, error) {
 	if err := json.Unmarshal([]byte(res.Payload), &r); err != nil {
 		return false, err
 	}
-	pkg := r.PackageID
-	if r.Kind != ResultFollowUp {
-		pkg = 0 // any other kind applies without its package
-	}
 	for _, t := range []struct {
 		kind string
 		id   int64
-	}{{"request", r.RequestID}, {"request", r.OtherID}, {"idea", r.IdeaID}, {"feature", r.FeatureID}, {"knowledge", r.KnowledgeID}, {"pain", r.PainID}, {"package", pkg}} {
+	}{{"request", r.RequestID}, {"request", r.OtherID}, {"idea", r.IdeaID}, {"feature", r.FeatureID}, {"knowledge", r.KnowledgeID}, {"pain", r.PainID}} {
 		if t.id <= 0 {
 			continue
 		}

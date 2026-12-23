@@ -26,7 +26,7 @@ func markPackagesMergedTx(tx *sql.Tx, project string, pr int64) error {
 }
 
 // SetPackageClose hält den Stand fest, den ein Lauf festgestellt hat; remainder
-// nennt den Folgeauftrag (followUp, null solange er auf Bestätigung wartet).
+// nennt einen früher angelegten, noch offenen Folgeauftrag (followUp, sonst null).
 // Offen oder geschlossen (state) rührt es nicht an: der Merge schließt das
 // Paket, und was eine Person danach wieder geöffnet hat, bleibt offen.
 func (s *Store) SetPackageClose(packageID int64, state string, followUp, run int64) error {
@@ -82,45 +82,8 @@ func (s *Store) SetPackageClose(packageID int64, state string, followUp, run int
 	return tx.Commit()
 }
 
-// SetPackageFollowUp trägt den Folgeauftrag ein, sobald er angelegt ist (sofort
-// oder nach der Bestätigung), und stellt ihn als Pflicht-Request ins Paket. Das
-// Paket steht dann auf "remainder". Ein Paket, dessen PR gemergt ist, ist
-// geschlossen und nähme über AddPackageRequests nichts mehr auf; der Folgeauftrag
-// gehört trotzdem hinein, damit das Board ihn zeigt.
-func (s *Store) SetPackageFollowUp(packageID, followUp int64, person string) error {
-	if s.writer != nil {
-		return queueWrite(s, []any{packageID, followUp, person}, func(d *Store, p []any) error {
-			return d.SetPackageFollowUp(p[0].(int64), p[1].(int64), p[2].(string))
-		})
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	ts := now()
-	res, err := tx.Exec(`UPDATE work_packages SET close_state=?, close_followup=?, updated_at=? WHERE id=?`, requestdomain.CloseRemainder, followUp, ts, packageID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return packageNotFound(packageID)
-	}
-	added, err := tx.Exec(`INSERT OR IGNORE INTO work_package_requests(package_id,request_id,role,added_by,added_at)
-		SELECT p.id, r.id, 'pflicht', ?, ? FROM work_packages p JOIN requests r ON r.project=p.project WHERE p.id=? AND r.id=?`, person, ts, packageID, followUp)
-	if err != nil {
-		return err
-	}
-	if n, _ := added.RowsAffected(); n > 0 {
-		if err := linkActivity(tx, followUp, "package.added", fmt.Sprintf("PKG-%d role:%s — follow-up of the merge close", packageID, requestdomain.RolePflicht), person, 0, ts); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-// PackageCloseFollowUpOpen sagt, ob das Paket schon einen offenen Folgeauftrag
-// hat: ein zweiter Lauf legt dann keinen zweiten an, er verweist auf den ersten.
+// PackageCloseFollowUpOpen sagt, ob das Paket noch einen offenen Folgeauftrag
+// hat, den eine frühere Fassung angelegt hat (seit REQ-926 entstehen keine mehr).
 func (s *Store) PackageCloseFollowUpOpen(packageID int64) (int64, bool) {
 	if s.reader != nil {
 		return s.reader.PackageCloseFollowUpOpen(packageID)
@@ -160,18 +123,6 @@ func (s *Store) OpenRequiredCriteria(packageID int64) ([]CriterionRef, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
-}
-
-// PackageFollowUpProposed sagt, ob für das Paket schon ein Vorschlag
-// Folgeauftrag auf eine Person wartet: ein weiterer Lauf macht keinen zweiten.
-func (s *Store) PackageFollowUpProposed(project string, packageID int64) bool {
-	if s.reader != nil {
-		return s.reader.PackageFollowUpProposed(project, packageID)
-	}
-	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM workflow_run_results WHERE project=? AND kind='followup' AND state='proposed'
-		AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.package_id') END = ?`, project, packageID).Scan(&n)
-	return err == nil && n > 0
 }
 
 // -------- Urteile je Kriterium

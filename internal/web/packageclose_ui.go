@@ -22,10 +22,9 @@ var (
 // empty for a package that was not merged.
 type packageCloseView struct {
 	Label, Tone string
-	// FollowUp leads to the follow-up issue, Waiting says that it still waits
-	// for a confirmation, RunHref leads to the run that found the state.
+	// FollowUp leads to a follow-up issue of an earlier version, RunHref to the
+	// run that found the state.
 	FollowUp, FollowUpHref string
-	Waiting                bool
 	RunHref, RunLabel      string
 }
 
@@ -37,13 +36,9 @@ func packageCloseOf(l lang, base string, p requestdomain.Package, readable func(
 		return v, false
 	}
 	v.Label, v.Tone = label(l, packageCloseKeys, p.CloseState), packageCloseTone[p.CloseState]
-	if p.CloseState == requestdomain.CloseRemainder {
-		if p.CloseFollowUp > 0 && readable(p.CloseFollowUp) {
-			v.FollowUp = l.msg("packages.close.followup", p.CloseFollowUp)
-			v.FollowUpHref = base + "/issues/" + strconv.FormatInt(p.CloseFollowUp, 10)
-		} else if p.CloseFollowUp == 0 {
-			v.Waiting = true
-		}
+	if p.CloseState == requestdomain.CloseRemainder && p.CloseFollowUp > 0 && readable(p.CloseFollowUp) {
+		v.FollowUp = l.msg("packages.close.followup", p.CloseFollowUp)
+		v.FollowUpHref = base + "/issues/" + strconv.FormatInt(p.CloseFollowUp, 10)
 	}
 	if p.CloseRun > 0 {
 		v.RunLabel, v.RunHref = l.msg("packages.close.run", p.CloseRun), base+"/workflows/runs/"+strconv.FormatInt(p.CloseRun, 10)

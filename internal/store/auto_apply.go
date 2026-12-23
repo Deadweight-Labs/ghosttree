@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -277,6 +278,76 @@ func (s *Store) UndoSupersede(keep int64, links []KnowledgeLink, reason string, 
 		}
 	}
 	return tx.Commit()
+}
+
+// GardenMergeOf is the logged merge, still in effect, by which a rule of the
+// gardener replaced an entry; ErrGardenAutoGone when there is none.
+func (s *Store) GardenMergeOf(knowledgeID int64) (GardenAuto, error) {
+	if s.reader != nil {
+		return s.reader.GardenMergeOf(knowledgeID)
+	}
+	g, err := scanGardenAuto(s.db.QueryRow(`SELECT `+gardenAutoCols+` FROM garden_auto_log
+		WHERE target_kind='merge' AND undone_at='' AND ', '||before||',' LIKE '%, '||?||',%' ORDER BY id DESC LIMIT 1`, knref.Format(knowledgeID)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return GardenAuto{}, ErrGardenAutoGone
+	}
+	return g, err
+}
+
+// RevertGardenMerge takes the effect of a logged merge back: the replaced entries
+// are what they were before, the entry that stayed is not touched. It changes
+// nothing when one of them moved on since. It returns the entries it put back.
+func (s *Store) RevertGardenMerge(e GardenAuto, actor RelationActor) ([]int64, error) {
+	if s.writer != nil {
+		return queueValue(s, []any{e, actor}, func(d *Store, p []any) ([]int64, error) {
+			return d.RevertGardenMerge(p[0].(GardenAuto), p[1].(RelationActor))
+		})
+	}
+	var undo struct {
+		Links []KnowledgeLink `json:"links"`
+	}
+	keep, ok := knref.Parse(e.TargetID)
+	if !ok || json.Unmarshal([]byte(e.Undo), &undo) != nil {
+		return nil, ErrGardenAutoGone
+	}
+	// The right to undo is one in the project of the log line; an entry that was
+	// moved elsewhere since is not covered by it.
+	for _, l := range undo.Links {
+		if k, err := s.KnowledgeByID(l.ID); err != nil {
+			return nil, err
+		} else if k.Scope.Project != e.Project {
+			return nil, ErrApplyUndo
+		}
+	}
+	if err := s.UndoSupersede(keep, undo.Links, fmt.Sprintf("automatische Freigabe von %s zurückgenommen", knref.Format(e.NoteID)), actor); err != nil {
+		return nil, err
+	}
+	var back []int64
+	for _, l := range undo.Links {
+		back = append(back, l.ID)
+	}
+	return back, nil
+}
+
+// FinishGardenUndo closes an automatic approval whose effect the caller has taken
+// back: the log names who did it, and the note of the proposal leaves with the
+// effect, unless a person confirmed or changed it since.
+func (s *Store) FinishGardenUndo(e GardenAuto, account int64, name string) error {
+	if s.writer != nil {
+		return queueWrite(s, []any{e, account, name}, func(d *Store, p []any) error {
+			return d.FinishGardenUndo(p[0].(GardenAuto), p[1].(int64), p[2].(string))
+		})
+	}
+	if err := s.MarkGardenAutoUndone(e.ID, fmt.Sprintf("person:%d", account)); err != nil {
+		return err
+	}
+	if k, err := s.KnowledgeByID(e.NoteID); err == nil && k.Status == "active" && k.Confidence == "trusted" && k.ConfirmedBy == "" {
+		if err := s.UpdateKnowledgeBy(k.ID, map[string]string{"status": "deprecated"}, name); err != nil {
+			return err
+		}
+	}
+	_ = s.SettleSystemResultOfNote(e.NoteID, ResultAuto, ResultUndone, account)
+	return nil
 }
 
 // WithdrawInboxHints takes a hint out of every inbox that has not read it.

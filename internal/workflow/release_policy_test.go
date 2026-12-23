@@ -81,10 +81,6 @@ func TestThePolicyHasOneRowPerKindAndItIsTrue(t *testing.T) {
 func TestNothingFromAPrivateSessionAppliesByItself(t *testing.T) {
 	g := Gate{Trusted: "Anmeldung per Link mit Ablaufzeit", Owners: map[string]int64{"s1": 7}, Policy: store.WorkflowPolicy{AutoKinds: store.WorkflowAutoKinds}}
 	for _, kind := range store.WorkflowAutoKinds {
-		if kind == ResultFollowUp {
-			// Text the server built itself, from the ledger: it names no session.
-			continue
-		}
 		if kind == ResultHint {
 			// It goes to the owner of the session alone (TestAHintFromAPrivateSessionReachesItsOwnerAlone).
 			continue
