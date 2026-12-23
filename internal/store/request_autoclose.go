@@ -25,7 +25,7 @@ import (
 //     package's own branch, and the request has to have been required in it before
 //     the merge. Whoever works on a request may bind packages and meet criteria,
 //     but not complete another person's request; an old merge must not lend them
-//     that right;
+//     that right. The time is GitHub's, not when this server heard of it;
 //   - another package of the request is open without a pull request, or its pull
 //     request is open or unknown: more work is announced;
 //   - a pull request of the request was closed unmerged and none after it merged;
@@ -114,7 +114,7 @@ func settlingPullTx(tx *sql.Tx, id int64, project string) (settlingPull, map[str
 		pull                               settlingPull
 	}
 	rows, err := tx.Query(`SELECT p.state, m.role, COALESCE(p.pr,0), COALESCE(g.state,''), COALESCE(g.head_ref,''),
-			COALESCE(g.base_ref,''), COALESCE(g.default_branch,''), COALESCE(g.merge_sha,''), COALESCE(g.merged_at,''),
+			COALESCE(g.base_ref,''), COALESCE(g.default_branch,''), COALESCE(g.merge_sha,''), COALESCE(g.forge_merged_at,''),
 			p.branch, MAX(m.added_at, COALESCE((SELECT MAX(a.created_at) FROM request_activity a WHERE a.request_id=m.request_id
 				AND a.kind='package.role' AND a.data LIKE 'PKG-'||p.id||' %'),''))
 		FROM work_package_requests m JOIN work_packages p ON p.id=m.package_id
@@ -149,8 +149,9 @@ func settlingPullTx(tx *sql.Tx, id int64, project string) (settlingPull, map[str
 			lastClosed = max(lastClosed, r.pull.number)
 		case r.prState != "merged":
 			return settlingPull{}, nil, nil
-		case r.role != requestdomain.RolePflicht, r.head != r.branch, r.required > r.pull.mergedAt:
+		case r.role != requestdomain.RolePflicht, r.head != r.branch, r.required >= r.pull.mergedAt:
 			// Carried along, or bound to it only afterwards: not promised by it.
+			// A merge without a known time (empty) is never late enough.
 		default:
 			landed, err := branchLandedTx(tx, project, r.pull.base, r.def)
 			if err != nil || !landed {

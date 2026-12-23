@@ -3,6 +3,7 @@ package store
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/gitanchor"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
@@ -17,6 +18,8 @@ type closeFixture struct {
 	st  *Store
 	req int64
 	acs []int64
+	// mergedAt is GitHub's time of the merges; empty puts them after everything.
+	mergedAt string
 }
 
 func newCloseFixture(t *testing.T, criteria ...string) *closeFixture {
@@ -67,6 +70,10 @@ func (f *closeFixture) event(n int64, action, state, head, base string) {
 	e.Base = base
 	if state == "merged" {
 		e.MergeSHA = commitB
+		e.MergedAt = f.mergedAt
+		if e.MergedAt == "" {
+			e.MergedAt = time.Now().Add(time.Hour).Format(time.RFC3339)
+		}
 	}
 	if res, err := f.st.RecordPullRequest(e); err != nil || !res.Applied {
 		f.t.Fatalf("event: %+v %v", res, err)
@@ -312,6 +319,7 @@ func TestAReopenedRequestWaitsForALaterMerge(t *testing.T) {
 	f.settle()
 	f.merge(7, "feat/a")
 	f.want("done", "closed by the rule")
+	f.exec(`UPDATE git_pull_requests SET forge_merged_at='2025-12-31T00:00:00Z'`)
 	if err := f.st.ReopenCriterion(f.acs[1], "hält nicht", "robin", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +329,6 @@ func TestAReopenedRequestWaitsForALaterMerge(t *testing.T) {
 	f.pkg("fix/a", "")
 	f.open(8, "fix/a")
 	f.exec(`UPDATE request_activity SET created_at='2026-01-01T00:00:00Z' WHERE kind LIKE '%.reopened'`)
-	f.exec(`UPDATE git_pull_requests SET merged_at='2025-12-31T00:00:00Z' WHERE number=7`)
 	f.merge(8, "fix/a")
 	f.want("done", "a later merge")
 }
@@ -344,7 +351,7 @@ func TestAMergeBoundAfterwardsClosesNothing(t *testing.T) {
 			f.t.Fatal(err)
 		}
 	}
-	past := func(f *closeFixture) { f.exec(`UPDATE git_pull_requests SET merged_at='2026-01-01T00:00:00Z'`) }
+	past := func(f *closeFixture) { f.exec(`UPDATE git_pull_requests SET forge_merged_at='2026-01-01T00:00:00Z'`) }
 
 	f := newCloseFixture(t)
 	f.open(7, "feat/old")
@@ -378,4 +385,27 @@ func TestAMergeBoundAfterwardsClosesNothing(t *testing.T) {
 	}
 	h.settle()
 	h.want("open", "made required after the merge")
+}
+
+// A merge the server hears of late is as old as GitHub says it is.
+func TestAnOldMergeCaughtUpOnAfterTheBindingClosesNothing(t *testing.T) {
+	for _, at := range []string{"2026-01-01T00:00:00Z", "unknown"} {
+		f := newCloseFixture(t)
+		f.pkg("feat/old", "")
+		f.set(0, "met")
+		f.mergedAt = at
+		f.event(7, "sync", "merged", "feat/old", "main")
+		f.set(1, "met")
+		f.want("open", "merged "+at)
+		var bound int
+		if err := f.st.db.QueryRow(`SELECT COUNT(*) FROM work_packages WHERE pr=7`).Scan(&bound); err != nil || bound != 1 {
+			t.Fatalf("the package is not bound to the old merge: %d %v", bound, err)
+		}
+	}
+	f := newCloseFixture(t)
+	f.pkg("feat/a", "")
+	f.set(0, "met")
+	f.event(7, "sync", "merged", "feat/a", "main")
+	f.set(1, "met")
+	f.want("done", "a merge after the binding, heard of late")
 }

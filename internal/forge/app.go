@@ -447,6 +447,8 @@ type PullRequest struct {
 	AuthorBot bool      `json:"author_bot,omitempty"`
 	URL       string    `json:"url"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// MergedAt is when GitHub merged it, nil before that.
+	MergedAt *time.Time `json:"merged_at,omitempty"`
 }
 
 const maxPullRequests = 30
@@ -505,7 +507,7 @@ func (g *GitHubApp) PullRequests(ctx context.Context, installationID int64, repo
 			body = *r.Body
 		}
 		out = append(out, PullRequest{Number: r.Number, Title: r.Title, Body: body, State: st, Draft: r.Draft,
-			HeadRef: r.Head.Ref, HeadSHA: r.Head.SHA, BaseRef: r.Base.Ref, Author: r.User.Login, AuthorBot: r.User.Type == "Bot", URL: r.HTMLURL, UpdatedAt: r.Updated})
+			HeadRef: r.Head.Ref, HeadSHA: r.Head.SHA, BaseRef: r.Base.Ref, Author: r.User.Login, AuthorBot: r.User.Type == "Bot", URL: r.HTMLURL, UpdatedAt: r.Updated, MergedAt: r.MergedAt})
 	}
 	return out, nil
 }
