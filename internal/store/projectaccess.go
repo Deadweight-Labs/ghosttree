@@ -457,7 +457,10 @@ type ProjectAccess struct {
 	orgRoles map[string]string
 
 	unclaimed map[string]bool
-	writers   map[string]map[string]bool
+	writers   map[string]map[int64]bool
+
+	bearersOnce sync.Once
+	nameBearers nameBearers
 
 	heldOnce sync.Once
 	held     map[string]map[int64]int64
@@ -575,9 +578,10 @@ func (a *ProjectAccess) OwnsSession(sess Session) bool {
 	return effectiveOwner(sess.AccountID, a.owner) == a.account
 }
 
-// IsAuthor: das Label des Kontos steht als Autor am Objekt.
+// IsAuthor: der Name am Objekt gehört diesem Konto, heute oder früher, und
+// keinem anderen (authoridentity.go).
 func (a *ProjectAccess) IsAuthor(person string) bool {
-	return person != "" && person == a.principal.Label
+	return a.valid && a.account != 0 && person != "" && a.bearers().sole(person) == a.account
 }
 
 // Decide wertet die Matrix aus, ohne den Modus anzuwenden. Die Grenzen, die
@@ -935,7 +939,7 @@ func (a *ProjectAccess) RequestFilter(f requestdomain.SearchFilter) requestdomai
 	a.Filtered()
 	f.Restrict, f.Projects = true, a.prefilterProjects()
 	f.GlobalAccount, f.GlobalOwner = a.account, a.IsInstanceOwner()
-	f.UnclaimedAuthor, f.UnclaimedAll = a.principal.Label, a.IsAdmin() || !a.st.AccessEnforced()
+	f.UnclaimedAccount, f.UnclaimedAll = a.account, a.IsAdmin() || !a.st.AccessEnforced()
 	// Distillierte, nicht übernommene Requests aus fremden privaten Sessions
 	// bleiben dem Besitzer dieser Session vorbehalten.
 	a.loadMachines()
@@ -981,9 +985,9 @@ func (a *ProjectAccess) NoteRequestHits(hits []requestdomain.SearchHit) {
 // was jemand abgelegt hat, der im Projekt jetzt mindestens member ist.
 const ResDelivery Resource = "delivery"
 
-func (a *ProjectAccess) writersOf(project string) map[string]bool {
+func (a *ProjectAccess) writersOf(project string) map[int64]bool {
 	if a.writers == nil {
-		a.writers = map[string]map[string]bool{}
+		a.writers = map[string]map[int64]bool{}
 	}
 	w, ok := a.writers[project]
 	if !ok {
@@ -993,25 +997,34 @@ func (a *ProjectAccess) writersOf(project string) map[string]bool {
 	return w
 }
 
-// deliverable: der Autor ist im Projekt aktuell mindestens member. Ein leerer
+// textAuthor ist der Schreiber eines Textes, soweit er festgehalten ist: account
+// 0, wo nur der Name steht, at der Zeitpunkt des Schreibens zu account.
+type textAuthor struct {
+	account  int64
+	name, at string
+}
+
+// deliverable: der Autor ist im Projekt aktuell mindestens member, als Konto und
+// nicht nach seinem Namen (authorTrusted). Ein leerer
 // Autor (Betreiberpfade wie der Distiller) zählt als vertrauenswürdig. Im
 // unbeanspruchten Projekt liefert der Aufrufer seine eigenen Einträge aus; auch
 // der Instanz-Admin darf dort fremde Einträge nur lesen, in den Kontext seiner
 // Agenten gelangen sie nicht.
-func (a *ProjectAccess) deliverable(project, author, confirmedBy string, verified bool) bool {
-	if project == "" || author == "" {
+func (a *ProjectAccess) deliverable(project string, author textAuthor, confirmedBy string, verified bool) bool {
+	if project == "" || author.name == "" {
 		return true
 	}
 	if a.Unclaimed(project) {
-		return a.IsAuthor(author)
+		return a.valid && a.authorTrusted(author.account, author.name, author.at, func(id int64) bool { return id == a.account })
 	}
 	w := a.writersOf(project)
-	if w[author] {
+	writes := func(id int64) bool { return w[id] }
+	if a.authorTrusted(author.account, author.name, author.at, writes) {
 		return true
 	}
 	// Übernahme: ein Prüfer, Lead oder Owner, der den Eintrag auf verified setzt,
 	// übernimmt ihn; das Setzen verlangt das Verified-Recht.
-	return verified && confirmedBy != "" && w[confirmedBy]
+	return verified && confirmedBy != "" && a.bearers().all(confirmedBy, writes)
 }
 
 func (a *ProjectAccess) applyDelivery(project string, ok bool) bool {
@@ -1036,12 +1049,12 @@ func (a *ProjectAccess) CanDeliverKnowledge(k Knowledge) bool {
 	// Mit Projekt gilt allein die Auslieferungssperre des Projekts (der Autor ist
 	// dort jetzt Schreiber, #2581), auch wenn eine Maschine am Eintrag steht: sie
 	// ist Zuordnung, nicht Berechtigung.
-	return a.applyDelivery(k.Scope.Project, a.deliverable(k.Scope.Project, k.Person, k.ConfirmedBy, k.Confidence == "verified"))
+	return a.applyDelivery(k.Scope.Project, a.deliverable(k.Scope.Project, textAuthor{a.entryAuthor(k.ID), k.Person, k.CreatedAt}, k.ConfirmedBy, k.Confidence == "verified"))
 }
 
 // CanDeliverGhost: bei Ghost-Beschreibungen muss der Autor Schreibrecht haben.
 func (a *ProjectAccess) CanDeliverGhost(g GhostFile) bool {
-	return a.applyDelivery(g.Project, a.deliverable(g.Project, g.Person, "", false))
+	return a.applyDelivery(g.Project, a.deliverable(g.Project, textAuthor{name: g.Person}, "", false))
 }
 
 // CanDeliverFeature: ein Feature darf in den Hook-Kontext und die PR-Checkliste,
@@ -1050,9 +1063,10 @@ func (a *ProjectAccess) CanDeliverGhost(g GhostFile) bool {
 // Fremder kann in einem unbeanspruchten Projekt Features anlegen; der Text
 // erreicht die Agenten des späteren Besitzers nicht.
 func (a *ProjectAccess) CanDeliverFeature(f feature.Feature) bool {
-	ok := a.deliverable(f.Project, f.VersionPerson, "", false) && a.deliverable(f.Project, f.Person, "", false)
+	ok := a.deliverable(f.Project, textAuthor{name: f.VersionPerson}, "", false) &&
+		a.deliverable(f.Project, textAuthor{f.AuthorID, f.Person, f.CreatedAt}, "", false)
 	for _, p := range f.VersionPersons {
-		ok = ok && a.deliverable(f.Project, p, "", false)
+		ok = ok && a.deliverable(f.Project, textAuthor{name: p}, "", false)
 	}
 	return a.applyDelivery(f.Project, ok)
 }
