@@ -270,7 +270,7 @@ func (a *app) reviewCriterion(w http.ResponseWriter, r *http.Request) {
 		// as in every other path that sets a criterion.
 		_ = a.store.ClaimDistilledRequest(plan.criterion.ID, store.RefCriterion, person)
 	}
-	_, err = a.applyCriterion(pa, plan, "bestätigt von "+person, person)
+	_, err = a.applyCriterion(plan, "bestätigt von "+person, person)
 	switch {
 	case err == nil:
 		a.stampActor(r, actor.Criterion, plan.criterion.ID)
@@ -290,9 +290,9 @@ func (a *app) reviewCriterion(w http.ResponseWriter, r *http.Request) {
 
 // applyCriterion records the criterion of a plan as met and returns the proof
 // as it was written; how says who decided it.
-func (a *app) applyCriterion(pa *store.ProjectAccess, plan criterionPlan, how, person string) (string, error) {
+func (a *app) applyCriterion(plan criterionPlan, how, person string) (string, error) {
 	evidence := fmt.Sprintf("%s (Gärtner-Vorschlag %s, %s)", plan.evidence, knref.Format(plan.note.ID), how)
-	return evidence, a.store.SetCriterionState(plan.criterion.ID, "met", requestdomain.Evidence{ByCloser: pa.MayComplete(plan.ref.ID), Kind: plan.kind, Ref: evidence, Person: person, GitAnchor: gitanchor.Web()})
+	return evidence, a.store.SetCriterionState(plan.criterion.ID, "met", requestdomain.Evidence{Kind: plan.kind, Ref: evidence, Person: person, GitAnchor: gitanchor.Web()})
 }
 
 // ghostFacts is what a description note holds besides its text.

@@ -76,12 +76,6 @@ func ensurePullRequests(db *sql.DB) error {
 	if err := ensureColumn(db, "git_pull_requests", "body_at", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return fmt.Errorf("git_pull_requests.body_at: %w", err)
 	}
-	// forge_merged_at: when GitHub merged the pull request. merged_at is when this
-	// server heard of it, which for a merge caught up on is much later; the rule that
-	// closes requests needs the real time. Empty while unknown.
-	if err := ensureColumn(db, "git_pull_requests", "forge_merged_at", `TEXT NOT NULL DEFAULT ''`); err != nil {
-		return fmt.Errorf("git_pull_requests.forge_merged_at: %w", err)
-	}
 	if _, err := db.Exec(lastenheftSchema); err != nil {
 		return err
 	}
@@ -120,9 +114,6 @@ type PullRequestChange struct {
 	// HeadAt ist die Zeit des Ereignisses laut GitHub (updated_at des PRs, RFC 3339).
 	// Ein Ereignis, das älter ist als der gespeicherte Stand, ändert head_sha nicht.
 	HeadAt string
-	// MergedAt is when GitHub merged the pull request (RFC 3339), empty when the
-	// event does not say.
-	MergedAt string
 	// RepoPrivate sagt, ob GitHub das Repo als privat meldet (nil: das Ereignis
 	// sagt es nicht). Davon hängt ab, ob der Check-Run geschrieben wird.
 	RepoPrivate *bool
@@ -351,11 +342,6 @@ func (s *Store) RecordPullRequest(c PullRequestChange) (PullRequestResult, error
 			return res, err
 		}
 	}
-	if at := normalizeEventTime(c.MergedAt); at != "" && state == "merged" {
-		if _, err := tx.Exec(`UPDATE git_pull_requests SET forge_merged_at=? WHERE project=? AND number=?`, at, remote, c.Number); err != nil {
-			return res, err
-		}
-	}
 	if c.RepoPrivate != nil {
 		if err := setRepoPrivateTx(tx, remote, *c.RepoPrivate, ts); err != nil {
 			return res, err
@@ -494,17 +480,6 @@ func (s *Store) RecordPullRequest(c PullRequestChange) (PullRequestResult, error
 			return res, err
 		}
 		res.RequestsNotified++
-	}
-	// Request und PR fertig: der Request schließt (request_autoclose.go). Ein
-	// Nachholen (sync) ist Geschichte und setzt auch hier nichts in Gang.
-	if c.Action != "sync" {
-		settled, err := mergedRequestsTx(tx, remote)
-		if err != nil {
-			return res, err
-		}
-		if err := closeSettledRequestsTx(tx, settled, ts); err != nil {
-			return res, err
-		}
 	}
 	return res, tx.Commit()
 }

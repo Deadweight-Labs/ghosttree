@@ -3,7 +3,6 @@ package store
 import (
 	"database/sql"
 	"fmt"
-	"slices"
 	"strings"
 	"unicode"
 
@@ -54,13 +53,6 @@ func ensureWorkPackages(db *sql.DB) error {
 	}
 	if err := ensureColumn(db, "request_relations", "package_id", `INTEGER REFERENCES work_packages(id)`); err != nil {
 		return err
-	}
-	// Who bound the request and who settled the criterion could complete it
-	// (request_autoclose.go). What is older than the column counts as unknown.
-	for _, table := range []string{"work_package_requests", "request_criteria"} {
-		if err := ensureColumn(db, table, "by_closer", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-			return err
-		}
 	}
 	// Der Stand nach dem Merge-Abschluss (REQ-834), siehe package_close.go.
 	for _, c := range [][2]string{{"close_state", "TEXT NOT NULL DEFAULT ''"}, {"close_followup", "INTEGER NOT NULL DEFAULT 0"}, {"close_run", "INTEGER NOT NULL DEFAULT 0"}} {
@@ -323,13 +315,13 @@ func addMemberTx(tx *sql.Tx, pkg requestdomain.Package, m requestdomain.PackageM
 	case err == nil && have == role:
 		return memberAlready, nil
 	case err == nil:
-		if _, err := tx.Exec(`UPDATE work_package_requests SET role=?, by_closer=? WHERE package_id=? AND request_id=?`, role, boolInt(m.ByCloser), pkg.ID, m.RequestID); err != nil {
+		if _, err := tx.Exec(`UPDATE work_package_requests SET role=? WHERE package_id=? AND request_id=?`, role, pkg.ID, m.RequestID); err != nil {
 			return "", err
 		}
 		kind, result = "package.role", memberRoleChanged
 	case err == sql.ErrNoRows:
-		if _, err := tx.Exec(`INSERT INTO work_package_requests(package_id,request_id,role,added_by,added_at,by_closer) VALUES(?,?,?,?,?,?)`,
-			pkg.ID, m.RequestID, role, person, ts, boolInt(m.ByCloser)); err != nil {
+		if _, err := tx.Exec(`INSERT INTO work_package_requests(package_id,request_id,role,added_by,added_at) VALUES(?,?,?,?,?)`,
+			pkg.ID, m.RequestID, role, person, ts); err != nil {
 			return "", err
 		}
 	default:
@@ -440,9 +432,6 @@ func (s *Store) RemovePackageRequest(id, requestID int64, reason, person string)
 	if _, err := tx.Exec(`UPDATE work_packages SET updated_at=? WHERE id=?`, ts, id); err != nil {
 		return requestdomain.PackageDetail{}, err
 	}
-	if err := closeSettledRequestTx(tx, requestID, ts); err != nil {
-		return requestdomain.PackageDetail{}, err
-	}
 	if err := tx.Commit(); err != nil {
 		return requestdomain.PackageDetail{}, err
 	}
@@ -502,20 +491,8 @@ func (s *Store) UpdatePackage(id int64, patch requestdomain.PackagePatch) (reque
 		pkg.State = *patch.State
 	}
 	var pr any
-	if patch.PR != nil && pkg.PR != *patch.PR {
+	if patch.PR != nil {
 		pkg.PR = *patch.PR
-		members, err := requestsOfPackageTx(tx, id)
-		if err != nil {
-			return requestdomain.PackageDetail{}, err
-		}
-		for _, m := range members {
-			if slices.Contains(patch.Closers, m) {
-				continue
-			}
-			if _, err := tx.Exec(`UPDATE work_package_requests SET by_closer=0 WHERE package_id=? AND request_id=?`, id, m); err != nil {
-				return requestdomain.PackageDetail{}, err
-			}
-		}
 	}
 	if pkg.PR > 0 {
 		pr = pkg.PR
@@ -526,15 +503,6 @@ func (s *Store) UpdatePackage(id int64, patch requestdomain.PackagePatch) (reque
 	}
 	if _, err := tx.Exec(`UPDATE work_packages SET name=?,state=?,pr=?,updated_at=? WHERE id=?`, pkg.Name, pkg.State, pr, now(), id); err != nil {
 		return requestdomain.PackageDetail{}, err
-	}
-	if patch.State != nil && pkg.State == requestdomain.PackageClosed {
-		members, err := requestsOfPackageTx(tx, id)
-		if err != nil {
-			return requestdomain.PackageDetail{}, err
-		}
-		if err := closeSettledRequestsTx(tx, members, now()); err != nil {
-			return requestdomain.PackageDetail{}, err
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return requestdomain.PackageDetail{}, err

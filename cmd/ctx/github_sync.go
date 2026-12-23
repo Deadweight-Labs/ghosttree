@@ -29,7 +29,7 @@ func pullChange(ev forge.PullEvent) store.PullRequestChange {
 	return store.PullRequestChange{
 		InstallationID: ev.InstallationID, Remote: ev.Remote, HeadRemote: ev.HeadRemote, Number: int64(ev.Number),
 		Action: ev.Action, Title: ev.Title, Head: ev.Head, Base: ev.Base, DefaultBranch: ev.DefaultBranch,
-		MergeSHA: ev.MergeSHA, HeadSHA: ev.HeadSHA, HeadAt: ev.UpdatedAt, MergedAt: ev.MergedAt, RepoPrivate: ev.RepoPrivate, Author: ev.Author, AuthorBot: ev.AuthorBot, State: ev.State, Body: ev.Body,
+		MergeSHA: ev.MergeSHA, HeadSHA: ev.HeadSHA, HeadAt: ev.UpdatedAt, RepoPrivate: ev.RepoPrivate, Author: ev.Author, AuthorBot: ev.AuthorBot, State: ev.State, Body: ev.Body,
 	}
 }
 
@@ -480,13 +480,9 @@ func syncPulls(ctx context.Context, st *store.Store, lister pullLister, project 
 				if state != "open" && state != "merged" {
 					state = "closed"
 				}
-				mergedAt := ""
-				if pr.MergedAt != nil {
-					mergedAt = pr.MergedAt.Format(time.RFC3339)
-				}
 				res, err := st.RecordPullRequest(store.PullRequestChange{
 					InstallationID: t.InstallationID, Remote: t.Project, HeadRemote: t.Project, Number: int64(pr.Number),
-					Action: "sync", Title: pr.Title, Head: pr.HeadRef, Base: pr.BaseRef, Author: pr.Author, AuthorBot: pr.AuthorBot, State: state, Body: &pr.Body, MergedAt: mergedAt,
+					Action: "sync", Title: pr.Title, Head: pr.HeadRef, Base: pr.BaseRef, Author: pr.Author, AuthorBot: pr.AuthorBot, State: state, Body: &pr.Body,
 				})
 				if err != nil {
 					fmt.Fprintf(stdout, "%s #%d: %v\n", t.Project, pr.Number, err)

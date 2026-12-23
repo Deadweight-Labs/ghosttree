@@ -497,18 +497,6 @@ type writer struct {
 	run     store.WorkflowRun
 	person  string
 	account int64
-	// by is the person who accepted the proposal, 0 when the run writes itself.
-	by int64
-}
-
-// mayComplete says whether who stands behind this write could complete the
-// request: the person who accepted it, else the account the run acts for.
-func (w writer) mayComplete(request int64) bool {
-	account := w.by
-	if account == 0 {
-		account = w.account
-	}
-	return w.st.Access(store.Principal{ID: fmt.Sprintf("person:%d", account)}).MayComplete(request)
 }
 
 func (w writer) ref() string { return store.WorkflowRunRefPrefix + strconv.FormatInt(w.run.ID, 10) }
@@ -756,7 +744,7 @@ func acceptProposal(st *store.Store, noteID, by int64, state string) (string, er
 	if account <= 0 {
 		return "", ErrProposalAuthorGone
 	}
-	w := writer{st: st, run: run, account: account, by: by}
+	w := writer{st: st, run: run, account: account}
 	if acc, err := st.AccountByPrincipalID(fmt.Sprintf("person:%d", w.account)); err == nil {
 		w.person = acc.Name
 	}

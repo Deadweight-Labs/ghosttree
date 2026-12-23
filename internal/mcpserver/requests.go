@@ -470,6 +470,7 @@ func (s *Server) handleRequestSearch(_ context.Context, _ *mcp.CallToolRequest, 
 
 func (s *Server) handleRequestGet(_ context.Context, _ *mcp.CallToolRequest, in RequestGetInput) (*mcp.CallToolResult, RequestDetailOutput, error) {
 	detail, err := s.client.GetRequest(in.RequestID)
+	card := s.builder().RequestCard(detail)
 	concise := in.ResponseFormat != "detailed"
 	if concise {
 		detail.Activity = nil
@@ -488,7 +489,7 @@ func (s *Server) handleRequestGet(_ context.Context, _ *mcp.CallToolRequest, in 
 		if links, lerr := s.client.SessionsForRequest(in.RequestID); lerr == nil {
 			res = &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: renderRequestDetailWith(detail, concise, renderRequestSessions(links))}}}
 		}
-		res = s.withCard(res, s.builder().RequestCard(detail))
+		res = s.withCard(res, card)
 	}
 	return res, out, err
 }
@@ -603,9 +604,6 @@ func (s *Server) handleRequestProgress(_ context.Context, _ *mcp.CallToolRequest
 	detail, err := s.client.GetRequest(in.RequestID)
 	out := changeOutput(detail, in.Action, in.CriterionID)
 	res := requestResult(out)
-	if err == nil && detail.Request.State == "done" && (in.Action == "criterion_met" || in.Action == "criterion_waive") {
-		res.Content = append(res.Content, &mcp.TextContent{Text: detail.Request.HumanID() + " closed by itself: no criterion is open and its pull request is merged. Do not call complete; criterion_reopen opens it again."})
-	}
 	if retried {
 		res.Content = append(res.Content, &mcp.TextContent{Text: "The server answered slowly; the change was repeated or checked and is saved."})
 	}

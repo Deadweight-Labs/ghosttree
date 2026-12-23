@@ -326,8 +326,6 @@ type PullEvent struct {
 	// UpdatedAt ist updated_at des PRs im Ereignis (RFC 3339): die Zeit, auf die sich
 	// HeadSHA bezieht. Webhooks kommen nicht in Reihenfolge an.
 	UpdatedAt string
-	// MergedAt is when GitHub merged the pull request (RFC 3339), empty before that.
-	MergedAt string
 	// RepoPrivate ist das Feld private des Repos im Ereignis (nil, wenn es fehlt).
 	RepoPrivate *bool
 	// Author ist der Login des PR-Autors, AuthorBot sagt, ob GitHub das Konto als
@@ -376,7 +374,6 @@ func ParsePullEvent(event string, body []byte) (PullEvent, bool) {
 		} `json:"repository"`
 		PullRequest struct {
 			UpdatedAt      string  `json:"updated_at"`
-			MergedAt       string  `json:"merged_at"`
 			Number         int64   `json:"number"`
 			Title          string  `json:"title"`
 			Body           optText `json:"body"`
@@ -414,7 +411,7 @@ func ParsePullEvent(event string, body []byte) (PullEvent, bool) {
 	ev := PullEvent{
 		InstallationID: p.Installation.ID, Remote: remoteOf(p.Repository.FullName), Number: n, Action: p.Action,
 		Title: p.PullRequest.Title, Head: p.PullRequest.Head.Ref, Base: p.PullRequest.Base.Ref,
-		DefaultBranch: p.Repository.DefaultBranch, MergeSHA: p.PullRequest.MergeCommitSHA, HeadSHA: p.PullRequest.Head.SHA, UpdatedAt: p.PullRequest.UpdatedAt, MergedAt: p.PullRequest.MergedAt, RepoPrivate: p.Repository.Private, Author: p.PullRequest.User.Login, AuthorBot: p.PullRequest.User.Type == "Bot", State: "open",
+		DefaultBranch: p.Repository.DefaultBranch, MergeSHA: p.PullRequest.MergeCommitSHA, HeadSHA: p.PullRequest.Head.SHA, UpdatedAt: p.PullRequest.UpdatedAt, RepoPrivate: p.Repository.Private, Author: p.PullRequest.User.Login, AuthorBot: p.PullRequest.User.Type == "Bot", State: "open",
 	}
 	if p.PullRequest.Body.Set {
 		body := p.PullRequest.Body.V

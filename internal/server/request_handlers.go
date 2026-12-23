@@ -281,7 +281,7 @@ func (a *api) finishRequestWork(w http.ResponseWriter, r *http.Request) {
 	if !a.checkWorkAccess(w, r, workID) {
 		return
 	}
-	work, err := a.st.FinishRequestWork(workID, body.State, body.Summary, personOf(r), anchorFromRequest(r))
+	work, err := a.st.FinishRequestWork(workID, body.State, body.Summary, personOf(r))
 	if err != nil {
 		writeRequestError(w, err)
 		return
@@ -331,12 +331,7 @@ func (a *api) setRequestCriterion(w http.ResponseWriter, r *http.Request) {
 	if !a.checkRequest(w, r, store.RefCriterion, criterionID, store.ActWork) {
 		return
 	}
-	ref, err := a.st.RequestRef(store.RefCriterion, criterionID)
-	if err != nil {
-		writeRequestError(w, err)
-		return
-	}
-	if err := a.st.SetCriterionState(criterionID, body.State, requestdomain.Evidence{ByCloser: a.access(r).MayComplete(ref.ID), Kind: body.EvidenceKind, Ref: body.EvidenceRef, Person: personOf(r), GitAnchor: anchorFromRequest(r), Origin: a.originFor(r, "")}); err != nil {
+	if err := a.st.SetCriterionState(criterionID, body.State, requestdomain.Evidence{Kind: body.EvidenceKind, Ref: body.EvidenceRef, Person: personOf(r), GitAnchor: anchorFromRequest(r), Origin: a.originFor(r, "")}); err != nil {
 		writeRequestError(w, err)
 		return
 	}

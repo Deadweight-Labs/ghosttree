@@ -157,6 +157,7 @@ type requestView struct {
 	Result                   *requestResult
 	Open, CanEdit, CanWork   bool
 	CanComplete              bool
+	ReadyPR                  int64 // the merged pull request it only waits to be completed after
 	RawTitle, RawDescription string
 	Types, Kinds             []filterOption
 	Priorities               []string
@@ -466,6 +467,7 @@ func (a *app) buildRequestView(w http.ResponseWriter, r *http.Request) (*request
 		v.Progress = strconv.Itoa(v.Done) + "/" + strconv.Itoa(v.Total)
 	}
 	v.CanComplete = v.Open && v.CanEdit && open == 0
+	v.ReadyPR = detail.ReadyPR
 	v.Work = a.workLines(l, pa, detail.Work, now)
 	v.Sess = requestSessionBlock(l, pa, req.ID)
 	v.Relations = a.relationLines(l, pa, detail.Relations)
@@ -919,7 +921,7 @@ func (a *app) requestResolve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid input", http.StatusBadRequest)
 		return
 	}
-	if err := a.store.SetCriterionState(cid, state, requestdomain.Evidence{ByCloser: a.access(r).MayComplete(detail.Request.ID), Kind: kind, Ref: ref, Person: personOf(r), GitAnchor: gitanchor.Web()}); err != nil {
+	if err := a.store.SetCriterionState(cid, state, requestdomain.Evidence{Kind: kind, Ref: ref, Person: personOf(r), GitAnchor: gitanchor.Web()}); err != nil {
 		a.requestFail(w, r, detail.Request.ID, err)
 		return
 	}

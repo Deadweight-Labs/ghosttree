@@ -1,10 +1,6 @@
 package store
 
-import (
-	"encoding/json"
-
-	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
-)
+import "encoding/json"
 
 // Objekte ohne Projekt und ohne Maschine ("global") gehören ihrem Autorenkonto.
 // Der Autor ist die Konto-Id aus knowledge_authors und request_authors, gesetzt
@@ -127,45 +123,6 @@ func (a *ProjectAccess) ownsKnowledge(k Knowledge) bool {
 // ownsRequest: der Auftrag wurde von diesem Konto geschrieben.
 // OwnsRequest: der Auftrag wurde von diesem Konto geschrieben.
 func (a *ProjectAccess) OwnsRequest(id int64) bool { return a.ownsRequest(id) }
-
-// MayComplete says whether the caller could complete the request, as
-// POST /api/requests/{id}/complete decides it. It only asks: nothing is counted
-// or logged as a denied access.
-func (a *ProjectAccess) MayComplete(id int64) bool {
-	ref, err := a.st.RequestRef(RefRequest, id)
-	if err != nil {
-		return false
-	}
-	obj, visible := a.RequestObject(ref)
-	if !visible {
-		return false
-	}
-	d := a.Decide(ref.Project, ResRequest, ActEdit, obj)
-	return d.Allowed || (!d.Strict && !a.st.AccessEnforced())
-}
-
-// PackageClosers are the requests of a package the caller could complete.
-func (a *ProjectAccess) PackageClosers(id int64) []int64 {
-	d, err := a.st.PackageByID(id)
-	if err != nil {
-		return nil
-	}
-	var out []int64
-	for _, m := range d.Members {
-		if a.MayComplete(m.RequestID) {
-			out = append(out, m.RequestID)
-		}
-	}
-	return out
-}
-
-// MarkClosers notes on each member whether the caller could complete it.
-func (a *ProjectAccess) MarkClosers(members []requestdomain.PackageMember) []requestdomain.PackageMember {
-	for i := range members {
-		members[i].ByCloser = a.MayComplete(members[i].RequestID)
-	}
-	return members
-}
 
 func (a *ProjectAccess) ownsRequest(id int64) bool {
 	if !a.valid || id == 0 {

@@ -128,7 +128,7 @@ func (a *api) createPackage(w http.ResponseWriter, r *http.Request) {
 	}
 	detail, err := a.st.CreatePackage(requestdomain.PackageInput{
 		Project: project, Branch: body.Branch, Name: body.Name, PR: body.PR,
-		Members: a.access(r).MarkClosers(packageMembersFromBody(body.Requests)), Person: personOf(r),
+		Members: packageMembersFromBody(body.Requests), Person: personOf(r),
 	})
 	if err != nil {
 		writeRequestError(w, err)
@@ -226,7 +226,6 @@ func (a *api) updatePackage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.packageGate(w, r, id, store.ActWork); !ok {
 		return
 	}
-	patch.Closers = a.access(r).PackageClosers(id)
 	detail, err := a.st.UpdatePackage(id, patch)
 	if err != nil {
 		writeRequestError(w, err)
@@ -261,7 +260,7 @@ func (a *api) addPackageRequests(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	detail, err := a.st.AddPackageRequests(id, a.access(r).MarkClosers(packageMembersFromBody(body.Requests)), body.Reason, personOf(r))
+	detail, err := a.st.AddPackageRequests(id, packageMembersFromBody(body.Requests), body.Reason, personOf(r))
 	if err != nil {
 		writeRequestError(w, err)
 		return

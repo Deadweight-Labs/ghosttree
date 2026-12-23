@@ -7,13 +7,13 @@ import (
 )
 
 func pullBody(action string, merged bool, state string) string {
-	m, at := "false", "null"
+	m := "false"
 	if merged {
-		m, at = "true", `"2026-11-07T09:00:00Z"`
+		m = "true"
 	}
 	return `{"action":"` + action + `","number":7,"installation":{"id":5},
 	 "repository":{"full_name":"Deadweight-Labs/App","default_branch":"main"},
-	 "pull_request":{"number":7,"title":"Fix","state":"` + state + `","merged":` + m + `,"merged_at":` + at + `,"merge_commit_sha":"abc1234def",
+	 "pull_request":{"number":7,"title":"Fix","state":"` + state + `","merged":` + m + `,"merge_commit_sha":"abc1234def",
 	  "head":{"ref":"feat/a","repo":{"full_name":"Deadweight-Labs/App"}},"base":{"ref":"main"}}}`
 }
 
@@ -41,9 +41,6 @@ func TestWebhookTranslatesPullRequestEvents(t *testing.T) {
 		if e.State != c.state || e.InstallationID != 5 || e.Remote != "github.com/deadweight-labs/app" || e.HeadRemote != e.Remote ||
 			e.Number != 7 || e.Head != "feat/a" || e.Base != "main" || e.DefaultBranch != "main" || e.MergeSHA != "abc1234def" {
 			t.Fatalf("event: %+v", e)
-		}
-		if want := map[bool]string{true: "2026-11-07T09:00:00Z"}[c.state == "merged"]; e.MergedAt != want {
-			t.Fatalf("%s merged at %q, want %q", c.state, e.MergedAt, want)
 		}
 	}
 	// Ein Fork-PR trägt das Head-Repo, ein gelöschter Fork keines: beides ist vom Store abzulehnen.

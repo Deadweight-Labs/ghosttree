@@ -404,7 +404,7 @@ func (a *app) newIssueOriginError(r *http.Request, fail func(key, detail string)
 // newIssuePackage puts the new issue into the chosen work package, or into a
 // new one named on the form. "" is success.
 func (a *app) newIssuePackage(pa *store.ProjectAccess, v *newIssueView, id int64, person string) string {
-	member := pa.MarkClosers([]requestdomain.PackageMember{{RequestID: id, Role: v.Role}})
+	member := []requestdomain.PackageMember{{RequestID: id, Role: v.Role}}
 	switch v.PackageChoice {
 	case "", "none":
 		return ""

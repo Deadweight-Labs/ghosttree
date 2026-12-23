@@ -1025,6 +1025,7 @@ func (a *api) bootstrap(w http.ResponseWriter, r *http.Request) {
 		}
 		section("ledger", func() {
 			fmt.Fprintf(out, "\n## Work ledger (ghosttree)\n\n%d open %s in this scope. For substantial feature, architecture, migration, or multi-session work, search the request ledger first; continue a match or create one with explicit acceptance criteria. Trivial local fixes and routine maintenance do not require a request.\n", openRequests, plural)
+			a.writeReadyRequests(out, pa, axesFromQuery(r).Project)
 		})
 	}
 	// Das Arbeitspaket des Branches (REQ-601), geerbt vom Ursprung, wenn der

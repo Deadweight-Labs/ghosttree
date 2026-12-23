@@ -67,9 +67,6 @@ type PackageMember struct {
 	Role      string `json:"role"`
 	AddedBy   string `json:"added_by,omitempty"`
 	AddedAt   string `json:"added_at,omitempty"`
-	// ByCloser: whoever binds the request could complete it too, or the server
-	// derived the binding. Only the server sets it (see Evidence.ByCloser).
-	ByCloser bool `json:"-"`
 }
 
 // PackageMemberView ist ein Mitglied samt dem, was der Betrachter vom Request
@@ -169,9 +166,6 @@ type PackagePatch struct {
 	Name  *string `json:"name,omitempty"`
 	PR    *int64  `json:"pr,omitempty"`
 	State *string `json:"state,omitempty"`
-	// Closers are the member requests the caller could complete. Only the server
-	// sets it. Another PR is a new binding, and it counts for these alone.
-	Closers []int64 `json:"-"`
 }
 
 // ValidateRole lässt nur die zwei bekannten Rollen zu. Leer heißt pflicht: wer

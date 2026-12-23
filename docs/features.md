@@ -17,16 +17,11 @@ The complete list of what Ghosttree does in the current development version. The
   evidence, and ghost-file maintenance.
 - Harness installation and diagnostics for Claude Code, Codex, and OpenCode.
 - A work ledger with acceptance criteria, relationships, evidence, and
-  interrupted-session handoff. A request closes by itself, by a fixed rule and
-  not by a model: at least one criterion is met, none is open, the pull request
-  of its work package is merged, and every branch it was worked on has landed in
-  the default branch GitHub reports or in `dev`, `develop` or `development`. Only
-  criteria and package entries count that come from someone who could complete
-  the request, or package entries the server derived itself. It stays open while
-  another of its packages or pull requests is open. The reason stands in its
-  history. Reopening a criterion reopens it, and only a later merge closes it
-  again. In every other case a person or agent completes it. `request_get` names
-  the knowledge entries that mention the request.
+  interrupted-session handoff. A request with a met criterion, none open and a
+  merged pull request in one of its work packages is shown as ready to complete.
+  That is a hint computed on reading; a person or agent with the right for it
+  completes the request. `request_get` names the knowledge entries that mention
+  the request.
 - Git anchors: what is written through the MCP tools or `ctx` records the commit
   and branch of the directory the call was made in. Under Claude Code the
   directory comes from the hooks of `ctx install claude`; without them there is no

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -89,5 +90,70 @@ func TestTheDirectoryIsAskedByTheIdOfTheCall(t *testing.T) {
 	call := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Meta: mcp.Meta{"claudecode/toolUseId": "toolu_1"}}}
 	if got := s.calls.of(call); got != "/dir/toolu_1" {
 		t.Fatalf("of = %q", got)
+	}
+}
+
+// The answer to the last criterion says that the request can be completed now,
+// and neither it nor the merge changes the state of the request.
+func TestTheLastCriterionSaysReadyToComplete(t *testing.T) {
+	c, st := newTestClient(t)
+	const project = "github.com/x/y"
+	org, err := st.CreateOrg("person:1", "X", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ClaimProject("person:1", project, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ConnectSourceWithInstallation("person:1", org.ID, "github", "x", 77, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{client: c, ctxAxes: scope.Axes{Project: project}}
+	_, created, err := s.handleRequestCreate(context.Background(), nil, RequestCreateInput{Type: "change", Title: "Auftrag", Criteria: []string{"eins"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.RequestID
+	if _, err := st.CreatePackage(requestdomain.PackageInput{Project: project, Branch: "feat/a", PR: 7, Members: []requestdomain.PackageMember{{RequestID: id}}}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := st.RecordPullRequest(store.PullRequestChange{InstallationID: 77, Remote: project, HeadRemote: project, Number: 7, Action: "closed",
+		Title: "PR", Head: "feat/a", Base: "main", DefaultBranch: "main", State: "merged"}); err != nil || !r.Applied {
+		t.Fatalf("%+v %v", r, err)
+	}
+	d, err := st.RequestByID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ext := range []string{"s-1", "s-2"} {
+		sess, err := st.UpsertSession(store.Session{Harness: "claude-code", ExternalID: ext, AccountID: 1, Scope: s.ctxAxes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, _, err := st.StartRequestWork(id, sess, "primary", "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ext == "s-2" {
+			if _, err := st.FinishRequestWork(w.ID, "completed", "fertig", "alice"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	const ready = "state: open | next: ready to complete: no criterion open, PR #7 merged; finish the running work first | with: agent"
+	res, _, err := s.handleRequestProgress(context.Background(), nil, RequestProgressInput{RequestID: id, Action: "criterion_met", CriterionID: d.Criteria[0].ID, EvidenceKind: "test", EvidenceRef: "TestX"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := allText(res); !strings.Contains(got, ready) {
+		t.Fatalf("answer to the last criterion:\n%s", got)
+	}
+	// The short form lists only the newest work, which is finished.
+	res, _, err = s.handleRequestGet(context.Background(), nil, RequestGetInput{RequestID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := allText(res); !strings.Contains(got, ready) {
+		t.Fatalf("request get:\n%s", got)
 	}
 }

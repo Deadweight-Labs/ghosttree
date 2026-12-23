@@ -44,12 +44,12 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Added
 
-- A request closes by itself once a criterion is met, none is open, the pull
-  request of its work package is merged and every branch it was worked on has
-  landed in the default or development branch, in any order. Only criteria and
-  package entries of someone who could complete the request count, so those from
-  before this version do not. The reason stands in its history. After a
-  reopening only a later merge closes it.
+- A request that only waits to be completed says so: at least one criterion is
+  met, none is open and the pull request of its work package is merged. The
+  `next` line of `request action=get` and of the answer to the last criterion
+  says "ready to complete", the briefing names up to five such requests to an
+  account that may complete them, and the issue page says it beside "Done".
+  Nothing is closed by it.
 - `request action=get` lists the knowledge entries that mention the request, as
   far as the reader may be given them.
 - `ctx knowledge unmerge <id>` takes back a merge the gardener's rule

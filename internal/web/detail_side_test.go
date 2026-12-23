@@ -287,3 +287,27 @@ func TestPullBodyFromGitHubShowsWithoutItsTags(t *testing.T) {
 	mustNotContain(t, "pull body", page, "template: keep", "&lt;b&gt;", "&lt;br")
 	_ = actor.Human
 }
+
+// The status row says that the issue only waits to be completed (REQ-928).
+func TestTheStatusRowSaysReadyToCompleteAfterTheMerge(t *testing.T) {
+	e, _ := pullsEnv(t)
+	req := rqMake(t, e.St, rqSpec{Title: "Finished issue", Criteria: []string{"one"}})
+	if err := e.St.SetCriterionState(req.Criteria[0].ID, "met", requestdomain.Evidence{Kind: "test", Ref: "TestX", Person: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.St.CreatePackage(requestdomain.PackageInput{Project: shellProject, Branch: "feat/done", PR: 17, Person: "alice",
+		Members: []requestdomain.PackageMember{{RequestID: req.Request.ID}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ state, note string }{{"open", ""}, {"merged", `<span class="cx-note">Ready to complete: PR #17 is merged</span>`}} {
+		res, err := e.St.RecordPullRequest(store.PullRequestChange{InstallationID: 77, Remote: shellProject, HeadRemote: shellProject, Number: 17, Action: "synchronize",
+			Title: "Work", Head: "feat/done", Base: "main", State: c.state})
+		if err != nil || !res.Applied {
+			t.Fatalf("%+v %v", res, err)
+		}
+		_, page := fetchPage(t, e.Owner, e.Base+rqPath(req.Request.ID, ""))
+		if strings.Contains(page, "cx-note") != (c.note != "") || !strings.Contains(page, c.note) {
+			t.Fatalf("pull request %s: want the note %q", c.state, c.note)
+		}
+	}
+}
