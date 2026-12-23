@@ -621,9 +621,23 @@ func (a *app) approveCover(plan coverPlan) (store.GardenAuto, error) {
 		Undo: gardenUndo{Regression: plan.state}.String()}, nil
 }
 
+// carries says whether an entry holds everything an older one says: its title and
+// its text stand in it word for word (line breaks aside), it is of the same type,
+// and it applies in the same places. A test recorded for the older one has to be
+// recorded here, too.
+func carries(keep, old store.Knowledge) bool {
+	words := func(s string) string { return " " + strings.Join(strings.Fields(s), " ") + " " }
+	text := words(keep.Title + "\n" + keep.Body)
+	return keep.Type == old.Type && slices.Equal(keep.Activation.Paths, old.Activation.Paths) &&
+		(old.RegressionState == "" || (keep.RegressionState == old.RegressionState && keep.RegressionTest == old.RegressionTest)) &&
+		strings.Contains(text, words(old.Title)) && strings.Contains(text, words(old.Body))
+}
+
 // approveMerge replaces the older entries of a duplicate, unless a person verified
 // one of them or an entry involved was changed after the note was written: the
-// gardener called other texts the same.
+// gardener called other texts the same. A replaced entry is no longer delivered and
+// its text goes nowhere, so the one that stays has to carry it (REQ-926); "says the
+// same" is the judgement of a model, and any other merge waits for a person.
 func (a *app) approveMerge(pa *store.ProjectAccess, plan mergePlan, by string) (store.GardenAuto, error) {
 	var old []string
 	for _, k := range plan.replace {
@@ -642,6 +656,11 @@ func (a *app) approveMerge(pa *store.ProjectAccess, plan mergePlan, by string) (
 			return store.GardenAuto{}, errTargetChanged
 		}
 	}
+	for _, k := range plan.replace {
+		if !carries(plan.keep, k) {
+			return store.GardenAuto{}, errNeedsPerson
+		}
+	}
 	links, err := a.store.SupersededLinks(plan.replaced())
 	if err != nil {
 		return store.GardenAuto{}, err
@@ -657,30 +676,18 @@ func (a *app) approveMerge(pa *store.ProjectAccess, plan mergePlan, by string) (
 // result of the run it belongs to. Callers check the right first (the gardener's
 // tab and the run page of the tab Workflows) and hold a.autoApply.
 func (a *app) undoGardenAuto(e store.GardenAuto, actor string) error {
+	by, ok := store.AccountNumericID(actor)
+	if !ok {
+		return store.ErrAccessForbidden
+	}
 	if e.TargetKind == store.GardenAutoClosed {
 		// Nothing was applied: the proposal is open again, for a person.
-		by, ok := store.AccountNumericID(actor)
-		if !ok {
-			return store.ErrAccessForbidden
-		}
 		return a.store.ReopenOutdatedProposal(e.NoteID, by, a.actorName(actor))
 	}
 	if err := a.revertGardenAuto(e, actor); err != nil {
 		return err
 	}
-	if err := a.store.MarkGardenAutoUndone(e.ID, actor); err != nil {
-		return err
-	}
-	by, _ := store.AccountNumericID(actor)
-	// A person's no to the proposal: its note leaves with the effect, unless a
-	// person confirmed or changed it since.
-	if k, err := a.store.KnowledgeByID(e.NoteID); err == nil && k.Status == "active" && k.Confidence == "trusted" && k.ConfirmedBy == "" {
-		if err := a.store.UpdateKnowledgeBy(k.ID, map[string]string{"status": "deprecated"}, a.actorName(actor)); err != nil {
-			return err
-		}
-	}
-	_ = a.store.SettleSystemResultOfNote(e.NoteID, store.ResultAuto, store.ResultUndone, by)
-	return nil
+	return a.store.FinishGardenUndo(e, by, a.actorName(actor))
 }
 
 // takeBackGardenAuto is undoGardenAuto for a person's click: one at a time with
@@ -746,12 +753,9 @@ func (a *app) revertGardenAuto(e store.GardenAuto, actor string) error {
 		state, test, _ := strings.Cut(e.Before, " ")
 		return a.store.SetRegressionCover(kid, state, test)
 	case autoMerge:
-		keep, ok := knref.Parse(e.TargetID)
-		if !ok {
-			return store.ErrGardenAutoGone
-		}
 		account, _ := store.AccountNumericID(actor)
-		return a.store.UndoSupersede(keep, u.Links, reason, store.RelationActor{Name: name, AccountID: account, Via: "web"})
+		_, err := a.store.RevertGardenMerge(e, store.RelationActor{Name: name, AccountID: account, Via: "web"})
+		return err
 	case autoStale:
 		id, ok := knref.Parse(e.TargetID)
 		k, err := a.store.KnowledgeByID(id)

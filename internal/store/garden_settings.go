@@ -33,8 +33,9 @@ const (
 	GardenRuleTest = "test"
 	// GardenRuleAll: every open proposal is applied through the plan of the
 	// review page, also those filed before the rule was switched on (KN-6055).
-	// What needs a judgement (a contradiction, a correction without a whole text)
-	// stays open with its reason.
+	// What needs a judgement (a contradiction, a correction without a whole text, a
+	// merge whose older entry says something the newer one does not carry) stays
+	// open with its reason.
 	GardenRuleAll = "all"
 
 	GardenDaily    = "daily"

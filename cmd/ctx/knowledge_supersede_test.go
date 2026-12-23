@@ -68,3 +68,44 @@ func titles(ks []store.Knowledge) []string {
 	}
 	return out
 }
+
+func TestKnowledgeUnmergeCLI(t *testing.T) {
+	st := moveCLIFixture(t)
+	unmerge := func(args ...string) (int, string) {
+		var out bytes.Buffer
+		code := run(append([]string{"knowledge", "unmerge"}, args...), &out)
+		return code, out.String()
+	}
+	var ids []int64
+	for _, title := range []string{"older", "newer", "[Gärtner] Duplikat?"} {
+		id, err := st.InsertKnowledge(store.Knowledge{Type: "note", Title: title, Body: "b", Scope: scope.Axes{Project: cliHere}, Person: "alice", Confidence: "trusted"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	older, newer := "KN-"+strconv.FormatInt(ids[0], 10), "KN-"+strconv.FormatInt(ids[1], 10)
+	if code, out := unmerge(older); code != 1 || !strings.Contains(out, "no rule of the gardener replaced "+older) {
+		t.Errorf("not merged: %d %s", code, out)
+	}
+	if err := st.SupersedeKnowledge(ids[1], ids[:1], "automatisch", store.RelationActor{Name: "alice", AccountID: 1, Via: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	org, err := st.OrgByRef("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecordGardenAuto(store.GardenAuto{OrgID: org.ID, Rule: store.GardenRuleAll, NoteID: ids[2], Project: cliHere, TargetKind: "merge", TargetID: newer, Before: older, After: newer,
+		EnabledBy: 1, Undo: `{"links":[{"id":` + strconv.FormatInt(ids[0], 10) + `,"status":"active"}]}`}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := unmerge(older); code != 0 || !strings.Contains(out, "restored "+older+"; "+newer+" stays as it is") {
+		t.Fatalf("unmerge: %d %s", code, out)
+	}
+	if k, _ := st.KnowledgeByID(ids[0]); k.Status != "active" {
+		t.Errorf("entry = %+v", k)
+	}
+	if code, _ := unmerge(); code != 2 {
+		t.Errorf("without an id: %d", code)
+	}
+}
