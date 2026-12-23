@@ -57,11 +57,11 @@ func TestWorkflowPolicyPageOffersEveryKindForAuto(t *testing.T) {
 	_, page := fetchPage(t, e.Owner, e.Base+"/ui/orgs?org=alpha")
 	mustContain(t, "policy page", page, "What comes from a private session waits for its owner", "always applies", `action="/ui/orgs/apply-open"`)
 	for _, kind := range store.WorkflowAutoKinds {
-		if kind != "hint" && kind != "description" {
+		if kind != "hint" && kind != "description" && kind != "followup" {
 			mustContain(t, "policy page", page, `name="auto_kind" value="`+kind+`"`)
 		}
 	}
 	mustNotContain(t, "policy page", page, `name="auto_kind" value="chronicle"`, `name="auto_kind" value="review"`,
-		// Nothing produces a description of a file but the gardener.
-		`name="auto_kind" value="description"`)
+		// Nothing produces a description of a file but the gardener, and nothing a follow-up.
+		`name="auto_kind" value="description"`, `name="auto_kind" value="followup"`)
 }

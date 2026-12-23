@@ -8,6 +8,10 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Changed
 
+- The merge close no longer makes a follow-up issue or a task. Required criteria
+  that stay open stay on their issue, and the package shows "Merged with rest". A
+  saved workflow that declares `followup` keeps running; a follow-up that still
+  waits as a proposal is closed by "Apply now".
 - Every kind of workflow result can apply without review: met criteria,
   mitigated pains, archived and lifted knowledge, requirements and comments
   join the seven kinds there were. A kind that is switched on now
@@ -51,11 +55,14 @@ Versioning, with pre-1.0 compatibility rules described in
   `ctx install` again to update the installed skill.
 - A comment, issue, idea or pain that mentions an agent says that no running
   agent was reached.
+- `ctx knowledge unmerge <id>` takes back a merge the gardener's rule
+  "Everything" applied, with the right the undo on the gardener's tab needs.
 - The gardener rule "Everything": every open proposal is applied through the
   checks of the review page, logged, and can be undone. A correction becomes a
   new version of its entry. Proposals that cannot be applied stay open with their
-  reason: contradictions, corrections without a whole text, entries a person
-  verified or changed since, and changes a person took back before.
+  reason: contradictions, corrections without a whole text, merges whose older
+  entry says something the newer one does not carry, entries a person verified or
+  changed since, and changes a person took back before.
 - A cap for the rules of the gardener per repository and day, 25 unless the
   owner sets another. "Apply now" is exempt.
 - The Gardener tab pages through all automatic approvals.

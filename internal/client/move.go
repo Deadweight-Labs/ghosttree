@@ -91,3 +91,18 @@ func (c *Client) SupersedeKnowledge(id int64, supersedes []int64, reason, via st
 		map[string]any{"supersedes": supersedes, "reason": reason, "via": via}, &out)
 	return out, err
 }
+
+// Unmerged is what taking a merge back did: the entries that are in force again and
+// the one that had replaced them, which stays as it is.
+type Unmerged struct {
+	Restored []int64 `json:"restored"`
+	Kept     int64   `json:"kept"`
+}
+
+// UnmergeKnowledge takes back the merge by which a rule of the gardener replaced an
+// entry.
+func (c *Client) UnmergeKnowledge(id int64) (Unmerged, error) {
+	var out Unmerged
+	err := c.do("POST", "/api/knowledge/"+strconv.FormatInt(id, 10)+"/unmerge", nil, nil, &out)
+	return out, err
+}

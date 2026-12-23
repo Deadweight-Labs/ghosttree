@@ -32,8 +32,9 @@ const (
 	// ResultChronicle is an entry or a chapter of the chronicle of a repository
 	// (REQ-836); chronicle.go says what it is checked against.
 	ResultChronicle = "chronicle"
-	// ResultFollowUp is the follow-up issue of a merge close (REQ-834): it
-	// carries the open criteria a merged package left. ResultCriterionMet is the
+	// ResultFollowUp is the follow-up issue a merge close made until REQ-926. No
+	// block makes one any more; the kind stays for the runs that did, and so that
+	// a saved workflow that declares it keeps running. ResultCriterionMet is the
 	// proposal that a criterion was met by the merge, with a checked proof.
 	ResultFollowUp     = "followup"
 	ResultCriterionMet = "criterion_met"
@@ -243,9 +244,9 @@ func DefaultCatalog() Catalog {
 		{Name: CriteriaName, Version: "v1", Summary: "a closed discussion: requirements for the concept, nothing while a decision is open", Events: []string{store.EventIdeaDiscussionClosed},
 			Inputs: []string{"idea.text", "idea.concept", "idea.decisions"}, Results: []string{ResultRequirement}, Model: true, Instruction: true, Run: Criteria},
 		// The merge close (REQ-834): every open criterion of the package of a merged
-		// pull request is judged once against the change; what stays open becomes a
-		// follow-up issue, at once or after a confirmation as the owner decides.
-		{Name: PackageCloseName, Version: "v1", Summary: "after a merge: every open criterion of the package is met (with a proof), not met or uncertain; the rest becomes a follow-up issue; a pain the package answers may be proposed as mitigated, with a proof and what remains",
+		// pull request is judged once against the change; what stays open stays on
+		// its issue.
+		{Name: PackageCloseName, Version: "v1", Summary: "after a merge: every open criterion of the package is met (with a proof), not met or uncertain; the rest stays open on its issue; a pain the package answers may be proposed as mitigated, with a proof and what remains",
 			Events:  []string{store.EventPRMerged},
 			Inputs:  []string{"pr.package", "pr.text", "pr.commits", "pr.files", "pr.diff", "pr.knowledge", "pr.sessions.user_messages", "pr.sessions.writes", "pr.sessions.assistant"},
 			Results: []string{ResultCriterionMet, ResultFollowUp, ResultPainClose}, Model: true, Instruction: true, Run: PackageClose, After: afterPackageClose},

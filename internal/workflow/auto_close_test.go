@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"testing"
 
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
+	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -102,7 +104,7 @@ func TestOnlyASettledTargetCountsAsOutdated(t *testing.T) {
 		"request": {Kind: ResultCriterion, RequestID: gone}, "other request": {Kind: ResultRelation, RequestID: w.req, OtherID: gone},
 		"idea": {Kind: ResultRequirement, IdeaID: gone}, "feature": {Kind: ResultRelation, IdeaID: w.idea, FeatureID: gone},
 		"pain": {Kind: ResultPainClose, PainID: gone}, "knowledge": {Kind: ResultKnowledgeRetire, KnowledgeID: gone},
-		"package": {Kind: ResultFollowUp, PackageID: gone}, "criterion": {Kind: ResultCriterionMet, RequestID: w.req, Criterion: gone},
+		"criterion": {Kind: ResultCriterionMet, RequestID: w.req, Criterion: gone},
 	} {
 		for _, err := range []error{rule("x_not_found"), sql.ErrNoRows} {
 			if got := applyFailure(w.st, about(r), err); got != store.ApplyOutdated {
@@ -142,5 +144,44 @@ func TestTheSweepKeepsAProposalWhoseTargetTheAccountCannotRead(t *testing.T) {
 				t.Fatalf("%+v, reason %q", r, w.st.ApplyFailure(res.NoteID))
 			}
 		})
+	}
+}
+
+// REQ-926: a follow-up that an earlier version proposed and nobody decided makes no
+// second issue: not by a click, and "Apply now" closes it.
+func TestTheSweepClosesAFollowUpAnEarlierVersionProposed(t *testing.T) {
+	w := newAutoWorld(t)
+	run := w.run(autoCases(w)[ResultComment].r)[0].RunID
+	ref := store.WorkflowRunRefPrefix + strconv.FormatInt(run, 10)
+	note, err := w.st.InsertKnowledge(store.Knowledge{Type: "note", Title: ResultTitlePrefix + "Folgeauftrag? Rest", Body: "Rest", Scope: scope.Axes{Project: project},
+		Confidence: "staged", Status: "active", Origin: "distilled", Person: "robin", Harness: Harness, SessionRef: ref, AuthorID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := fmt.Sprintf(`{"kind":"followup","title":"Rest","origins":[%d],"criteria":["Ein Link läuft ab"]}`, w.req)
+	id, err := w.st.RecordWorkflowResult(store.WorkflowResult{RunID: run, Project: project, Kind: ResultFollowUp, State: store.ResultProposed, NoteID: note, Payload: payload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues := func() (n int) {
+		t.Helper()
+		if err := w.st.DB().QueryRow(`SELECT COUNT(*) FROM requests`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := issues()
+	if _, err := AcceptProposal(w.st, note, 1); !errors.Is(err, errFollowUpCovered) {
+		t.Fatalf("a click: %v", err)
+	}
+	if r, _ := w.st.WorkflowResultByID(id); r.State != store.ResultProposed {
+		t.Fatalf("after the click: %+v", r)
+	}
+	w.policy(ResultFollowUp)
+	if rep, err := ApplyOpenProposals(w.st, project, 1); err != nil || rep != (SweepReport{Closed: 1}) {
+		t.Fatalf("sweep: %+v %v", rep, err)
+	}
+	if r, _ := w.st.WorkflowResultByID(id); !r.ClosedAsOutdated() || issues() != before {
+		t.Fatalf("%+v, issues %d of %d", r, issues(), before)
 	}
 }
