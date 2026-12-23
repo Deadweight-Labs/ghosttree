@@ -208,13 +208,19 @@ func (a *api) updateFeature(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusBadRequest, err)
 		return
 	}
-	v, unchanged, err := a.access(r).UpdateFeature(id, store.UpdateFeatureInput{Patch: body.Patch, Message: body.Message, Base: body.Base,
+	pa := a.access(r)
+	v, unchanged, err := pa.UpdateFeature(id, store.UpdateFeatureInput{Patch: body.Patch, Message: body.Message, Base: body.Base,
 		Idea: body.Idea, Requests: body.Requests, PR: body.PR, Actor: a.featureActor(r, body.SessionID)})
 	if err != nil {
 		writeIdeaError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"version": v, "unchanged": unchanged})
+	// The new version carries on what others wrote before.
+	f, err := pa.FeatureView(id)
+	if err != nil || !pa.CanDeliverFeature(f) {
+		v.Content = feature.Content{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"version": v, "unchanged": unchanged, "project": f.Project})
 }
 
 func (a *api) setFeatureState(w http.ResponseWriter, r *http.Request) {

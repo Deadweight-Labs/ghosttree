@@ -655,7 +655,12 @@ func (a *api) regressionGaps(w http.ResponseWriter, r *http.Request) {
 	}
 	// Die Zahl der Unbeurteilten reist mit: eine kurze Lückenliste ohne sie
 	// liest sich als Entwarnung, obwohl niemand hingesehen hat.
-	writeJSON(w, http.StatusOK, map[string]any{"gaps": a.access(r).KnowledgeViews(gaps), "unreviewed": unreviewed})
+	pa := a.access(r)
+	views := pa.KnowledgeViews(gaps)
+	for i := range views {
+		views[i] = pa.WithholdKnowledge(views[i])
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"gaps": views, "unreviewed": unreviewed})
 }
 
 func (a *api) patchKnowledge(w http.ResponseWriter, r *http.Request) {
@@ -1496,13 +1501,12 @@ func (a *api) ghostsForPath(w http.ResponseWriter, r *http.Request) {
 	// Mit Branch und Abstammung gilt je Pfad die Beschreibung des Branches, sonst
 	// eines Vorfahren, sonst der Projektebene (#713); ohne Branch die Projektebene.
 	ax := axesFromQuery(r)
-	entries, err := a.st.GhostFilesForDeliveryAt(q.Get("project"), q.Get("path"), q.Get("session"), ax.Branch, ax.Lineage)
+	pa := a.access(r)
+	out, err := pa.DeliverableGhostsForPath(q.Get("project"), q.Get("path"), q.Get("session"), ax.Branch, ax.Lineage)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	pa := a.access(r)
-	out := filterTo(entries, 0, func(g store.GhostFile) bool { return pa.CanSeeGhost(g) && pa.CanDeliverGhost(g) })
 	standings := pa.Standings()
 	for i := range out {
 		out[i].Author = standings.GhostStanding(out[i]).Who()
@@ -1560,12 +1564,12 @@ func (a *api) ghostHistory(w http.ResponseWriter, r *http.Request) {
 	if q.Get("chain") != "" {
 		read = a.st.GhostFileChain
 	}
-	versions, err := read(q.Get("project"), q.Get("path"), 0)
+	full, err := read(q.Get("project"), q.Get("path"), 0)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	versions = pa.DeliverableGhostVersions(versions)
+	versions := pa.DeliverableGhostVersions(full)
 	if limit > 0 {
 		// Die aktuelle Fassung an der Spitze zählt nicht zur Historie.
 		if len(versions) > 0 && versions[0].ReplacedAt == "" {
@@ -1573,24 +1577,31 @@ func (a *api) ghostHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		versions = versions[:min(limit, len(versions))]
 	}
+	if len(versions) > 0 && versions[0].ReplacedAt == "" {
+		versions[0].Kept = ghost.UnexplainedKept(versions[0].Description, full, versions)
+	}
 	writeJSON(w, 200, versions)
 }
 
 // ghostTree beliefert Agenten: der Spiegel schreibt daraus .ghosttree/tree/, und
 // context_get antwortet daraus. Es gilt die Auslieferungsregel, nicht nur das Leserecht.
+// withheld=1 nennt zusätzlich, ohne Text, was sie zurückhält: ctx erkennt daran
+// umgezogene und verwaiste Dateien.
 func (a *api) ghostTree(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if !a.listGateEntries(w, r, scope.NormalizeRemote(q.Get("project")), store.ResGhost) {
 		return
 	}
 	ax := axesFromQuery(r)
-	entries, err := a.st.GhostFilesUnderAt(q.Get("project"), q.Get("prefix"), ax.Branch, ax.Lineage)
+	out, withheld, err := a.access(r).DeliverableGhosts(q.Get("project"), q.Get("prefix"), ax.Branch, ax.Lineage)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	pa := a.access(r)
-	writeJSON(w, 200, filterTo(entries, 0, func(g store.GhostFile) bool { return pa.CanSeeGhost(g) && pa.CanDeliverGhost(g) }))
+	if q.Get("withheld") == "1" {
+		out = append(out, withheld...)
+	}
+	writeJSON(w, 200, out)
 }
 
 func (a *api) searchGhosts(w http.ResponseWriter, r *http.Request) {
@@ -1690,14 +1701,19 @@ func (a *api) gardenerDescribes(w http.ResponseWriter, r *http.Request, g store.
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return false
 	}
-	// The gardener reads the tree and the history through the same rule: what it is
-	// not given it cannot keep, and keeping it would hand a stranger's text on under
-	// the gardener's name.
-	chain = a.access(r).DeliverableGhostVersions(chain)
 	if len(chain) == 0 || chain[0].ReplacedAt != "" {
 		return true
 	}
-	if missing := ghost.MissingKept(ghost.Attribute(chain[0].Description, chain), g.Description); len(missing) > 0 {
+	// Who wrote a paragraph is read from the whole history: a paragraph stays its
+	// author's when that account may no longer write.
+	prior := ghost.Attribute(chain[0].Description, chain)
+	// The gardener is not given this description, so it cannot keep what others wrote
+	// in it, and replacing it would lose that without a word. A person decides.
+	if len(a.access(r).DeliverableGhostVersions(chain[:1])) == 0 && (chain[0].Harness != store.GardenerHarness || len(ghost.Kept(prior)) > 0) {
+		writeCoded(w, http.StatusConflict, ghost.WithheldCode, "an account without write access wrote the current description or part of it; the gardener is not given it and does not replace it, a person decides")
+		return false
+	}
+	if missing := ghost.MissingKept(prior, g.Description); len(missing) > 0 {
 		writeCoded(w, http.StatusConflict, "kept_paragraphs", fmt.Sprintf("%d paragraph(s) written by an agent or a person are missing or changed; the gardener keeps them word for word", len(missing)))
 		return false
 	}

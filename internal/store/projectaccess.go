@@ -1061,6 +1061,15 @@ func (a *ProjectAccess) CanDeliverKnowledge(k Knowledge) bool {
 	return a.applyDelivery(k.Scope.Project, a.deliverable(k.Scope.Project, textAuthor{a.entryAuthor(k.ID), k.Person, k.CreatedAt}, k.ConfirmedBy, k.Confidence == "verified"))
 }
 
+// WithholdKnowledge leert den Text eines Eintrags, den Agenten nicht bekommen. Für
+// Antworten der API, die ihn nebenbei mitliefern; Nummer und Titel bleiben.
+func (a *ProjectAccess) WithholdKnowledge(k Knowledge) Knowledge {
+	if !a.CanDeliverKnowledge(k) {
+		k.Body, k.Explanation = "", ""
+	}
+	return k
+}
+
 // CanDeliverGhost: bei Ghost-Beschreibungen muss der Autor Schreibrecht haben. Für
 // eine automatisch übernommene steht das Konto ein, das ruleGhostAuthor nennt.
 func (a *ProjectAccess) CanDeliverGhost(g GhostFile) bool {
@@ -1080,6 +1089,41 @@ func (a *ProjectAccess) DeliverableGhostVersions(chain []GhostVersion) []GhostVe
 		}
 	}
 	return out
+}
+
+// DeliverableGhosts teilt die auf dem Branch gültigen Beschreibungen unter prefix:
+// was ein Agent bekommt und, ohne Text, was zurückgehalten wird. Eine nicht
+// auslieferbare Ebene verdeckt dabei keine auslieferbare darunter.
+func (a *ProjectAccess) DeliverableGhosts(project, prefix, branch string, lineage []string) (out, withheld []GhostFile, err error) {
+	layers, err := a.st.ghostLayersUnder(project, prefix, branch, lineage)
+	if err != nil {
+		return nil, nil, err
+	}
+	out, withheld = a.pickDeliverable(layers, branch)
+	return out, withheld, a.st.attachBranchGhostAnchors(out)
+}
+
+// DeliverableGhostsForPath ist GhostFilesForDeliveryAt mit derselben Regel.
+func (a *ProjectAccess) DeliverableGhostsForPath(project, path, sessionKey, branch string, lineage []string) ([]GhostFile, error) {
+	layers, err := a.st.ghostLayersForDelivery(project, path, sessionKey, branch, lineage)
+	if err != nil {
+		return nil, err
+	}
+	out, _ := a.pickDeliverable(layers, branch)
+	return out, nil
+}
+
+func (a *ProjectAccess) pickDeliverable(layers []ghostLayers, branch string) (out, withheld []GhostFile) {
+	out = []GhostFile{}
+	for _, l := range layers {
+		if g, ok := l.pick(branch, func(g GhostFile) bool { return a.CanSeeGhost(g) && a.CanDeliverGhost(g) }); ok {
+			out = append(out, g)
+		} else if g, ok := l.pick(branch, a.CanSeeGhost); ok {
+			g.Description, g.Withheld = "", true
+			withheld = append(withheld, g)
+		}
+	}
+	return out, withheld
 }
 
 // CanDeliverFeature: ein Feature darf in den Hook-Kontext und die PR-Checkliste,

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -87,6 +88,19 @@ func (c *Client) FeatureVersion(id int64, revision int) (feature.Version, error)
 type UpdateFeatureResult struct {
 	Version   feature.Version `json:"version"`
 	Unchanged bool            `json:"unchanged"`
+	Project   string          `json:"project"`
+}
+
+// FeatureAfterWrite liest ein Feature nach einem gelungenen Schreiben. Bekommt ein
+// Agent dessen Text nicht (not_delivered), ist das kein Fehler des Schreibens: dann
+// trägt die Antwort nur Nummer, Projekt und Fassung und withheld ist true.
+func (c *Client) FeatureAfterWrite(id int64, project string, revision int) (f feature.Feature, withheld bool, err error) {
+	f, err = c.GetFeature(id)
+	var api *APIError
+	if errors.As(err, &api) && api.Code == "not_delivered" {
+		return feature.Feature{ID: id, Project: project, Revision: revision}, true, nil
+	}
+	return f, false, err
 }
 
 // UpdateFeature schreibt eine neue Fassung.

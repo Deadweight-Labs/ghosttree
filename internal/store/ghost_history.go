@@ -27,6 +27,10 @@ type GhostVersion struct {
 	Reason      string `json:"reason"`
 	// GitAnchor ist der Anker, den diese Fassung hatte, als sie galt (REQ-597).
 	GitAnchor *gitanchor.Anchor `json:"git_anchor,omitempty"`
+	// Kept, only on the current version of a delivered chain: paragraphs of it that
+	// somebody else wrote than the gardener although the versions delivered with it
+	// do not show that. Derived on delivery, never stored.
+	Kept []string `json:"kept,omitempty"`
 }
 
 const versionCols = `id, project, path, kind, description, content_sha, git_blob,

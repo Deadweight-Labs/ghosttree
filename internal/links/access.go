@@ -18,6 +18,9 @@ import (
 // HTTP-Umweg: links.Lookup(links.New(baseURL, project), links.AccessReader{PA: pa}, refs, project).
 type AccessReader struct {
 	PA *store.ProjectAccess
+	// ForAgents: die Antwort geht an Agenten (API). Von einem Feature oder
+	// Wissenseintrag, dessen Text sie nicht bekommen, bleiben Nummer und Titel.
+	ForAgents bool
 }
 
 var (
@@ -33,11 +36,23 @@ func (r AccessReader) GetPain(id int64) (pain.Detail, error) { return r.PA.PainD
 
 func (r AccessReader) GetIdea(id int64) (idea.Idea, error) { return r.PA.IdeaView(id) }
 
-func (r AccessReader) GetFeature(id int64) (feature.Feature, error) { return r.PA.FeatureView(id) }
+func (r AccessReader) GetFeature(id int64) (feature.Feature, error) {
+	f, err := r.PA.FeatureView(id)
+	if err == nil && r.ForAgents && !r.PA.CanDeliverFeature(f) {
+		f.Content = feature.Content{Name: f.Name}
+	}
+	return f, err
+}
 
 func (r AccessReader) GetDecision(id int64) (idea.Decision, error) { return r.PA.DecisionView(id) }
 
-func (r AccessReader) KnowledgeByID(id int64) (store.Knowledge, error) { return r.PA.KnowledgeRead(id) }
+func (r AccessReader) KnowledgeByID(id int64) (store.Knowledge, error) {
+	k, err := r.PA.KnowledgeRead(id)
+	if err == nil && r.ForAgents {
+		k = r.PA.WithholdKnowledge(k)
+	}
+	return k, err
+}
 
 func (r AccessReader) PullRequest(project string, n int64) (store.PullRequestInfo, error) {
 	p, err := r.PA.PullRequestView(project, n)

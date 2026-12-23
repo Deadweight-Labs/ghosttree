@@ -92,9 +92,20 @@ Versioning, with pre-1.0 compatibility rules described in
 - A word with a colon at its end (`dev: proposals`), as in a pasted title, is
   searched as text instead of being refused as an unknown qualifier.
 - More pasted titles are searched as text: a dash before the first word
-  (`-race fails`), a flag (`--json`), a single quotation mark (`27" wide`) and
-  `feature: …` or `task: …` before a word. An unknown qualifier such as
-  `continue:false` stays an error, which now says to put the text in quotes.
+  (`-race fails`) or a flag (`--json`) in a line without a qualifier, a single
+  quotation mark (`27" wide`) and `feature: …` or `task: …` before a word. An
+  unknown qualifier such as `continue:false` stays an error, which now says to
+  put the text in quotes.
+- A known qualifier that would be searched as text without notice is an error:
+  behind two dashes (`--label:bug`), in capitals (`Is:open`) or between
+  quotation marks that opened by accident (`27" is:open "foo bar"`).
+- The gardener no longer replaces a description by a person whose account may not
+  write any more, nor drops a paragraph such a person wrote. It leaves the file to
+  a person, says so and goes on with its run.
+- `ctx ghost archive` names descriptions withheld from agents instead of calling
+  the path undescribed, and `ctx mirror` moves them along with a renamed file.
+- A description on a branch that agents do not get no longer hides the
+  project's description of that path from them.
 - Descriptions that a rule of the gardener or its automatic check applied reach
   agents. They count as written by the account that switched the rule on, or by
   the gardener's account for the check, the ones already there included, and
@@ -110,6 +121,10 @@ Versioning, with pre-1.0 compatibility rules described in
   search, list, page and export of the API, and the inputs of workflows follow the
   same delivery rule as search and hooks: agents get no text of an account that
   may not write in the project. The web interface still shows everything.
+- Answers that carry such a text along with something else leave it out as well:
+  the features an idea changes, references (`/api/refs`), the list of unguarded
+  fixes, the triage of broad entries, and the answers to changing a feature or an
+  entry. A change that succeeded is reported as one, without the text.
 
 ## 0.1.1 — 2026-12-14
 

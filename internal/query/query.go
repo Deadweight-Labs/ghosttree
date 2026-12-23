@@ -326,6 +326,35 @@ func fail(tok, format string, a ...any) error {
 	return &Error{Token: tok, Msg: fmt.Sprintf(format, a...)}
 }
 
+// embedded findet einen Schlüssel am Anfang eines Wortes, auch hinter Strichen,
+// Klammern oder einem Anführungszeichen und in jeder Schreibweise.
+var embedded = regexp.MustCompile(`(?:^|[\s"])[^\pL\pN\s]*([A-Za-z]+):`)
+
+// objectRef ist die Nummer eines Objekts, wie man sie schreibt (PR:2, Req:12). Die
+// Suche schlägt sie als Verweis nach, bevor sie Text sucht.
+var objectRef = regexp.MustCompile(`^[A-Z][A-Za-z]*:[0-9]+$`)
+
+// hiddenQualifier nennt einen bekannten Qualifier mit Wert, der in einem Wort des
+// freien Textes steckt. Nur eine Phrase, die als Ganzes in Anführungszeichen steht,
+// macht ihn mit Absicht zu Text; loose sagt, dass die Zeile ein einzelnes
+// Anführungszeichen hatte und eine Phrase deshalb zufällig entstanden sein kann.
+func hiddenQualifier(word string, loose bool) string {
+	if objectRef.MatchString(word) {
+		return ""
+	}
+	inner := strings.Trim(word, `"`)
+	if !loose && word == `"`+inner+`"` && !strings.Contains(inner, `"`) && inner == strings.TrimSpace(inner) {
+		return ""
+	}
+	for _, m := range embedded.FindAllStringSubmatchIndex(word, -1) {
+		key, value := word[m[2]:m[3]], strings.Trim(word[m[1]:], `" `)
+		if _, known := keyAlias[strings.ToLower(key)]; known && value != "" && !strings.HasPrefix(value, "//") {
+			return key
+		}
+	}
+	return ""
+}
+
 var quotedValue = regexp.MustCompile(`[a-z]:[^\s"]*"`)
 
 // split zerlegt die Zeile in Wörter. Ein Anführungszeichen schließt Leerzeichen
@@ -418,19 +447,28 @@ func Parse(line string, now time.Time) (Query, error) {
 	if err != nil {
 		return Query{}, err
 	}
+	loose := strings.Count(line, `"`)%2 == 1
 	var q Query
 	var text []string
+	dashed := ""
 	for i, w := range words {
 		neg := false
 		body := w
-		if strings.HasPrefix(body, "-") && len(body) > 1 {
+		if strings.HasPrefix(body, "-") && strings.Trim(body, "-") != "" {
 			neg = true
 			body = body[1:]
 		}
 		key, value, ok := keyOf(body)
 		if !ok {
-			// "--json" und ein Strich vor dem ersten Wort eines Titels verneinen nichts:
-			// eine Ausnahme steht hinter dem, was gesucht wird.
+			if k := hiddenQualifier(w, loose); k != "" {
+				return Query{}, fail(w, "%s: is a qualifier but would be searched as text here; write it in lower case, with a single dash at most and outside of quotation marks, or put the whole phrase in quotes", k)
+			}
+			// "--json" und ein Strich vor dem ersten Wort eines Titels verneinen nichts,
+			// solange die Zeile keinen Qualifier enthält: "-bug is:open" meint eher eine
+			// Ausnahme.
+			if neg && dashed == "" {
+				dashed = w
+			}
 			if neg && !strings.HasPrefix(body, "-") && (i > 0 || len(words) == 1) {
 				return Query{}, fail(w, "a word cannot be negated, only a qualifier such as -label:bug")
 			}
@@ -461,6 +499,9 @@ func Parse(line string, now time.Time) (Query, error) {
 			return Query{}, err
 		}
 		q.Terms = append(q.Terms, t)
+	}
+	if dashed != "" && len(q.Terms) > 0 {
+		return Query{}, fail(dashed, "a word cannot be negated, only a qualifier such as -label:bug; to search for the text put it in quotes")
 	}
 	q.Text = strings.Join(text, " ")
 	return q, nil
