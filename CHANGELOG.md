@@ -62,6 +62,18 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Fixed
 
+- Links from the command line and the tools open again: commits, saved searches
+  and the checklist of a pull request led to pages that do not exist. Links that
+  were handed out before redirect.
+- Projects without a host (`org/name`) and with an unusual id (`ai//opt/x`, a
+  subgroup on GitLab) have working pages and links for every kind of object,
+  tasks included. The latter live under `/ui/~/`.
+- The section ghosttree keeps in a pull request text follows a change within
+  minutes. A successful write was reported as an error and paused for 30 minutes.
+- The install line in the README downloads the installer from the newest GitHub
+  release; the address it named before answers 404.
+- `ctx doctor` no longer fails because OpenCode is on the machine but not set up
+  for ghosttree, when another agent is, and it speaks English throughout.
 - Workflows no longer run on release promotions (head `release/*`, or a
   back-merge of `main` into `dev`) except the chronicle; the other runs show as
   skipped with the reason.

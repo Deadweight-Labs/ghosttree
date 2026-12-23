@@ -151,7 +151,7 @@ func TestInstallScriptSaysThatOnlyTheServerIsTrusted(t *testing.T) {
 	if r.err != nil || !r.installed() {
 		t.Fatalf("%v\n%s", r.err, r.out)
 	}
-	if !strings.Contains(r.out, "no ghosttree release signature") || !strings.Contains(r.out, srv.URL) || !strings.Contains(r.out, "downloads.deadweightlabs.com/ghosttree/install.sh") {
+	if !strings.Contains(r.out, "no ghosttree release signature") || !strings.Contains(r.out, srv.URL) || !strings.Contains(r.out, "github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh") {
 		t.Fatalf("the output does not say whom the download trusts:\n%s", r.out)
 	}
 	if strings.Index(r.out, "no ghosttree release signature") > strings.Index(r.out, "Checksum OK") {

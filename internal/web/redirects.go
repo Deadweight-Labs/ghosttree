@@ -5,12 +5,26 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/links"
 )
 
 // The old lists of requests, tasks and pains are gone (REQ-599); their addresses
 // still lead somewhere, because agents, links in the history and bookmarks name
 // them. Requests and pains are part of the issue list of a repository now, tasks
 // are the part "Tasks" of the inbox.
+
+// presetAddress is /ui/presets/{scope}/{name}, the address tools handed out for a saved
+// search until 0.1.1. The search page runs it; the project stood there the way it is
+// written in an address (owner/repo).
+func (a *app) presetAddress(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if p := links.ProjectOfPath(q.Get("project")); p != "" {
+		q.Set("project", p)
+	}
+	q.Set("preset", r.PathValue("name"))
+	http.Redirect(w, r, "/ui/search?"+q.Encode(), http.StatusMovedPermanently)
+}
 
 // repoChoice is the repository an address without one leads to: the project
 // named in ?project= when the viewer can open it, else the one chosen in the

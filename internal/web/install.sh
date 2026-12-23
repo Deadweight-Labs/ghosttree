@@ -149,7 +149,7 @@ main() {
   # good as the checksums.txt this server (or $GHOSTTREE_DOWNLOAD_BASE) hands out
   # with it. Say so before anything is installed.
   say "Trust: $base is the only thing this download is checked against. It carries no ghosttree release signature, so you trust that server with the ctx that runs on this machine."
-  say "To install a release that is checked against the ghosttree release key instead: curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sh"
+  say "To install a release that is checked against the ghosttree release key instead: curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sh"
   say "Downloading checksums from $base"
   fetch "$base/checksums.txt" "$tmp/checksums.raw" || die "cannot download $base/checksums.txt"
   # Same rules as the server: CR dropped, "<64 hex>  [*]<name>" lines only.

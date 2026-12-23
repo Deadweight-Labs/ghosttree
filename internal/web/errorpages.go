@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/links"
 )
 
 // Fehlerseiten der neuen Oberfläche (REQ-599, Phase 2 B): ein unbekannter oder
@@ -148,7 +150,7 @@ func (a *app) errorScope(r *http.Request) *http.Request {
 	remote, tab := "", ""
 	if rest, ok := strings.CutPrefix(r.URL.Path, "/ui/"); ok {
 		segs := strings.Split(strings.Trim(rest, "/"), "/")
-		if rem, more, ok := parseRepoPath(segs); ok && !reservedSegment(segs[0]) {
+		if rem, more, ok := links.ParseProjectPath(segs); ok && !reservedSegment(segs[0]) {
 			remote, tab = rem, "code"
 			if len(more) > 0 && more[0] != "tree" && more[0] != "blob" {
 				tab = more[0]
@@ -265,7 +267,7 @@ func repoTabOf(path string) string {
 		return ""
 	}
 	segs := strings.Split(strings.Trim(rest, "/"), "/")
-	if _, more, ok := parseRepoPath(segs); ok && len(more) > 0 {
+	if _, more, ok := links.ParseProjectPath(segs); ok && len(more) > 0 {
 		return more[0]
 	}
 	return ""
