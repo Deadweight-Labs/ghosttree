@@ -144,6 +144,21 @@ func (a *ProjectAccess) MayComplete(id int64) bool {
 	return d.Allowed || (!d.Strict && !a.st.AccessEnforced())
 }
 
+// PackageClosers are the requests of a package the caller could complete.
+func (a *ProjectAccess) PackageClosers(id int64) []int64 {
+	d, err := a.st.PackageByID(id)
+	if err != nil {
+		return nil
+	}
+	var out []int64
+	for _, m := range d.Members {
+		if a.MayComplete(m.RequestID) {
+			out = append(out, m.RequestID)
+		}
+	}
+	return out
+}
+
 // MarkClosers notes on each member whether the caller could complete it.
 func (a *ProjectAccess) MarkClosers(members []requestdomain.PackageMember) []requestdomain.PackageMember {
 	for i := range members {

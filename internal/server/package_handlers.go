@@ -226,6 +226,7 @@ func (a *api) updatePackage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.packageGate(w, r, id, store.ActWork); !ok {
 		return
 	}
+	patch.Closers = a.access(r).PackageClosers(id)
 	detail, err := a.st.UpdatePackage(id, patch)
 	if err != nil {
 		writeRequestError(w, err)

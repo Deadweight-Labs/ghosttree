@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -501,8 +502,20 @@ func (s *Store) UpdatePackage(id int64, patch requestdomain.PackagePatch) (reque
 		pkg.State = *patch.State
 	}
 	var pr any
-	if patch.PR != nil {
+	if patch.PR != nil && pkg.PR != *patch.PR {
 		pkg.PR = *patch.PR
+		members, err := requestsOfPackageTx(tx, id)
+		if err != nil {
+			return requestdomain.PackageDetail{}, err
+		}
+		for _, m := range members {
+			if slices.Contains(patch.Closers, m) {
+				continue
+			}
+			if _, err := tx.Exec(`UPDATE work_package_requests SET by_closer=0 WHERE package_id=? AND request_id=?`, id, m); err != nil {
+				return requestdomain.PackageDetail{}, err
+			}
+		}
 	}
 	if pkg.PR > 0 {
 		pr = pkg.PR

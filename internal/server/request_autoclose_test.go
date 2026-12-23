@@ -63,3 +63,36 @@ func TestAMergeClosesOnlyWhatACloserConfirmed(t *testing.T) {
 		})
 	}
 }
+
+// The number of the pull request is part of the binding: a member must not point
+// a package of somebody else to an older merged pull request of its branch.
+func TestAPackagePointedToAnotherPullRequestByAMemberClosesNothing(t *testing.T) {
+	for _, c := range []struct{ who, want string }{{"mia", "open"}, {"robin", "done"}} {
+		t.Run(c.who, func(t *testing.T) {
+			f := accessAPI(t, true)
+			p, _ := f.st.ProjectByRemote(accProject)
+			if _, err := f.st.ConnectSourceWithInstallation("person:1", p.OrgID, "github", "dw", 77, nil); err != nil {
+				t.Fatal(err)
+			}
+			rid := f.id["r-robin"]
+			ac, err := f.st.AddCriterion(rid, "eins", "robin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			created := decode[requestdomain.PackageDetail](t, f.expect(t, "robin", 201, "POST", "/api/packages",
+				map[string]any{"project": accProject, "branch": "feat/a", "pr": 99, "requests": []map[string]any{{"request_id": rid}}}))
+			e := store.PullRequestChange{InstallationID: 77, Remote: accProject, HeadRemote: accProject, Number: 50, Action: "closed", Title: "PR",
+				Head: "feat/a", Base: "main", DefaultBranch: "main", State: "merged", MergeSHA: "0123456789012345678901234567890123456789",
+				MergedAt: time.Now().Add(time.Minute).Format(time.RFC3339)}
+			if r, err := f.st.RecordPullRequest(e); err != nil || !r.Applied {
+				t.Fatalf("%+v %v", r, err)
+			}
+			f.expect(t, c.who, 200, "PATCH", idPath("/api/packages/%d", created.ID), map[string]any{"pr": 50, "state": "closed"})
+			f.expect(t, "robin", 200, "PATCH", idPath("/api/criteria/%d", ac.ID), map[string]any{"state": "met", "evidence_kind": "test", "evidence_ref": "x"})
+			got := decode[requestdomain.Detail](t, f.expect(t, "robin", 200, "GET", idPath("/api/requests/%d", rid), nil)).Request.State
+			if got != c.want {
+				t.Fatalf("state %s, want %s", got, c.want)
+			}
+		})
+	}
+}

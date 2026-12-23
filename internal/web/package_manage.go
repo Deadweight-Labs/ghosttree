@@ -174,7 +174,7 @@ func (a *app) packageUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err := a.store.UpdatePackage(id, requestdomain.PackagePatch{Name: &name, PR: &pr}); err != nil {
+	if _, err := a.store.UpdatePackage(id, requestdomain.PackagePatch{Name: &name, PR: &pr, Closers: a.access(r).PackageClosers(id)}); err != nil {
 		text, field := packageFailText(l, err)
 		a.failFormTo(w, r, back, http.StatusUnprocessableEntity, text, field)
 		return

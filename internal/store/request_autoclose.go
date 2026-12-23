@@ -19,13 +19,14 @@ import (
 //   - The pull request is merged: it is bound to a work package that required the
 //     request before the merge, by GitHub's time, and comes from the branch of
 //     that package. The binding was made by the server or by someone who could
-//     complete the request.
+//     complete the request; whoever changes the number of the pull request binds anew.
 //   - Everything has landed: the merge, and every branch the request was worked on
 //     (branchLandedTx).
 //
 // Whatever leaves a doubt keeps the request open, because a person can close it
 // and a wrong "done" is not looked at again. So it also stays open while another
-// package of it has no pull request or an open or unknown one, when a pull request
+// package of it has no pull request or an open or unknown one, when the merged
+// branch goes on in another open pull request, when a pull request
 // was closed unmerged and none after it merged, and when something was reopened
 // after the merge: only a later merge counts then.
 
@@ -108,12 +109,14 @@ func settlingPullTx(tx *sql.Tx, id int64, project string) (settlingPull, error) 
 		pkgState, role, prState, head string
 		branch, required              string
 		byCloser                      bool
+		goesOn                        bool // its branch has an open pull request
 		pull                          settlingPull
 	}
 	rows, err := tx.Query(`SELECT p.state, m.role, COALESCE(p.pr,0), COALESCE(g.state,''), COALESCE(g.head_ref,''),
 			COALESCE(g.base_ref,''), COALESCE(g.merge_sha,''), COALESCE(g.forge_merged_at,''),
 			p.branch, MAX(m.added_at, COALESCE((SELECT MAX(a.created_at) FROM request_activity a WHERE a.request_id=m.request_id
-				AND a.kind='package.role' AND a.data LIKE 'PKG-'||p.id||' %'),'')), m.by_closer
+				AND a.kind='package.role' AND a.data LIKE 'PKG-'||p.id||' %'),'')), m.by_closer,
+			EXISTS(SELECT 1 FROM git_pull_requests o WHERE o.project=p.project AND o.head_ref=g.head_ref AND o.state='open')
 		FROM work_package_requests m JOIN work_packages p ON p.id=m.package_id
 		LEFT JOIN git_pull_requests g ON g.project=p.project AND g.number=p.pr
 		WHERE m.request_id=? AND p.project=?`, id, project)
@@ -123,7 +126,7 @@ func settlingPullTx(tx *sql.Tx, id int64, project string) (settlingPull, error) 
 	var all []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.pkgState, &r.role, &r.pull.number, &r.prState, &r.head, &r.pull.base, &r.pull.sha, &r.pull.mergedAt, &r.branch, &r.required, &r.byCloser); err != nil {
+		if err := rows.Scan(&r.pkgState, &r.role, &r.pull.number, &r.prState, &r.head, &r.pull.base, &r.pull.sha, &r.pull.mergedAt, &r.branch, &r.required, &r.byCloser, &r.goesOn); err != nil {
 			rows.Close()
 			return settlingPull{}, err
 		}
@@ -150,6 +153,9 @@ func settlingPullTx(tx *sql.Tx, id int64, project string) (settlingPull, error) 
 			// afterwards: not promised by it.
 			// A merge without a known time (empty) is never late enough.
 		default:
+			if r.goesOn {
+				return settlingPull{}, nil
+			}
 			landed, err := branchLandedTx(tx, project, r.pull.base, r.pull.mergedAt, 0)
 			if err != nil || !landed {
 				return settlingPull{}, err

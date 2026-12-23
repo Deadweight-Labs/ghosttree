@@ -169,6 +169,9 @@ type PackagePatch struct {
 	Name  *string `json:"name,omitempty"`
 	PR    *int64  `json:"pr,omitempty"`
 	State *string `json:"state,omitempty"`
+	// Closers are the member requests the caller could complete. Only the server
+	// sets it. Another PR is a new binding, and it counts for these alone.
+	Closers []int64 `json:"-"`
 }
 
 // ValidateRole lässt nur die zwei bekannten Rollen zu. Leer heißt pflicht: wer

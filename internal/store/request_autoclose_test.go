@@ -592,3 +592,17 @@ func TestAReopeningAloneHoldsAgainstTheOldMerge(t *testing.T) {
 	f.set(1, "met")
 	f.want("open", "met again, but only the old merge is there")
 }
+
+// The branch goes on in another pull request that does not name the request.
+func TestAnOpenPullRequestOfTheSameBranchHolds(t *testing.T) {
+	f := newCloseFixture(t)
+	f.pkg("feat/a", "")
+	f.open(7, "feat/a")
+	f.set(0, "met")
+	f.merge(7, "feat/a")
+	f.open(8, "feat/a")
+	f.set(1, "met")
+	f.want("open", "feat/a has an open pull request")
+	f.merge(8, "feat/a")
+	f.want("done", "feat/a landed again")
+}
