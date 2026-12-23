@@ -873,3 +873,36 @@ func TestServerWayOnAMachineWithOnlyAClientCtxInstallsTheServer(t *testing.T) {
 		t.Fatalf("exit %d:\n%s", r.code, r.out)
 	}
 }
+
+// Every place that prints the install line names the same address: the asset of the
+// newest release, which .goreleaser.yaml puts there. The weekly job install-line runs it.
+func TestTheInstallLineNamesTheReleaseAssetEverywhere(t *testing.T) {
+	const address = "https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh"
+	line := regexp.MustCompile(`curl -fsSL (https://\S+/install\.sh)`)
+	for _, name := range []string{"README.md", "SECURITY.md", "docs/operations.md", "deploy/downloads/ghosttree/install.sh", "internal/web/install.sh"} {
+		b, err := os.ReadFile(filepath.Join("../..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, m := range line.FindAllStringSubmatch(string(b), -1) {
+			if strings.HasPrefix(m[1], "https://ghosttree.example") {
+				continue // the installer a server of one's own hands out
+			}
+			n++
+			if m[1] != address {
+				t.Errorf("%s names %s", name, m[1])
+			}
+		}
+		if n == 0 {
+			t.Errorf("%s has no install line", name)
+		}
+	}
+	b, err := os.ReadFile("../../.goreleaser.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "glob: deploy/downloads/ghosttree/install.sh") {
+		t.Error("the release does not carry install.sh")
+	}
+}

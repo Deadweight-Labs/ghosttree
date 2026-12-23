@@ -120,17 +120,18 @@ When the key is issued its public half (one line of base64, 56 characters) stand
 here, in `deploy/downloads/ghosttree/minisign.pub`, in the `pubkey='...'` line of
 `install.sh`, and in `internal/releasekey/minisign.pub`, which is built into ctx.
 The release workflow refuses to publish unless this file carries the same key, so
-compare the key of an `install.sh` you were handed with the one here, on GitHub:
-that is a second source that does not depend on the host the script came from.
+compare the key of an `install.sh` you were handed with the one here. The script is
+an asset of the GitHub release and this file is part of the repository: replacing
+the asset does not change it, and a change here stands in the Git history.
 
 What checks what:
 
-- **The public installer** (`curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sh`)
+- **The public installer** (`curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sh`)
   checks the minisign signature and the checksum before it installs anything, and
   refuses a release older than the ctx that is installed unless `--allow-downgrade`
   is given. Piping a script into `sh` trusts the host it came from (the key is in
-  the script): for a stricter start download `install.sh` from the GitHub release,
-  compare its key with the one above and run it.
+  the script): for a stricter start download `install.sh` first, compare its key
+  with the one above and run it.
 - **`ctx update`** (stable channel) checks the signature against the key built into
   ctx, the signed tag against the release it was told to install, and the archive
   against the signed list. Nothing is replaced when a check fails.

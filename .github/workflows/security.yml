@@ -43,3 +43,20 @@ jobs:
         run: |
           go install github.com/google/go-licenses/v2@v2.0.1
           go-licenses check --ignore github.com/Deadweight-Labs/ghosttree ./cmd/ctx
+
+  # The line in the README is the first thing somebody runs, and nothing else notices
+  # when its address goes away. Weekly, because a pull request cannot break it.
+  install-line:
+    name: Install line of the README
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install from the public address
+        run: |
+          line=$(grep -m 1 -E '^curl -fsSL https://[^ ]+/install\.sh \| sh$' README.md)
+          HOME=$(mktemp -d)
+          export HOME
+          bash -o pipefail -c "$line"
+          "$HOME/.local/bin/ctx" version

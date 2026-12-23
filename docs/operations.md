@@ -50,7 +50,7 @@ made itself has no such signature, and the client installs it only with
 The public installer is for a machine that has no ghosttree server to ask:
 
 ```sh
-curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sh
+curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sh
 ```
 
 It finds the newest stable release on GitHub (`--version v0.1.0-rc.3` for
@@ -77,7 +77,7 @@ One command sets a server up on a Linux machine with systemd, from the
 installer above or from a `ctx` you already have:
 
 ```sh
-curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sh -s -- --server
+curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sh -s -- --server
 # or, with ctx at hand: sudo ctx server install
 ```
 
