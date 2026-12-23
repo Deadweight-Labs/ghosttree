@@ -189,7 +189,7 @@ func (a *api) knowledgeTriage(w http.ResponseWriter, r *http.Request) {
 		if len(view) == 0 {
 			continue
 		}
-		out.Items = append(out.Items, triageEntry{Knowledge: view[0], Kind: it.Kind, Project: it.Project, Deliveries: it.Deliveries})
+		out.Items = append(out.Items, triageEntry{Knowledge: pa.WithholdKnowledge(view[0]), Kind: it.Kind, Project: it.Project, Deliveries: it.Deliveries})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

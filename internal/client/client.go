@@ -1079,6 +1079,14 @@ func (c *Client) GhostTree(project, prefix string) ([]store.GhostFile, error) {
 	return out, err
 }
 
+// GhostTreeWithheld ist GhostTree und dazu, ohne Text und mit Withheld, die
+// Beschreibungen, die Agenten nicht bekommen. Ein älterer Server nennt sie nicht.
+func (c *Client) GhostTreeWithheld(project string) ([]store.GhostFile, error) {
+	var out []store.GhostFile
+	err := c.do("GET", "/api/ghosts/tree", url.Values{"project": {project}, "prefix": {""}, "withheld": {"1"}}, nil, &out)
+	return out, err
+}
+
 func (c *Client) SearchGhosts(q string, project string, limit int) ([]store.GhostFile, error) {
 	v := url.Values{}
 	v.Set("q", q)

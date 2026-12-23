@@ -3,6 +3,8 @@ package store
 import (
 	"cmp"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // Wer hat einen Text geschrieben, der in den Kontext von Agenten geht? Die
@@ -141,4 +143,81 @@ func (a *ProjectAccess) authorTrusted(account int64, name, at string, trust func
 		}
 	}
 	return b.all(name, trust)
+}
+
+// ruleAuthorSuffix kennzeichnet als Autor, was eine Regel des Gärtners ohne den
+// Klick eines Menschen übernommen hat. Das ist eine Anzeige und kein Beleg: ein
+// Konto darf selbst so heißen.
+const ruleAuthorSuffix = " (Regel, automatisch)"
+
+// RuleAuthor ist der Autor eines Textes, den die Regel dieses Kontos übernahm.
+func RuleAuthor(accountName string) string { return accountName + ruleAuthorSuffix }
+
+// AppliedAutomatically sagt nach der Kennzeichnung, dass kein Mensch die
+// Beschreibung bestätigt hat. Nur für die Anzeige, nie für ein Recht.
+func AppliedAutomatically(person string) bool {
+	return person == GardenerCheckBy || strings.HasSuffix(person, ruleAuthorSuffix)
+}
+
+// ruleGhost ist das Konto, das für eine automatisch übernommene Beschreibung
+// einsteht. checked: die maschinelle Prüfung übernahm sie, keine Regel.
+type ruleGhost struct {
+	account int64
+	checked bool
+}
+
+// ruleGhosts liest aus den beiden Protokollen, die nur der Server schreibt, zu jeder
+// Notiz des Gärtners das Konto: wer die Regel eingeschaltet hat oder, bei der
+// maschinellen Prüfung, wer die Notiz schrieb (das Konto des Gärtners).
+func (s *Store) ruleGhosts() (map[int64]ruleGhost, error) {
+	if s.reader != nil {
+		return s.reader.ruleGhosts()
+	}
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT note_id, enabled_by, 0 FROM garden_auto_log WHERE target_kind='ghost'
+		UNION ALL SELECT g.note_id, k.account_id, 1 FROM gardener_check_log g
+			JOIN knowledge_authors k ON k.knowledge_id=g.note_id WHERE g.kind=?`, CheckKindDescription)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]ruleGhost{}
+	for rows.Next() {
+		var note int64
+		var r ruleGhost
+		if err := rows.Scan(&note, &r.account, &r.checked); err != nil {
+			return nil, err
+		}
+		out[note] = r
+	}
+	return out, rows.Err()
+}
+
+// ruleGhostAuthor ist das Konto hinter einer automatisch übernommenen
+// Beschreibung, 0 wenn sie keine ist oder kein Protokoll sie belegt; dann gilt der
+// Name wie bei jeder anderen. Der Beleg ist die Nummer der Notiz im Verweis, den nur
+// der Server setzt (ReservedForGardener), nicht der Name: wer sein Konto "X (Regel,
+// automatisch)" nennt, schreibt damit weiter unter dem eigenen Konto. Weil das
+// Protokoll die Konto-Id trägt, gilt es auch nach einer Umbenennung.
+func (a *ProjectAccess) ruleGhostAuthor(g GhostFile) int64 {
+	if g.Harness != GardenerHarness || !AppliedAutomatically(g.Person) {
+		return 0
+	}
+	ref, ok := strings.CutPrefix(g.SessionRef, gardenGhostNoteRef)
+	if !ok {
+		return 0
+	}
+	note, err := strconv.ParseInt(ref, 10, 64)
+	if err != nil {
+		return 0
+	}
+	a.ruleGhostsOnce.Do(func() { a.ruleGhosts, _ = a.st.ruleGhosts() })
+	r, ok := a.ruleGhosts[note]
+	if !ok || r.checked != (g.Person == GardenerCheckBy) {
+		return 0
+	}
+	if name := strings.TrimSuffix(g.Person, ruleAuthorSuffix); !r.checked &&
+		!slices.ContainsFunc(a.bearers()[name], func(b bearing) bool { return b.account == r.account }) {
+		return 0
+	}
+	return r.account
 }

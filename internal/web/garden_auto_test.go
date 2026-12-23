@@ -63,6 +63,7 @@ func TestTheRuleAllAppliesEveryKindOfProposalAndEachCanBeUndone(t *testing.T) {
 	noStaleDelay(t)
 	e, _ := gardenActEnv(t)
 	st := e.St
+	st.SetAccessMode(store.AccessMode{Enforce: true})
 	entry := func(typ, title string) int64 { return gardenEntry(t, st, shellProject, typ, title, "trusted") }
 
 	stale, corrected := entry("note", "alt"), entry("note", "falsch")
@@ -136,6 +137,12 @@ func TestTheRuleAllAppliesEveryKindOfProposalAndEachCanBeUndone(t *testing.T) {
 		}
 		if !c.applied() {
 			t.Errorf("%s: not applied", note.Title)
+		}
+		if c.kind == autoGhost {
+			g, err := st.GhostFileByPath(shellProject, log[c.note].TargetID)
+			if err != nil || !store.AppliedAutomatically(g.Person) || !st.Access(store.Principal{ID: "person:1"}).CanDeliverGhost(g) {
+				t.Errorf("%s: by %q, not delivered to agents (%v)", g.Path, g.Person, err)
+			}
 		}
 	}
 	if k := mustKnowledge(t, st, newest); k.Status != "active" || k.Confidence == "verified" {
@@ -715,4 +722,28 @@ func TestTheLogQuotesNoVersionsToAGuestOfTheRepository(t *testing.T) {
 	mustNotContain(t, "the lead's tab", page, "INTERNE-FASSUNG")
 	_, page = fetchPage(t, e.Owner, e.Base+"/ui/alpha/gardener")
 	mustContain(t, "the owner's tab", page, "INTERNE-FASSUNG-NEU")
+}
+
+// A description by an account that may not write is not given to the gardener, which
+// then calls the path undescribed. No rule replaces it; a person may.
+func TestARuleLeavesADescriptionTheGardenerWasNotGivenToAPerson(t *testing.T) {
+	e, _ := gardenActEnv(t)
+	st := e.St
+	st.SetAccessMode(store.AccessMode{Enforce: true})
+	g := ghostPath()
+	g.State, g.Old = garden.GhostUndescribed, ""
+	if _, err := st.PutGhostFile(store.GhostFile{Project: shellProject, Path: g.Path, Kind: "file", Description: ghostOld, Person: "somebody gone"}); err != nil {
+		t.Fatal(err)
+	}
+	note := describeNote(t, e, shellProject, g, ghostNew, nil)
+	a := New(st).(*appHandler).app
+	if applied, closed, failed := a.applyGardenRules(switchGardener(t, st, store.GardenRuleAll), false); applied != 0 || closed != 0 || failed != 1 {
+		t.Fatalf("applied %d, closed %d, failed %d", applied, closed, failed)
+	}
+	if got, _ := st.GhostFileByPath(shellProject, g.Path); got.Description != ghostOld || st.ApplyFailure(note) != store.ApplyNeedsPerson {
+		t.Fatalf("description %q, reason %q", got.Description, st.ApplyFailure(note))
+	}
+	if _, err := a.planDescribe(st.Access(store.Principal{ID: "person:1", TokenKind: store.WebSessionKind}), mustKnowledge(t, st, note)); err != nil {
+		t.Fatalf("a person cannot adopt it: %v", err)
+	}
 }

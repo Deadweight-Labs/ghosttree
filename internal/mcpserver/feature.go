@@ -102,9 +102,14 @@ type FeatureOutput struct {
 	Version  *feature.Version  `json:"version,omitempty"`
 	// Unchanged: nichts hat sich gegenüber der jüngsten Fassung geändert, es
 	// entstand keine neue.
-	Unchanged bool   `json:"unchanged,omitempty"`
-	URL       string `json:"url,omitempty"`
+	Unchanged bool `json:"unchanged,omitempty"`
+	// Withheld: written, but the text is not given to agents, because an account
+	// without write access wrote part of it.
+	Withheld bool   `json:"withheld,omitempty"`
+	URL      string `json:"url,omitempty"`
 }
+
+const featureWithheld = " The text is not shown: an account without write access wrote part of it."
 
 type FeatureListOutput struct {
 	Features []feature.Feature `json:"features"`
@@ -201,14 +206,17 @@ func (s *Server) handleFeatureUpdate(_ context.Context, _ *mcp.CallToolRequest, 
 	if err != nil {
 		return nil, FeatureOutput{}, err
 	}
-	f, err := s.client.GetFeature(in.ID)
+	f, withheld, err := s.client.FeatureAfterWrite(in.ID, res.Project, res.Version.Revision)
 	if err != nil {
 		return nil, FeatureOutput{}, err
 	}
-	out := FeatureOutput{Feature: f, Version: &res.Version, Unchanged: res.Unchanged, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
+	out := FeatureOutput{Feature: f, Withheld: withheld, Version: &res.Version, Unchanged: res.Unchanged, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
 	text := fmt.Sprintf("%s is at version %d.", f.HumanID(), res.Version.Revision)
 	if res.Unchanged {
 		text = fmt.Sprintf("Nothing changed: %s stays at version %d (no new version).", f.HumanID(), res.Version.Revision)
+	}
+	if withheld {
+		return textResult(text + featureWithheld + "\nlink: " + out.URL), out, nil
 	}
 	return s.withCard(textResult(text), s.builder().FeatureCard(f)), out, nil
 }
@@ -281,12 +289,16 @@ func (s *Server) handleFeatureCheck(_ context.Context, _ *mcp.CallToolRequest, i
 	if err := s.client.ConfirmFeatureUnchanged(in.ID, in.PR, in.Note); err != nil {
 		return nil, FeatureOutput{}, err
 	}
-	f, err := s.client.GetFeature(in.ID)
+	f, withheld, err := s.client.FeatureAfterWrite(in.ID, "", 0)
 	if err != nil {
 		return nil, FeatureOutput{}, err
 	}
+	text := fmt.Sprintf("Recorded: the description of %s still holds for PR #%d.", f.HumanID(), in.PR)
+	if withheld {
+		return textResult(text + featureWithheld), FeatureOutput{Feature: f, Withheld: true}, nil
+	}
 	out := FeatureOutput{Feature: f, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
-	return s.withCard(textResult(fmt.Sprintf("Recorded: the description of %s still holds for PR #%d.", f.HumanID(), in.PR)), s.builder().FeatureCard(f)), out, nil
+	return s.withCard(textResult(text), s.builder().FeatureCard(f)), out, nil
 }
 
 // RenderFeatureChecklist schreibt die Punkte eines PRs.

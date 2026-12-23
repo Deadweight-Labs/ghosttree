@@ -711,7 +711,6 @@ var writerMethodClasses = map[string]string{
 	"MarkLastenheftSection":          "write",
 	"PullsWithoutCommits":            "read",
 	"GhostFilesUnder":                "read",
-	"GhostHistoryCount":              "read",
 	"GhostReviewsUnder":              "read",
 	"ProjectBranches":                "read",
 	"TaskStepMarks":                  "read",

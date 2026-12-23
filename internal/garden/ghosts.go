@@ -795,26 +795,38 @@ func GhostWrite(project string, g GhostProposalData, head string) (store.GhostFi
 	return f, commit
 }
 
-// WriteGhosts writes the descriptions a run produced and returns how many. The
+// GhostsWritten is what became of the descriptions of a run.
+type GhostsWritten struct {
+	Written []GhostProposalData
+	// Withheld were not written: the present description is by an account without
+	// write access, and only a person replaces it.
+	Withheld []GhostProposalData
+}
+
+// WriteGhosts writes the descriptions a run produced and says which. The
 // server holds each to the paragraphs of others that stood before; a refusal
 // stops the rest, so a defect does not repeat itself across the run.
-func WriteGhosts(w GhostWriter, project, head, branch string, gs []GhostProposalData) (int, error) {
-	written := 0
+func WriteGhosts(w GhostWriter, project, head, branch string, gs []GhostProposalData) (GhostsWritten, error) {
+	var out GhostsWritten
 	var refused []error
 	for _, g := range gs {
 		f, commit := GhostWrite(project, g, head)
 		if _, err := w.PutGhostAnchored(f, gitanchor.Anchor{Commit: commit, Branch: branch}); err != nil {
 			// Ein Text, den der Store wegen eines Geheimnisses oder seiner Länge
 			// ablehnt, hält die übrigen Beschreibungen nicht auf.
-			if code := refusalCode(err); code == "secret_detected" || code == "text_too_long" {
+			switch refusalCode(err) {
+			case ghost.WithheldCode:
+				out.Withheld = append(out.Withheld, g)
+				continue
+			case "secret_detected", "text_too_long":
 				refused = append(refused, fmt.Errorf("description of %s refused: %w", g.Path, err))
 				continue
 			}
-			return written, fmt.Errorf("write description of %s: %w", g.Path, err)
+			return out, fmt.Errorf("write description of %s: %w", g.Path, err)
 		}
-		written++
+		out.Written = append(out.Written, g)
 	}
-	return written, errors.Join(refused...)
+	return out, errors.Join(refused...)
 }
 
 // GhostEstimate is what a dry run expects of the description sessions: how many

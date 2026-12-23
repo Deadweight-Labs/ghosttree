@@ -36,6 +36,9 @@ type GhostFile struct {
 	// description alone, its words do not match the query. A hit of the full-text
 	// index leaves it empty, which is also how every other read leaves it.
 	Match string `json:"match,omitempty"`
+	// Withheld: the description exists, but agents do not get it; Description is
+	// empty then. Set only by a read that asks for it, never stored.
+	Withheld bool `json:"withheld,omitempty"`
 	// GitAnchor ist der Git-Stand, an dem diese Beschreibung geschrieben wurde
 	// (REQ-597). Der Server setzt ihn beim Schreiben aus dem Header, nie aus
 	// dem Body.
@@ -289,6 +292,19 @@ func (s *Store) GhostFilesForDeliveryAt(project, path, sessionKey, branch string
 			return d.GhostFilesForDeliveryAt(p[0].(string), p[1].(string), p[2].(string), p[3].(string), p[4].([]string))
 		})
 	}
+	layers, err := s.ghostLayersForDelivery(project, path, sessionKey, branch, lineage)
+	return pickLayers(layers, branch), err
+}
+
+// ghostLayersForDelivery nennt je noch nicht gesagtem Pfad alle Ebenen und merkt
+// den Pfad als gesagt. Welche Ebene gilt, entscheidet der Aufrufer nach der
+// Transaktion: die Auslieferungsregel liest selbst aus der Datenbank.
+func (s *Store) ghostLayersForDelivery(project, path, sessionKey, branch string, lineage []string) ([]ghostLayers, error) {
+	if s.writer != nil {
+		return queueValue(s, []any{project, path, sessionKey, branch, lineage}, func(d *Store, p []any) ([]ghostLayers, error) {
+			return d.ghostLayersForDelivery(p[0].(string), p[1].(string), p[2].(string), p[3].(string), p[4].([]string))
+		})
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -296,7 +312,7 @@ func (s *Store) GhostFilesForDeliveryAt(project, path, sessionKey, branch string
 	defer tx.Rollback()
 
 	candidates := append(ParentPaths(path), path)
-	out := []GhostFile{}
+	var out []ghostLayers
 	ts := now()
 	for _, p := range candidates {
 		var already int
@@ -314,11 +330,11 @@ func (s *Store) GhostFilesForDeliveryAt(project, path, sessionKey, branch string
 			sessionKey, project, p, ts); err != nil {
 			return nil, err
 		}
-		gs, err := ghostAtTx(tx, project, p, branch, lineage)
+		l, err := ghostLayersAtTx(tx, project, p, branch, lineage)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, gs...)
+		out = append(out, l)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

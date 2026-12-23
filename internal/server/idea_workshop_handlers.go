@@ -111,11 +111,13 @@ func (a *api) ideaWorkshop(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ws, err := a.access(r).IdeaWorkshop(id)
+	pa := a.access(r)
+	ws, err := pa.IdeaWorkshop(id)
 	if err != nil {
 		writeIdeaError(w, err)
 		return
 	}
+	pa.WithholdAffects(ws.Affects)
 	writeJSON(w, http.StatusOK, ws)
 }
 

@@ -10,6 +10,7 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/collector"
 	"github.com/Deadweight-Labs/ghosttree/internal/config"
 	"github.com/Deadweight-Labs/ghosttree/internal/feature"
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 func TestFeatureCLI(t *testing.T) {
@@ -290,5 +291,21 @@ func TestHookDeliversTheFeaturesOfAPath(t *testing.T) {
 	down.ServerURL = "http://127.0.0.1:1"
 	if got := featureContextForPath(down, gc, "claude:s5", "internal/ghost/build.go"); got != "" {
 		t.Errorf("a dead server: %q", got)
+	}
+}
+
+func TestFeatureUpdateOfAWithheldFeatureIsNoError(t *testing.T) {
+	st := moveCLIFixture(t)
+	st.SetAccessMode(store.AccessMode{Enforce: true})
+	if code, out := painTaskRun(t, "feature", "add", "Pakete", "--behavior", "strangertext", "--project", cliHere); code != 0 {
+		t.Fatal(out)
+	}
+	theirs := "strangertext"
+	if _, _, err := st.Access(store.Principal{ID: "person:1"}).UpdateFeature(1, store.UpdateFeatureInput{Patch: feature.Patch{Summary: &theirs}, Actor: feature.Actor{Person: "somebody gone"}}); err != nil {
+		t.Fatal(err)
+	}
+	code, out := painTaskRun(t, "feature", "update", "FEAT-1", "--limits", "x", "--project", cliHere)
+	if code != 0 || !strings.Contains(out, "FEAT-1 is at version 3") || !strings.Contains(out, "not shown") || strings.Contains(out, "strangertext") {
+		t.Errorf("update: %d %s", code, out)
 	}
 }

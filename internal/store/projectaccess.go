@@ -461,6 +461,9 @@ type ProjectAccess struct {
 
 	bearersOnce sync.Once
 	nameBearers nameBearers
+	// ruleGhosts: wer für automatisch übernommene Beschreibungen einsteht.
+	ruleGhostsOnce sync.Once
+	ruleGhosts     map[int64]ruleGhost
 
 	heldOnce sync.Once
 	held     map[string]map[int64]int64
@@ -1014,17 +1017,23 @@ func (a *ProjectAccess) deliverable(project string, author textAuthor, confirmed
 	if project == "" || author.name == "" {
 		return true
 	}
-	if a.Unclaimed(project) {
-		return a.valid && a.authorTrusted(author.account, author.name, author.at, func(id int64) bool { return id == a.account })
-	}
-	w := a.writersOf(project)
-	writes := func(id int64) bool { return w[id] }
+	writes := a.writerRule(project)
 	if a.authorTrusted(author.account, author.name, author.at, writes) {
 		return true
 	}
 	// Übernahme: ein Prüfer, Lead oder Owner, der den Eintrag auf verified setzt,
 	// übernimmt ihn; das Setzen verlangt das Verified-Recht.
-	return verified && confirmedBy != "" && a.bearers().all(confirmedBy, writes)
+	return !a.Unclaimed(project) && verified && confirmedBy != "" && a.bearers().all(confirmedBy, writes)
+}
+
+// writerRule sagt, wessen Texte im Projekt ausgeliefert werden: die der Konten,
+// die jetzt mindestens member sind, im unbeanspruchten Projekt nur die eigenen.
+func (a *ProjectAccess) writerRule(project string) func(int64) bool {
+	if a.Unclaimed(project) {
+		return func(id int64) bool { return a.valid && id == a.account }
+	}
+	w := a.writersOf(project)
+	return func(id int64) bool { return w[id] }
 }
 
 func (a *ProjectAccess) applyDelivery(project string, ok bool) bool {
@@ -1052,9 +1061,69 @@ func (a *ProjectAccess) CanDeliverKnowledge(k Knowledge) bool {
 	return a.applyDelivery(k.Scope.Project, a.deliverable(k.Scope.Project, textAuthor{a.entryAuthor(k.ID), k.Person, k.CreatedAt}, k.ConfirmedBy, k.Confidence == "verified"))
 }
 
-// CanDeliverGhost: bei Ghost-Beschreibungen muss der Autor Schreibrecht haben.
+// WithholdKnowledge leert den Text eines Eintrags, den Agenten nicht bekommen. Für
+// Antworten der API, die ihn nebenbei mitliefern; Nummer und Titel bleiben.
+func (a *ProjectAccess) WithholdKnowledge(k Knowledge) Knowledge {
+	if !a.CanDeliverKnowledge(k) {
+		k.Body, k.Explanation = "", ""
+	}
+	return k
+}
+
+// CanDeliverGhost: bei Ghost-Beschreibungen muss der Autor Schreibrecht haben. Für
+// eine automatisch übernommene steht das Konto ein, das ruleGhostAuthor nennt.
 func (a *ProjectAccess) CanDeliverGhost(g GhostFile) bool {
+	if id := a.ruleGhostAuthor(g); id != 0 {
+		return a.applyDelivery(g.Project, a.writerRule(g.Project)(id))
+	}
 	return a.applyDelivery(g.Project, a.deliverable(g.Project, textAuthor{name: g.Person}, "", false))
+}
+
+// DeliverableGhostVersions lässt von der Historie eines Pfades die Fassungen
+// übrig, die ein Agent bekommen darf: jede hat ihren eigenen Schreiber.
+func (a *ProjectAccess) DeliverableGhostVersions(chain []GhostVersion) []GhostVersion {
+	out := make([]GhostVersion, 0, len(chain))
+	for _, v := range chain {
+		if a.CanDeliverGhost(GhostFile{Project: v.Project, Path: v.Path, Person: v.Person, Harness: v.Harness, SessionRef: v.SessionRef}) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// DeliverableGhosts teilt die auf dem Branch gültigen Beschreibungen unter prefix:
+// was ein Agent bekommt und, ohne Text, was zurückgehalten wird. Eine nicht
+// auslieferbare Ebene verdeckt dabei keine auslieferbare darunter.
+func (a *ProjectAccess) DeliverableGhosts(project, prefix, branch string, lineage []string) (out, withheld []GhostFile, err error) {
+	layers, err := a.st.ghostLayersUnder(project, prefix, branch, lineage)
+	if err != nil {
+		return nil, nil, err
+	}
+	out, withheld = a.pickDeliverable(layers, branch)
+	return out, withheld, a.st.attachBranchGhostAnchors(out)
+}
+
+// DeliverableGhostsForPath ist GhostFilesForDeliveryAt mit derselben Regel.
+func (a *ProjectAccess) DeliverableGhostsForPath(project, path, sessionKey, branch string, lineage []string) ([]GhostFile, error) {
+	layers, err := a.st.ghostLayersForDelivery(project, path, sessionKey, branch, lineage)
+	if err != nil {
+		return nil, err
+	}
+	out, _ := a.pickDeliverable(layers, branch)
+	return out, nil
+}
+
+func (a *ProjectAccess) pickDeliverable(layers []ghostLayers, branch string) (out, withheld []GhostFile) {
+	out = []GhostFile{}
+	for _, l := range layers {
+		if g, ok := l.pick(branch, func(g GhostFile) bool { return a.CanSeeGhost(g) && a.CanDeliverGhost(g) }); ok {
+			out = append(out, g)
+		} else if g, ok := l.pick(branch, a.CanSeeGhost); ok {
+			g.Description, g.Withheld = "", true
+			withheld = append(withheld, g)
+		}
+	}
+	return out, withheld
 }
 
 // CanDeliverFeature: ein Feature darf in den Hook-Kontext und die PR-Checkliste,
