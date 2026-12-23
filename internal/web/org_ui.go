@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/links"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -277,7 +278,7 @@ func (a *app) orgTab(w http.ResponseWriter, r *http.Request) bool {
 		return a.redirectMovedOrg(w, r, r.PathValue("a"), "/"+r.PathValue("b"))
 	}
 	// A repository of that name inside the organisation wins.
-	remote, _, _ := parseRepoPath([]string{r.PathValue("a"), r.PathValue("b")})
+	remote, _, _ := links.ParseProjectPath([]string{r.PathValue("a"), r.PathValue("b")})
 	pa := a.access(r)
 	opts, _ := a.projectOptions(r, pa)
 	for _, o := range opts {

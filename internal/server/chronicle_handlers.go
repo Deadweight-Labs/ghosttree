@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/chronicle"
+	"github.com/Deadweight-Labs/ghosttree/internal/links"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -98,7 +99,7 @@ func (a *api) projectChronicleFeed(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	base := "/ui/" + strings.TrimPrefix(p.Remote, "github.com/")
+	base := "/ui/" + links.ProjectPath(p.Remote)
 	if a.repoHref != nil {
 		base = a.repoHref(p.Remote)
 	}

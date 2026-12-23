@@ -3,9 +3,6 @@ package web
 import (
 	"net/http"
 	"strconv"
-	"strings"
-
-	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
@@ -19,7 +16,7 @@ import (
 // knowledgeHref ist die Adresse eines Wissenseintrags: unter seinem Repository, ohne
 // Projekt an der alten Adresse.
 func knowledgeHref(project string, id int64) string {
-	if !repoPathOK(project) {
+	if !repoAddressable(project) {
 		return "/ui/knowledge/" + strconv.FormatInt(id, 10)
 	}
 	return repoHref(project) + "/knowledge/" + strconv.FormatInt(id, 10)
@@ -27,17 +24,10 @@ func knowledgeHref(project string, id int64) string {
 
 // sessionPageHref ist die Adresse einer Sitzung nach ihrer öffentlichen Kennung.
 func sessionPageHref(project, publicID string) string {
-	if !repoPathOK(project) {
+	if !repoAddressable(project) {
 		return "/ui/sessions/" + publicID
 	}
 	return repoHref(project) + "/sessions/" + publicID
-}
-
-// repoPathOK sagt, ob ein Projekt die Form host/owner/repo hat, die eine
-// Adresse unter /ui/{org}/{repo} tragen kann. Ein Projekt ohne diese Form (ein
-// freier Name) bleibt an den alten Adressen.
-func repoPathOK(project string) bool {
-	return strings.Count(scope.NormalizeRemote(project), "/") == 2
 }
 
 // withRawQuery hängt die Abfrage der Anfrage an eine Adresse, damit eine
