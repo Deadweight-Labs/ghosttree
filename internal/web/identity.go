@@ -331,7 +331,7 @@ func identityFuncs(l lang) template.FuncMap {
 		"copyAs":       func(text, label string) copyBtn { return copyBtn{Text: text, Label: label} },
 		"copyHere":     func() copyBtn { return copyBtn{} },
 		"copyPage":     func() copyBtn { return copyBtn{Page: true, Label: l.msg("sessions.copy_link")} },
-		"copyPageIcon": func(tip string) copyBtn { return copyBtn{Page: true, Tip: tip} },
+		"copyLinkIcon": func(href, tip string) copyBtn { return copyBtn{Page: true, Href: href, Tip: tip, Icon: "link"} },
 		"copyFromIcon": func(selector string) copyBtn { return copyBtn{From: selector, Tip: l.msg("cards.copy")} },
 		"copySHA":      func(sha string) copyBtn { return copyBtn{Text: sha, Tip: l.msg("commits.copy")} },
 		"copyPath":     func(path string) copyBtn { return copyBtn{Text: path, Label: l.msg("cards.copy_path")} },

@@ -22,7 +22,8 @@
   & .dctoc[hidden] { display: none; }
   & .dctoc-h { margin-bottom: 8px; font-size: 12px; font-weight: 600; color: var(--fg-muted); }
   & .dctoc-t { display: none; }
-  & .dcquote { position: fixed; z-index: 50; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); }
+  & .dcquote { position: fixed; z-index: 50; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); -webkit-user-select: none; user-select: none; }
+  & .dcquote.up { top: calc(16px + env(safe-area-inset-top)); bottom: auto; }
   & .dcquote[hidden] { display: none; }
   & .dcquote .gbtn { height: 40px; padding: 0 16px; font-size: 14px; background: var(--canvas-default); box-shadow: 0 8px 24px rgb(0 0 0 / .24); }
   & .dctoc ol { margin: 0; padding: 0; list-style: none; }

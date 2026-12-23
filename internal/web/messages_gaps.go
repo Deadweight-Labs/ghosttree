@@ -98,7 +98,7 @@ var messagesGapsDE = map[string]string{
 	"tasks.state_note":       "Warum es verworfen wurde",
 	"tasks.note_placeholder": "Hinweis für den Agenten",
 	"tasks.mark_done":        "Aufgabe als erledigt melden",
-	"tasks.sign_in":          "Anmelden und als erledigt melden",
+	"tasks.sign_in":          "Anmelden, um sie als erledigt zu melden",
 	"tasks.note_send":        "Notiz senden",
 	"inbox.elsewhere":        "%d weitere Einträge warten in anderen Repos.",
 	"inbox.elsewhere_one":    "Ein weiterer Eintrag wartet in einem anderen Repo.",

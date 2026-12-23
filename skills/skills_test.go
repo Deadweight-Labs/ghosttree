@@ -331,7 +331,8 @@ func TestGhostIdeaIsAConversationThatLeavesSomethingBehind(t *testing.T) {
 	section = strings.Join(strings.Fields(section), " ")
 	for _, must := range []string{
 		"at most three sentences", "dismissed", "One question at a time", "Have an opinion", "Disagree",
-		"No forms", "word for word", "part=raw", "part=summary", "At most three open decisions", "action=decision_open", "`variants`", "the link to the idea",
+		"No forms", "word for word", "part=raw", "part=summary",
+		"matches words, not meaning", "no `query`", "A dismissed idea takes no text", "action=reopen", "in brackets", "Two to four sentences", "At most three open decisions", "action=decision_open", "`variants`", "the link to the idea",
 	} {
 		if !strings.Contains(section, must) {
 			t.Errorf("the idea command lost %q", must)

@@ -61,12 +61,16 @@ Think an idea through with the human (`idee` is the same command). The
 conversation is the point; ghosttree is the memory before and after it.
 
 **Before you say anything, look up what is known.** With a number: `idea` with
-`action=get` and `action=decision_list` (`idea=<n>`). Always: `idea` with
-`action=search` and `state=all`, so dismissed ideas show too, and
-`context_search` for decisions on the topic (`type:decision` and two or three
-words). Then open with at most three sentences on what matters now: what is
+`action=get` and `action=decision_list` (`idea=<n>`). Always the ideas (`idea`
+with `action=search` and `state=all`, so dismissed ones show too) and the
+decisions (`context_search` with `type:decision`). The search matches words, not
+meaning. Read the whole list of ideas once (no `query`), and search decisions
+with two or three different words. Then open with at most three sentences on what matters now: what is
 already decided, what was dismissed and why, what is related, each with its
 key. Nothing found: say so in half a sentence. No list of hits.
+
+A dismissed idea takes no text. Ask whether the reason still holds; if they want
+it back, `action=reopen` before you store anything. If not, a new idea names it.
 
 **Then talk.**
 
@@ -75,7 +79,8 @@ key. Nothing found: say so in half a sentence. No list of hits.
 - Have an opinion and give it first, with the reason. Disagree when an argument
   does not hold or contradicts an earlier decision, and name that decision.
 - Pick up what the human said, in their words. Do not sum it up back to them,
-  do not praise it, and keep a reply about as short as theirs.
+  do not praise it.
+- Two to four sentences: what you think and why, then at most one question.
 - No forms, no headings, no numbered questions, no names of phases or states.
   Do not announce what you are going to store.
 - Look up in the code or the web what can be looked up instead of asking.
@@ -84,10 +89,11 @@ key. Nothing found: say so in half a sentence. No list of hits.
 without another round of questions:
 
 1. The original words: what the human said about the idea, word for word, in
-   order, without your part and without secrets. A new topic: `idea` with
-   `action=record`, `title`, `body`, `raw`, `raw_source` and `summary`. If a
-   similar open idea turns up, use that one. An existing idea: `action=text`
-   with `part=raw`, then with `part=summary`; earlier versions stay.
+   order, without your part and without secrets. Where an answer makes no sense
+   without your question, put it before it in brackets, in one line. A new
+   topic: `idea` with `action=record`, `title`, `body`, `raw`, `raw_source` and
+   `summary`. If a similar open idea turns up, use that one. An existing idea:
+   `action=text` with `part=raw`, then with `part=summary`; earlier versions stay.
 2. The summary: two to four sentences on where the idea stands now, including
    what was ruled out and why.
 3. At most three open decisions, only what really is undecided: `idea` with

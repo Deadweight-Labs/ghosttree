@@ -10,7 +10,7 @@
 
 {{define "doc"}}{{template "head" .}}{{template "nav" .}}<main class="g2 dc"><div class="wrap">
 {{with .DocV}}
-<div class="dhead"><div class="dtitle"><h1>{{.Title}}</h1><div class="gacts"><span data-doc-chat="{{.Link}}">{{template "uicopy" (copyAs .Chat (t "docs.copy_chat"))}}</span>{{template "uicopy" (copyPageIcon (t "docs.copy_link"))}}<a class="gbtn sm" href="{{.RawHref}}">{{mi "code"}}{{t "docs.raw"}}</a></div></div>
+<div class="dhead"><div class="dtitle"><h1>{{.Title}}</h1><div class="gacts"><span data-doc-chat="{{.Link}}">{{template "uicopy" (copyAs .Chat (t "docs.copy_chat"))}}</span>{{template "uicopy" (copyLinkIcon .Link (t "docs.copy_link"))}}<a class="gbtn sm" href="{{.RawHref}}">{{mi "code"}}{{t "docs.raw"}}</a></div></div>
 <div class="dmeta"><span class="lb out">{{.Kind}}</span>{{if .Archived}}<span class="lb warn">{{t "docs.archived"}}</span>{{end}}<span>{{actor .Actor .Person}} {{ago .At}}</span><span class="chip sha" title="{{t "docs.rev_of" .Rev .Head}}">{{t "docs.rev" .Rev}}</span>{{if .Old}}<a href="{{.Href}}">{{t "docs.to_head"}}</a>{{end}}<code class="mono muted dcslug" id="doc-link">{{.Link}}</code></div></div>
 <div class="dmain">
 {{with .Diff}}<div class="box dcdiff"><div class="box-h"><span class="t">{{t "docs.diff_h" .From .To}}</span><span class="add">{{t "docs.plus" .Added}}</span><span class="del">{{t "docs.minus" .Removed}}</span><span class="sp"></span><a class="gbtn sm" href="{{$.DocV.Href}}">{{mi "file"}}{{t "docs.show_text"}}</a></div>

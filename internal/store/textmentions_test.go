@@ -112,4 +112,11 @@ func TestAgentsNamedInATextAreReported(t *testing.T) {
 	if got := robin.AgentTextMentions(roleProject, "@lena und @agents"); len(got) != 0 {
 		t.Fatalf("no agent is named: %v", got)
 	}
+	// Who is an agent stands in the member list of the room: a guest does not see
+	// it, and neither does somebody without a role.
+	for _, name := range []string{"gus", "nora"} {
+		if got := w.pa[name].AgentTextMentions(roleProject, "@codex:box:own"); len(got) != 0 {
+			t.Errorf("%s learns which names are agents: %v", name, got)
+		}
+	}
 }

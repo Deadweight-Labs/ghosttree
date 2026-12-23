@@ -590,9 +590,11 @@
   // Copy: the one button of the interface (template "uicopy"). The text comes from
   // data-copy-text, from the element data-copy-from names, from the command block
   // around the button (data-copy-here) or is the address of the page
-  // (data-copy-page). The tick shows only after the browser took the text. Over
+  // (data-copy-page, or the one it names). The tick shows only after the browser took the text. Over
   // plain HTTP the clipboard API is missing: then a hidden field and execCommand
   // do it, and when that fails too the text is selected, so Ctrl+C is one key away.
+  // Both outcomes are said: "Copied" to a screen reader (the button shows it), a
+  // failure to everyone, with the event copyfail for the script of the page.
   const copyText = async (text) => {
     try {
       if (navigator.clipboard && window.isSecureContext) {
@@ -601,6 +603,9 @@
       }
     } catch (_) { /* fall through to the older way */ }
     const keep = document.activeElement;
+    // Selecting the field takes the marking of the page away; it is put back.
+    const selection = window.getSelection(), ranges = [];
+    for (let i = 0; selection && i < selection.rangeCount; i++) ranges.push(selection.getRangeAt(i).cloneRange());
     const field = document.createElement("textarea");
     field.value = text;
     field.setAttribute("readonly", "");
@@ -612,9 +617,36 @@
     field.select();
     let ok = false;
     try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
-    field.parentNode.removeChild(field);
+    field.remove();
     if (keep && keep.focus) keep.focus();
+    if (ranges.length) {
+      selection.removeAllRanges();
+      for (const range of ranges) selection.addRange(range);
+    }
     return ok;
+  };
+  // The place a screen reader listens to has to be there before the words are.
+  const said = document.createElement("div");
+  said.className = "copysaid";
+  said.setAttribute("role", "status");
+  document.body.appendChild(said);
+  let saidTimer = 0;
+  const say = (text) => {
+    clearTimeout(saidTimer);
+    said.textContent = text || "";
+    saidTimer = setTimeout(() => { said.textContent = ""; }, 5000);
+  };
+  const copyFailed = (on) => {
+    const old = $(".flash.copyfail");
+    if (old) old.remove();
+    if (!on) return;
+    const text = document.body.dataset.copyFailed || "";
+    const note = document.createElement("div"), line = document.createElement("div");
+    note.className = "flash fly note copyfail";
+    line.textContent = text;
+    note.appendChild(line);
+    document.body.appendChild(note);
+    say(text);
   };
   const copySource = (b) => {
     if (b.hasAttribute("data-copy-page")) return null;
@@ -627,7 +659,7 @@
     if (!b) return;
     const source = copySource(b);
     let text = "";
-    if (b.hasAttribute("data-copy-page")) text = location.origin + location.pathname;
+    if (b.hasAttribute("data-copy-page")) text = b.dataset.copyPage ? new URL(b.dataset.copyPage, location.href).href : location.origin + location.pathname;
     else if (b.dataset.copyText) text = b.dataset.copyText;
     else if (source) text = (source.innerText || source.textContent).trim();
     if (!text) return;
@@ -635,7 +667,14 @@
       b.classList.add("done");
       clearTimeout(b.copyTimer);
       b.copyTimer = setTimeout(() => b.classList.remove("done"), 1600);
-    } else if (source) {
+      copyFailed(false);
+      say(document.body.dataset.copied);
+      return;
+    }
+    b.classList.remove("done");
+    copyFailed(true);
+    b.dispatchEvent(new Event("copyfail", { bubbles: true }));
+    if (source) {
       const range = document.createRange();
       range.selectNodeContents(source);
       const selection = window.getSelection();

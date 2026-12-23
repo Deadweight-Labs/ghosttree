@@ -194,7 +194,9 @@ func (s *Store) resolveTextMentions(project string, authorAccount int64, author,
 
 // AgentTextMentions are the typed @names of a text that mean an agent. A text
 // outside the rooms wakes no agent (the person behind it is told instead), so
-// the page says that no running agent was reached.
+// the page says that no running agent was reached. Which names are agents is what
+// the member list of the room says, so only who may read that list (member and
+// up, as in UnreachedMentions) gets an answer.
 func (a *ProjectAccess) AgentTextMentions(project, body string) []string {
 	tokens := textMentionTokens(body)
 	if len(tokens) == 0 {
@@ -211,6 +213,9 @@ func (a *ProjectAccess) AgentTextMentions(project, body string) []string {
 	defer tx.Rollback()
 	actor := principalOfID(a.account)
 	access := reader.CoordinationFor(Principal{ID: actor, Label: a.principal.Label}, "")
+	if access.projectRoomGate(RoomProject, RoomKeyForProject(project), ResAgents, tx) != nil {
+		return nil
+	}
 	candidates, err := access.mentionCandidatesTx(tx, actor, RoomKeyForProject(project))
 	if err != nil {
 		return nil

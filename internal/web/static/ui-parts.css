@@ -436,13 +436,18 @@ body.gt .flash.fly.note { border-color: var(--attention-muted); }
 body.gt .flash.fly.note > .i { color: var(--attention-fg); }
 body.gt .flash.fly > div, body.gt .ibtoast .tt { min-width: 0; overflow-wrap: anywhere; }
 body.gt .ibtoast a { flex: none; font-weight: 600; }
-body.gt .flash.fly:hover, body.gt .flash.fly:focus-within, body.gt .ibtoast:hover, body.gt .ibtoast:focus-within { animation-play-state: paused; }
+/* A pointer on it keeps it from leaving, never from coming: after a tap it already lies there. */
+body.gt .flash.fly:hover, body.gt .flash.fly:focus-within, body.gt .ibtoast:hover, body.gt .ibtoast:focus-within { animation-play-state: running, paused; }
 @keyframes gt-toast-in { from { opacity: 0; transform: translateY(8px); } }
 @keyframes gt-toast-out { to { opacity: 0; visibility: hidden; } }
-@media (prefers-reduced-motion: reduce) { body.gt .flash.fly, body.gt .ibtoast { animation: gt-toast-out .01s linear 10s forwards; } }
+@media (prefers-reduced-motion: reduce) { body.gt .flash.fly, body.gt .ibtoast { animation: gt-toast-out .01s linear 10s forwards; }
+  body.gt .flash.fly:hover, body.gt .flash.fly:focus-within, body.gt .ibtoast:hover, body.gt .ibtoast:focus-within { animation-play-state: paused; } }
 @media (max-width: 767px) {
   body.gt .flash.fly, body.gt .ibtoast { left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); width: auto; max-width: none; }
 }
+
+/* What the copy button did, for a screen reader (ui-parts.js). */
+.copysaid { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---- Popover anchored to its button: a caret points at the middle of the button (ui-parts.js sets --caret-x and
    data-side when it places the box), and the row the question belongs to stays marked while it is open, so the
