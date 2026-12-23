@@ -161,6 +161,10 @@ func painWhere(f pain.Filter) ([]string, []any) {
 		where = append(where, `p.state=?`)
 		args = append(args, f.State)
 	}
+	if d, dArgs := f.Dates.Where("p.created_at", "p.updated_at"); d != "" {
+		where = append(where, d)
+		args = append(args, dArgs...)
+	}
 	if f.RequestID != 0 {
 		where = append(where, `EXISTS(SELECT 1 FROM entity_links l WHERE l.src_kind='pain' AND l.src_id=p.id AND l.dst_kind='request' AND l.dst_id=?)`)
 		args = append(args, f.RequestID)

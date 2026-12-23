@@ -370,3 +370,17 @@ func TestUnknownQualifierErrorNamesTheKey(t *testing.T) {
 		}
 	}
 }
+
+// Ein Titel wird so gesucht, wie er dasteht: "dev:" vor einem Leerzeichen ist Text.
+// Ein bekannter Schlüssel ohne Wert und ein unbekannter mit Wert bleiben Fehler.
+func TestColonAtTheEndOfAWordIsText(t *testing.T) {
+	q, err := Parse("Chronik? dev: Vorschläge is:open", testNow)
+	if err != nil || q.Text != "Chronik? dev: Vorschläge" || len(q.Terms) != 1 {
+		t.Fatalf("query = %+v, err %v", q, err)
+	}
+	for _, line := range []string{"flavor:sweet", "label: x", "-dev: x"} {
+		if _, err := Parse(line, testNow); err == nil {
+			t.Errorf("Parse(%q) accepted a bad line", line)
+		}
+	}
+}

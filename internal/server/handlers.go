@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Deadweight-Labs/ghosttree/internal/actor"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/activation"
+	"github.com/Deadweight-Labs/ghosttree/internal/actor"
 	"github.com/Deadweight-Labs/ghosttree/internal/deliverylog"
 	"github.com/Deadweight-Labs/ghosttree/internal/explain"
 	"github.com/Deadweight-Labs/ghosttree/internal/feature"
@@ -840,7 +840,7 @@ func (a *api) search(w http.ResponseWriter, r *http.Request) {
 	// laufen nur mit kind=sessions.
 	if kind == "sessions" && !anchor.Active() && !origin.Active() {
 		st, done := gaps.budget("sessions")
-		hits, err := a.searchSessions(st, pa, q, filter, r.URL.Query().Get("exclude_session"), limit, fetch, store.SearchAuto)
+		hits, err := a.searchSessions(st, pa, q, filter, r.URL.Query().Get("exclude_session"), limit, fetch, store.SearchAuto, nil)
 		err = done(err)
 		if err != nil {
 			if !gaps.add("sessions", err) {
@@ -892,7 +892,7 @@ func (a *api) search(w http.ResponseWriter, r *http.Request) {
 //
 // st is the store to read through: a.st, or a view of it that ends with the
 // time budget of the area (searchGaps.budget).
-func (a *api) searchSessions(st *store.Store, pa *store.ProjectAccess, q string, filter scope.Axes, excludeSession string, limit, fetch int, mode store.SearchMode) ([]store.SessionHit, error) {
+func (a *api) searchSessions(st *store.Store, pa *store.ProjectAccess, q string, filter scope.Axes, excludeSession string, limit, fetch int, mode store.SearchMode, dates query.Dates) ([]store.SessionHit, error) {
 	dbFilter, viewFilter, fetchSessions := a.sessionFilters(filter, fetch)
 	// Mit Durchsetzung steht die lesbare Menge vor dem Rang fest: ein
 	// verborgener Treffer darf weder einen sichtbaren verdrängen noch
@@ -913,7 +913,7 @@ func (a *api) searchSessions(st *store.Store, pa *store.ProjectAccess, q string,
 		}
 	}
 	hits, err := st.SearchSessionsWith(q, store.SessionSearch{
-		Filter: dbFilter, ExcludeSession: excludeSession, Limit: fetchSessions, Keep: readable, Prefilter: pre, Mode: mode,
+		Filter: dbFilter, ExcludeSession: excludeSession, Limit: fetchSessions, Keep: readable, Prefilter: pre, Mode: mode, Dates: dates,
 	})
 	if err != nil {
 		return nil, err
@@ -1629,7 +1629,7 @@ func (a *api) searchGhosts(w http.ResponseWriter, r *http.Request) {
 	// appear nor move a visible one.
 	entries, err := a.st.SearchGhostFilesWith(parsed.Text, store.GhostSearch{
 		Project: project, Limit: fetch, Keep: readable, Prefilter: pa.GhostPrefilter(),
-		Anchor: anchor, Origin: origin,
+		Anchor: anchor, Origin: origin, Dates: parsed.Dates(),
 	})
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)

@@ -561,7 +561,6 @@ var writerMethodClasses = map[string]string{
 	"AuthenticatePrincipal":          "read",
 	"AuthenticateScopedPrincipal":    "read",
 	"CreateGardenSessionToken":       "write",
-	"ProjectRolesByName":             "read",
 	"BackfillObservedAt":             "write",
 	"Backup":                         "administrative",
 	"BeginMigration":                 "write",

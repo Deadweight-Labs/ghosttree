@@ -6,6 +6,7 @@ import (
 
 	"github.com/Deadweight-Labs/ghosttree/internal/gitanchor"
 	"github.com/Deadweight-Labs/ghosttree/internal/originctx"
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 )
 
 // GhostFile ist die Beschreibung eines Pfades. Die Identität ist
@@ -174,7 +175,7 @@ func (s *Store) SearchGhostFiles(q, project string, limit int) ([]GhostFile, err
 }
 
 // ftsGhostFiles is the full-text ranking as it has always been answered.
-func (s *Store) ftsGhostFiles(q, project string, limit int, anchor AnchorFilter, origin originctx.Filter) ([]GhostFile, error) {
+func (s *Store) ftsGhostFiles(q, project string, limit int, anchor AnchorFilter, origin originctx.Filter, dates query.Dates) ([]GhostFile, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -186,6 +187,10 @@ func (s *Store) ftsGhostFiles(q, project string, limit int, anchor AnchorFilter,
 	if of, ofArgs := originWhere(origin, "g.origin_id", "g.described_at"); of != "" {
 		where += " AND " + of
 		args = append(args, ofArgs...)
+	}
+	if d, dArgs := dates.Where("g.described_at", "g.updated_at"); d != "" {
+		where += " AND " + d
+		args = append(args, dArgs...)
 	}
 	return andThenOr(q, limit, limit, func(g GhostFile) int64 { return g.ID }, func(expr string) ([]GhostFile, error) {
 		rows, err := s.db.Query(`SELECT `+prefix(ghostCols, "g.")+`
