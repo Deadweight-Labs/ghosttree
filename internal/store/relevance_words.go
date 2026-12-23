@@ -32,6 +32,7 @@ var everydayWords = wordSet(
 	"seine", "seinen", "seinem", "seiner", "unser", "unsere", "unseren", "unserem", "unserer",
 	"einem", "eines", "kein", "keine", "keinen", "keinem", "keiner", "dies", "diese", "dieser", "dieses",
 	"diesen", "diesem", "jene", "jener", "jedes", "jeder", "jede", "jeden", "selbst", "selber",
+	"meines", "deines", "seines", "ihres", "unseres", "eures", "selbe", "selben", "selber", "selbes",
 	// German: conjunctions and prepositions.
 	"denn", "sondern", "weil", "obwohl", "damit", "sodass", "falls", "bevor", "nachdem", "während",
 	"seit", "sobald", "solange", "ohne", "gegen", "unter", "zwischen", "durch", "wegen", "trotz", "statt",
@@ -61,7 +62,12 @@ var everydayWords = wordSet(
 	"holt", "geholt", "setz", "setzen", "setzt", "gesetzt", "stell", "stellen", "stellt", "gestellt",
 	"schreib", "schreiben", "schreibt", "geschrieben", "lies", "lesen", "liest", "gelesen",
 	"leg", "legen", "legt", "gelegt", "mache", "machst", "machte", "tust", "gehst", "gehe",
-	"funktioniert", "klappt", "passt", "fehlt", "läuft", "gibts",
+	"funktioniert", "klappt", "passt", "fehlt", "läuft", "gibts", "gehts",
+	"halte", "hältst", "hält", "halten", "hielt", "gehalten", "verbietet", "verbieten", "verboten",
+	// German: common nouns and adjectives that brought hints and never a subject.
+	"interesse", "interessen", "zusammenarbeit", "sekundär", "restliche", "restlichen", "restlicher", "restliches",
+	// English: the small numbers.
+	"two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
 	// English: auxiliaries and modals.
 	"was", "been", "being", "did", "done", "doing", "had", "having", "shall", "could", "might", "may",
 	"isn", "aren", "wasn", "weren", "don", "doesn", "didn", "won", "wouldn", "couldn", "shouldn",

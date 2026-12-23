@@ -92,6 +92,23 @@ func TestTiedBroadKnowledgeFollowsOriginAndEverywhere(t *testing.T) {
 	}
 }
 
+// REQ-929: rows of source "used" from before are left in the table and tie
+// nothing.
+func TestTiedBroadKnowledgeIgnoresUse(t *testing.T) {
+	s := affinityStore(t)
+	affSession(t, s, "s-other", affOther)
+	id := affEntry(t, s, "arose elsewhere", "s-other")
+	if _, err := s.db.Exec(`INSERT INTO knowledge_project_affinity(knowledge_id, project, source) VALUES(?,?,'used')`, id, affHere); err != nil {
+		t.Fatal(err)
+	}
+	if tied(t, s, affHere)[id] {
+		t.Error("an entry that was only picked up here is tied to the project")
+	}
+	if !tied(t, s, affOther)[id] {
+		t.Error("the origin no longer ties")
+	}
+}
+
 // A project entry is delivered in its project anyway and has no business being
 // everywhere.
 func TestEverywhereOnlyForBroadEntries(t *testing.T) {

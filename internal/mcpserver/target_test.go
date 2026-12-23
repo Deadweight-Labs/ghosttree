@@ -184,6 +184,10 @@ func TestRememberForAMachineNoAgentEverRanOn(t *testing.T) {
 	if k.Scope.Machine != "media-vm" || k.Scope.Project != "" {
 		t.Fatalf("scope = %+v", k.Scope)
 	}
+	// Outside a project the briefing carries what applies everywhere (REQ-929).
+	if err := st.SetKnowledgeEverywhere(k.ID, true); err != nil {
+		t.Fatal(err)
+	}
 	md, err := c.Bootstrap(scope.Axes{Machine: "media-vm"}, activation.Context{}, 0, "")
 	if err != nil || !strings.Contains(md, "media-vm hevc") {
 		t.Errorf("a session on media-vm does not receive it: %v\n%s", err, md)

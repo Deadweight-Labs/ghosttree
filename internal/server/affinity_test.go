@@ -96,12 +96,35 @@ func TestWithheldBroadEntryStaysReachable(t *testing.T) {
 	}
 }
 
-// Without a project there is nothing a tie could refer to: nothing is left out.
-func TestBootstrapWithoutProjectKeepsBroadKnowledge(t *testing.T) {
+// REQ-929: outside any project no entry can be tied to one. The briefing carries
+// what a person marked as applying everywhere, counts the rest, and a word of
+// the prompt still brings it.
+func TestBootstrapWithoutProjectCarriesOnlyWhatAppliesEverywhere(t *testing.T) {
 	f := newAffinityFixture(t)
+	if _, err := f.st.InsertKnowledge(store.Knowledge{Type: "instruction", Title: "machine rule", Body: "binds here", Scope: scope.Axes{Machine: "mia-box"}, Person: "mia"}); err != nil {
+		t.Fatal(err)
+	}
 	out := f.expect(t, "mia", 200, "GET", "/api/context/bootstrap?machine=mia-box", nil)
-	if !strings.Contains(out, "zorblaxen arose elsewhere") {
-		t.Errorf("a briefing outside any project lost a machine entry:\n%s", out)
+	for _, want := range []string{"holds everywhere", "machine rule", "that applies everywhere", "3 machine or global entries not marked as applying everywhere"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("briefing lacks %q:\n%s", want, out)
+		}
+	}
+	for _, no := range []string{"zorblaxen", "arose in this project", "this project"} {
+		if strings.Contains(out, no) {
+			t.Errorf("briefing outside any project has %q:\n%s", no, out)
+		}
+	}
+	if out := f.expect(t, "mia", 200, "GET", "/api/context/relevant?machine=mia-box&q=zorblaxen", nil); !strings.Contains(out, "zorblaxen arose elsewhere") {
+		t.Errorf("a word of the prompt did not deliver the entry:\n%s", out)
+	}
+}
+
+// With every entry withheld the briefing still says that they exist.
+func TestBriefingOfNothingButWithheldEntriesNamesThem(t *testing.T) {
+	out, shown, _ := renderBootstrapWith(nil, 4000, false, 2, false, nil)
+	if len(shown) != 0 || !strings.Contains(out, "2 machine or global entries") {
+		t.Errorf("shown %v:\n%s", shown, out)
 	}
 }
 

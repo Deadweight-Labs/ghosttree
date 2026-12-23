@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/client"
 	"github.com/Deadweight-Labs/ghosttree/internal/collector"
 	"github.com/Deadweight-Labs/ghosttree/internal/config"
 	"github.com/Deadweight-Labs/ghosttree/internal/feature"
@@ -257,9 +258,9 @@ func TestGitChangedPaths(t *testing.T) {
 	}
 }
 
-// Der Hook legt die Features des Pfades neben die Beschreibung der Datei: kurz,
-// einmal je Session und Fassung, und schweigt, wo es nichts gibt.
-func TestHookDeliversTheFeaturesOfAPath(t *testing.T) {
+// REQ-929: ein Werkzeugaufruf bringt keine Feature-Texte mehr mit. Wer sie will,
+// fragt mit context_get und Pfad oder über die Suche.
+func TestHookDeliversNoFeaturesOfAPath(t *testing.T) {
 	moveCLIFixture(t)
 	if code, out := painTaskRun(t, "feature", "add", "Ghost-Beschreibungen", "--summary", "Beschreibung je Datei.", "--area", "internal/ghost", "--project", cliHere); code != 0 {
 		t.Fatalf("add: %d %s", code, out)
@@ -268,27 +269,12 @@ func TestHookDeliversTheFeaturesOfAPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gc := collector.GitContext{Project: cliHere}
-	first := featureContextForPath(cfg, gc, "claude:s1", "internal/ghost/build.go")
-	if !strings.Contains(first, "## Features in this area") || !strings.Contains(first, "FEAT-1 Ghost-Beschreibungen (version 1): Beschreibung je Datei.") {
-		t.Fatalf("first delivery:\n%s", first)
+	gc := collector.GitContext{Project: cliHere, Root: t.TempDir()}
+	if got := ghostContextFor(cfg, gc, "s1", "Read", []string{"internal/ghost/build.go"}); strings.Contains(got, "Ghost-Beschreibungen") || strings.Contains(got, "FEAT-") {
+		t.Errorf("a feature came unasked:\n%s", got)
 	}
-	if again := featureContextForPath(cfg, gc, "claude:s1", "internal/ghost/moves.go"); again != "" {
-		t.Errorf("the same session got it twice:\n%s", again)
-	}
-	if other := featureContextForPath(cfg, gc, "claude:s2", "internal/ghost/moves.go"); other == "" {
-		t.Error("another session got nothing")
-	}
-	if none := featureContextForPath(cfg, gc, "claude:s3", "internal/web/a.go"); none != "" {
-		t.Errorf("another area:\n%s", none)
-	}
-	if none := featureContextForPath(cfg, collector.GitContext{}, "claude:s4", "internal/ghost/build.go"); none != "" {
-		t.Errorf("without a project:\n%s", none)
-	}
-	// Ein Server, der nicht antwortet, kostet nur die Auskunft.
-	down := cfg
-	down.ServerURL = "http://127.0.0.1:1"
-	if got := featureContextForPath(down, gc, "claude:s5", "internal/ghost/build.go"); got != "" {
-		t.Errorf("a dead server: %q", got)
+	fc, err := client.New(cfg).FeatureContext(cliHere, []string{"internal/ghost/build.go"}, "", 0)
+	if err != nil || !strings.Contains(fc.Text, "FEAT-1 Ghost-Beschreibungen") {
+		t.Errorf("asked for by path it is gone: %v %q", err, fc.Text)
 	}
 }

@@ -18,9 +18,14 @@ import (
 //
 //	origin   seine schreibende Session in P lief (die Kennung am Eintrag oder am
 //	         Entstehungskontext, origin_contexts.session_ref),
-//	evidence eine seiner Beleg-Sessions in P lief (knowledge_evidence), oder
-//	used     er in P zugestellt und aufgegriffen wurde (P3 des Konzepts; die
-//	         Quelle steht im Schema, geschrieben wird sie noch nicht).
+//	evidence eine seiner Beleg-Sessions in P lief (knowledge_evidence).
+//
+// Die dritte Quelle des Schemas, "used" (in P zugestellt und aufgegriffen), zählt
+// nicht mehr und wird nicht mehr geschrieben: zwei gemeinsame Titelwörter treffen
+// auch in Sitzungen, die den Eintrag nie bekamen, und jeder Zufall machte ihn für
+// immer zum Wissen von P (REQ-929). Vorhandene Zeilen bleiben ungelesen stehen:
+// sie zu löschen brächte nichts und nähme einem Rückweg auf die alte Fassung den
+// Bestand.
 //
 // Dazu gibt es knowledge.everywhere für "gilt überall": die Handvoll Fakten, die
 // in jedem Projekt stimmen (Nightwatch, die Rechercheregeln). Das Kennzeichen
@@ -240,7 +245,7 @@ func (s *Store) TiedBroadKnowledge(project string) (map[int64]bool, error) {
 		return s.reader.TiedBroadKnowledge(project)
 	}
 	rows, err := s.db.Query(`SELECT id FROM knowledge WHERE project = '' AND (everywhere = 1
-		OR id IN (SELECT knowledge_id FROM knowledge_project_affinity WHERE project = ?))`, project)
+		OR id IN (SELECT knowledge_id FROM knowledge_project_affinity WHERE project = ? AND source IN ('origin','evidence')))`, project)
 	if err != nil {
 		return nil, err
 	}
