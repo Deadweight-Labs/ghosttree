@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/links"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -153,7 +154,7 @@ func (a *app) machineInOrg(w http.ResponseWriter, r *http.Request) bool {
 	}
 	machine := r.PathValue("c")
 	if machine == "" {
-		remote, _, _ := parseRepoPath([]string{r.PathValue("a"), "machines"})
+		remote, _, _ := links.ParseProjectPath([]string{r.PathValue("a"), "machines"})
 		opts, _ := a.projectOptions(r, a.access(r))
 		for _, o := range opts {
 			if o.Remote == remote {

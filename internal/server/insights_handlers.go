@@ -3,12 +3,11 @@ package server
 import (
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/Deadweight-Labs/ghosttree/internal/scope"
+	"github.com/Deadweight-Labs/ghosttree/internal/links"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -114,14 +113,7 @@ func (a *api) projectInsights(w http.ResponseWriter, r *http.Request) {
 func (a *api) insightLink(remote string) func(kind, query string) string {
 	base := a.repoHref
 	if base == nil {
-		base = func(remote string) string {
-			rest := strings.TrimPrefix(scope.NormalizeRemote(remote), "github.com/")
-			parts := strings.Split(rest, "/")
-			for i, s := range parts {
-				parts[i] = url.PathEscape(s)
-			}
-			return "/ui/" + strings.Join(parts, "/")
-		}
+		base = func(remote string) string { return "/ui/" + links.ProjectPath(remote) }
 	}
 	return store.InsightLinker(base(remote), remote)
 }

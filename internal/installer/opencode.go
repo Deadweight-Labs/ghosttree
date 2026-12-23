@@ -39,6 +39,26 @@ func installOpencodeSelected(home string, selected ComponentSet) ([]Change, erro
 	return changes, nil
 }
 
+// OpencodeUntouched says that nobody has set ghosttree up in opencode: its settings can be
+// read and name no ghosttree server, and its own AGENTS.md has no section of ghosttree. A
+// broken file, an outdated entry or an entry that went missing is not untouched.
+func OpencodeUntouched(home string) bool {
+	cfg, err := readJSONFile(filepath.Join(home, ".config", "opencode", "opencode.json"))
+	if err != nil {
+		return false
+	}
+	servers, ok := cfg["mcp"].(map[string]any)
+	if _, set := cfg["mcp"]; set && !ok {
+		return false
+	}
+	if _, ok := servers["ghosttree"]; ok {
+		return false
+	}
+	// Not RulePath: that may be the CLAUDE.md opencode falls back to, whose section is
+	// there because of Claude Code.
+	return !HasMarker(filepath.Join(home, ".config", "opencode", "AGENTS.md"))
+}
+
 // registerOpencodeMCP trägt den Server unter dem Schlüssel `mcp` ein, in der
 // Form McpLocalConfig aus opencode.ai/config.json. Fremde Einträge und fremde
 // Einstellungen der Datei bleiben stehen — dort steht auch anderer Leute

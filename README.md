@@ -189,7 +189,7 @@ server alike. It finds the newest release, checks its signature and checksum, an
 asks what you want:
 
 ```bash
-curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sh
+curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sh
 ```
 
 1. **Connect this machine to a server.** It installs `ctx` and joins the server
@@ -207,15 +207,15 @@ with options instead, so a run needs no terminal:
 
 ```bash
 # a server with systemd, behind your proxy, signed in as alex
-curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sudo sh -s -- \
+curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sudo sh -s -- \
   --server --yes --domain ghosttree.example.com --admin alex
 
 # the same with Docker and the server's own certificate
-curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sh -s -- \
+curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sh -s -- \
   --docker --yes --domain ghosttree.example.com --tls builtin --admin alex
 
 # a machine that joins a server
-curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sh -s -- \
+curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sh -s -- \
   --connect https://ghosttree.example.com --pair XXXX-XXXX
 ```
 

@@ -1060,5 +1060,9 @@ func (g *GitHubApp) doHeader(req *http.Request, v any) (http.Header, error) {
 		}
 		return nil, &statusError{code: resp.StatusCode}
 	}
+	if v == nil {
+		// The caller only wants to know that it worked (a PATCH answers with the object).
+		return resp.Header, nil
+	}
 	return resp.Header, json.Unmarshal(body, v)
 }

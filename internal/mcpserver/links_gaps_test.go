@@ -33,9 +33,9 @@ func TestRoomMessageSessionAndPresetAnswersCarryLinkAndCard(t *testing.T) {
 	mustHave(t, "context_sessions session_id", got, "Karten bauen", "Session "+listed[0].PublicID, "link: "+base+"/sessions/"+listed[0].PublicID)
 
 	got = wireText(t, s, "search_preset", map[string]any{"action": "run", "name": "branch-offen", "branch": "feat/x"})
-	mustHave(t, "search_preset run", got, "Search preset:branch-offen", "link: "+root+"/presets/repo/branch-offen?branch=feat%2Fx&project=x%2Fy")
+	mustHave(t, "search_preset run", got, "Search preset:branch-offen", "link: "+root+"/search?branch=feat%2Fx&preset=branch-offen&project=github.com%2Fx%2Fy")
 	got = wireText(t, s, "search_preset", map[string]any{"action": "save", "name": "pr-bugs", "queries": []string{"type:bug pr:{pr}"}, "description": "Bugs an einem PR"})
-	mustHave(t, "search_preset save", got, "Search preset:pr-bugs", "link: "+root+"/presets/me/pr-bugs")
+	mustHave(t, "search_preset save", got, "Search preset:pr-bugs", "link: "+root+"/search?preset=pr-bugs&project=github.com%2Fx%2Fy")
 }
 
 func TestThreadProposalAnswerCarriesLinkAndCard(t *testing.T) {

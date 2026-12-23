@@ -12,14 +12,15 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/links"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 // The repository pages live at /ui/{org}/{repo}[/{tab}[/{id}]]: org and repo are
-// the owner and name of the project's normalized remote without "github.com/".
-// A project on another host puts the host first (/ui/gitlab.com/{org}/{repo}).
+// the owner and name of the project's normalized remote without "github.com/"; how
+// any other project is written stands in internal/links/address.go.
 // Every fixed route (/ui/requests, /ui/orgs, …) wins over these wildcards, so an
 // owner named like a fixed route is reached through the host form instead
 // (repoHref). Etappe A renders the existing pages with the project set; the
@@ -120,42 +121,24 @@ func reservedSegment(seg string) bool {
 	return reservedSegs[seg]
 }
 
-// repoHref is the address of a project's code page. The host is left out for
-// github.com unless the owner collides with a fixed route.
+// repoHref is the address of a project's code page (links.ProjectPath). An owner on
+// github.com that collides with a fixed route is reached through the host form.
 func repoHref(remote string) string {
 	remote = scope.NormalizeRemote(remote)
-	if scope.IsNamedProject(remote) {
-		// A project without a host ("acme/infra", made in the browser or by a
-		// remote without a host) has no github.com/acme/infra in front of it. It gets
-		// its own marker so that it never competes with a repository of the same
-		// owner and name on GitHub.
-		return "/ui/" + repoHostless + "/" + pathEscapeAll(remote)
-	}
-	rest, ok := strings.CutPrefix(remote, repoHost+"/")
-	if !ok || reservedSegment(strings.SplitN(rest, "/", 2)[0]) {
+	if rest, ok := strings.CutPrefix(remote, repoHost+"/"); ok && reservedSegment(strings.SplitN(rest, "/", 2)[0]) {
 		return "/ui/" + pathEscapeAll(remote)
 	}
-	return "/ui/" + pathEscapeAll(rest)
+	if p := links.ProjectPath(remote); p != "" {
+		return "/ui/" + p
+	}
+	return "/ui/" + pathEscapeAll(remote)
 }
 
-// repoAddressable says whether the repository pages answer for this project:
-// its address has to lead back to the same remote. A remote without a host
-// (nurrobin/infra) or with a different depth (ai//opt/assistant) does not.
+// repoAddressable says whether the repository pages answer for this project: its
+// address has to lead back to the same remote. A bare word does not.
 func repoAddressable(remote string) bool {
-	rest, ok := strings.CutPrefix(repoHref(remote), "/ui/")
-	if !ok {
-		return false
-	}
-	segs := strings.Split(rest, "/")
-	for i, s := range segs {
-		u, err := url.PathUnescape(s)
-		if err != nil || u == "" {
-			return false
-		}
-		segs[i] = u
-	}
-	back, tail, ok := parseRepoPath(segs)
-	return ok && len(tail) == 0 && back == scope.NormalizeRemote(remote)
+	remote = scope.NormalizeRemote(remote)
+	return remote != "" && links.ProjectOfPath(strings.TrimPrefix(repoHref(remote), "/ui/")) == remote
 }
 
 func pathEscapeAll(p string) string {
@@ -166,31 +149,12 @@ func pathEscapeAll(p string) string {
 	return strings.Join(parts, "/")
 }
 
-// parseRepoPath reads the segments after /ui/: the project's remote and what
-// follows it. ok is false when there are too few segments.
-func parseRepoPath(segs []string) (remote string, rest []string, ok bool) {
-	if len(segs) >= 3 && segs[0] == repoHostless {
-		return scope.NormalizeRemote(segs[1] + "/" + segs[2]), segs[3:], true
-	}
-	if len(segs) >= 3 && strings.Contains(segs[0], ".") {
-		return scope.NormalizeRemote(strings.Join(segs[:3], "/")), segs[3:], true
-	}
-	if len(segs) >= 2 {
-		return scope.NormalizeRemote(repoHost + "/" + segs[0] + "/" + segs[1]), segs[2:], true
-	}
-	return "", nil, false
-}
-
-// repoHostless marks the address of a project that has no host: /ui/-/{org}/{name}.
-// No owner and no organization can be called "-", so the marker is free.
-const repoHostless = "-"
-
 // hostlessFallback is the project "{a}/{b}" without a host for the short address
 // /ui/{a}/{b}, which reads as github.com/{a}/{b} first. It lets a link typed by
 // hand, or an old one, reach a project of an organization; "" when the two
 // segments cannot name one.
 func hostlessFallback(segs []string) string {
-	if len(segs) < 2 || strings.Contains(segs[0], ".") || segs[0] == repoHostless {
+	if len(segs) < 2 || strings.Contains(segs[0], ".") || segs[0] == "-" {
 		return ""
 	}
 	id := scope.NormalizeRemote(segs[0] + "/" + segs[1])
@@ -261,11 +225,13 @@ func (a *app) repoRoute(w http.ResponseWriter, r *http.Request) {
 	if deep := r.PathValue("rest"); deep != "" {
 		segs = append(segs, strings.Split(deep, "/")...)
 	}
-	remote, rest, ok := parseRepoPath(segs)
+	remote, rest, ok := links.ParseProjectPath(segs)
 	isCode := ok && len(rest) > 0 && (rest[0] == "tree" || rest[0] == "blob")
 	// The page of a run: /ui/{org}/{repo}/workflows/runs/{n}.
 	isRun := ok && len(rest) == 3 && rest[0] == "workflows" && rest[1] == "runs"
-	if !ok || (len(rest) > 2 && !isCode && !isRun) {
+	// The address of the checklist of a pull request that tools handed out until 0.1.1.
+	isChecklist := ok && len(rest) == 3 && rest[0] == "pulls" && rest[2] == "checkliste"
+	if !ok || (len(rest) > 2 && !isCode && !isRun && !isChecklist) {
 		http.NotFound(w, r)
 		return
 	}
@@ -299,6 +265,13 @@ func (a *app) repoRoute(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case isRun:
 		a.workflowRunPage(w, r, remote, rest[2])
+		return
+	case isChecklist:
+		http.Redirect(w, r, repoHref(remote)+"/pulls/"+url.PathEscape(rest[1])+"?tab="+pullTabChecklist, http.StatusMovedPermanently)
+		return
+	case tab == "commit" && len(rest) == 2:
+		// The address of a commit that tools handed out until 0.1.1.
+		http.Redirect(w, r, withRawQuery(repoHref(remote)+"/commits/"+url.PathEscape(rest[1]), r), http.StatusMovedPermanently)
 		return
 	case tab == "ablaeufe" || tab == "abläufe":
 		// The runbooks were called "Abläufe" before REQ-695; their German
@@ -495,6 +468,10 @@ func (a *app) repoViewFor(r *http.Request, pa *store.ProjectAccess, kind viewerK
 	}
 	base := repoHref(remote)
 	v := &repoView{Org: owner, Name: name, Initials: initialsOf(owner), Href: base, OrgHref: "/ui/" + pathEscapeAll(owner), External: external, Project: remote}
+	if strings.HasPrefix(base, "/ui/~/") {
+		// What stands before the name is no owner with a page ("ai//opt").
+		v.OrgHref = "/ui/orgs"
+	}
 	// The head names the organization the project belongs to, as the viewer knows it, and not the owner the remote
 	// happens to have on its host ("nurrobin / deploy-hook" in the organization "Werkstatt Keller").
 	if org, ok := a.holdingOrg(r, remote); ok {

@@ -1,7 +1,7 @@
 #!/bin/sh
 # ghosttree installer.
 #
-#   curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sh
+#   curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sh
 #
 # Installs ctx from the newest GitHub release of Deadweight-Labs/ghosttree and,
 # if you want, goes on to connect this machine to a server, to set up a server
@@ -47,7 +47,7 @@ main() {
 
   say_usage() {
     printf '%s\n' \
-      'usage: curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sh -s -- [options]' \
+      'usage: curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sh -s -- [options]' \
       '  --connect URL     install ctx and connect this machine to the server at URL' \
       '  --server          run a ghosttree server on this machine with systemd' \
       '  --docker          run a ghosttree server with Docker' \

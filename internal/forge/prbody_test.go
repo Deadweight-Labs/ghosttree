@@ -1,7 +1,10 @@
 package forge
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -89,5 +92,35 @@ func TestWithSectionSkipsMarkersInCode(t *testing.T) {
 	open := "```\nnie geschlossen\n"
 	if out, changed, err := WithSection(open, "x"); !errors.Is(err, ErrSectionBroken) || changed || out != open {
 		t.Errorf("open fence: %q %v %v", out, changed, err)
+	}
+}
+
+// REQ-877: GitHub answers the PATCH with the whole pull request. A written section is a
+// success, and the next call with the same section writes nothing.
+func TestSetPullSectionWritesOnceAndReportsSuccess(t *testing.T) {
+	f := newFakeApp(t)
+	text, patches := "My text.\n", 0
+	mux := f.srv.Config.Handler.(*http.ServeMux)
+	answer := func(w http.ResponseWriter) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"number": 3, "state": "open", "body": text})
+	}
+	mux.HandleFunc("GET /repos/{o}/{r}/pulls/{n}", func(w http.ResponseWriter, _ *http.Request) { answer(w) })
+	mux.HandleFunc("PATCH /repos/{o}/{r}/pulls/{n}", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Body string }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Error(err)
+		}
+		text = in.Body
+		patches++
+		answer(w)
+	})
+	for i, want := range []bool{true, false} {
+		wrote, err := f.app().SetPullSection(context.Background(), 5, "github.com/a/b", 3, "3 of 8")
+		if err != nil || wrote != want {
+			t.Fatalf("call %d: wrote=%v err=%v, want %v and no error", i+1, wrote, err, want)
+		}
+	}
+	if patches != 1 || !strings.HasPrefix(text, "My text.\n") || !strings.Contains(text, SectionBegin+"\n3 of 8\n"+SectionEnd) {
+		t.Errorf("%d writes, text %q", patches, text)
 	}
 }
