@@ -280,7 +280,7 @@ func TestInstallSetsUpGhostShortcutsForClaudeAndCodexAndDoctorChecksThem(t *test
 		if err != nil {
 			t.Fatalf("%s: ghost skill not written: %v", name, err)
 		}
-		for _, want := range []string{"name: ghost", "## open ", "## task ", "## req ", "## preset "} {
+		for _, want := range []string{"name: ghost", "## open ", "## task ", "## req ", "## idea ", "## preset "} {
 			if !strings.Contains(string(raw), want) {
 				t.Errorf("%s: ghost skill lacks %q", name, want)
 			}
