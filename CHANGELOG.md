@@ -50,6 +50,8 @@ Versioning, with pre-1.0 compatibility rules described in
 
 - "Copy for chat" on a document: title, address and the marked text as a quote,
   with what an agent needs to add the answer as a new revision.
+- A copy button says when the browser did not take the text, and tells a screen
+  reader when it did.
 - `/ghost idea <topic or IDEA-n>`: think an idea through in a conversation; the
   original words, a summary and the open decisions end up on the idea. Run
   `ctx install` again to update the installed skill.
@@ -77,7 +79,19 @@ Versioning, with pre-1.0 compatibility rules described in
   members, and owners of an instance in use, to the inbox.
 - A task opened in a session of `ctx web` has a link to the full sign-in, and
   back, where the button to report it done is missing.
-- "Copy link" on a document copies.
+- "Copy link" on a document copies, on an older revision the link to that one.
+- Links from the command line and the tools open again: commits, saved searches
+  and the checklist of a pull request led to pages that do not exist. Links that
+  were handed out before redirect.
+- Projects without a host (`org/name`) and with an unusual id (`ai//opt/x`, a
+  subgroup on GitLab) have working pages and links for every kind of object,
+  tasks included. The latter live under `/ui/~/`.
+- The section ghosttree keeps in a pull request text follows a change within
+  minutes. A successful write was reported as an error and paused for 30 minutes.
+- The install line in the README downloads the installer from the newest GitHub
+  release; the address it named before answers 404.
+- `ctx doctor` no longer fails because OpenCode is on the machine but not set up
+  for ghosttree, when another agent is, and it speaks English throughout.
 - Workflows no longer run on release promotions (head `release/*`, or a
   back-merge of `main` into `dev`) except the chronicle; the other runs show as
   skipped with the reason.
@@ -86,6 +100,21 @@ Versioning, with pre-1.0 compatibility rules described in
   commits were left out.
 - A workflow whose monthly budget is used up starts no further run: it is
   recorded in the state budget with the cap as reason.
+- Knowledge, file descriptions and feature pages reach agents again after their
+  author renamed the account. Whether a text is delivered depends on the account
+  that wrote it, not on the name it had. The same goes for who confirmed an entry
+  and for the author line of descriptions.
+- `created:` and `updated:` find an old entry however many younger ones there
+  are: in the search of agents, the command line and the search page, the period
+  is part of the query for every kind but sessions on that page.
+- A word with a colon at its end (`dev: proposals`), as in a pasted title, is
+  searched as text instead of being refused as an unknown qualifier.
+
+### Security
+
+- Whoever takes over a placeholder name another account gave up ("user",
+  "admin") no longer vouches for the texts that account wrote, and hooks, briefing
+  and search no longer deliver texts and confirmations of a disabled account.
 
 ## 0.1.1 — 2026-12-14
 

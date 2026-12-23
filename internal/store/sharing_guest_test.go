@@ -29,7 +29,7 @@ func TestProjectInvitationAsMemberKeepsNewcomerOnThatProject(t *testing.T) {
 	if got := st.ProjectRole(otherProject, "person:5"); got.Role != "" {
 		t.Fatalf("project link must not open other shared projects: %+v", got)
 	}
-	if st.ProjectWriters(otherProject)["dev"] {
+	if st.ProjectWriters(otherProject)[5] {
 		t.Fatal("writers must follow the invited project only")
 	}
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Deadweight-Labs/ghosttree/internal/gitanchor"
 	"github.com/Deadweight-Labs/ghosttree/internal/originctx"
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 )
 
@@ -112,6 +113,8 @@ type Filter struct {
 	State   string
 	Query   string
 	Limit   int
+	// Dates begrenzt auf created: und updated: der Suchzeile.
+	Dates query.Dates
 }
 
 // Actor ist der Schreiber, vom Server aus dem Token gebildet.

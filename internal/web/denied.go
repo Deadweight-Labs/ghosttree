@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/links"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
@@ -92,7 +93,7 @@ func addressProjects(r *http.Request) []string {
 	if reservedSegment(segs[0]) {
 		return nil
 	}
-	remote, _, ok := parseRepoPath(segs)
+	remote, _, ok := links.ParseProjectPath(segs)
 	if !ok {
 		return nil
 	}

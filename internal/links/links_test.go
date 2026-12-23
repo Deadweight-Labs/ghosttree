@@ -66,15 +66,15 @@ func TestURLPerKind(t *testing.T) {
 		"room":      repo + "/rooms/12",
 		"roommsg":   repo + "/rooms/12#message-99",
 		"session":   repo + "/sessions/a1b2",
-		"commit":    repo + "/commit/2d950bf",
+		"commit":    repo + "/commits/2d950bf",
 		"pull":      repo + "/pulls/155",
-		"checklist": repo + "/pulls/155/checkliste",
+		"checklist": repo + "/pulls/155?tab=checklist",
 		"package":   repo + "/packages?branch=feat%2Fgn-603",
 		"runbook":   repo + "/runbooks/deploy-prod",
 		"blob":      repo + "/blob/feat/x/internal/store/a%20b.go",
 		"tree":      repo + "/tree/main/internal/store",
-		"preset":    srv + "/ui/presets/repo/pr-ergebnis?pr=155&project=deadweight-labs%2Fghosttree",
-		"presetme":  srv + "/ui/presets/me/fuer-mich",
+		"preset":    srv + "/ui/search?pr=155&preset=pr-ergebnis&project=github.com%2Fdeadweight-labs%2Fghosttree",
+		"presetme":  srv + "/ui/search?preset=fuer-mich&project=github.com%2Fdeadweight-labs%2Fghosttree",
 		"issuesq":   repo + "/issues?q=is%3Aopen+label%3Abug",
 		"search":    srv + "/ui/search?q=is%3Aopen",
 		"treeroot":  repo + "/tree/main",
@@ -203,11 +203,11 @@ func TestCardPerKind(t *testing.T) {
 		Members: []requestdomain.PackageMemberView{{PackageMember: requestdomain.PackageMember{Role: requestdomain.RolePflicht}, State: "open"}}}
 	check("package", b.PackageCard(pkg), "Checklist", "open", repo+"/packages/1", "PKG-1", "1 required issue(s) still open")
 	pkg.PR = 155
-	check("package pr", b.PackageCard(pkg), "Checklist", "open", repo+"/pulls/155/checkliste")
+	check("package pr", b.PackageCard(pkg), "Checklist", "open", repo+"/pulls/155?tab=checklist")
 	check("decision", b.DecisionCard(idea.Decision{ID: 9, Project: project, Subject: "idea", SubjectID: 3, Question: "Welches Format", State: "open", Way: "human"}), "Decision", "open", repo+"/decisions/9", "DEC-9", "with: human", "a person decides")
 	check("runbook", b.RunbookCard(runbook.Summary{Name: "deploy", Project: project, Purpose: "ausrollen", Head: 2, ApprovedVersion: 1}), "Runbook", "head v2, approved v1", repo+"/runbooks/deploy", "a human approves")
 	check("preset", b.PresetCard(store.SearchPreset{Name: "pr-ergebnis", Scope: "project", Description: "was wurde erledigt"}, map[string]string{"pr": "155"}), "Search", "project",
-		srv+"/ui/presets/repo/pr-ergebnis?pr=155&project=deadweight-labs%2Fghosttree", "preset:pr-ergebnis")
+		srv+"/ui/search?pr=155&preset=pr-ergebnis&project=github.com%2Fdeadweight-labs%2Fghosttree", "preset:pr-ergebnis")
 }
 
 func TestParseRef(t *testing.T) {
@@ -348,9 +348,9 @@ func TestResolveEveryShortFormHasOneCanonicalURL(t *testing.T) {
 		"runbook:deploy":                    repo + "/runbooks/deploy",
 		"ablauf:deploy":                     repo + "/runbooks/deploy",
 		"workflow:melden":                   repo + "/workflows/melden",
-		"preset:pr-ergebnis 155":            srv + "/ui/presets/repo/pr-ergebnis?pr=155&project=deadweight-labs%2Fghosttree",
+		"preset:pr-ergebnis 155":            srv + "/ui/search?pr=155&preset=pr-ergebnis&project=github.com%2Fdeadweight-labs%2Fghosttree",
 		"pr:155":                            repo + "/pulls/155",
-		"commit:2d950bf":                    repo + "/commit/2d950bf",
+		"commit:2d950bf":                    repo + "/commits/2d950bf",
 		"branch:feat/x":                     repo + "/packages?branch=feat%2Fx",
 		"internal/store/a.go":               repo + "/blob/feat/gn-603/internal/store/a.go",
 		"is:open label:bug":                 repo + "/issues?q=is%3Aopen+label%3Abug",

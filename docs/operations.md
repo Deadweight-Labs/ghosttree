@@ -50,7 +50,7 @@ made itself has no such signature, and the client installs it only with
 The public installer is for a machine that has no ghosttree server to ask:
 
 ```sh
-curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sh
+curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sh
 ```
 
 It finds the newest stable release on GitHub (`--version v0.1.0-rc.3` for
@@ -77,7 +77,7 @@ One command sets a server up on a Linux machine with systemd, from the
 installer above or from a `ctx` you already have:
 
 ```sh
-curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sh -s -- --server
+curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sh -s -- --server
 # or, with ctx at hand: sudo ctx server install
 ```
 
@@ -533,7 +533,7 @@ profile. What a harness does with that differs:
 The profile is set on purpose only: without the variable, and with a value other
 than `lean` or `full`, the session is `full`. `ctx status` shows which profile
 applies to the shell it runs in, and `ctx doctor --only budget` names the hook
-budget of both profiles ("bis zu 24.000 (lean: 6.000)") next to the profile of
+budget of both profiles ("up to 24,000, lean: 6,000") next to the profile of
 that shell; a budget receipt does not record the profile of its session. The
 profile of a session that a harness started with its own environment is not
 visible from there.

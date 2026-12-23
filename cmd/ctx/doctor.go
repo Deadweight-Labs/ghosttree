@@ -67,6 +67,12 @@ func cmdDoctor(args []string, stdout io.Writer) int {
 				fmt.Fprintf(stdout, "%s: not installed (skipped)\n", name)
 			}
 		}
+		// OpenCode beside another agent is no order to set it up. Alone it is checked:
+		// then no agent on this machine reaches ghosttree, and that is a failure.
+		if len(present) > 1 && slices.Contains(present, "opencode") && installer.OpencodeUntouched(home) {
+			fmt.Fprintf(stdout, "opencode: not set up for ghosttree (skipped; '%s install opencode' sets it up)\n", installer.CtxCommandForHumans())
+			present = slices.DeleteFunc(present, func(name string) bool { return name == "opencode" })
+		}
 		harnesses = present
 	}
 
@@ -427,7 +433,7 @@ func ghostChecks() []installer.Check {
 		}
 	}
 	if len(files) == 0 {
-		return []installer.Check{{Name: "ghost tree", Unverified: true, Detail: "leere Git-Dateiliste; Zustand der Beschreibungen unbekannt"}}
+		return []installer.Check{{Name: "ghost tree", Unverified: true, Detail: "Git lists no files; the state of the descriptions is unknown"}}
 	}
 	stored, err := c.GhostTree(gitCtx.Project, "")
 	if err != nil {
@@ -449,7 +455,7 @@ func ghostChecks() []installer.Check {
 	if len(orphans) == 0 {
 		return []installer.Check{{
 			Name: "ghost tree", OK: true,
-			Detail: fmt.Sprintf("%d von %d Pfaden beschrieben, %s", len(stored), len(entries), describedBulk(stored)),
+			Detail: fmt.Sprintf("%d of %d paths described, %s", len(stored), len(entries), describedBulk(stored)),
 		}}
 	}
 	sort.Strings(orphans)
@@ -459,8 +465,8 @@ func ghostChecks() []installer.Check {
 	}
 	return []installer.Check{{
 		Name:   "ghost tree",
-		Detail: fmt.Sprintf("%d Beschreibungen ohne Datei: %s", len(orphans), strings.Join(shown, ", ")),
-		Fix:    "ctx ghost archive <pfad> zeigt eine Vorschau; wirklich gelöschte Pfade mit --reason <grund> --confirm-deleted archivieren. ctx mirror erkennt Umzüge, löscht aber keine Beschreibungen",
+		Detail: fmt.Sprintf("%d descriptions without a file: %s", len(orphans), strings.Join(shown, ", ")),
+		Fix:    "'ctx ghost archive <path>' shows a preview; archive paths that are really deleted with --reason <reason> --confirm-deleted. ctx mirror recognizes moves but deletes no descriptions",
 	}}
 }
 
@@ -473,47 +479,46 @@ func describedBulk(stored []store.GhostFile) string {
 			largest = n
 		}
 	}
-	return fmt.Sprintf("%s Beschreibungstext, größte %s", humanBytes(total), humanBytes(largest))
+	return fmt.Sprintf("%s of text, largest %s", humanBytes(total), humanBytes(largest))
 }
 
 // budgetLimits is what the hooks may add to one session, by profile: the full
 // limit and the one of a lean session (REQ-643). A receipt does not say which
 // profile its session had, so every line names both.
 func budgetLimits() string {
-	return fmt.Sprintf("bis zu %s (lean: %s)", groupThousands(profile.FullHookBudget), groupThousands(profile.LeanHookBudget))
+	return fmt.Sprintf("up to %s, lean: %s", groupThousands(profile.FullHookBudget), groupThousands(profile.LeanHookBudget))
 }
 
-// groupThousands writes 24000 as 24.000, the way the other output of ctx
-// doctor is read.
+// groupThousands writes 24000 as 24,000.
 func groupThousands(n int) string {
 	s := strconv.Itoa(n)
 	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "." + s[i:]
+		s = s[:i] + "," + s[i:]
 	}
 	return s
 }
 
 func hookBudgetChecks() []installer.Check {
-	own := fmt.Sprintf("Profil dieser Shell: %s (%s)", profile.FromEnv(), profile.EnvVar)
+	own := fmt.Sprintf("profile of this shell: %s (%s)", profile.FromEnv(), profile.EnvVar)
 	receipts, err := hookbudget.Recent()
 	if err != nil {
-		return []installer.Check{{Name: "context budget", Detail: err.Error(), Fix: "lokale Budgetdateien prüfen; nicht löschen, da dies die Sitzungsgrenze zurücksetzen würde"}}
+		return []installer.Check{{Name: "context budget", Detail: err.Error(), Fix: "check the local budget files; do not delete them, that would reset the limit of the session"}}
 	}
 	if len(receipts) == 0 {
 		return []installer.Check{{Name: "context budget", Unverified: true,
-			Detail: fmt.Sprintf("%s Zeichen je Sitzung; %s; keine lokalen Ausgabebelege, bisherige Ausgabe unbekannt", budgetLimits(), own)}}
+			Detail: fmt.Sprintf("%s characters per session; %s; no local receipts, what was delivered so far is unknown", budgetLimits(), own)}}
 	}
 	checks := []installer.Check{{Name: "context budget", OK: true,
-		Detail: fmt.Sprintf("%s Unicode-Zeichen je Sitzung für alle drei Hooks; %s; lokale stdout-Belege, frühere Ausgabe vor Zählbeginn unbekannt", budgetLimits(), own)}}
+		Detail: fmt.Sprintf("%s Unicode characters per session for all three hooks; %s; counted from local receipts, what was delivered before counting began is unknown", budgetLimits(), own)}}
 	if len(receipts) > 5 {
 		receipts = receipts[:5]
 	}
 	for _, r := range receipts {
 		pending := r.ReservedChars - r.EmittedChars
-		detail := fmt.Sprintf("%d Zeichen ausgegeben (von %s); %d unbestätigt reserviert; seit %s",
+		detail := fmt.Sprintf("%d characters delivered (of %s); %d reserved without confirmation; since %s",
 			r.EmittedChars, budgetLimits(), pending, r.StartedAt.Format("2006-01-02 15:04:05Z07:00"))
 		if r.Exhausted {
-			detail += "; weitere automatische Ausgabe gesperrt"
+			detail += "; further automatic output is stopped"
 		}
 		checks = append(checks, installer.Check{Name: "context budget " + r.SessionHash[:8], OK: true, Unverified: pending > 0, Detail: detail})
 	}

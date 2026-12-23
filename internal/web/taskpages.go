@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/Deadweight-Labs/ghosttree/internal/actor"
 	"html"
 	"html/template"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/actor"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/humantask"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
@@ -151,7 +152,7 @@ func (a *app) taskNoteAdd(w http.ResponseWriter, r *http.Request) {
 
 // canOpenRepo sagt, ob der Betrachter die Repository-Seite des Projekts öffnen darf.
 func (a *app) canOpenRepo(r *http.Request, pa *store.ProjectAccess, remote string) bool {
-	if !repoPathOK(remote) {
+	if !repoAddressable(remote) {
 		return false
 	}
 	opts, _ := a.projectOptions(r, pa)

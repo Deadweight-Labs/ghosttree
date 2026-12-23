@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -204,7 +205,26 @@ func TestDoctorEmptyInventoryCannotLabelAllDescriptionsOrphans(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if code := cmdDoctor([]string{"--only", "tree"}, &out); code != 0 || !strings.Contains(out.String(), "UNVERIFIED") || strings.Contains(out.String(), "Beschreibungen ohne Datei") {
+	if code := cmdDoctor([]string{"--only", "tree"}, &out); code != 0 || !strings.Contains(out.String(), "UNVERIFIED") || strings.Contains(out.String(), "descriptions without a file") {
 		t.Fatalf("empty inventory: %d %s", code, &out)
 	}
+}
+
+// The output of ctx is English; the rows about the ghost tree and the budget were not.
+func TestDoctorSpeaksEnglishAboutTheGhostTree(t *testing.T) {
+	st, _ := archiveCLISetup(t)
+	german := regexp.MustCompile(`[äöüÄÖÜß]|\b(von|und|nicht|Pfaden?|Zeichen|Beschreibung\w*|Sitzung)\b`)
+	run := func(want string) {
+		t.Helper()
+		var out bytes.Buffer
+		cmdDoctor([]string{"--only", "tree", "--only", "budget"}, &out)
+		if !strings.Contains(out.String(), want) || german.MatchString(out.String()) {
+			t.Errorf("want English with %q:\n%s", want, &out)
+		}
+	}
+	run("paths described")
+	if _, err := st.PutGhostFile(store.GhostFile{Project: "github.com/test/repo", Path: "gone.go", Description: "keep"}); err != nil {
+		t.Fatal(err)
+	}
+	run("descriptions without a file: gone.go")
 }

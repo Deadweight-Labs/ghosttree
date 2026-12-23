@@ -78,9 +78,9 @@ func TestPackageKnowledgeRunbookPresetAndSessionCommandsPrintTheCard(t *testing.
 	have("knowledge retire", code, out, "retired KN-1", "Knowledge KN-1", "link: "+base+"/knowledge/1")
 
 	code, out = painTaskRun(t, "search", "--project", cliHere, "--save", "pr-bugs", "--line", "type:bug pr:{pr}")
-	have("search --save", code, out, "saved pr-bugs", "Search preset:pr-bugs", "link: "+root+"/presets/me/pr-bugs")
+	have("search --save", code, out, "saved pr-bugs", "Search preset:pr-bugs", "link: "+root+"/search?preset=pr-bugs&project=github.com%2Facme%2Fghosttree")
 	code, out = painTaskRun(t, "search", "--project", cliHere, "--preset", "branch-offen", "--branch", "feat/cards")
-	have("search --preset", code, out, "Search preset:branch-offen", "link: "+root+"/presets/repo/branch-offen?branch=feat%2Fcards&project=acme%2Fghosttree")
+	have("search --preset", code, out, "Search preset:branch-offen", "link: "+root+"/search?branch=feat%2Fcards&preset=branch-offen&project=github.com%2Facme%2Fghosttree")
 
 	sid, err := st.UpsertSession(store.Session{Harness: "claude-code", ExternalID: "s-card", AccountID: 1, Scope: scope.Axes{Project: cliHere}, Title: "Karten"})
 	if err != nil {

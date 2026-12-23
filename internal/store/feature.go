@@ -1011,6 +1011,10 @@ func (s *Store) searchFeatures(f feature.Filter) ([]feature.Feature, error) {
 		q += ` AND (instr(lower(v.name), ?) > 0 OR instr(lower(v.summary), ?) > 0 OR instr(lower(v.behavior), ?) > 0 OR instr(lower(v.limits), ?) > 0 OR instr(lower(v.areas), ?) > 0)`
 		args = append(args, w, w, w, w, w)
 	}
+	if d, dArgs := f.Dates.Where("f.created_at", "f.updated_at"); d != "" {
+		q += ` AND ` + d
+		args = append(args, dArgs...)
+	}
 	q += ` ORDER BY f.id`
 	if f.Path == "" {
 		q += ` LIMIT ?`

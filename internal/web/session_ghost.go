@@ -123,7 +123,7 @@ func (a *app) ghostView(l lang, pa *store.ProjectAccess, sess, view store.Sessio
 		if c.Commit != "" {
 			commits[c.Commit] = true
 			href := ""
-			if repoPathOK(c.Project) {
+			if repoAddressable(c.Project) {
 				href = repoHref(c.Project) + "/commits/" + c.Commit
 			}
 			it.Right = shaPill(l, shortSHA(c.Commit), href)
@@ -241,7 +241,7 @@ func (a *app) ghostView(l lang, pa *store.ProjectAccess, sess, view store.Sessio
 					commits[c.SHA] = true
 				}
 				href := ""
-				if repoPathOK(sess.Scope.Project) {
+				if repoAddressable(sess.Scope.Project) {
 					href = repoHref(sess.Scope.Project) + "/commits/" + c.SHA
 				}
 				chips = append(chips, string(shaPill(l, shortSHA(c.SHA), href)))
@@ -305,7 +305,7 @@ func (a *app) ghostView(l lang, pa *store.ProjectAccess, sess, view store.Sessio
 // each gained and lost in lines, where the transcript still shows it.
 func (a *app) filesEntry(l lang, entry func(at, icon, tone string, head, body template.HTML) tlItem, files []store.SessionFile, sess store.Session) tlItem {
 	links := codeLinks{}
-	if repoPathOK(sess.Scope.Project) && sess.Scope.Branch != "" {
+	if repoAddressable(sess.Scope.Project) && sess.Scope.Branch != "" {
 		links = codeLinks{base: repoHref(sess.Scope.Project), def: sess.Scope.Branch}
 	}
 	row := func(f store.SessionFile) string {
