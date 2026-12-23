@@ -192,6 +192,30 @@ func TestAnUnknownNameIsNotDeliveredAsTheInstanceOwners(t *testing.T) {
 	x.expect(t, "no account was ever called that", false)
 }
 
+// Taking such a name later, for a while or for good, does not vouch for the texts
+// that were signed with it before. Descriptions carry no reliable time of writing
+// and no account, so they are not part of this.
+func TestANameTakenLaterDoesNotVouchForOlderTexts(t *testing.T) {
+	st := enforcedFixture(t)
+	x := writeTexts(t, st, 1, "claude", "legacy")
+	x.knowledge.CreatedAt, x.feature.CreatedAt, x.feature.UpdatedAt = "2020-01-01T00:00:00Z", "2020-01-01T00:00:00Z", "2020-01-01T00:00:00Z"
+	sqlExec(t, st, `UPDATE persons SET created_at='2021-01-01T00:00:00Z'`)
+	held := func(why string) {
+		t.Helper()
+		pa := st.Access(Principal{ID: "person:2", Label: "lena"})
+		if pa.CanDeliverKnowledge(x.knowledge) {
+			t.Errorf("%s: knowledge is delivered", why)
+		}
+		if pa.CanDeliverFeature(x.feature) {
+			t.Errorf("%s: feature is delivered", why)
+		}
+	}
+	rename(t, st, "person:3", "claude")
+	held("while a member bears the name")
+	rename(t, st, "person:3", "mia")
+	held("after the member gave it up")
+}
+
 func TestGuestsAndServicesAfterARename(t *testing.T) {
 	st := enforcedFixture(t)
 	guest := writeTexts(t, st, 5, "gus", "guest")

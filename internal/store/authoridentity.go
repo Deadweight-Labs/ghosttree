@@ -124,8 +124,9 @@ func (a *ProjectAccess) bearers() nameBearers {
 // Rückfüllung (backfillAuthors) gab Einträge unter einem unbekannten Namen dem
 // Instanz-Owner und richtete sich bei einem weitergegebenen Namen nach dem
 // heutigen Träger. Sie zählt darum für sich, wenn das Konto als Einziges oder zur
-// Zeit des Schreibens so hieß; sonst muss zusätzlich jeder Träger des Namens trust
-// bestehen.
+// Zeit des Schreibens so hieß; sonst muss den Namen damals überhaupt ein Konto
+// getragen haben und jeder Träger trust bestehen. Ein erst später angenommener Name
+// bürgt nicht für ältere Texte, die nur zufällig so gezeichnet sind.
 func (a *ProjectAccess) authorTrusted(account int64, name, at string, trust func(int64) bool) bool {
 	b := a.bearers()
 	if account > 0 {
@@ -134,6 +135,9 @@ func (a *ProjectAccess) authorTrusted(account int64, name, at string, trust func
 		}
 		if b.sole(name) == account || b.boreAt(account, name, at) {
 			return true
+		}
+		if !slices.ContainsFunc(b[name], func(x bearing) bool { return b.boreAt(x.account, name, at) }) {
+			return false
 		}
 	}
 	return b.all(name, trust)
