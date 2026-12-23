@@ -723,3 +723,27 @@ func TestTheLogQuotesNoVersionsToAGuestOfTheRepository(t *testing.T) {
 	_, page = fetchPage(t, e.Owner, e.Base+"/ui/alpha/gardener")
 	mustContain(t, "the owner's tab", page, "INTERNE-FASSUNG-NEU")
 }
+
+// A description by an account that may not write is not given to the gardener, which
+// then calls the path undescribed. No rule replaces it; a person may.
+func TestARuleLeavesADescriptionTheGardenerWasNotGivenToAPerson(t *testing.T) {
+	e, _ := gardenActEnv(t)
+	st := e.St
+	st.SetAccessMode(store.AccessMode{Enforce: true})
+	g := ghostPath()
+	g.State, g.Old = garden.GhostUndescribed, ""
+	if _, err := st.PutGhostFile(store.GhostFile{Project: shellProject, Path: g.Path, Kind: "file", Description: ghostOld, Person: "somebody gone"}); err != nil {
+		t.Fatal(err)
+	}
+	note := describeNote(t, e, shellProject, g, ghostNew, nil)
+	a := New(st).(*appHandler).app
+	if applied, closed, failed := a.applyGardenRules(switchGardener(t, st, store.GardenRuleAll), false); applied != 0 || closed != 0 || failed != 1 {
+		t.Fatalf("applied %d, closed %d, failed %d", applied, closed, failed)
+	}
+	if got, _ := st.GhostFileByPath(shellProject, g.Path); got.Description != ghostOld || st.ApplyFailure(note) != store.ApplyNeedsPerson {
+		t.Fatalf("description %q, reason %q", got.Description, st.ApplyFailure(note))
+	}
+	if _, err := a.planDescribe(st.Access(store.Principal{ID: "person:1", TokenKind: store.WebSessionKind}), mustKnowledge(t, st, note)); err != nil {
+		t.Fatalf("a person cannot adopt it: %v", err)
+	}
+}

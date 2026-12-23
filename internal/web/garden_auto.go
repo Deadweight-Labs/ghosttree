@@ -354,6 +354,9 @@ func (a *app) approveAny(pa *store.ProjectAccess, note store.Knowledge, by strin
 		if err != nil {
 			return none, err
 		}
+		if plan.unseen {
+			return none, errNeedsPerson
+		}
 		return a.approveDescribe(plan, by)
 	}
 	targets, err := a.gardenTargets(note)

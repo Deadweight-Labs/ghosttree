@@ -355,11 +355,14 @@ func ghostTitleOf(path string) string { return "[Gärtner] Beschreibung? " + pat
 
 // describePlan is what confirming a description note does.
 type describePlan struct {
-	note    store.Knowledge
-	path    string
-	facts   ghostFacts
-	old     store.GhostFile
-	hadOld  bool
+	note   store.Knowledge
+	path   string
+	facts  ghostFacts
+	old    store.GhostFile
+	hadOld bool
+	// unseen: old is a description the gardener was not given, by an account without
+	// write access. Only a person, who sees both texts, may replace it.
+	unseen  bool
 	project string
 }
 
@@ -398,10 +401,8 @@ func (a *app) planDescribe(pa *store.ProjectAccess, note store.Knowledge) (descr
 	if p.hadOld && strings.TrimSpace(old.Description) != "" {
 		was = store.GhostDescriptionHash(old.Description)
 	}
-	// The gardener is not given a description by an account without write access and
-	// calls the path undescribed; whoever decides sees both texts.
-	unseen := p.hadOld && facts.Was == "keine" && !pa.CanDeliverGhost(old)
-	if p.hadOld && old.Kind == "dir" || was != facts.Was && !unseen {
+	p.unseen = p.hadOld && facts.Was == "keine" && !pa.CanDeliverGhost(old)
+	if p.hadOld && old.Kind == "dir" || was != facts.Was && !p.unseen {
 		return p, errNothingToDo
 	}
 	p.path, p.facts, p.project = path, facts, note.Scope.Project
