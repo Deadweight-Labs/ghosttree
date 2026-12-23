@@ -432,6 +432,9 @@ func (s *Store) RemovePackageRequest(id, requestID int64, reason, person string)
 	if _, err := tx.Exec(`UPDATE work_packages SET updated_at=? WHERE id=?`, ts, id); err != nil {
 		return requestdomain.PackageDetail{}, err
 	}
+	if err := closeSettledRequestTx(tx, requestID, ts); err != nil {
+		return requestdomain.PackageDetail{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return requestdomain.PackageDetail{}, err
 	}
@@ -503,6 +506,15 @@ func (s *Store) UpdatePackage(id int64, patch requestdomain.PackagePatch) (reque
 	}
 	if _, err := tx.Exec(`UPDATE work_packages SET name=?,state=?,pr=?,updated_at=? WHERE id=?`, pkg.Name, pkg.State, pr, now(), id); err != nil {
 		return requestdomain.PackageDetail{}, err
+	}
+	if patch.State != nil && pkg.State == requestdomain.PackageClosed {
+		members, err := requestsOfPackageTx(tx, id)
+		if err != nil {
+			return requestdomain.PackageDetail{}, err
+		}
+		if err := closeSettledRequestsTx(tx, members, now()); err != nil {
+			return requestdomain.PackageDetail{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return requestdomain.PackageDetail{}, err

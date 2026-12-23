@@ -432,13 +432,11 @@ func (s *Store) SetCriterionState(id int64, state string, evidence requestdomain
 	if err := tx.QueryRow(`SELECT c.request_id,r.state,c.state FROM request_criteria c JOIN requests r ON r.id=c.request_id WHERE c.id=?`, id).Scan(&requestID, &requestState, &criterionState); err != nil {
 		return err
 	}
-	if requestState != "open" {
-		return terminalRequestError(requestID, requestState)
-	}
 	if criterionState != "open" {
 		// Derselbe Übergang mit demselben Nachweis ist eine Wiederholung, kein Fehler:
 		// nach einem Timeout weiß der Aufrufer nicht, ob der erste Versuch ankam
-		// (REQ-690). Ein anderer Nachweis oder Zustand bleibt abgelehnt.
+		// (REQ-690). Das gilt auch, wenn der erste den Request geschlossen hat. Ein
+		// anderer Nachweis oder Zustand bleibt abgelehnt.
 		if criterionState == state {
 			var kind, ref string
 			err := tx.QueryRow(`SELECT kind, ref FROM request_evidence WHERE criterion_id=? ORDER BY id DESC LIMIT 1`, id).Scan(&kind, &ref)
@@ -446,7 +444,13 @@ func (s *Store) SetCriterionState(id int64, state string, evidence requestdomain
 				return nil
 			}
 		}
+		if requestState != "open" {
+			return terminalRequestError(requestID, requestState)
+		}
 		return requestdomain.NewRuleError("criterion_terminal", "acceptance criterion is already resolved", "do not record the same transition twice", nil)
+	}
+	if requestState != "open" {
+		return terminalRequestError(requestID, requestState)
 	}
 	ts := now()
 	closedColumn := "met_at"
@@ -467,6 +471,9 @@ func (s *Store) SetCriterionState(id int64, state string, evidence requestdomain
 	}
 	_, err = tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,anchor_id,origin_id) VALUES(?,?,?,?,?,?,?)`, requestID, "criterion."+state, evidence.Person, fmt.Sprintf("AC-%d", id), ts, anchorID, originID)
 	if err != nil {
+		return err
+	}
+	if err := closeSettledRequestTx(tx, requestID, ts); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -808,6 +815,9 @@ func (s *Store) FinishRequestWork(workID int64, state, summary, person string) (
 		return requestdomain.Work{}, err
 	}
 	if _, err := tx.Exec(`INSERT INTO request_activity(request_id,kind,person,data,created_at,session_id) VALUES(?,'work.finished',?,?,?,?)`, current.RequestID, person, summary, ts, current.SessionID); err != nil {
+		return requestdomain.Work{}, err
+	}
+	if err := closeSettledRequestTx(tx, current.RequestID, ts); err != nil {
 		return requestdomain.Work{}, err
 	}
 	if err := tx.Commit(); err != nil {

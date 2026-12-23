@@ -68,6 +68,8 @@ type Server struct {
 	// usageHarness and reportUses: see usage.go.
 	usageHarness string
 	reportUses   func(store.ToolUseBatch)
+	// calls knows the directory each running tool call was made in (calldir.go).
+	calls callDirs
 	// profile says which core tools are loaded up front; the zero value is full.
 	profile profile.Profile
 }

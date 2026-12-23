@@ -26,6 +26,13 @@ The complete list of what Ghosttree does in the current development version. The
   (`package_get`, `package_update`, `package_review`, `ctx package`). A criterion
   whose evidence does not hold up is reopened with a reason
   (`request_record_progress` with `criterion_reopen`).
+- A request closes by itself, by a fixed rule and not by a model: at least one
+  criterion is met, none is open, and the pull request of its work package is
+  merged. It stays open while another of its packages or pull requests is open,
+  while a session works on it on another branch, and when it was merged only into
+  a branch that has not landed. The reason stands in its history. Reopening a
+  criterion reopens it, and only a later merge closes it again.
+- `request_get` names the knowledge entries that mention the request.
 - Runbooks (`ctx runbook`, `ctx run`, `runbook_get`, `runbook_write`,
   `run_report`): named procedures for what must be done the same way every time
   (build, roll out, check) with typed parameters, preconditions, numbered steps

@@ -393,6 +393,15 @@ func renderRequestDetailWith(detail requestdomain.Detail, concise bool, sessions
 			b.WriteByte('\n')
 		}
 	}
+	if len(detail.MentionedBy) > 0 {
+		b.WriteString("\nMentioned by\n")
+		for _, k := range detail.MentionedBy {
+			fmt.Fprintf(&b, "- %s [%s] %s\n", knref.Format(k.ID), k.Type, firstLine(k.Title, 160))
+		}
+		if detail.MentionedByMore > 0 {
+			fmt.Fprintf(&b, "- and %d more (context_search query \"%s\")\n", detail.MentionedByMore, r.HumanID())
+		}
+	}
 	if len(detail.Tasks) > 0 {
 		b.WriteString("\nHuman tasks\n")
 		for _, t := range detail.Tasks {
@@ -594,6 +603,9 @@ func (s *Server) handleRequestProgress(_ context.Context, _ *mcp.CallToolRequest
 	detail, err := s.client.GetRequest(in.RequestID)
 	out := changeOutput(detail, in.Action, in.CriterionID)
 	res := requestResult(out)
+	if err == nil && detail.Request.State == "done" && (in.Action == "criterion_met" || in.Action == "criterion_waive") {
+		res.Content = append(res.Content, &mcp.TextContent{Text: detail.Request.HumanID() + " closed by itself: no criterion is open and its pull request is merged. Do not call complete; criterion_reopen opens it again."})
+	}
 	if retried {
 		res.Content = append(res.Content, &mcp.TextContent{Text: "The server answered slowly; the change was repeated or checked and is saved."})
 	}

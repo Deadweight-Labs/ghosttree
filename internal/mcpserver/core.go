@@ -28,6 +28,7 @@ type coreRouter struct {
 	mu      sync.Mutex
 	listed  []*mcp.Tool
 	schemas map[string]*jsonschema.Schema
+	reads   map[string]bool
 }
 
 func (s *Server) coreMiddleware(next mcp.MethodHandler) mcp.MethodHandler {
@@ -84,12 +85,17 @@ func (r *coreRouter) learn(tools []*mcp.Tool) {
 		return
 	}
 	r.schemas = map[string]*jsonschema.Schema{}
+	// These three only read, but are not annotated as such.
+	r.reads = map[string]bool{"context_search": true, "context_get": true, "context_sessions": true}
 	for _, t := range tools {
 		if t == nil {
 			continue
 		}
 		if s := asSchema(t.InputSchema); s != nil {
 			r.schemas[t.Name] = s
+		}
+		if t.Annotations != nil && t.Annotations.ReadOnlyHint {
+			r.reads[t.Name] = true
 		}
 	}
 	for _, c := range coretools.Table() {
@@ -129,7 +135,9 @@ func (r *coreRouter) ensure(ctx context.Context, next mcp.MethodHandler, call *m
 
 func (r *coreRouter) call(ctx context.Context, next mcp.MethodHandler, call *mcp.CallToolRequest) (mcp.Result, error) {
 	name := call.Params.Name
+	dir := r.srv.calls.of(call)
 	if !coretools.IsCore(name) {
+		defer r.enter(name, dir)()
 		res, err := next(ctx, "tools/call", call)
 		r.srv.noteToolCall(call, name, inputAction(call.Params.Arguments), res, err)
 		return res, err
@@ -168,10 +176,23 @@ func (r *coreRouter) call(ctx context.Context, next mcp.MethodHandler, call *mcp
 	inner.Arguments = raw
 	routed := *call
 	routed.Params = &inner
+	defer r.enter(route.Tool, dir)()
 	res, err := next(ctx, "tools/call", &routed)
 	textOnly(res)
 	r.srv.noteToolCall(call, name, route.Name, res, err)
 	return res, err
+}
+
+// enter notes the directory of a call that may write until the returned
+// function runs. A read carries no anchor and is not held up.
+func (r *coreRouter) enter(tool, dir string) func() {
+	r.mu.Lock()
+	read := r.reads[tool]
+	r.mu.Unlock()
+	if read {
+		return func() {}
+	}
+	return r.srv.calls.enter(dir)
 }
 
 func emptyValue(v any) bool {

@@ -159,6 +159,18 @@ type Detail struct {
 	// viewer may read them; Labels are the labels set on it (REQ-600).
 	Ideas  []IdeaRef  `json:"ideas,omitempty"`
 	Labels []LabelRef `json:"labels,omitempty"`
+	// MentionedBy are knowledge entries that name this request as REQ-n, newest
+	// first, as far as the viewer may be given them; MentionedByMore counts those
+	// beyond the listed ones. Only the read of one request fills them.
+	MentionedBy     []KnowledgeRef `json:"mentioned_by,omitempty"`
+	MentionedByMore int            `json:"mentioned_by_more,omitempty"`
+}
+
+// KnowledgeRef is a knowledge entry that names a request.
+type KnowledgeRef struct {
+	ID    int64  `json:"id"`
+	Type  string `json:"type"`
+	Title string `json:"title"`
 }
 
 // IdeaRef is an idea that led to a request, as far as the viewer may read it.

@@ -466,6 +466,17 @@ func (s *Store) RecordPullRequest(c PullRequestChange) (PullRequestResult, error
 		}
 		res.RequestsNotified++
 	}
+	// Request und PR fertig: der Request schließt (request_autoclose.go). Ein
+	// Nachholen (sync) ist Geschichte und setzt auch hier nichts in Gang.
+	if c.Action != "sync" {
+		settled, err := requestsOfPullTx(tx, remote, c.Number, head)
+		if err != nil {
+			return res, err
+		}
+		if err := closeSettledRequestsTx(tx, settled, ts); err != nil {
+			return res, err
+		}
+	}
 	return res, tx.Commit()
 }
 

@@ -969,6 +969,7 @@ func pauseGate(stdin io.Reader, harness string, stdout io.Writer) int {
 		return 0
 	}
 	noteAgentSpawn(raw)
+	noteCallDir(raw)
 	agentpause.Gate(coordAgentOverride(), bytes.NewReader(raw), stdout)
 	return 0
 }
