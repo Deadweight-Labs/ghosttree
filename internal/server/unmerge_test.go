@@ -96,4 +96,17 @@ func TestUnmergeRestoresTheEntryAndLeavesTheSuccessorAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.expect(t, "robin", 409, "POST", idPath("/api/knowledge/%d/unmerge", moved), nil)
+
+	// Moved to another project since: the right in the project of the merge does not
+	// reach there, whichever project the caller asks from.
+	away := write("away", "trusted")
+	merge(away, newer)
+	if _, err := f.st.DB().Exec(`UPDATE knowledge SET project=? WHERE id=?`, accOther, away); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(t, "robin", 409, "POST", idPath("/api/knowledge/%d/unmerge", away), nil)
+	f.expect(t, "lena", 404, "POST", idPath("/api/knowledge/%d/unmerge", away), nil)
+	if k := entry(away); k.Status != "superseded" {
+		t.Errorf("an entry of another project was changed: %+v", k)
+	}
 }

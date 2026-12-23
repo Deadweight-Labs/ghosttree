@@ -310,6 +310,15 @@ func (s *Store) RevertGardenMerge(e GardenAuto, actor RelationActor) ([]int64, e
 	if !ok || json.Unmarshal([]byte(e.Undo), &undo) != nil {
 		return nil, ErrGardenAutoGone
 	}
+	// The right to undo is one in the project of the log line; an entry that was
+	// moved elsewhere since is not covered by it.
+	for _, l := range undo.Links {
+		if k, err := s.KnowledgeByID(l.ID); err != nil {
+			return nil, err
+		} else if k.Scope.Project != e.Project {
+			return nil, ErrApplyUndo
+		}
+	}
 	if err := s.UndoSupersede(keep, undo.Links, fmt.Sprintf("automatische Freigabe von %s zurückgenommen", knref.Format(e.NoteID)), actor); err != nil {
 		return nil, err
 	}
