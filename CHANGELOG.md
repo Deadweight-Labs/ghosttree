@@ -80,6 +80,21 @@ Versioning, with pre-1.0 compatibility rules described in
   commits were left out.
 - A workflow whose monthly budget is used up starts no further run: it is
   recorded in the state budget with the cap as reason.
+- Knowledge, file descriptions and feature pages reach agents again after their
+  author renamed the account. Whether a text is delivered depends on the account
+  that wrote it, not on the name it had. The same goes for who confirmed an entry
+  and for the author line of descriptions.
+- `created:` and `updated:` find an old entry however many younger ones there
+  are: in the search of agents, the command line and the search page, the period
+  is part of the query for every kind but sessions on that page.
+- A word with a colon at its end (`dev: proposals`), as in a pasted title, is
+  searched as text instead of being refused as an unknown qualifier.
+
+### Security
+
+- Whoever takes over a placeholder name another account gave up ("user",
+  "admin") no longer vouches for the texts that account wrote, and hooks, briefing
+  and search no longer deliver texts and confirmations of a disabled account.
 
 ## 0.1.1 — 2026-12-14
 

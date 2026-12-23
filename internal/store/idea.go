@@ -386,6 +386,10 @@ func (s *Store) searchIdeas(f idea.Filter) ([]idea.Idea, error) {
 		q += ` AND (instr(lower(i.title), ?) > 0 OR instr(lower(i.body), ?) > 0)`
 		args = append(args, w, w)
 	}
+	if d, dArgs := f.Dates.Where("i.created_at", "i.updated_at"); d != "" {
+		q += ` AND ` + d
+		args = append(args, dArgs...)
+	}
 	q += ` ORDER BY i.id DESC LIMIT ?`
 	args = append(args, f.Limit*ideaReadFactor)
 	rows, err := s.db.QueryContext(s.ctx(), q, args...)

@@ -265,7 +265,7 @@ func (a *api) hintLine(r *http.Request, pa *store.ProjectAccess, term string, wh
 	ctx, cancel := context.WithTimeout(r.Context(), hintSessionBudget)
 	defer cancel()
 	endSessions := ph.start("hint_sessions")
-	hits, err := a.searchSessions(a.st.WithContext(ctx), pa, term, where, session, hintSessionScan, a.overfetch(hintSessionScan), store.SearchFullTextOnly)
+	hits, err := a.searchSessions(a.st.WithContext(ctx), pa, term, where, session, hintSessionScan, a.overfetch(hintSessionScan), store.SearchFullTextOnly, nil)
 	endSessions()
 	// Also without an error: a search that ran out of time may hand back the part
 	// it had, and a word that looks rare because the count is incomplete is the

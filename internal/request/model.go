@@ -7,6 +7,7 @@ import (
 
 	"github.com/Deadweight-Labs/ghosttree/internal/gitanchor"
 	"github.com/Deadweight-Labs/ghosttree/internal/originctx"
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 )
 
@@ -258,6 +259,8 @@ type SearchFilter struct {
 	// Anlegen (REQ-600); ohne Kontext zählt created_at. Der Server löst die
 	// Angabe auf, bevor sie hier ankommt.
 	Origin originctx.Filter
+	// Dates begrenzt auf created: und updated: der Suchzeile.
+	Dates query.Dates
 	// FullDescription gibt die Beschreibung ungekürzt zurück. Für eine
 	// Trefferliste falsch — 24 volle Beschreibungen sprengen jedes Werkzeuglimit
 	// —, für den Dateispiegel notwendig: der gibt sich nicht als Liste aus,
@@ -284,10 +287,10 @@ type SearchFilter struct {
 	// ohne Besitzer. Alle anderen globalen Aufträge fallen unter Restrict weg.
 	GlobalAccount int64
 	GlobalOwner   bool
-	// UnclaimedAuthor: Aufträge dieses Autors in Remotes ohne Projektzeile bleiben
+	// UnclaimedAccount: Aufträge dieses Kontos in Remotes ohne Projektzeile bleiben
 	// sichtbar; UnclaimedAll (Instanz-Admin) zeigt alle dort.
-	UnclaimedAuthor string
-	UnclaimedAll    bool
+	UnclaimedAccount int64
+	UnclaimedAll     bool
 	// HideHeld lässt distillierte, noch nicht übernommene Aufträge aus privaten
 	// Sessions anderer Konten weg (HeldViewer ist das Konto des Betrachters,
 	// HeldInstanceOwner der Besitzer von Altbestand ohne Konto).

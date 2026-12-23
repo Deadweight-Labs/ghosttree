@@ -138,7 +138,7 @@ func (a *ProjectAccess) ownsRequest(id int64) bool {
 func (a *ProjectAccess) RestrictKnowledgeWindow(w KnowledgeWindow) KnowledgeWindow {
 	a.Filtered()
 	w.Restrict, w.Projects = true, a.prefilterProjects()
-	w.UnclaimedAuthor, w.UnclaimedAll = a.principal.Label, a.IsAdmin() || !a.st.AccessEnforced()
+	w.UnclaimedAccount, w.UnclaimedAll = a.account, a.IsAdmin() || !a.st.AccessEnforced()
 	w.GlobalAccount, w.GlobalOwner = a.account, a.IsInstanceOwner()
 	return w
 }

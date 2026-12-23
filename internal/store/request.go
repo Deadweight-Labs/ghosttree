@@ -278,9 +278,9 @@ func requestScopeWhere(filter requestdomain.SearchFilter) ([]string, []any) {
 		switch {
 		case filter.UnclaimedAll:
 			clause += ` OR (r.project!='' AND r.project NOT IN (SELECT remote FROM projects))`
-		case filter.UnclaimedAuthor != "":
-			clause += ` OR (r.person=? AND r.project!='' AND r.project NOT IN (SELECT remote FROM projects))`
-			args = append(args, filter.UnclaimedAuthor)
+		case filter.UnclaimedAccount != 0:
+			clause += ` OR (r.id IN (SELECT request_id FROM request_authors WHERE account_id=?) AND r.project!='' AND r.project NOT IN (SELECT remote FROM projects))`
+			args = append(args, filter.UnclaimedAccount)
 		}
 		where = append(where, `(`+clause+`)`)
 	}
@@ -295,6 +295,10 @@ func requestScopeWhere(filter requestdomain.SearchFilter) ([]string, []any) {
 		cond, cargs := originWhere(filter.Origin, cr, "r.created_at")
 		where = append(where, cond)
 		args = append(args, cargs...)
+	}
+	if d, dArgs := filter.Dates.Where("r.created_at", "r.updated_at"); d != "" {
+		where = append(where, d)
+		args = append(args, dArgs...)
 	}
 	if filter.HideHeld {
 		where = append(where, `NOT (r.origin='distilled' AND r.person='' AND EXISTS (
