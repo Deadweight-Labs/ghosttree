@@ -59,13 +59,15 @@ type docPageView struct {
 	// The first heading is left out when it says what the title of the page says.
 	Body template.HTML
 	Revs []docRevRow
-	// Href is the permanent address of the document, Link the same with the
-	// public origin when the server knows it (what "Copy link" copies),
-	// RawHref its text.
+	// Href is the permanent address of the document, Link the one of the shown
+	// revision, with the public origin when the server knows it, RawHref its text.
 	Href, Link, RawHref string
-	Person, At          string
-	Actor               actorView
-	Diff                *docDiffView
+	// Chat is what the copy button takes along for a chat: which document this is
+	// and how an answer becomes its next revision. ui-docs.js adds the quote.
+	Chat       string
+	Person, At string
+	Actor      actorView
+	Diff       *docDiffView
 	// CmpFrom and CmpTo are the revisions the compare form starts with.
 	CmpFrom, CmpTo int
 }
@@ -78,7 +80,7 @@ func docHref(project, slug string) string {
 }
 
 // visibleDocs are the active documents of a project the viewer may read, in
-// the order of the store (kind, then slug).
+// the order of the store (the newest revision first).
 func (a *app) visibleDocs(pa *store.ProjectAccess, project string) []store.Document {
 	ds, err := a.store.Documents(project, "", false)
 	if err != nil {
@@ -220,7 +222,9 @@ func (a *app) docPage(w http.ResponseWriter, r *http.Request, remote, slug strin
 	v.RawHref = base + "?raw=1"
 	if v.Old {
 		v.RawHref += "&rev=" + strconv.Itoa(revNo)
+		v.Link += "?rev=" + strconv.Itoa(revNo)
 	}
+	v.Chat = l.msg("docs.chat", strings.Join(strings.Fields(d.Title), " "), revNo, repoFullName(remote), v.Link, d.Slug)
 	v.Actor = a.actorViewOf(l, pa, actor.DocRevision, rev.ID, rev.Person, true)
 	if from, to, ok := docCompare(q, d.HeadRevision); ok {
 		older, err1 := a.store.DocumentRevision(d.ID, from)

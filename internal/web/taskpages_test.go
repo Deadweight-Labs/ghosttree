@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/humantask"
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 // noFollow sagt dem Client, Weiterleitungen nicht zu verfolgen: die Tests lesen
@@ -234,5 +235,50 @@ func TestStepsOfATaskAreTickedFromThePageWithOneClick(t *testing.T) {
 	}
 	if r := tpPost(t, e, e.Member, "/ui/tasks/"+itoa(task.ID)+"/steps/1", url.Values{"done": {"1"}}); r.StatusCode != http.StatusConflict {
 		t.Errorf("tick on a done task: %d, want 409", r.StatusCode)
+	}
+}
+
+// REQ-927: a session of ctx web may read a task but not report it done (KN-4734).
+// Where the button would be stands the way to sign in, and it leads back to the task.
+func TestTaskPageOfADeviceSessionLeadsToTheSignInAndBack(t *testing.T) {
+	e, task, _ := taskFixture(t)
+	path := "/ui/x/shell/tasks/" + itoa(task.ID)
+	_, info, err := e.St.CreateDeviceToken("person:2", "anna-laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _, err := e.St.IssueWebLoginLink("person:2", info.ID, "anna-laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := browser(t)
+	resp := sameOriginPostForm(t, c, e.Base+"/ui/login/code", url.Values{"code": {link}})
+	resp.Body.Close()
+	_, page := fetchPage(t, c, e.Base+path)
+	href := "/ui/login?relogin=1&amp;next=" + url.QueryEscape(path)
+	if strings.Contains(page, `action="/ui/tasks/done"`) || !strings.Contains(part(t, page, `id="report"`, "</div>"), `href="`+href+`"`) {
+		t.Fatalf("a device session must see the sign-in in place of the button")
+	}
+	// The block on the action itself stays.
+	resp = sameOriginPostForm(t, c, e.Base+"/ui/tasks/done", url.Values{"csrf_token": {csrfOfPage(t, page)}, "id": {itoa(task.ID)}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("a device session reports a task done: %d", resp.StatusCode)
+	}
+	// Following the link and signing in ends on the task, now with the button.
+	if status, _ := fetchPage(t, c, e.Base+strings.ReplaceAll(href, "&amp;", "&")); status != http.StatusOK {
+		t.Fatalf("sign-in page: %d", status)
+	}
+	code, _, err := e.St.CreateAccountCode(store.CodeLogin, "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp = sameOriginPostForm(t, c, e.Base+"/ui/login/code", url.Values{"code": {code}})
+	resp.Body.Close()
+	if resp.Header.Get("Location") != path {
+		t.Fatalf("after signing in -> %q, want %s", resp.Header.Get("Location"), path)
+	}
+	if _, page = fetchPage(t, c, e.Base+path); !strings.Contains(page, `action="/ui/tasks/done"`) || strings.Contains(page, "relogin=1") {
+		t.Error("signed in, the task still lacks the button or keeps the link")
 	}
 }

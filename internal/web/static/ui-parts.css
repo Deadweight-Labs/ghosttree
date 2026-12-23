@@ -432,6 +432,8 @@ body.gt .flash.fly, body.gt .ibtoast {
   animation: gt-toast-in .18s ease-out, gt-toast-out .4s ease 10s forwards;
 }
 body.gt .flash.fly > .i { flex: none; color: var(--success-fg); }
+body.gt .flash.fly.note { border-color: var(--attention-muted); }
+body.gt .flash.fly.note > .i { color: var(--attention-fg); }
 body.gt .flash.fly > div, body.gt .ibtoast .tt { min-width: 0; overflow-wrap: anywhere; }
 body.gt .ibtoast a { flex: none; font-weight: 600; }
 body.gt .flash.fly:hover, body.gt .flash.fly:focus-within, body.gt .ibtoast:hover, body.gt .ibtoast:focus-within { animation-play-state: paused; }

@@ -917,19 +917,26 @@ var unreachedTokenPattern = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}._:-]{0,
 // coordUnreachedNote is the hint under the room after a send, built from the
 // query so that only well-formed @names are echoed.
 func coordUnreachedNote(l lang, raw string, unsent bool) string {
+	names := mentionNames(raw)
+	if names == "" {
+		return ""
+	}
+	if unsent {
+		return l.msg("coord.unreached_unsent", names)
+	}
+	return l.msg("coord.unreached", names)
+}
+
+// mentionNames writes the well-formed names of a query value as "@a, @b", at
+// most five of them.
+func mentionNames(raw string) string {
 	var names []string
 	for _, token := range strings.Split(raw, ",") {
 		if unreachedTokenPattern.MatchString(token) && len(names) < 5 {
 			names = append(names, "@"+token)
 		}
 	}
-	if len(names) == 0 {
-		return ""
-	}
-	if unsent {
-		return l.msg("coord.unreached_unsent", strings.Join(names, ", "))
-	}
-	return l.msg("coord.unreached", strings.Join(names, ", "))
+	return strings.Join(names, ", ")
 }
 
 func validCoordComposerIntent(intent string) bool {

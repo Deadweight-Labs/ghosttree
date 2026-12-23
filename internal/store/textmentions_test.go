@@ -94,3 +94,22 @@ func newRequestWithText(text string) requestdomain.CreateInput {
 		Request:  requestdomain.Request{Type: "feature", Title: "Neu", Description: text, Scope: scope.Axes{Project: roleProject}, Person: "robin"},
 		Criteria: []string{"it works"}, AuthorID: 1}
 }
+
+// A text outside the rooms reaches no running agent: an @name of an agent stands
+// for the person it works for. The page tells the writer so (REQ-927).
+func TestAgentsNamedInATextAreReported(t *testing.T) {
+	w := newPainWorld(t)
+	for id, owner := range map[string]string{"codex:box:own": "person:1", "claude:lap:other": "person:2"} {
+		provider, _, _ := strings.Cut(id, ":")
+		if _, err := w.st.RegisterCoordAgent(CoordAgent{ExternalID: id, PrincipalID: owner, Provider: provider, DisplayName: id, RoomKey: RoomKeyForProject(roleProject)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	robin := w.pa["robin"]
+	if got := robin.AgentTextMentions(roleProject, "@codex:box:own und @claude:lap:other, auch @lena und @nora"); strings.Join(got, " ") != "codex:box:own claude:lap:other" {
+		t.Fatalf("agents named = %v", got)
+	}
+	if got := robin.AgentTextMentions(roleProject, "@lena und @agents"); len(got) != 0 {
+		t.Fatalf("no agent is named: %v", got)
+	}
+}

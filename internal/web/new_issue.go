@@ -365,7 +365,7 @@ func (a *app) issueCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := v.Base + "/" + object + "/" + strconv.FormatInt(id, 10)
-	if note := unreachedParam(pa.UnreachedTextMentions(remote, v.Body)); note != "" {
+	if note := mentionParams(pa, remote, v.Body); note != "" {
 		target += "?comment=created" + note
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)

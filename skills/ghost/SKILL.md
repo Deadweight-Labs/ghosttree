@@ -1,6 +1,6 @@
 ---
 name: ghost
-description: Short commands between agent and human in ghosttree. Use when the user types /ghost (Claude Code) or $ghost (Codex) followed by open, task, req or preset, or asks for the link to a requirement, task, pain or pull request, wants to be asked to do something step by step, wants a requirement filed, or wants a saved search run.
+description: Short commands between agent and human in ghosttree. Use when the user types /ghost (Claude Code) or $ghost (Codex) followed by open, task, req, idea (idee) or preset, or asks for the link to a requirement, task, pain or pull request, wants to be asked to do something step by step, wants a requirement filed, wants to think an idea through in a conversation, or wants a saved search run.
 ---
 
 # /ghost - short ways between you and the human
@@ -54,6 +54,50 @@ File a requirement.
    problem, evidence and approach, observable `criteria`, and an `explanation`.
 3. Answer with the card and link of the new issue. Criteria are called
    requirements in the web interface and checklist items on a pull request.
+
+## idea <topic or IDEA-n>
+
+Think an idea through with the human (`idee` is the same command). The
+conversation is the point; ghosttree is the memory before and after it.
+
+**Before you say anything, look up what is known.** With a number: `idea` with
+`action=get` and `action=decision_list` (`idea=<n>`). Always: `idea` with
+`action=search` and `state=all`, so dismissed ideas show too, and
+`context_search` for decisions on the topic (`type:decision` and two or three
+words). Then open with at most three sentences on what matters now: what is
+already decided, what was dismissed and why, what is related, each with its
+key. Nothing found: say so in half a sentence. No list of hits.
+
+**Then talk.**
+
+- One question at a time, the one whose answer changes the most. Wait for the
+  answer. A reply may also end without a question.
+- Have an opinion and give it first, with the reason. Disagree when an argument
+  does not hold or contradicts an earlier decision, and name that decision.
+- Pick up what the human said, in their words. Do not sum it up back to them,
+  do not praise it, and keep a reply about as short as theirs.
+- No forms, no headings, no numbered questions, no names of phases or states.
+  Do not announce what you are going to store.
+- Look up in the code or the web what can be looked up instead of asking.
+
+**When the human is done** (they say so, or the topic has run out), store it
+without another round of questions:
+
+1. The original words: what the human said about the idea, word for word, in
+   order, without your part and without secrets. A new topic: `idea` with
+   `action=record`, `title`, `body`, `raw`, `raw_source` and `summary`. If a
+   similar open idea turns up, use that one. An existing idea: `action=text`
+   with `part=raw`, then with `part=summary`; earlier versions stay.
+2. The summary: two to four sentences on where the idea stands now, including
+   what was ruled out and why.
+3. At most three open decisions, only what really is undecided: `idea` with
+   `action=decision_open`, `idea=<n>`, a one-line `question`, `way=human` and
+   two to four `variants`, each with `title`, `pro` and `contra`. Say with
+   `action=decision_vote` which one you would take. Check `decision_list` first
+   and do not open a question twice. None left: open none.
+
+Answer with one or two sentences on what is open and the link to the idea. Do
+not create issues from it unless the human asks.
 
 ## preset <name> [values]
 

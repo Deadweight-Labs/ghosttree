@@ -14,6 +14,11 @@ ctx doc push storage-redesign -m "Describe the storage boundary"
 ctx doc log storage-redesign
 ```
 
+`ctx doc ls` and the web page list the document with the newest revision first.
+To answer a document from the web, mark a passage and use **Copy for chat**: it
+copies the title, the address and the passage as a quote, and tells the agent you
+paste it to how to add your answer as a new revision.
+
 Existing Markdown can be imported with an exact source hash. `--clean` removes
 the source only after the server exposes proof for that same hash and stored
 revision.
