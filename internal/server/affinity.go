@@ -30,14 +30,13 @@ const broadSearchShareDivisor = 4
 
 // withoutUntiedBroad lässt aus dem Startkontext die breiten Einträge ohne Bezug
 // zum Projekt weg und zählt sie. Ohne Projekt (eine Sitzung außerhalb eines
-// Repos) gibt es nichts, wozu ein Bezug bestehen könnte, und alles bleibt.
+// Repos) kann es keinen Bezug geben: es bleibt, was als "gilt überall" markiert
+// ist. Alles zuzustellen hieße, dort immer dieselben meistgesuchten Einträge zu
+// bringen, gleich worum es geht; die Zahl der übrigen steht im Index.
 //
 // Ein Fehler beim Lesen des Bezugs kostet nur die Auslese: besser zu viel
 // zustellen als einen Start ohne Wissen.
 func (a *api) withoutUntiedBroad(entries []store.Knowledge, project string) ([]store.Knowledge, int) {
-	if project == "" {
-		return entries, 0
-	}
 	hasBroad := false
 	for _, k := range entries {
 		if isBroad(k) {
@@ -189,7 +188,7 @@ func (a *api) knowledgeTriage(w http.ResponseWriter, r *http.Request) {
 		if len(view) == 0 {
 			continue
 		}
-		out.Items = append(out.Items, triageEntry{Knowledge: view[0], Kind: it.Kind, Project: it.Project, Deliveries: it.Deliveries})
+		out.Items = append(out.Items, triageEntry{Knowledge: pa.WithholdKnowledge(view[0]), Kind: it.Kind, Project: it.Project, Deliveries: it.Deliveries})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

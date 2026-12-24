@@ -160,7 +160,7 @@ func TestPackageAndRunbookAnswersCarryLinkAndCard(t *testing.T) {
 	got = wireText(t, s, "package_get", map[string]any{"branch": "feat/gn"})
 	mustHave(t, "package_get", got, "Checklist PKG-1", "link: "+base+"/packages/1")
 	got = wireText(t, s, "package_update", map[string]any{"action": "set", "package_id": 1, "pr": 155})
-	mustHave(t, "package_update with a PR", got, "link: "+base+"/pulls/155/checkliste")
+	mustHave(t, "package_update with a PR", got, "link: "+base+"/pulls/155?tab=checklist")
 
 	res, _, err := s.handleRunbookWrite(ctx, nil, RunbookWriteInput{Name: "rollout", Spec: rbTestSpec()})
 	if err != nil {
@@ -205,8 +205,8 @@ func TestOpenLinkToolAnswersForEveryShortForm(t *testing.T) {
 		"#1":                     {"Knowledge KN-1: Merke", base + "/knowledge/1"},
 		"KN-1":                   {"Knowledge KN-1: Merke", base + "/knowledge/1"},
 		"pr:155":                 {"Pull request #155", base + "/pulls/155"},
-		"commit:2d950bf":         {"Commit 2d950bf", base + "/commit/2d950bf"},
-		"preset:pr-ergebnis 155": {"Search preset:pr-ergebnis", root + "/presets/repo/pr-ergebnis?pr=155&project=x%2Fy"},
+		"commit:2d950bf":         {"Commit 2d950bf", base + "/commits/2d950bf"},
+		"preset:pr-ergebnis 155": {"Search preset:pr-ergebnis", root + "/search?pr=155&preset=pr-ergebnis&project=github.com%2Fx%2Fy"},
 		"internal/store/a.go":    {"File internal/store/a.go", base + "/blob/main/internal/store/a.go"},
 		"is:open label:bug":      {"Search", base + "/issues?q=is%3Aopen+label%3Abug"},
 		"inbox":                  {"Inbox", root + "/inbox"},

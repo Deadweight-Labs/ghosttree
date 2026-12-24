@@ -104,6 +104,9 @@ var (
 type Object struct {
 	// Own: das Objekt gehört dem Aufrufer (Autor, Besitzer der Session).
 	Own bool
+	// New: der Aufrufer legt das Objekt gerade an, es hat noch keine Nummer, über
+	// die sich der Autor nachschlagen ließe.
+	New bool
 	// Shared: der Besitzer hat die Session ausdrücklich freigegeben (Stufe
 	// project oder guests).
 	Shared bool
@@ -457,7 +460,13 @@ type ProjectAccess struct {
 	orgRoles map[string]string
 
 	unclaimed map[string]bool
-	writers   map[string]map[string]bool
+	writers   map[string]map[int64]bool
+
+	bearersOnce sync.Once
+	nameBearers nameBearers
+	// ruleGhosts: wer für automatisch übernommene Beschreibungen einsteht.
+	ruleGhostsOnce sync.Once
+	ruleGhosts     map[int64]ruleGhost
 
 	heldOnce sync.Once
 	held     map[string]map[int64]int64
@@ -575,9 +584,10 @@ func (a *ProjectAccess) OwnsSession(sess Session) bool {
 	return effectiveOwner(sess.AccountID, a.owner) == a.account
 }
 
-// IsAuthor: das Label des Kontos steht als Autor am Objekt.
+// IsAuthor: der Name am Objekt gehört diesem Konto, heute oder früher, und
+// keinem anderen (authoridentity.go).
 func (a *ProjectAccess) IsAuthor(person string) bool {
-	return person != "" && person == a.principal.Label
+	return a.valid && a.account != 0 && person != "" && a.bearers().sole(person) == a.account
 }
 
 // Decide wertet die Matrix aus, ohne den Modus anzuwenden. Die Grenzen, die
@@ -891,6 +901,18 @@ func (a *ProjectAccess) CheckKnowledgeCreate(k Knowledge) error {
 	return nil
 }
 
+// MayJudgeKnowledge: darf der Aufrufer Regressionsstand und „gilt überall“ an
+// diesem Eintrag setzen? Beides verlangt das Verified-Recht. Einen Eintrag ohne
+// Nummer legt er gerade selbst an.
+func (a *ProjectAccess) MayJudgeKnowledge(k Knowledge) bool {
+	if k.ID != 0 {
+		return a.CheckKnowledge(k, ActVerify) == nil
+	}
+	obj := knowledgeObject(a, k)
+	obj.Own, obj.New = true, true
+	return a.Check(k.Scope.Project, ResKnowledge, ActVerify, obj) == nil
+}
+
 // CanSeeSessionMeta: Metadaten (wer arbeitet wo).
 func (a *ProjectAccess) CanSeeSessionMeta(s Session) bool {
 	// Eine private Session erscheint nur ihrem Besitzer, auch nicht als Zeile.
@@ -935,7 +957,7 @@ func (a *ProjectAccess) RequestFilter(f requestdomain.SearchFilter) requestdomai
 	a.Filtered()
 	f.Restrict, f.Projects = true, a.prefilterProjects()
 	f.GlobalAccount, f.GlobalOwner = a.account, a.IsInstanceOwner()
-	f.UnclaimedAuthor, f.UnclaimedAll = a.principal.Label, a.IsAdmin() || !a.st.AccessEnforced()
+	f.UnclaimedAccount, f.UnclaimedAll = a.account, a.IsAdmin() || !a.st.AccessEnforced()
 	// Distillierte, nicht übernommene Requests aus fremden privaten Sessions
 	// bleiben dem Besitzer dieser Session vorbehalten.
 	a.loadMachines()
@@ -981,9 +1003,9 @@ func (a *ProjectAccess) NoteRequestHits(hits []requestdomain.SearchHit) {
 // was jemand abgelegt hat, der im Projekt jetzt mindestens member ist.
 const ResDelivery Resource = "delivery"
 
-func (a *ProjectAccess) writersOf(project string) map[string]bool {
+func (a *ProjectAccess) writersOf(project string) map[int64]bool {
 	if a.writers == nil {
-		a.writers = map[string]map[string]bool{}
+		a.writers = map[string]map[int64]bool{}
 	}
 	w, ok := a.writers[project]
 	if !ok {
@@ -993,25 +1015,40 @@ func (a *ProjectAccess) writersOf(project string) map[string]bool {
 	return w
 }
 
-// deliverable: der Autor ist im Projekt aktuell mindestens member. Ein leerer
+// textAuthor ist der Schreiber eines Textes, soweit er festgehalten ist: account
+// 0, wo nur der Name steht, at der Zeitpunkt des Schreibens zu account.
+type textAuthor struct {
+	account  int64
+	name, at string
+}
+
+// deliverable: der Autor ist im Projekt aktuell mindestens member, als Konto und
+// nicht nach seinem Namen (authorTrusted). Ein leerer
 // Autor (Betreiberpfade wie der Distiller) zählt als vertrauenswürdig. Im
 // unbeanspruchten Projekt liefert der Aufrufer seine eigenen Einträge aus; auch
 // der Instanz-Admin darf dort fremde Einträge nur lesen, in den Kontext seiner
 // Agenten gelangen sie nicht.
-func (a *ProjectAccess) deliverable(project, author, confirmedBy string, verified bool) bool {
-	if project == "" || author == "" {
+func (a *ProjectAccess) deliverable(project string, author textAuthor, confirmedBy string, verified bool) bool {
+	if project == "" || author.name == "" {
 		return true
 	}
-	if a.Unclaimed(project) {
-		return a.IsAuthor(author)
-	}
-	w := a.writersOf(project)
-	if w[author] {
+	writes := a.writerRule(project)
+	if a.authorTrusted(author.account, author.name, author.at, writes) {
 		return true
 	}
 	// Übernahme: ein Prüfer, Lead oder Owner, der den Eintrag auf verified setzt,
 	// übernimmt ihn; das Setzen verlangt das Verified-Recht.
-	return verified && confirmedBy != "" && w[confirmedBy]
+	return !a.Unclaimed(project) && verified && confirmedBy != "" && a.bearers().all(confirmedBy, writes)
+}
+
+// writerRule sagt, wessen Texte im Projekt ausgeliefert werden: die der Konten,
+// die jetzt mindestens member sind, im unbeanspruchten Projekt nur die eigenen.
+func (a *ProjectAccess) writerRule(project string) func(int64) bool {
+	if a.Unclaimed(project) {
+		return func(id int64) bool { return a.valid && id == a.account }
+	}
+	w := a.writersOf(project)
+	return func(id int64) bool { return w[id] }
 }
 
 func (a *ProjectAccess) applyDelivery(project string, ok bool) bool {
@@ -1036,25 +1073,181 @@ func (a *ProjectAccess) CanDeliverKnowledge(k Knowledge) bool {
 	// Mit Projekt gilt allein die Auslieferungssperre des Projekts (der Autor ist
 	// dort jetzt Schreiber, #2581), auch wenn eine Maschine am Eintrag steht: sie
 	// ist Zuordnung, nicht Berechtigung.
-	return a.applyDelivery(k.Scope.Project, a.deliverable(k.Scope.Project, k.Person, k.ConfirmedBy, k.Confidence == "verified"))
+	return a.applyDelivery(k.Scope.Project, a.deliverable(k.Scope.Project, textAuthor{a.entryAuthor(k.ID), k.Person, k.CreatedAt}, k.ConfirmedBy, k.Confidence == "verified"))
 }
 
-// CanDeliverGhost: bei Ghost-Beschreibungen muss der Autor Schreibrecht haben.
+// KnowledgeWithheldNote steht, wo ein Agent den Text eines Eintrags erwartet, den er
+// nicht bekommt; der Link zur Weboberfläche folgt in der Karte.
+const KnowledgeWithheldNote = "The text is not shown: agents do not get what this account wrote, because it may not write here (any more). A person can read it in the web interface."
+
+// maxLineTitle ist die Länge eines Titels in einer Liste, wie im Briefing.
+const maxLineTitle = 200
+
+// WithholdKnowledge leert den Text eines Eintrags, den Agenten nicht bekommen. Für
+// Antworten der API, die ihn mitliefern; die Nummer bleibt, vom Titel eine kurze
+// Zeile, damit er nicht selbst zum Text wird.
+func (a *ProjectAccess) WithholdKnowledge(k Knowledge) Knowledge {
+	if !a.CanDeliverKnowledge(k) {
+		k.Title, k.Body, k.Explanation, k.Withheld = oneLine(k.Title, maxLineTitle), "", "", true
+		if k.Closure != nil {
+			c := *k.Closure
+			c.Reason = ""
+			k.Closure = &c
+		}
+	}
+	return k
+}
+
+// WithholdKnowledgeList ist WithholdKnowledge für eine Liste.
+func (a *ProjectAccess) WithholdKnowledgeList(ks []Knowledge) []Knowledge {
+	a.WarmKnowledgeAuthors(ks)
+	for i := range ks {
+		ks[i] = a.WithholdKnowledge(ks[i])
+	}
+	return ks
+}
+
+// CheckKnowledgeJudgement: über einen Eintrag, den Agenten nicht bekommen, urteilt
+// nur ein angemeldeter Mensch in der Weboberfläche. Das Urteil gäbe ihn frei, und ein
+// Token gehört meist einem Agenten (wie MayAdoptFeature). Alle anderen Einträge
+// prüft ein Token wie bisher.
+func (a *ProjectAccess) CheckKnowledgeJudgement(k Knowledge) error {
+	if a.principal.SignedIn() || a.CanDeliverKnowledge(k) {
+		return nil
+	}
+	return ErrJudgeInWeb
+}
+
+// ErrJudgeInWeb: der Eintrag wird Agenten vorenthalten, ein Token prüft ihn nicht.
+var ErrJudgeInWeb = errors.New("agents do not get the text of this entry or of earlier versions, so no token reviews, moves or releases it")
+
+// WithholdKnowledgeHistory leert Titel und Text der früheren Fassungen, wenn der
+// Eintrag nur wegen seiner Prüfung ausgeliefert wird: sie gilt dem heutigen Text.
+func (a *ProjectAccess) WithholdKnowledgeHistory(k Knowledge, list []KnowledgeVersion) []KnowledgeVersion {
+	k.ConfirmedBy = ""
+	if !a.CanDeliverKnowledge(k) {
+		for i := range list {
+			list[i].Title, list[i].Body, list[i].Withheld = "", "", true
+		}
+	}
+	return list
+}
+
+// CanDeliverGhost: bei Ghost-Beschreibungen muss der Autor Schreibrecht haben. Für
+// eine automatisch übernommene steht das Konto ein, das ruleGhostAuthor nennt.
 func (a *ProjectAccess) CanDeliverGhost(g GhostFile) bool {
-	return a.applyDelivery(g.Project, a.deliverable(g.Project, g.Person, "", false))
+	if id := a.ruleGhostAuthor(g); id != 0 {
+		return a.applyDelivery(g.Project, a.writerRule(g.Project)(id))
+	}
+	return a.applyDelivery(g.Project, a.deliverable(g.Project, textAuthor{name: g.Person}, "", false))
+}
+
+// DeliverableGhostVersions lässt von der Historie eines Pfades die Fassungen
+// übrig, die ein Agent bekommen darf: jede hat ihren eigenen Schreiber.
+func (a *ProjectAccess) DeliverableGhostVersions(chain []GhostVersion) []GhostVersion {
+	out := make([]GhostVersion, 0, len(chain))
+	for _, v := range chain {
+		if a.CanDeliverGhost(GhostFile{Project: v.Project, Path: v.Path, Person: v.Person, Harness: v.Harness, SessionRef: v.SessionRef}) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// DeliverableGhosts teilt die auf dem Branch gültigen Beschreibungen unter prefix:
+// was ein Agent bekommt und, ohne Text, was zurückgehalten wird. Eine nicht
+// auslieferbare Ebene verdeckt dabei keine auslieferbare darunter.
+func (a *ProjectAccess) DeliverableGhosts(project, prefix, branch string, lineage []string) (out, withheld []GhostFile, err error) {
+	layers, err := a.st.ghostLayersUnder(project, prefix, branch, lineage)
+	if err != nil {
+		return nil, nil, err
+	}
+	out, withheld = a.pickDeliverable(layers, branch)
+	return out, withheld, a.st.attachBranchGhostAnchors(out)
+}
+
+// DeliverableGhostsForPath ist GhostFilesForDeliveryAt mit derselben Regel.
+func (a *ProjectAccess) DeliverableGhostsForPath(project, path, sessionKey, branch string, lineage []string) ([]GhostFile, error) {
+	layers, err := a.st.ghostLayersForDelivery(project, path, sessionKey, branch, lineage)
+	if err != nil {
+		return nil, err
+	}
+	out, _ := a.pickDeliverable(layers, branch)
+	return out, nil
+}
+
+func (a *ProjectAccess) pickDeliverable(layers []ghostLayers, branch string) (out, withheld []GhostFile) {
+	out = []GhostFile{}
+	for _, l := range layers {
+		if g, ok := l.pick(branch, func(g GhostFile) bool { return a.CanSeeGhost(g) && a.CanDeliverGhost(g) }); ok {
+			out = append(out, g)
+		} else if g, ok := l.pick(branch, a.CanSeeGhost); ok {
+			g.Description, g.Withheld = "", true
+			withheld = append(withheld, g)
+		}
+	}
+	return out, withheld
 }
 
 // CanDeliverFeature: ein Feature darf in den Hook-Kontext und die PR-Checkliste,
 // wenn die Schreiber aller seiner Fassungen im Projekt Schreibrecht haben (eine
 // spätere Fassung eines Mitglieds kann den Text einer früheren übernehmen). Ein
 // Fremder kann in einem unbeanspruchten Projekt Features anlegen; der Text
-// erreicht die Agenten des späteren Besitzers nicht.
+// erreicht die Agenten des späteren Besitzers nicht. Hat ein Mensch mit Schreibrecht
+// den Text übernommen (AdoptFeature), zählen nur noch die Fassungen danach.
 func (a *ProjectAccess) CanDeliverFeature(f feature.Feature) bool {
-	ok := a.deliverable(f.Project, f.VersionPerson, "", false) && a.deliverable(f.Project, f.Person, "", false)
+	return a.applyDelivery(f.Project, a.featureDeliveredFrom(f) > 0)
+}
+
+// featureDeliveredFrom ist die älteste Fassung, deren Text Agenten bekommen: 1,
+// wenn allen Schreibern zu trauen ist, sonst die übernommene; 0 heißt keine.
+func (a *ProjectAccess) featureDeliveredFrom(f feature.Feature) int {
+	ok := a.deliverable(f.Project, textAuthor{name: f.VersionPerson}, "", false) &&
+		a.deliverable(f.Project, textAuthor{f.AuthorID, f.Person, f.CreatedAt}, "", false)
 	for _, p := range f.VersionPersons {
-		ok = ok && a.deliverable(f.Project, p, "", false)
+		ok = ok && a.deliverable(f.Project, textAuthor{name: p}, "", false)
 	}
-	return a.applyDelivery(f.Project, ok)
+	if ok {
+		return 1
+	}
+	adoptions, last, err := a.st.featureAdoptions(f.ID)
+	if err != nil {
+		return 0
+	}
+	writes := a.writerRule(f.Project)
+	for _, ad := range adoptions {
+		if !writes(ad.AccountID) {
+			continue
+		}
+		for person, revision := range last {
+			if revision > ad.Revision && !a.deliverable(f.Project, textAuthor{name: person}, "", false) {
+				return 0
+			}
+		}
+		return ad.Revision
+	}
+	return 0
+}
+
+// WithholdFeature leert den Text eines Features, den Agenten nicht bekommen;
+// Nummer und Name bleiben. Das Gegenstück zu WithholdKnowledge.
+func (a *ProjectAccess) WithholdFeature(f feature.Feature) feature.Feature {
+	if !a.CanDeliverFeature(f) {
+		f.Content, f.Reason, f.Withheld = feature.Content{Name: f.Name}, "", true
+	}
+	return f
+}
+
+// WithholdFeatureVersions leert die Fassungen vor der übernommenen: die Übernahme
+// gilt dem Text, den der Mensch gesehen hat, nicht dem davor.
+func (a *ProjectAccess) WithholdFeatureVersions(f feature.Feature, list []feature.Version) []feature.Version {
+	from := a.featureDeliveredFrom(f)
+	for i, v := range list {
+		if v.Revision < from && !a.applyDelivery(f.Project, false) {
+			list[i].Content, list[i].Message, list[i].Withheld = feature.Content{}, "", true
+		}
+	}
+	return list
 }
 
 // CanSeeGhost: Lesefilter für Ghost-Listen (der Autor sieht seine eigenen).

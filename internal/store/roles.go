@@ -510,19 +510,20 @@ func (s *Store) OrgOwnerPrincipal(orgID int64) (string, bool) {
 	return principalOfID(id), true
 }
 
-// ProjectWriters nennt die Namen der Konten, die im Projekt aktuell mindestens
-// member sind (Org-Owner implizit als owner). Dieselbe Ableitung wie ProjectRole;
-// ein Test hält beide gleich.
-func (s *Store) ProjectWriters(remote string) map[string]bool {
+// ProjectWriters nennt die Konten, die im Projekt aktuell mindestens member sind
+// (Org-Owner implizit als owner). Dieselbe Ableitung wie ProjectRole; ein Test hält
+// beide gleich. Ein stillgelegtes Konto behält seine Rollen in den Tabellen, zählt
+// hier aber nicht: es soll nichts mehr in den Kontext von Agenten geben.
+func (s *Store) ProjectWriters(remote string) map[int64]bool {
 	if s.reader != nil {
 		return s.reader.ProjectWriters(remote)
 	}
-	out := map[string]bool{}
-	rows, err := s.db.QueryContext(s.ctx(), `SELECT p.name FROM projects pr
+	out := map[int64]bool{}
+	rows, err := s.db.QueryContext(s.ctx(), `SELECT p.id FROM projects pr
 		JOIN org_members om ON om.org_id=pr.org_id
 		JOIN persons p ON p.id=om.account_id
 		LEFT JOIN project_members pm ON pm.project_id=pr.id AND pm.account_id=p.id
-		WHERE pr.remote=? AND (om.role=? OR pm.role IN (?,?,?)
+		WHERE pr.remote=? AND p.state<>'disabled' AND (om.role=? OR pm.role IN (?,?,?)
 			OR (pm.role IS NULL AND EXISTS(SELECT 1 FROM shared_projects sp WHERE sp.project_id=pr.id)
 				AND NOT EXISTS(SELECT 1 FROM org_guests og WHERE og.org_id=pr.org_id AND og.account_id=p.id)
 				AND p.kind<>'service'))`, remote, OrgOwner, RoleOwner, RoleLead, RoleMember)
@@ -531,9 +532,9 @@ func (s *Store) ProjectWriters(remote string) map[string]bool {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var name string
-		if rows.Scan(&name) == nil {
-			out[name] = true
+		var id int64
+		if rows.Scan(&id) == nil {
+			out[id] = true
 		}
 	}
 	return out

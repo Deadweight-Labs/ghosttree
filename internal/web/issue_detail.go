@@ -306,6 +306,9 @@ func (a *app) issueComposer(r *http.Request, l lang, pa *store.ProjectAccess, v 
 			cv.Fields = append(cv.Fields,
 				composerField{Name: "evidence_kind", Label: l.msg("requests.field_evidence_kind"), Kind: "select", Show: "complete", Options: kinds},
 				composerField{Name: "evidence_ref", Label: l.msg("requests.field_evidence"), Kind: "text", Show: "complete", Wide: true})
+			if v.ReadyPR > 0 {
+				cv.ModeNote = l.msg("issue.cx.complete_ready", v.ReadyPR)
+			}
 		} else {
 			// The reason stands beside the row, in words (a tip on a greyed-out entry is not seen, and not on a phone).
 			note := l.msg("issue.cx.complete_open", v.Total-v.Done, v.Total)

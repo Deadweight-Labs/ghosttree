@@ -22,6 +22,19 @@ type IdeaFeature struct {
 	Advanced bool `json:"advanced"`
 	// Current ist der Ist-Stand, die jüngste Fassung.
 	Current feature.Content `json:"current"`
+	// Withheld: der Text fehlt, weil ein Konto ohne Schreibrecht daran schrieb.
+	Withheld bool `json:"withheld,omitempty"`
+}
+
+// WithholdAffects leert den Text der Features, die Agenten nicht bekommen
+// (CanDeliverFeature). Die API ruft das auf, die Weboberfläche nicht.
+func (a *ProjectAccess) WithholdAffects(list []IdeaFeature) {
+	for i := range list {
+		f, err := a.st.featureByID(list[i].ID)
+		if err != nil || !a.CanDeliverFeature(f) {
+			list[i].Current, list[i].Withheld = feature.Content{}, true
+		}
+	}
 }
 
 // IdeaAffects liefert die Features, die eine Idee betrifft und die der Betrachter

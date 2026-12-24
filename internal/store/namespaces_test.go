@@ -100,7 +100,7 @@ func TestRightsOfPeopleServicesGuestsAndOutsiders(t *testing.T) {
 				}
 			}
 		}
-		if st.ProjectWriters(shared)["bot"] != (want["person:4"][shared] != "") {
+		if st.ProjectWriters(shared)[4] != (want["person:4"][shared] != "") {
 			t.Errorf("%s: writers of shared and the service disagree", stage)
 		}
 	}

@@ -73,7 +73,7 @@ func reportGhostInventory(c *client.Client, project, root, branch string) (int, 
 		return 0, errNotDefaultBranch
 	}
 	decided := map[string]string{}
-	ghosts, err := c.GhostTree(project, "")
+	ghosts, err := c.GhostTreeWithheld(project)
 	if err != nil {
 		return 0, err
 	}

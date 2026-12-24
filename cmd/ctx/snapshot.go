@@ -13,8 +13,10 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/collector"
 	"github.com/Deadweight-Labs/ghosttree/internal/config"
 	"github.com/Deadweight-Labs/ghosttree/internal/privatefile"
+	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/snapshot"
 	"github.com/Deadweight-Labs/ghosttree/internal/snapshotmirror"
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 const snapshotUsage = `usage:
@@ -23,7 +25,10 @@ const snapshotUsage = `usage:
   ctx snapshot show <name> [repo]
   ctx snapshot export <name> [--domain D] [--key K] [-o file] [repo]
   ctx snapshot verify <name> [repo]
-  ctx snapshot mirror rebuild [repo]`
+  ctx snapshot mirror rebuild [repo]
+
+export and verify take [--project P] --db FILE on the server host: they then read
+the database, with the entries whose text agents do not get.`
 
 func cmdSnapshot(args []string, stdout, diagnostics io.Writer) int {
 	if len(args) == 0 {
@@ -123,7 +128,7 @@ func snapshotShow(args []string, stdout io.Writer) int {
 }
 
 func snapshotExport(args []string, stdout, diagnostics io.Writer) int {
-	positionals, values, _, err := parseSnapshotOptions(args, map[string]bool{"--domain": true, "--key": true, "-o": true}, nil)
+	positionals, values, _, err := parseSnapshotOptions(args, map[string]bool{"--domain": true, "--key": true, "-o": true, "--db": true, "--project": true}, nil)
 	if err != nil || len(positionals) < 1 || len(positionals) > 2 {
 		return snapshotUsageError(stdout, err)
 	}
@@ -131,19 +136,20 @@ func snapshotExport(args []string, stdout, diagnostics io.Writer) int {
 		fmt.Fprintln(stdout, "--key requires --domain")
 		return 2
 	}
-	_, project, c, err := snapshotCommandContext(optionalRepo(positionals, 1))
+	project, src, done, err := snapshotSource(optionalRepo(positionals, 1), values["--db"], values["--project"])
 	if err != nil {
 		return snapshotCommandError(diagnostics, err)
 	}
+	defer done()
 	filter := exportFilter(values["--domain"], values["--key"])
 	if values["-o"] == "" {
-		if err := c.ExportContextSnapshot(context.Background(), project, positionals[0], filter, stdout); err != nil {
+		if err := snapshot.Export(context.Background(), src, project, positionals[0], filter, stdout); err != nil {
 			return snapshotCommandError(diagnostics, err)
 		}
 		return 0
 	}
 	var data bytes.Buffer
-	if err := c.ExportContextSnapshot(context.Background(), project, positionals[0], filter, &data); err != nil {
+	if err := snapshot.Export(context.Background(), src, project, positionals[0], filter, &data); err != nil {
 		return snapshotCommandError(diagnostics, err)
 	}
 	if err := privatefile.WriteSyncedNoFollow(values["-o"], data.Bytes(), 0o600); err != nil {
@@ -154,14 +160,16 @@ func snapshotExport(args []string, stdout, diagnostics io.Writer) int {
 }
 
 func snapshotVerify(args []string, stdout io.Writer) int {
-	if len(args) < 1 || len(args) > 2 {
-		return snapshotUsageError(stdout, nil)
+	positionals, values, _, err := parseSnapshotOptions(args, map[string]bool{"--db": true, "--project": true}, nil)
+	if err != nil || len(positionals) < 1 || len(positionals) > 2 {
+		return snapshotUsageError(stdout, err)
 	}
-	_, project, c, err := snapshotCommandContext(optionalRepo(args, 1))
+	project, src, done, err := snapshotSource(optionalRepo(positionals, 1), values["--db"], values["--project"])
 	if err != nil {
 		return snapshotCommandError(stdout, err)
 	}
-	verification, err := c.VerifyContextSnapshot(context.Background(), project, args[0])
+	defer done()
+	verification, err := snapshot.Verify(context.Background(), src, project, positionals[0])
 	if err != nil {
 		return snapshotCommandError(stdout, err)
 	}
@@ -187,6 +195,33 @@ type snapshotLister struct{ *client.Client }
 
 func (l snapshotLister) ListContextSnapshots(ctx context.Context, filter snapshot.ListFilter) (snapshot.SnapshotPage, error) {
 	return l.ContextSnapshots(ctx, filter)
+}
+
+// snapshotSource is where export and verify read: the server, which gives what an
+// agent gets, or with --db the database itself, for the operator on the server host.
+func snapshotSource(repoArg, db, project string) (string, snapshot.Reader, func(), error) {
+	if db == "" {
+		if project != "" {
+			return "", nil, nil, fmt.Errorf("--project goes with --db")
+		}
+		_, project, c, err := snapshotCommandContext(repoArg)
+		return project, c, func() {}, err
+	}
+	if project == "" {
+		abs, err := filepath.Abs(repoArg)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		project = collector.ResolveGitContext(abs).Project
+	}
+	if project = scope.NormalizeRemote(project); project == "" {
+		return "", nil, nil, fmt.Errorf("name the project: --project <remote>")
+	}
+	st, err := store.OpenReadOnly(db, 1)
+	if err != nil {
+		return "", nil, nil, fmt.Errorf("open db: %w", err)
+	}
+	return project, st, func() { st.Close() }, nil
 }
 
 func snapshotCommandContext(repoArg string) (string, string, *client.Client, error) {

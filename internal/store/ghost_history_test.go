@@ -134,7 +134,7 @@ func TestTheFirstDescriptionCreatesNoHistory(t *testing.T) {
 	}
 }
 
-func TestHistoryIsNewestFirstAndCountsUp(t *testing.T) {
+func TestHistoryIsNewestFirst(t *testing.T) {
 	s := openTest(t)
 	for _, d := range []string{"eins", "zwei", "drei", "vier"} {
 		if _, err := s.PutGhostFile(GhostFile{Project: "p", Path: "a.go", Kind: "file",
@@ -151,13 +151,6 @@ func TestHistoryIsNewestFirstAndCountsUp(t *testing.T) {
 	}
 	if hist[0].Description != "drei" || hist[2].Description != "eins" {
 		t.Fatalf("neueste zuerst: %q ... %q", hist[0].Description, hist[2].Description)
-	}
-	n, err := s.GhostHistoryCount("p", "a.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n != 3 {
-		t.Fatalf("die Auslieferung braucht die Zahl ohne den Text, got %d", n)
 	}
 }
 

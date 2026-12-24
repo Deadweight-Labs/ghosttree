@@ -256,6 +256,7 @@ func (a *ProjectAccess) PullRequestBriefView(project string, n int64) (PullReque
 		if err != nil || !a.CanSeeKnowledge(full) {
 			continue
 		}
+		k.Title = oneLine(k.Title, maxLineTitle)
 		seen = append(seen, k)
 	}
 	brief.Knowledge = seen

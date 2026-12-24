@@ -45,7 +45,7 @@ func TestSharedProjectGivesOrgMembersTheMemberRole(t *testing.T) {
 	if roles[sharedProject].Role != RoleMember {
 		t.Fatalf("AccountRoles: %+v", roles[sharedProject])
 	}
-	if !st.ProjectWriters(sharedProject)["anna"] {
+	if !st.ProjectWriters(sharedProject)[2] {
 		t.Fatalf("writers: %v", st.ProjectWriters(sharedProject))
 	}
 	// Der Raum nimmt Nachrichten an: 403 gehört der Vergangenheit an.
@@ -175,7 +175,7 @@ func TestGuestsStayOnTheirProjects(t *testing.T) {
 	if _, ok := roles[otherProject]; ok && roles[otherProject].Role != "" {
 		t.Fatalf("AccountRoles leaks the shared default to a guest: %+v", roles[otherProject])
 	}
-	if st.ProjectWriters(otherProject)["dev"] {
+	if st.ProjectWriters(otherProject)[5] {
 		t.Fatal("guest counted as writer of a shared project")
 	}
 	members, _ := st.ListOrgMembers(o.ID)

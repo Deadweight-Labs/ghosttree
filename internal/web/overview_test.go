@@ -385,3 +385,36 @@ func TestOverviewWithAPairingCodeIsNeverCached(t *testing.T) {
 		}
 	}
 }
+
+// REQ-927: "Connect a device" leads to the command in one go. A member never had a
+// setup page of their own and an owner with content no longer has one, so after
+// "Install" both landed in the inbox. An owner of an empty instance stays on the
+// page that notices the machine by itself.
+func TestConnectADeviceShowsTheCommandAfterInstall(t *testing.T) {
+	install := func(e shellEnv, c *http.Client, person, path string) (string, string) {
+		t.Helper()
+		_, page := fetchPage(t, c, e.Base+path)
+		form := part(t, page, `<form class="stack" method="post" action="/join/pair">`, "</form>")
+		values := url.Values{"confirm_account": {person}}
+		for _, m := range regexp.MustCompile(`type="hidden" name="([^"]+)" value="([^"]*)"`).FindAllStringSubmatch(form, -1) {
+			values.Set(m[1], m[2])
+		}
+		resp := sameOriginPostForm(t, c, e.Base+"/join/pair", values)
+		resp.Body.Close()
+		loc := resp.Header.Get("Location")
+		status, after := fetchPage(t, c, e.Base+loc)
+		if status != http.StatusOK || !strings.Contains(after, "--pair ") {
+			t.Errorf("%s: Install leads to %s (%d) without the command", person, loc, status)
+		}
+		return loc, after
+	}
+	e := ovEnv(t)
+	fillVisible(t, e.St)
+	install(e, e.Member, "anna", "/ui/overview?connect=1")
+	install(e, e.Owner, "alice", "/ui/overview?connect=1")
+
+	empty := shellWebAll(t)
+	if loc, after := install(empty, empty.Owner, "alice", "/ui/overview"); loc != "/ui/overview" || !strings.Contains(after, `http-equiv="refresh"`) {
+		t.Errorf("the first setup no longer watches for the machine: %s", loc)
+	}
+}

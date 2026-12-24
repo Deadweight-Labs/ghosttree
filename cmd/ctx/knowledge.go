@@ -18,6 +18,7 @@ import (
 const knowledgeUsage = `usage: ctx knowledge move <id> --project P | --machine M | --global
        ctx knowledge add --type T --title X --body B --scope S [--machine M] [--explanation E] [--supersedes ID[,ID...] --reason R]
        ctx knowledge supersede <id> --old ID[,ID...] --reason R
+       ctx knowledge unmerge <id>
        ctx knowledge retire <id> --reason R
        ctx knowledge show <id>
        ctx knowledge triage [--project P] [--limit N]
@@ -52,6 +53,9 @@ add     Writes a pitfall, decision, note or plan. Search first. When a known
 supersede  Marks the existing entry <id> as the replacement of older entries,
         when you notice only afterwards that it makes them obsolete.
 
+unmerge  Takes back the merge by which the gardener's rule "Everything" replaced
+        <id>: the entry is in force again, the one that replaced it stays as it is.
+
 retire  Retires an entry whose subject no longer exists, with a required reason.
         It needs the same right as editing the entry in the web.
 
@@ -74,10 +78,21 @@ const supersedeUsage = `usage: ctx knowledge supersede <id> --old ID[,ID...] --r
 Marks the existing entry <id> as the replacement of the older entries. They stop
 appearing in search and the briefing and stay readable through their history.
 You need the right to edit <id> and every older entry, and all of them must have
-exactly the same scope.
+exactly the same scope. The regression state and "applies everywhere" of the
+older entries go over to <id> if you may set them; the answer names what did not.
 
   --old ID[,ID...]  ids of the older entries <id> replaces (required)
   --reason R        what changed (required)`
+
+const unmergeUsage = `usage: ctx knowledge unmerge <id>
+
+Takes back the merge by which the gardener's rule "Everything" replaced the entry
+<id>. The entry is in force again, together with others the same merge replaced;
+the entry that replaced it is not changed, and the rule does not merge them again.
+You need the right to verify knowledge in the project, as for the undo on the
+gardener's tab. It refuses when an entry was replaced again, moved or put in force
+since; a text edited since stays as edited. It does not take back what a person or
+an agent superseded.`
 
 const retireUsage = `usage: ctx knowledge retire <id> --reason R
 
@@ -85,7 +100,8 @@ Retires an entry whose subject no longer exists and that has no replacement to
 write. It stops appearing in search and the briefing and stays readable through
 its history. It needs the same right as editing the entry in the web. If the
 state changed rather than vanished, write the new state with 'ctx knowledge add
---supersedes' or use 'ctx knowledge supersede'.
+--supersedes' or use 'ctx knowledge supersede'. Entries it had superseded stay
+superseded.
 
   --reason R  why the entry is no longer true or needed (required)`
 
@@ -117,6 +133,8 @@ func cmdKnowledge(args []string, stdout io.Writer) int {
 		return cmdKnowledgeRetire(args[1:], stdout)
 	case "supersede":
 		return cmdKnowledgeSupersede(args[1:], stdout)
+	case "unmerge":
+		return cmdKnowledgeUnmerge(args[1:], stdout)
 	case "show":
 		return cmdKnowledgeShow(args[1:], stdout)
 	case "triage":
@@ -233,8 +251,20 @@ func addKnowledge(c *client.Client, here scope.Axes, k store.Knowledge, scopeHin
 		msg += "; superseded " + knref.List(supersedes)
 	}
 	fmt.Fprintln(stdout, msg)
+	printCarried(stdout, saved)
 	cliCard(stdout, clientBuilder(c, here.Project).KnowledgeCard(saved))
 	return 0
+}
+
+// printCarried says which marks of the superseded entries the new one took over
+// and which it did not.
+func printCarried(stdout io.Writer, k store.Knowledge) {
+	if k.Carried == nil {
+		return
+	}
+	for _, line := range k.Carried.Lines(k.ID) {
+		fmt.Fprintln(stdout, line)
+	}
 }
 
 func parseIDList(flagName, s string) ([]int64, error) {
@@ -347,7 +377,31 @@ func cmdKnowledgeSupersede(args []string, stdout io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "%s now supersedes %s\n", knref.Format(saved.ID), knref.List(ids))
+	printCarried(stdout, saved)
 	cliCard(stdout, cliBuilder(cfg, requestProjectAxes(cfg.Machine).Project).KnowledgeCard(saved))
+	return 0
+}
+
+func cmdKnowledgeUnmerge(args []string, stdout io.Writer) int {
+	id, code, ok := parseKnowledgeID(args, unmergeUsage, stdout)
+	if !ok {
+		return code
+	}
+	if len(args) > 1 {
+		fmt.Fprintln(stdout, unmergeUsage)
+		return 2
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintf(stdout, "no config (%s) - run 'ctx setup'\n", config.Path())
+		return 1
+	}
+	out, err := client.New(cfg).UnmergeKnowledge(id)
+	if err != nil {
+		fmt.Fprintln(stdout, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "restored %s; %s stays as it is\n", knref.List(out.Restored), knref.Format(out.Kept))
 	return 0
 }
 
@@ -370,7 +424,11 @@ func cmdKnowledgeShow(args []string, stdout io.Writer) int {
 	if k.Closure != nil {
 		fmt.Fprintln(stdout, k.Closure.Summary())
 	}
-	fmt.Fprintf(stdout, "\n%s\n", k.Body)
+	body := k.Body
+	if k.Withheld {
+		body = store.KnowledgeWithheldNote
+	}
+	fmt.Fprintf(stdout, "\n%s\n", body)
 	cliCard(stdout, cliBuilder(cfg, requestProjectAxes(cfg.Machine).Project).KnowledgeCard(k))
 	return 0
 }

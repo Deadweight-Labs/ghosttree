@@ -379,7 +379,7 @@ type composerView struct {
 	ModeLabel string
 	Modes     []composerMode
 	// ModeNote is a line right of the status row: why an entry of it cannot be chosen (the open requirements
-	// that keep "Done" shut).
+	// that keep "Done" shut), or that the issue is ready for "Done".
 	ModeNote string
 	Fields   []composerField
 	Signal   *composerSelect
@@ -502,6 +502,8 @@ type copyBtn struct {
 	From, Text, Tip string
 	Label           string // the word on the button when it is not "Copy"
 	Page            bool   // copies the address of the page itself
+	Href            string // with Page: this address instead, with its query
+	Icon            string // the sign in front when it is not the two sheets
 }
 
 // cmdURLRE finds an address in a command.

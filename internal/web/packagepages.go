@@ -95,11 +95,8 @@ func (a *app) packageSide(r *http.Request, l lang, pa *store.ProjectAccess, remo
 	// The state after the merge (REQ-834): its word on the package, the follow-up and the run as links.
 	if cv, ok := packageCloseOf(l, repo, full.Package, func(id int64) bool { return a.requestReadable(pa, id) }); ok {
 		pkg[0].Sub = strings.TrimPrefix(note+" · "+cv.Label, " · ")
-		switch {
-		case cv.FollowUp != "":
+		if cv.FollowUp != "" {
 			pkg = append(pkg, factItem{Text: cv.FollowUp, Href: cv.FollowUpHref})
-		case cv.Waiting:
-			pkg = append(pkg, factItem{Text: l.msg("packages.close.waiting")})
 		}
 		if cv.RunHref != "" {
 			pkg = append(pkg, factItem{Text: cv.RunLabel, Href: cv.RunHref})

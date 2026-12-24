@@ -17,7 +17,7 @@ import (
 type gardenReader interface {
 	SearchRequests(filter requestdomain.SearchFilter) (requestdomain.SearchPage, error)
 	GetRequest(id int64) (requestdomain.Detail, error)
-	GhostTree(project, prefix string) ([]store.GhostFile, error)
+	GhostTreeWithheld(project string) ([]store.GhostFile, error)
 	GhostReviews(project, prefix string) ([]store.GhostReview, error)
 	GhostChain(project, path string, limit int) ([]store.GhostVersion, error)
 }
@@ -123,14 +123,18 @@ func planGardenJobs(st gardenStore, repo *garden.Repo, project string, opts gard
 		}
 	}
 	if opts.Ghosts > 0 {
-		stored, err := st.GhostTree(project, "")
+		stored, err := st.GhostTreeWithheld(project)
 		if err != nil {
 			fmt.Fprintf(stdout, "cannot read descriptions: %v (the description job is skipped)\n", err)
 			return j
 		}
 		described := make(map[string]store.GhostFile, len(stored))
 		for _, g := range stored {
-			described[g.Path] = g
+			// A withheld text of the gardener alone counts as missing: it may write
+			// that one anew.
+			if !g.Withheld || g.LeftToPerson {
+				described[g.Path] = g
+			}
 		}
 		var empty map[string]bool
 		if reviews, err := st.GhostReviews(project, ""); err == nil {

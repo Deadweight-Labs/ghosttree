@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 )
 
@@ -36,8 +37,9 @@ func (c CriterionHit) HumanID() string { return fmt.Sprintf("AC-%d.%d", c.Reques
 // SearchCriteria liefert die Kriterien der Requests eines Projekts, die der
 // Betrachter lesen darf, die zuletzt geänderten zuerst. state "" oder "all"
 // heißt jeden Zustand; text sind Wörter, die alle in der Beschreibung oder im
-// Titel des Requests vorkommen müssen. Höchstens limit (bis 2000).
-func (a *ProjectAccess) SearchCriteria(project, state, text string, limit int) ([]CriterionHit, error) {
+// Titel des Requests vorkommen müssen. Höchstens limit (bis 2000). dates begrenzt auf
+// updated: der Suchzeile; einen Zeitpunkt des Anlegens hat ein Kriterium nicht.
+func (a *ProjectAccess) SearchCriteria(project, state, text string, limit int, dates query.Dates) ([]CriterionHit, error) {
 	project = scope.NormalizeRemote(project)
 	if limit <= 0 || limit > 2000 {
 		limit = 500
@@ -45,7 +47,7 @@ func (a *ProjectAccess) SearchCriteria(project, state, text string, limit int) (
 	if err := a.GateList(project, ResRequest, true); err != nil {
 		return nil, err
 	}
-	rows, err := a.st.criteriaRows(project, state)
+	rows, err := a.st.criteriaRows(project, state, dates)
 	if err != nil {
 		return nil, err
 	}
@@ -84,9 +86,9 @@ func (a *ProjectAccess) SearchCriteria(project, state, text string, limit int) (
 	return out, nil
 }
 
-func (s *Store) criteriaRows(project, state string) ([]CriterionHit, error) {
+func (s *Store) criteriaRows(project, state string, dates query.Dates) ([]CriterionHit, error) {
 	if s.reader != nil {
-		return s.reader.criteriaRows(project, state)
+		return s.reader.criteriaRows(project, state, dates)
 	}
 	q := `SELECT c.id,c.request_id,c.number,c.description,c.state,r.title,r.state,c.updated_at,c.met_at||c.waived_at
 		FROM request_criteria c JOIN requests r ON r.id=c.request_id WHERE r.project=?`
@@ -94,6 +96,10 @@ func (s *Store) criteriaRows(project, state string) ([]CriterionHit, error) {
 	if state != "" && state != "all" {
 		q += ` AND c.state=?`
 		args = append(args, state)
+	}
+	if d, dArgs := dates.Where(query.NoDate, "c.updated_at"); d != "" {
+		q += ` AND ` + d
+		args = append(args, dArgs...)
 	}
 	rows, err := s.db.Query(q+` ORDER BY c.updated_at DESC, c.id DESC LIMIT 5000`, args...)
 	if err != nil {

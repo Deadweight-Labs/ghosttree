@@ -44,6 +44,20 @@ func TestKnowledgeAddSupersedesAndRetireCLI(t *testing.T) {
 		t.Errorf("search = %v", titles(hits))
 	}
 
+	// The marks go over on both ways, and the answer says so.
+	covered, _ := st.InsertKnowledge(store.Knowledge{Type: "pitfall", Title: "port taken", Body: "b", Scope: scope.Axes{Project: cliHere}, Person: "alice"})
+	later, _ := st.InsertKnowledge(store.Knowledge{Type: "pitfall", Title: "port free", Body: "b", Scope: scope.Axes{Project: cliHere}, Person: "alice"})
+	if err := st.SetRegressionCover(covered, "covered", "TestPort"); err != nil {
+		t.Fatal(err)
+	}
+	kept := "kept: regression state covered (TestPort) from KN-"
+	if code, out := ctx("supersede", strconv.FormatInt(later, 10), "--old", strconv.FormatInt(covered, 10), "--reason", "r"); code != 0 || !strings.Contains(out, kept+strconv.FormatInt(covered, 10)) {
+		t.Errorf("supersede: %d %s", code, out)
+	}
+	if code, out := ctx("add", "--type", "pitfall", "--title", "port moved", "--body", "b", "--scope", "project", "--project", cliHere, "--supersedes", strconv.FormatInt(later, 10), "--reason", "r"); code != 0 || !strings.Contains(out, kept+strconv.FormatInt(later, 10)) {
+		t.Errorf("add: %d %s", code, out)
+	}
+
 	// retire
 	gone, _ := st.InsertKnowledge(store.Knowledge{Type: "note", Title: "temporary tunnel", Body: "b", Scope: scope.Axes{Project: cliHere}, Person: "alice"})
 	id := strconv.FormatInt(gone, 10)
@@ -67,4 +81,45 @@ func titles(ks []store.Knowledge) []string {
 		out = append(out, k.Title)
 	}
 	return out
+}
+
+func TestKnowledgeUnmergeCLI(t *testing.T) {
+	st := moveCLIFixture(t)
+	unmerge := func(args ...string) (int, string) {
+		var out bytes.Buffer
+		code := run(append([]string{"knowledge", "unmerge"}, args...), &out)
+		return code, out.String()
+	}
+	var ids []int64
+	for _, title := range []string{"older", "newer", "[Gärtner] Duplikat?"} {
+		id, err := st.InsertKnowledge(store.Knowledge{Type: "note", Title: title, Body: "b", Scope: scope.Axes{Project: cliHere}, Person: "alice", Confidence: "trusted"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	older, newer := "KN-"+strconv.FormatInt(ids[0], 10), "KN-"+strconv.FormatInt(ids[1], 10)
+	if code, out := unmerge(older); code != 1 || !strings.Contains(out, "no rule of the gardener replaced "+older) {
+		t.Errorf("not merged: %d %s", code, out)
+	}
+	if _, err := st.SupersedeKnowledge(ids[1], ids[:1], "automatisch", store.RelationActor{Name: "alice", AccountID: 1, Via: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	org, err := st.OrgByRef("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecordGardenAuto(store.GardenAuto{OrgID: org.ID, Rule: store.GardenRuleAll, NoteID: ids[2], Project: cliHere, TargetKind: "merge", TargetID: newer, Before: older, After: newer,
+		EnabledBy: 1, Undo: `{"links":[{"id":` + strconv.FormatInt(ids[0], 10) + `,"status":"active"}]}`}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := unmerge(older); code != 0 || !strings.Contains(out, "restored "+older+"; "+newer+" stays as it is") {
+		t.Fatalf("unmerge: %d %s", code, out)
+	}
+	if k, _ := st.KnowledgeByID(ids[0]); k.Status != "active" {
+		t.Errorf("entry = %+v", k)
+	}
+	if code, _ := unmerge(); code != 2 {
+		t.Errorf("without an id: %d", code)
+	}
 }

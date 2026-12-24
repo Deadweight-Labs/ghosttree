@@ -208,7 +208,9 @@ func TestSearchAnswersBusyWithRetryAfterWhenNoPlaceIsFree(t *testing.T) {
 	}
 
 	// A place freed within the wait: the search runs.
-	go func() { time.Sleep(40 * time.Millisecond); held[0](); held = held[1:] }()
+	first := held[0]
+	held = held[1:]
+	go func() { time.Sleep(40 * time.Millisecond); first() }()
 	resp2 := get()
 	defer resp2.Body.Close()
 	if resp2.StatusCode != http.StatusOK {

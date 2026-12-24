@@ -121,7 +121,7 @@ func subagentBriefing(raw []byte) string {
 			p.Via = deliverylog.ViaSubagent
 			traceParts(p)
 		}
-		b.WriteString("\n### Known pitfalls and decisions for this task\n")
+		b.WriteString("\n### Known pitfalls and decisions for this task (full text of KN-n: context_search knowledge_id=<n>)\n")
 		b.WriteString(strings.TrimSpace(stripFirstHeading(relevant)) + "\n")
 	}
 	if git.Root != "" {

@@ -1,7 +1,6 @@
 // Package links builds the canonical web addresses of ghosttree objects and the
 // compact cards that go with them (REQ-603). Addresses follow section 3 of the
-// document "oberflaeche-nach-github": the project is owner/repo, with the host
-// as first segment for hosts other than github.com.
+// document "oberflaeche-nach-github"; address.go says how a project is written.
 //
 // An address carries no secret and no login. A browser that is not signed in is
 // sent through the normal sign-in and returns to exactly this page.
@@ -20,8 +19,10 @@ import (
 // makes none; Project may be empty, then the addresses that need a project
 // are empty.
 type Builder struct {
-	server  string
+	server string
+	// project is the address of the project below /ui/ (ProjectPath), remote its id.
 	project string
+	remote  string
 }
 
 var segmentRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
@@ -31,36 +32,13 @@ var segmentRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 // or fragment loses them: nothing that could carry a secret enters a link.
 // A server that is not http(s) gives a Builder without addresses.
 func New(server, project string) Builder {
-	b := Builder{project: projectPath(project)}
+	b := Builder{}.WithProject(project)
 	u, err := url.Parse(strings.TrimSpace(server))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return b
 	}
 	b.server = u.Scheme + "://" + u.Host + strings.TrimRight(u.EscapedPath(), "/")
 	return b
-}
-
-// projectPath turns a remote into the path segments of the interface:
-// "git@github.com:Owner/Repo.git" gives "owner/repo", another host keeps its
-// name as the first segment. Anything that is not host/owner/repo is empty.
-func projectPath(remote string) string {
-	n := scope.NormalizeRemote(remote)
-	if n == "" {
-		return ""
-	}
-	parts := strings.Split(n, "/")
-	if len(parts) != 3 {
-		return ""
-	}
-	for _, p := range parts {
-		if !segmentRE.MatchString(p) {
-			return ""
-		}
-	}
-	if parts[0] == "github.com" {
-		return parts[1] + "/" + parts[2]
-	}
-	return n
 }
 
 // Valid says whether the Builder can make addresses at all.
@@ -73,8 +51,8 @@ func (b Builder) HasProject() bool { return b.server != "" && b.project != "" }
 // empty or malformed project keeps the one the Builder has: an object without
 // a project of its own (global knowledge) is shown in the project asked from.
 func (b Builder) WithProject(project string) Builder {
-	if p := projectPath(project); p != "" {
-		b.project = p
+	if p := ProjectPath(project); p != "" {
+		b.project, b.remote = p, scope.NormalizeRemote(project)
 	}
 	return b
 }
@@ -220,13 +198,13 @@ func (b Builder) RoomChat(roomKey string) string {
 func (b Builder) Session(id string) string { return b.repo("/sessions/" + esc(id)) }
 
 // Commit is a commit by (a prefix of) its hash.
-func (b Builder) Commit(sha string) string { return b.repo("/commit/" + esc(sha)) }
+func (b Builder) Commit(sha string) string { return b.repo("/commits/" + esc(sha)) }
 
 // Pull is the pull request #n.
 func (b Builder) Pull(n int64) string { return b.repo("/pulls/" + num(n)) }
 
 // PullChecklist is the checklist tab of a pull request (the work package).
-func (b Builder) PullChecklist(n int64) string { return b.repo("/pulls/" + num(n) + "/checkliste") }
+func (b Builder) PullChecklist(n int64) string { return b.repo("/pulls/" + num(n) + "?tab=checklist") }
 
 // Package is the work package PKG-n: its board in the repository.
 func (b Builder) PackageN(n int64) string { return b.repo("/packages/" + num(n)) }
@@ -283,23 +261,20 @@ func PresetScope(stored string) string {
 	return ""
 }
 
-// Preset is a saved search; scope is me, repo or org, args fill its slots by
-// name ({pr}, {branch}, ...). The address names no repository for scope repo,
-// so the project goes along as the query parameter project=owner/repo.
+// Preset is a saved search, run by the search page; scope is me, repo or org, args
+// fill its slots by name ({pr}, {branch}, ...). The project it is opened from goes
+// along: the searches somebody sees depend on it.
 func (b Builder) Preset(scope, name string, args map[string]string) string {
 	if !b.Valid() || PresetScope(scope) == "" {
 		return ""
 	}
 	v := url.Values{}
-	if PresetScope(scope) == "repo" && b.project != "" {
-		v.Set("project", b.project)
-	}
 	for k, val := range args {
 		v.Set(k, val)
 	}
-	u := b.root() + "/presets/" + PresetScope(scope) + "/" + esc(name)
-	if len(v) > 0 {
-		u += "?" + v.Encode()
+	if b.remote != "" {
+		v.Set("project", b.remote)
 	}
-	return u
+	v.Set("preset", name)
+	return b.root() + "/search?" + v.Encode()
 }

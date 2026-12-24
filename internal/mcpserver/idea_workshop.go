@@ -186,6 +186,8 @@ type IdeaAffectsOutput struct {
 	Summary  string `json:"summary,omitempty"`
 	Behavior string `json:"behavior_now,omitempty"`
 	Limits   string `json:"limits,omitempty"`
+	// Withheld: the text is left out, an account without write access wrote part of it.
+	Withheld bool `json:"withheld,omitempty"`
 }
 
 type AttachmentOutput struct {
@@ -226,7 +228,7 @@ func (s *Server) workshopOutput(i idea.Idea) (IdeaWorkshopOutput, error) {
 	}
 	for _, a := range ws.Affects {
 		out.Affects = append(out.Affects, IdeaAffectsOutput{Feature: fmt.Sprintf("FEAT-%d", a.ID), Name: a.Name, Revision: a.Revision, Advanced: a.Advanced,
-			Summary: a.Current.Summary, Behavior: a.Current.Behavior, Limits: a.Current.Limits})
+			Summary: a.Current.Summary, Behavior: a.Current.Behavior, Limits: a.Current.Limits, Withheld: a.Withheld})
 	}
 	for _, d := range ws.Decisions {
 		out.Decisions = append(out.Decisions, decisionOutput(d))

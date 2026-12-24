@@ -6,6 +6,236 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-25
+
+### Highlights
+
+- Less noise for agents: the briefing carries only what arose in the project,
+  every entry comes with its number, and an everyday word in a prompt no longer
+  brings an unrelated entry.
+- One rule decides whether a text reaches an agent: the account that wrote it
+  must be allowed to write in the project. Search, hooks, mirror, lists,
+  snapshots and workflows all follow it, and renaming an account no longer loses
+  its texts.
+- Workflows and the gardener can apply their results without review, kind by
+  kind and rule by rule. Every result is logged and can be undone.
+- Documents and ideas work together with a chat: "Copy for chat" on a document
+  and `/ghost idea` to think an idea through.
+
+### Before you upgrade
+
+- Update the server and `ctx` together. With withheld entries, an older `ctx`
+  stops at `ctx snapshot export`, `ctx snapshot verify` and
+  `ctx review approve --all` with the message of the server.
+- Run `ctx install` again on every machine: it adds a hook for subagents and
+  updates the installed skill.
+- Machine and global knowledge from elsewhere is no longer in every briefing.
+  Mark what should be with `ctx knowledge everywhere`.
+- Look at the workflow policy: a kind that is switched on now applies all its
+  results, also those whose evidence is from a pull request or the web.
+
+### Changed
+
+- An entry that supersedes others takes over their regression state and "applies
+  everywhere" when the writer may set them; the answer names what it took and what
+  it did not. With one uncovered fix among several, the new entry is uncovered, in
+  whatever order they are superseded. Taking an automatic cover back clears it in
+  the entries that took it over. An entry that superseded others can be retired;
+  those stay superseded.
+- Knowledge lines that reach an agent unasked start with the number of the entry
+  (`KN-42`), and the briefing says how to open one in full.
+- Machine and global knowledge is in the briefing only when it arose in the
+  project, a session of the project is evidence for it, or it is marked with
+  `ctx knowledge everywhere`. Having been picked up in a project no longer counts.
+  Sessions outside a project get the marked entries only. The briefing names how
+  many were left out.
+- A single everyday word of a prompt no longer brings an entry or a hint. Which
+  words are everyday language is read from how they are spread over your own
+  sessions; commits, numbers and rare names still fire.
+- Feature descriptions no longer arrive with a tool call; `context_get` with a
+  path and the search return them.
+- The `.ghosttree/knowledge` mirror leaves out the gardener's notes; its index
+  says how many there are and how to find them.
+- The merge close no longer makes a follow-up issue or a task. Required criteria
+  that stay open stay on their issue, and the package shows "Merged with rest". A
+  saved workflow that declares `followup` keeps running; a follow-up that still
+  waits as a proposal is closed by "Apply now".
+- Every kind of workflow result can apply without review: met criteria,
+  mitigated pains, archived and lifted knowledge, requirements and comments
+  join the seven kinds there were. A kind that is switched on now
+  applies all its results, also those whose evidence is from a pull request or
+  the web; the run page marks these. Results from private sessions still wait
+  for their owner. Each result can be undone on the run page, and an undo is
+  refused once somebody changed the object since.
+- Automatic approvals of the gardener end a proposal as trusted without a
+  confirmer instead of verified, and undoing one archives its note.
+- An open proposal whose target is settled or gone is closed when the gardener's
+  rule "Everything" or "Apply now" finds it, instead of staying open. Its reason
+  stays visible, and it can be opened again.
+- A hint of a workflow that read a private session goes to the owner of the
+  session alone.
+- Workflows read a session in turns: a typed message and everything until
+  the next. A turn counts for a pull request only when it shows work on it
+  (a git event, a `gh pr` command or address, an issue or package of the pull
+  request's work package). The wish intake reads only those messages, each with
+  the agent's answer before it, makes no model call without a new message, and
+  compares wishes with what the search finds instead of every open criterion.
+  Messages of turns that nothing with an intake ahead carries (no evidence, an
+  issue in no package, a merged, closed or unknown pull request no run read) go
+  to the project's daily wish check once, in a run per owner, so that a private
+  session hides only its owner's run. Sessions its caps left and messages that
+  did not fit into a merge are owed to the next daily check. Knowledge after a
+  merge and the review scope take a session's work only from its turns of the
+  pull request. Pull request notices and messages of other sessions no longer
+  count as typed. A long session is read from its newest end, and the turns of
+  a session are kept between runs while it has no new line.
+- Lists of documents (web, `ctx doc ls`, API) start with the newest revision
+  instead of being sorted by kind and slug.
+- On a narrow screen the outline of a document is folded, so the text starts on
+  the first screen.
+
+### Added
+
+- A request that only waits to be completed says so: at least one criterion is
+  met, none is open and the pull request of its work package is merged. The
+  `next` line of `request action=get` and of the answer to the last criterion
+  says "ready to complete", the briefing names up to five such requests to an
+  account that may complete them, and the issue page says it beside "Done".
+  Nothing is closed by it.
+- `request action=get` lists the knowledge entries that mention the request, as
+  far as the reader may be given them.
+- "Copy for chat" on a document: title, address and the marked text as a quote,
+  with what an agent needs to add the answer as a new revision.
+- A copy button says when the browser did not take the text, and tells a screen
+  reader when it did.
+- `/ghost idea <topic or IDEA-n>`: think an idea through in a conversation; the
+  original words, a summary and the open decisions end up on the idea. Run
+  `ctx install` again to update the installed skill.
+- A comment, issue, idea or pain that mentions an agent says that no running
+  agent was reached.
+- `ctx knowledge unmerge <id>` takes back a merge the gardener's rule
+  "Everything" applied, with the right the undo on the gardener's tab needs.
+- The gardener rule "Everything": every open proposal is applied through the
+  checks of the review page, logged, and can be undone. A correction becomes a
+  new version of its entry. Proposals that cannot be applied stay open with their
+  reason: contradictions, corrections without a whole text, merges whose older
+  entry says something the newer one does not carry, entries a person verified or
+  changed since, and changes a person took back before.
+- A cap for the rules of the gardener per repository and day, 25 unless the
+  owner sets another. "Apply now" is exempt.
+- The Gardener tab pages through all automatic approvals.
+- "Apply now" in the workflow policy: the owner applies once what was open before
+  a kind or a rule was switched on.
+- The read tools `issue.search`, `idea.search` and `pain.search` for own
+  workflow prompts, and the input `wishes.related`.
+
+### Fixed
+
+- What a Claude Code subagent writes from a worktree of its own carries the
+  commit of that worktree, not that of the main session. Where the directory of
+  a call is not known, the entry has no commit. This needs the hooks of
+  `ctx install claude`; `ctx doctor` says so when the hook is missing.
+- A late or repeated GitHub delivery no longer puts a pull request back to an
+  older state, and never changes the head or base of a merged one.
+- "Connect a device" shows the command right after "Install" instead of leading
+  members, and owners of an instance in use, to the inbox.
+- A task opened in a session of `ctx web` has a link to the full sign-in, and
+  back, where the button to report it done is missing.
+- "Copy link" on a document copies, on an older revision the link to that one.
+- Links from the command line and the tools open again: commits, saved searches
+  and the checklist of a pull request led to pages that do not exist. Links that
+  were handed out before redirect.
+- Projects without a host (`org/name`) and with an unusual id (`ai//opt/x`, a
+  subgroup on GitLab) have working pages and links for every kind of object,
+  tasks included. The latter live under `/ui/~/`.
+- The section ghosttree keeps in a pull request text follows a change within
+  minutes. A successful write was reported as an error and paused for 30 minutes.
+- The install line in the README downloads the installer from the newest GitHub
+  release; the address it named before answers 404.
+- `ctx doctor` no longer fails because OpenCode is on the machine but not set up
+  for ghosttree, when another agent is, and it speaks English throughout.
+- Workflows no longer run on release promotions (head `release/*`, or a
+  back-merge of `main` into `dev`) except the chronicle; the other runs show as
+  skipped with the reason.
+- The input `pr.commits` is bounded: whole messages for up to 20 commits, only
+  subject lines above that, and at most 8,000 characters with a note of how many
+  commits were left out.
+- A workflow whose monthly budget is used up starts no further run: it is
+  recorded in the state budget with the cap as reason.
+- Knowledge, file descriptions and feature pages reach agents again after their
+  author renamed the account. Whether a text is delivered depends on the account
+  that wrote it, not on the name it had. The same goes for who confirmed an entry
+  and for the author line of descriptions.
+- `created:` and `updated:` find an old entry however many younger ones there
+  are: in the search of agents, the command line and the search page, the period
+  is part of the query for every kind but sessions on that page.
+- A word with a colon at its end (`dev: proposals`), as in a pasted title, is
+  searched as text instead of being refused as an unknown qualifier.
+- More pasted titles are searched as text: a dash before the first word
+  (`-race fails`) or a flag (`--json`) in a line without a qualifier, a single
+  quotation mark (`27" wide`) and `feature: …` or `task: …` before a word. An
+  unknown qualifier such as `continue:false` stays an error, which now says to
+  put the text in quotes.
+- A known qualifier that would be searched as text without notice is an error:
+  behind two dashes (`--label:bug`), in capitals (`Is:open`) or between
+  quotation marks that opened by accident (`27" is:open "foo bar"`).
+- The gardener no longer replaces a description by a person whose account may not
+  write any more, nor drops a paragraph such a person wrote. It leaves the file to
+  a person, says so and goes on with its run.
+- `ctx ghost archive` names descriptions withheld from agents instead of calling
+  the path undescribed, and `ctx mirror` moves them along with a renamed file.
+- A description on a branch that agents do not get no longer hides the
+  project's description of that path from them.
+- Descriptions that a rule of the gardener or its automatic check applied reach
+  agents. They count as written by the account that switched the rule on, or by
+  the gardener's account for the check, the ones already there included, and
+  still say that nobody confirmed them.
+- The knowledge list in the web interface takes `created:` and `updated:`.
+- A person with write access takes over the text of a feature that agents do not
+  get because somebody who wrote it left: "Take over text" on its page, signed in,
+  never with a token. Agents get that version and later ones of members, not the
+  versions before it. The page keeps who wrote what and who took it over, and the
+  take-over holds as long as that account may write.
+- The gardener leaves out descriptions only a person may replace before it pays
+  for a session, and its report counts them. It asks its model only about
+  knowledge that agents get.
+- Changing the state or the links of a feature says when its text is withheld, and
+  `ctx feature import` names such features and goes on instead of failing.
+- Taking a feature text over twice at the same moment reports success both times,
+  and earlier versions without their text say so (`withheld`).
+- `ctx snapshot export` and `ctx snapshot verify` take `--db` and `--project`: the
+  operator reads the whole snapshot from the database on the server host.
+
+### Security
+
+- A knowledge entry that agents do not get no longer hands out its text when read
+  by number (`context_search` with `knowledge_id`, `ctx knowledge show`, the API and
+  its history). The answer says so and links to the web interface.
+- Whoever takes over a placeholder name another account gave up ("user",
+  "admin") no longer vouches for the texts that account wrote, and hooks, briefing
+  and search no longer deliver texts and confirmations of a disabled account.
+- The mirror in `.ghosttree/tree/`, the history of a description, the feature
+  search, list, page and export of the API, and the inputs of workflows follow the
+  same delivery rule as search and hooks: agents get no text of an account that
+  may not write in the project. The web interface still shows everything.
+- Answers that carry such a text along with something else leave it out as well:
+  the features an idea changes, references (`/api/refs`), the list of unguarded
+  fixes, the triage of broad entries, and the answers to changing a feature or an
+  entry. A change that succeeded is reported as one, without the text.
+- Only a person signed in to the web interface reviews and releases a knowledge
+  entry that agents do not get. A token is refused with the address of the page;
+  `ctx review approve --all` leaves such entries out and counts them. Reviewing any
+  other entry with a token, and rejecting, work as before. No token, and no session
+  from a one-time link, moves such an entry or one whose earlier versions agents do
+  not get. An entry moved to another project is `trusted` there, no longer
+  `verified`: a review counts in the project it was given in.
+- The knowledge list of the API, the entries that wait for review and context
+  snapshots give agents no such text either. Lists name the entry (`withheld`), a
+  snapshot keeps it and refuses it when read. With such entries in a snapshot,
+  `ctx snapshot export` with a token fails and `verify` counts what it could not
+  check.
+- The title of such an entry reaches agents as one line of at most 200 characters.
+
 ## 0.1.1 — 2026-12-14
 
 The release workflow refused to publish `v0.1.0` because the release signing

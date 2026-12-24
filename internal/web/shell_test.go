@@ -494,8 +494,13 @@ func TestRepoAddressable(t *testing.T) {
 		"github.com/inbox/thing":      true,
 		// A project without a host has its own repository page since REQ-675:
 		// /ui/-/nurrobin/infra.
-		"nurrobin/infra":    true,
-		"ai//opt/assistant": false,
+		"nurrobin/infra": true,
+		// Any other id is one escaped segment: /ui/~/ai~1~1opt~1assistant.
+		"ai//opt/assistant":      true,
+		"ai/opt/assistant":       true,
+		"gitlab.com/group/sub/x": true,
+		"user@box/~/work~1":      true,
+		"word":                   false,
 	} {
 		if got := repoAddressable(remote); got != want {
 			t.Errorf("%s: %v, want %v", remote, got, want)

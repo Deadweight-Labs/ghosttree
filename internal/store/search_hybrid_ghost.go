@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/originctx"
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 )
 
 // GhostSearch describes one search over the descriptions of paths.
@@ -24,7 +25,9 @@ type GhostSearch struct {
 	Anchor AnchorFilter
 	// Origin filtert nach Zeitpunkt und Bereich des Entstehungskontexts (REQ-600).
 	Origin originctx.Filter
-	Mode   SearchMode
+	// Dates begrenzt auf created: und updated: der Suchzeile.
+	Dates query.Dates
+	Mode  SearchMode
 }
 
 // SearchGhostFilesWith runs a search over path and description, hybrid when an
@@ -64,7 +67,7 @@ func (s *Store) searchGhostFiles(q string, o GhostSearch) ([]GhostFile, error) {
 		}
 		s.embedShared().logFallback(cfg, err)
 	}
-	return s.ftsGhostFiles(q, o.Project, limit, o.Anchor, o.Origin)
+	return s.ftsGhostFiles(q, o.Project, limit, o.Anchor, o.Origin, o.Dates)
 }
 
 func (s *Store) ghostFilesByID(ids []int64) (map[int64]GhostFile, error) {
@@ -97,6 +100,10 @@ func (s *Store) hybridGhostFiles(q string, o GhostSearch, limit int, qvec []floa
 	if of, ofArgs := originWhere(o.Origin, "g.origin_id", "g.described_at"); of != "" {
 		where += " AND " + of
 		args = append(args, ofArgs...)
+	}
+	if d, dArgs := o.Dates.Where("g.described_at", "g.updated_at"); d != "" {
+		where += " AND " + d
+		args = append(args, dArgs...)
 	}
 	var textIDs []int64
 	if o.Mode != SearchVectorOnly {
@@ -151,6 +158,10 @@ func (s *Store) listGhostFilesFiltered(o GhostSearch, limit int) ([]GhostFile, e
 	if of, ofArgs := originWhere(o.Origin, "g.origin_id", "g.described_at"); of != "" {
 		where += " AND " + of
 		args = append(args, ofArgs...)
+	}
+	if d, dArgs := o.Dates.Where("g.described_at", "g.updated_at"); d != "" {
+		where += " AND " + d
+		args = append(args, dArgs...)
 	}
 	rows, err := s.db.Query(`SELECT `+prefix(ghostCols, "g.")+` FROM ghost_files g WHERE `+where+` ORDER BY g.updated_at DESC, g.id DESC LIMIT ?`, append(args, limit)...)
 	if err != nil {

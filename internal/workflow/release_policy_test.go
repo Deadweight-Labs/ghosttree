@@ -42,19 +42,20 @@ func TestThePolicyHasOneRowPerKindAndItIsTrue(t *testing.T) {
 			continue
 		}
 		offered := slices.Contains(store.WorkflowAutoKinds, row.Kind)
-		if offered != (row.Release == ReleaseOptIn) {
+		// A hint always applies; a policy may still name it.
+		if offered != (row.Release == ReleaseOptIn) && row.Kind != ResultHint {
 			t.Errorf("%s: policy says %s, the owner's switch is offered = %v", row.Kind, row.Release, offered)
 		}
 		g.Policy = store.WorkflowPolicy{AutoKinds: []string{row.Kind}}
 		r := Result{Kind: row.Kind, Evidence: []string{"Anmeldung per Link mit Ablaufzeit"}}
 		switch row.Release {
 		case ReleaseOptIn:
-			if row.Kind != ResultKnowledge && !g.autoApplies(r) {
+			if !g.autoApplies(r) || g.foreignMark(r) != "" {
 				t.Errorf("%s: policy says the owner's switch applies it, the gate does not", row.Kind)
 			}
 			g.Trusted = "text of somebody who is no member"
-			if row.Kind != ResultKnowledge && g.autoApplies(r) {
-				t.Errorf("%s: applied by itself on a quote that is not in text of a member", row.Kind)
+			if !g.autoApplies(r) || (row.Kind != ResultKnowledge && g.foreignMark(r) != store.ResultForeignEvidence) {
+				t.Errorf("%s: a quote that is not in text of a member applies, with a mark", row.Kind)
 			}
 			g.Trusted = trusted
 			g.Policy = store.WorkflowPolicy{}
@@ -80,8 +81,8 @@ func TestThePolicyHasOneRowPerKindAndItIsTrue(t *testing.T) {
 func TestNothingFromAPrivateSessionAppliesByItself(t *testing.T) {
 	g := Gate{Trusted: "Anmeldung per Link mit Ablaufzeit", Owners: map[string]int64{"s1": 7}, Policy: store.WorkflowPolicy{AutoKinds: store.WorkflowAutoKinds}}
 	for _, kind := range store.WorkflowAutoKinds {
-		if kind == ResultFollowUp {
-			// Text the server built itself, from the ledger: it names no session.
+		if kind == ResultHint {
+			// It goes to the owner of the session alone (TestAHintFromAPrivateSessionReachesItsOwnerAlone).
 			continue
 		}
 		if g.autoApplies(Result{Kind: kind, Evidence: []string{"Anmeldung per Link mit Ablaufzeit"}}) {

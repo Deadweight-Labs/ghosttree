@@ -128,7 +128,7 @@ func TestCommitsMergeAnchorsAndPullRequestCommitsByHash(t *testing.T) {
 		t.Errorf("commit only in the ledger: %+v", c3)
 	}
 	for _, c := range list.Items {
-		if c.Short != c.SHA[:12] || !strings.HasSuffix(c.Link, "/ui/dw/p/commit/"+c.SHA) {
+		if c.Short != c.SHA[:12] || !strings.HasSuffix(c.Link, "/ui/dw/p/commits/"+c.SHA) {
 			t.Errorf("short/link: %+v", c)
 		}
 	}
@@ -229,7 +229,7 @@ func TestCommitDetailSaysWhatWasWrittenThereAndTakesAPrefix(t *testing.T) {
 		t.Errorf("count %d differs from the list %d", d.Entries, len(d.Said))
 	}
 	// Link und Karte gehören zu genau diesem Commit.
-	if !strings.HasSuffix(d.Link, "/ui/dw/p/commit/"+shaOf('1')) || d.Card.Kind != "Commit" || d.Card.Ref != shaOf('1')[:12] || d.Card.URL != d.Link || d.Card.Title != "erster Commit des PRs" {
+	if !strings.HasSuffix(d.Link, "/ui/dw/p/commits/"+shaOf('1')) || d.Card.Kind != "Commit" || d.Card.Ref != shaOf('1')[:12] || d.Card.URL != d.Link || d.Card.Title != "erster Commit des PRs" {
 		t.Errorf("link %q card %+v", d.Link, d.Card)
 	}
 	// Eingaben, die nichts bedeuten.

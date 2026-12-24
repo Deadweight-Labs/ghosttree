@@ -23,8 +23,8 @@ import (
 // allein nichts ändert.
 //
 // Zwei Wege zu den Filtern, ein Ergebnis: Was die Datenbank schon beantwortet
-// (Zeitraum und Bereich des Entstehungskontexts, Commit und PR des Ankers) geht
-// als SQL in die jeweilige Abfrage. Alles und jeder verneinte Qualifier prüft
+// (created: und updated:, Zeitraum und Bereich des Entstehungskontexts, Commit
+// und PR des Ankers) geht als SQL in die jeweilige Abfrage. Alles und jeder verneinte Qualifier prüft
 // danach query.Match gegen die Eigenschaften des Treffers. Match ist die
 // Definition, das SQL nur die Abkürzung. Weil Match erst nach dem Holen
 // aussortiert, holen die Abfragen mehr Zeilen, als die Antwort braucht.
@@ -279,7 +279,7 @@ func (a *api) qualifiedKnowledge(st *store.Store, r *http.Request, res *searchRe
 	ks, err := st.SearchKnowledgeWith(text, store.KnowledgeSearch{
 		Axes: ax, Union: r.URL.Query().Get("scope") == "union",
 		Limit: a.overfetch(fetchBase), Viewer: pa.Viewer(), Keep: readable, Prefilter: pa.KnowledgePrefilter(),
-		NoRecord: true, Anchor: anchor, Origin: origin,
+		NoRecord: true, Anchor: anchor, Origin: origin, Dates: q.Dates(),
 		// Wie ohne Qualifier: Unbestätigtes und Gärtner-Notizen nur auf Nachfrage.
 		Settled: !q.WantsUnsettled(),
 	})
@@ -312,7 +312,7 @@ func (a *api) qualifiedKnowledge(st *store.Store, r *http.Request, res *searchRe
 func (a *api) qualifiedRequests(st *store.Store, r *http.Request, res *searchResult, q query.Query, text string, ax scope.Axes, limit, fetchBase int, anchor store.AnchorFilter, origin originctx.Filter) error {
 	pa := a.access(r)
 	page, err := st.SearchRequestsWith(a.requestFilter(r, requestdomain.SearchFilter{
-		Query: text, Scope: scope.Axes{Project: ax.Project}, Limit: fetchBase, Commit: anchor.Commit, PR: anchor.PR, Origin: origin,
+		Query: text, Scope: scope.Axes{Project: ax.Project}, Limit: fetchBase, Commit: anchor.Commit, PR: anchor.PR, Origin: origin, Dates: q.Dates(),
 	}), store.SearchAuto)
 	if err != nil {
 		return err
@@ -372,7 +372,7 @@ func (a *api) qualifiedPains(r *http.Request, res *searchResult, q query.Query, 
 	if err := pa.GateList(project, store.ResPain, true); err != nil {
 		return nil
 	}
-	list, err := pa.SearchPains(pain.Filter{Project: project, State: "all", Query: text, Limit: min(fetchBase, 200)})
+	list, err := pa.SearchPains(pain.Filter{Project: project, State: "all", Query: text, Limit: min(fetchBase, 200), Dates: q.Dates()})
 	if err != nil {
 		return err
 	}
@@ -391,7 +391,7 @@ func (a *api) qualifiedIdeas(r *http.Request, res *searchResult, q query.Query, 
 	if err := pa.GateList(project, store.ResIdea, true); err != nil {
 		return nil
 	}
-	list, err := pa.SearchIdeas(idea.Filter{Project: project, State: "all", Query: text, Limit: fetchBase})
+	list, err := pa.SearchIdeas(idea.Filter{Project: project, State: "all", Query: text, Limit: fetchBase, Dates: q.Dates()})
 	if err != nil {
 		return err
 	}
@@ -412,7 +412,7 @@ func (a *api) qualifiedFeatures(r *http.Request, res *searchResult, q query.Quer
 	}
 	// Eingestellte Features bleiben suchbar (is:retired); ohne Zustandsangabe
 	// stehen alle in der Liste und die Zeile entscheidet.
-	list, err := pa.SearchFeatures(feature.Filter{Project: project, State: "all", Query: text, Limit: fetchBase})
+	list, err := pa.DeliverableFeatures(feature.Filter{Project: project, State: "all", Query: text, Limit: fetchBase, Dates: q.Dates()})
 	if err != nil {
 		return err
 	}
@@ -428,7 +428,7 @@ func (a *api) qualifiedFeatures(r *http.Request, res *searchResult, q query.Quer
 
 func (a *api) qualifiedCriteria(r *http.Request, res *searchResult, q query.Query, text, project string, limit, fetchBase int) error {
 	pa := a.access(r)
-	list, err := pa.SearchCriteria(project, "all", text, 2000)
+	list, err := pa.SearchCriteria(project, "all", text, 2000, q.Dates())
 	if err != nil {
 		return nil
 	}
@@ -450,7 +450,7 @@ func (a *api) qualifiedTasks(r *http.Request, res *searchResult, q query.Query, 
 	if err := pa.Check(project, store.ResProject, store.ActRead, store.Object{}); err != nil {
 		return nil
 	}
-	list, err := a.st.ListHumanTasks(pa, store.TaskFilter{Project: project, State: "all", Limit: 500})
+	list, err := a.st.ListHumanTasks(pa, store.TaskFilter{Project: project, State: "all", Limit: 500, Dates: q.Dates()})
 	if err != nil {
 		return err
 	}
@@ -510,7 +510,7 @@ func (a *api) qualifiedFiles(r *http.Request, res *searchResult, q query.Query, 
 	readable := func(g store.GhostFile) bool { return pa.CanSeeGhost(g) && pa.CanDeliverGhost(g) }
 	entries, err := a.st.SearchGhostFilesWith(text, store.GhostSearch{
 		Project: project, Limit: a.overfetch(fetchBase), Keep: readable, Prefilter: pa.GhostPrefilter(),
-		Anchor: anchor, Origin: origin,
+		Anchor: anchor, Origin: origin, Dates: q.Dates(),
 	})
 	if err != nil {
 		return err
@@ -540,7 +540,7 @@ func (a *api) qualifiedSessions(st *store.Store, r *http.Request, res *searchRes
 		return nil
 	}
 	pa := a.access(r)
-	hits, err := a.searchSessions(st, pa, text, ax, r.URL.Query().Get("exclude_session"), fetchBase, a.overfetch(fetchBase), store.SearchAuto)
+	hits, err := a.searchSessions(st, pa, text, ax, r.URL.Query().Get("exclude_session"), fetchBase, a.overfetch(fetchBase), store.SearchAuto, q.Dates())
 	if err != nil {
 		return err
 	}
@@ -564,7 +564,7 @@ func messageFacts(pa *store.ProjectAccess, h store.MessageHit, of store.ObjectFa
 // lesen darf. Die Menge der lesbaren Räume steht in der Abfrage fest
 // (CoordAccess.SearchMessages), nicht erst danach.
 func (a *api) qualifiedMessages(r *http.Request, res *searchResult, q query.Query, text, project string, limit, fetchBase int) error {
-	hits, err := a.coordAccess(r, r.URL.Query().Get("agent_external_id")).SearchMessages(project, text, fetchBase)
+	hits, err := a.coordAccess(r, r.URL.Query().Get("agent_external_id")).SearchMessages(project, text, fetchBase, q.Dates())
 	if err != nil {
 		if errors.Is(err, store.ErrCoordForbidden) || errors.Is(err, store.ErrCoordNotFound) {
 			return nil

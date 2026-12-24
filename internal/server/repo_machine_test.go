@@ -103,6 +103,7 @@ func TestProjectEntryWithAMachineDoesNotReachSessionsWithoutTheProject(t *testin
 		}
 	}
 	// And machine-only knowledge stays private: mia's own machine entry is hers.
+	f.expect(t, "mia", 204, "PUT", idPath("/api/knowledge/%d/everywhere", f.id["k-machine"]), map[string]bool{"everywhere": true})
 	if out := f.expect(t, "mia", 200, "GET", "/api/context/bootstrap?machine=mia-box", nil); !strings.Contains(out, "mia machine pitfall") {
 		t.Error("the owner is not handed her own machine knowledge")
 	}

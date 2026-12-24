@@ -68,6 +68,8 @@ type Server struct {
 	// usageHarness and reportUses: see usage.go.
 	usageHarness string
 	reportUses   func(store.ToolUseBatch)
+	// calls knows the directory each running tool call was made in (calldir.go).
+	calls callDirs
 	// profile says which core tools are loaded up front; the zero value is full.
 	profile profile.Profile
 }
@@ -701,7 +703,7 @@ func (s *Server) handleRemember(ctx context.Context, _ *mcp.CallToolRequest, in 
 	s.knowledgeChanged()
 	msg := fmt.Sprintf("stored %s [%s|%s]", knref.Format(saved.ID), saved.Type, scopeLabel(saved.Scope))
 	if len(in.Supersedes) > 0 {
-		msg += fmt.Sprintf("; superseded %s", idList(in.Supersedes))
+		msg += fmt.Sprintf("; superseded %s", idList(in.Supersedes)) + carriedLines(saved)
 	}
 	if hint := reasoningHint(saved); hint != "" {
 		msg += "\n" + hint
@@ -879,6 +881,9 @@ func renderKnowledgeFull(k store.Knowledge) string {
 	}
 	if k.Closure != nil {
 		header += "\n" + k.Closure.Summary()
+	}
+	if k.Withheld {
+		return header + "\n\n" + store.KnowledgeWithheldNote + "\n"
 	}
 	return header + "\n\n" + k.Body + "\n"
 }

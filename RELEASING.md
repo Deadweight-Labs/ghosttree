@@ -92,7 +92,7 @@ the signed list of one release cannot stand in for another.
 - The public key is `deploy/downloads/ghosttree/minisign.pub`, the
   `pubkey='...'` line of `deploy/downloads/ghosttree/install.sh` and
   `internal/releasekey/minisign.pub` (built into ctx). It is also written into
-  `SECURITY.md`, as a second source that does not depend on the download host;
+  `SECURITY.md`, as a second source beside the release;
   the release workflow stops unless `SECURITY.md` carries the same key. Until the
   key exists these hold a placeholder: `install.sh` and `ctx update` refuse to
   check anything and the release workflow stops before it publishes.
@@ -145,11 +145,11 @@ signature than it gives:
   overrides), so a machine is not moved back, but one that has no ctx yet can be
   given an old release. Name the release you want with `--version vX.Y.Z`
   (compare it with the releases page) when that matters.
-- **`curl | sh` trusts the host it comes from.** The key is in the script, so the
-  signature protects against a swapped GitHub asset or mirror, not against a
-  compromised download host or its certificate, which could swap script and key
-  together. Compare the key in the script with the one in `SECURITY.md` on GitHub,
-  or download `install.sh` from the release itself. The
+- **`curl | sh` trusts the host it comes from.** `install.sh` is an asset of the
+  release and carries the key, so the signature protects against a swapped archive
+  or mirror, not against somebody who can replace the assets of a release, who
+  could swap script and key together. Compare the key in the script with the one in
+  `SECURITY.md`, whose changes stand in the Git history, or keep a copy of the key. The
   signed comment `ghosttree <tag>` makes sure a list of one release is never taken
   for another; it cannot say which release is the newest.
 - **Releases from before the signature cannot be installed this way.** A release

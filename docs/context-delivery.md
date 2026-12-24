@@ -20,13 +20,37 @@ hashed session identity under `$XDG_STATE_HOME/ghosttree/context-budget` (defaul
 `~/.local/state/ghosttree/context-budget`). Missing session identity or unreadable
 accounting state suppresses automatic context. Explicit retrieval still works.
 
+## The briefing at the start of a session
+
+Each knowledge line starts with the number of its entry (`KN-42`). Lines are
+shortened; `context_search knowledge_id=42` opens the entry in full. The same
+holds for the lines that arrive with a prompt.
+
+Binding instructions always come. Knowledge of the machine or for all projects
+comes only when it arose in the project of the session, a session of the project
+is evidence for it, or a person marked it with
+`ctx knowledge everywhere <id>`. That an agent once picked it up in the project
+ties nothing. A session outside any project gets the marked entries only. The
+briefing says how many entries it left out; search finds them, and so does a rare
+word of a prompt.
+
+Before a tool call only the descriptions of the touched paths and matching
+runbooks come. The features of a path are not sent; `context_get` with the path
+and the search return them.
+
 ## Context that arrives with a prompt
 
 The context that arrives with a prompt (`UserPromptSubmit`) is picked from the
 words of the prompt, and it is deliberately rare. A word only counts if few
 knowledge entries name it and it is also unusual in your own recent session text
-(only sessions of your own account are counted, never anyone else's), so ordinary
-words of either language never fire. An entry arrives
+(only sessions of your own account are counted, never anyone else's). A word that
+passes both can still be everyday language that is merely said now and then. That
+shows in how it is spread: over your 30 newest sessions with the word, an everyday
+word comes up once or twice in each, the name of a thing again and again. An
+everyday word gets no hint, and it brings an entry only when a second rare word of
+the prompt is in the same title. Words with a digit (commits, numbers) and words of
+fewer than 30 of your sessions always count as rare. The price: a name you mention
+in passing everywhere needs the second word too. An entry arrives
 once per session: what the start-up briefing already carried, or an earlier prompt
 already brought, is not sent again, and another session gets it afresh. Each entry
 names the word that brought it (`(triggered by "word")`). Unconfirmed (staged)
@@ -142,10 +166,10 @@ Path descriptions, hint lines, briefing sections and subagent briefings stay at
 -1: they have no number or title to recognize, and the concept measures path
 descriptions differently. The reports count them but do not judge them.
 
-An entry for all projects (machine or global) that was delivered in a project and
-picked up there gets that project as a tie, which the briefing already respects
-(`knowledge_project_affinity`, source `used`). `knowledge_usage` counts per entry
-the sessions it was delivered in, picked up in, and followed in.
+`knowledge_usage` counts per entry the sessions it was delivered in, picked up in,
+and followed in. Being picked up does not tie a machine or global entry to the
+project; rows of `knowledge_project_affinity` with source `used` are from earlier
+versions and are not read.
 
 The signal is a hint. Two title words can be a coincidence in a session about
 that very subject, so nothing is lowered, held back or retired because of it; a

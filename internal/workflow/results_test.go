@@ -309,28 +309,26 @@ func TestAProposalOfADemotedAuthorIsNotApplied(t *testing.T) {
 }
 
 // A result whose quote stands only in text that a stranger may have written (the
-// title of a pull request from GitHub) does not apply by itself, whatever the
-// owner's automatic approval says: it waits for a person like any other.
-func TestAutomaticApprovalDoesNotCoverAQuoteFromForeignText(t *testing.T) {
+// title of a pull request from GitHub) applies like any other of a switched-on
+// kind (AC-910.1), and its record says where the evidence is from.
+func TestAnAutomaticResultOnForeignTextIsMarked(t *testing.T) {
 	st := engineStore(t)
+	seedMemberText(t, st)
 	p, _ := st.ProjectByRemote(project)
 	if err := st.SetWorkflowPolicy("person:1", p.OrgID, store.WorkflowPolicy{AutoKinds: []string{"issue"}}); err != nil {
 		t.Fatal(err)
 	}
 	e := proposeEngine(t, st, func(in Input) {
-		in.Propose(Result{Kind: ResultIssue, Title: "Ablaufzeit einstellbar", Evidence: []string{"Anmeldung per Link"}})
+		in.Propose(Result{Kind: ResultIssue, Title: "Ablaufzeit einstellbar", Evidence: []string{"mit Ablaufzeit von zehn Minuten"}})
 	})
-	saveDefAs(t, st, "melden", proposeText, 0)
-	mergedTitled(t, st, "2", "feat: Anmeldung per Link")
+	saveDefAs(t, st, "melden", memberProposeText, 0)
+	mergedTitled(t, st, "2", "feat: Anmeldung per Link mit Ablaufzeit von zehn Minuten")
 	if _, err := e.Tick(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	results, _ := st.WorkflowResultsOf(lastRun(t, st).ID)
-	if len(results) != 1 || results[0].State != store.ResultProposed {
+	if len(results) != 1 || results[0].State != store.ResultAuto || results[0].Reason != store.ResultForeignEvidence {
 		t.Fatalf("results: %+v", results)
-	}
-	if _, err := st.RequestByID(1); err == nil {
-		t.Fatal("an issue was written from a quote of the pull request title")
 	}
 }
 

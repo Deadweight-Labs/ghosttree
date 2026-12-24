@@ -5,12 +5,13 @@ import (
 	"bytes"
 	"embed"
 	"errors"
-	"github.com/Deadweight-Labs/ghosttree/internal/forge"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/forge"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/explain"
 	"github.com/Deadweight-Labs/ghosttree/internal/llmusage"
@@ -26,6 +27,9 @@ import (
 var files embed.FS
 
 type app struct {
+	// autoApply lets one pass of the automatic approvals run at a time, and none
+	// while a person acts on a proposal of the gardener.
+	autoApply      sync.Mutex
 	store          *store.Store
 	sessions       *sessions
 	oidc           *oidcClient
@@ -354,6 +358,7 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	} {
 		a.handle(mux, "POST /ui/features/"+suffix, a.requirePerson(limitBody(a.requireCSRF(h))))
 	}
+	a.handle(mux, "POST /ui/features/{id}/adopt", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.featureAdopt)))))
 	a.handle(mux, "POST /ui/labels/make", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.labelMake)))))
 	a.handle(mux, "POST /ui/runbooks/write", a.requirePerson(limitBodyN(maxRunbookForm, a.requireCSRF(http.HandlerFunc(a.runbookWrite)))))
 	a.handle(mux, "POST /ui/workflows/visual", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowVisual)))))
@@ -368,6 +373,7 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	a.handle(mux, "POST /ui/labels/assign", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.labelAssign)))))
 	a.registerPainTaskPages(mux)
 	a.registerChroniclePages(mux)
+	a.handle(mux, "GET /ui/presets/{scope}/{name}", a.requirePerson(http.HandlerFunc(a.presetAddress)))
 	a.handle(mux, "GET /ui/search", a.requirePerson(http.HandlerFunc(a.searchPage)))
 	a.handle(mux, "GET /ui/palette", a.requirePerson(http.HandlerFunc(a.palette)))
 	a.handle(mux, "GET /ui/new", a.requirePerson(http.HandlerFunc(a.newPickPage)))
@@ -439,7 +445,7 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 		"/ui/orgs/source/remove": a.orgSourceRemove, "/ui/orgs/source/import": a.orgSourceImport,
 		"/ui/orgs/prefix/visibility": a.orgPrefixVisibility, "/ui/orgs/follow": a.orgFollowGitHub,
 		"/ui/orgs/members/compare": a.orgMembersCompare, "/ui/orgs/members/refresh": a.orgMembersRefresh,
-		"/ui/orgs/garden": a.orgGardenSave, "/ui/orgs/workflows": a.orgWorkflowsSave, "/ui/orgs/workflow-policy": a.orgWorkflowPolicySave, "/ui/orgs/session-sharing": a.orgSessionShareSave, "/ui/orgs/models": a.orgModelsSave, "/ui/gardener/undo": a.gardenAutoUndo,
+		"/ui/orgs/garden": a.orgGardenSave, "/ui/orgs/workflows": a.orgWorkflowsSave, "/ui/orgs/workflow-policy": a.orgWorkflowPolicySave, "/ui/orgs/apply-open": a.orgApplyOpen, "/ui/orgs/session-sharing": a.orgSessionShareSave, "/ui/orgs/models": a.orgModelsSave, "/ui/gardener/undo": a.gardenAutoUndo,
 		"/ui/handover": a.handoverConsent, "/ui/orgs/takeover": a.handoverTakeOver,
 		"/ui/orgs/assign": a.orgAssign, "/ui/orgs/member/login-link": a.orgMemberLoginLink,
 	} {
@@ -795,6 +801,7 @@ var webRoutes = map[string]webClass{
 	"POST /ui/knowledge/{id}/move":              webAdmin,
 	"GET /ui/review":                            webProject,
 	"GET /ui/review/held/{kind}/{id}":           webProject,
+	"GET /ui/presets/{scope}/{name}":            webProject,
 	"GET /ui/search":                            webProject,
 	"GET /ui/search/stream":                     webProject,
 	"GET /ui/search/suggest":                    webProject,
@@ -865,6 +872,7 @@ var webRoutes = map[string]webClass{
 	"POST /ui/orgs/garden":                      webAdmin,
 	"POST /ui/orgs/workflows":                   webAdmin,
 	"POST /ui/orgs/workflow-policy":             webAdmin,
+	"POST /ui/orgs/apply-open":                  webAdmin,
 	"POST /ui/orgs/session-sharing":             webAdmin,
 	"POST /ui/orgs/models":                      webAdmin,
 	"POST /ui/orgs/ai/connection":               webAdmin,
@@ -909,6 +917,7 @@ var webRoutes = map[string]webClass{
 	"POST /ui/features/create":      webAdmin,
 	"POST /ui/features/{id}/edit":   webAdmin,
 	"POST /ui/features/{id}/link":   webAdmin,
+	"POST /ui/features/{id}/adopt":  webAdmin,
 	"POST /ui/features/{id}/unlink": webAdmin,
 	"POST /ui/packages/{id}/update": webAdmin,
 	"POST /ui/packages/{id}/state":  webAdmin,

@@ -50,6 +50,16 @@ func TestLinkAllowedRoutesTouchNoAccess(t *testing.T) {
 	}
 }
 
+// Releasing a text to agents needs a sign-in with proof: an agent can fetch itself a
+// link session (ctx web), and would release the text it is not given.
+func TestReleasingATextNeedsProof(t *testing.T) {
+	for _, pattern := range []string{"POST /ui/features/{id}/adopt", "POST /ui/review/{id}/{verdict}", "POST /ui/review/bulk", "POST /ui/review/held"} {
+		if linkRules[pattern] != linkProof {
+			t.Errorf("%s is open to a link session", pattern)
+		}
+	}
+}
+
 func csrfOfPage(t *testing.T, page string) string {
 	t.Helper()
 	m := regexp.MustCompile(`name="csrf_token" value="([0-9a-f]+)"`).FindStringSubmatch(page)

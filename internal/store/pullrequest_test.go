@@ -443,3 +443,60 @@ func TestBranchLineageFollowsThePullRequestChainAndStopsAtTheDefaultBranch(t *te
 		t.Fatalf("project branches: %v", known)
 	}
 }
+
+// A redelivered old event must not move a merged pull request to another base.
+func TestALateDeliveryChangesNothingAboutAMergedPullRequest(t *testing.T) {
+	st := prFixture(t)
+	send := func(action, state, base string) {
+		t.Helper()
+		e := prEvent(7, action, state, "feat/b")
+		e.Base = base
+		if res, err := st.RecordPullRequest(e); err != nil || !res.Applied {
+			t.Fatalf("%+v %v", res, err)
+		}
+	}
+	send("opened", "open", "main")
+	send("edited", "open", "feat/a")
+	send("closed", "merged", "feat/a")
+	send("opened", "open", "main")
+	var state, head, base string
+	if err := st.db.QueryRow(`SELECT state,head_ref,base_ref FROM git_pull_requests WHERE number=7`).Scan(&state, &head, &base); err != nil {
+		t.Fatal(err)
+	}
+	if state != "merged" || head != "feat/b" || base != "feat/a" {
+		t.Fatalf("a late delivery made the merged pull request %s, %s -> %s", state, head, base)
+	}
+}
+
+func TestAnOlderEventLosesAgainstTheNewerState(t *testing.T) {
+	st := prFixture(t)
+	send := func(at, action, state, base, title string) {
+		t.Helper()
+		e := prEvent(7, action, state, "feat/a")
+		e.Base, e.Title, e.HeadSHA, e.HeadAt = base, title, commitA, at
+		if res, err := st.RecordPullRequest(e); err != nil || !res.Applied {
+			t.Fatalf("%+v %v", res, err)
+		}
+	}
+	read := func() (state, base, title string) {
+		t.Helper()
+		if err := st.db.QueryRow(`SELECT state,base_ref,title FROM git_pull_requests WHERE number=7`).Scan(&state, &base, &title); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	send("2026-01-01T00:00:03Z", "edited", "open", "pkg/all", "neu")
+	send("2026-01-01T00:00:01Z", "opened", "open", "main", "alt")
+	if state, base, title := read(); state != "open" || base != "pkg/all" || title != "neu" {
+		t.Fatalf("after a late opened: %s %s %s", state, base, title)
+	}
+	send("2026-01-01T00:00:05Z", "closed", "closed", "pkg/all", "neu")
+	send("2026-01-01T00:00:04Z", "synchronize", "open", "pkg/all", "neu")
+	if state, _, _ := read(); state != "closed" {
+		t.Fatalf("a late event opened a closed pull request: %s", state)
+	}
+	send("2026-01-01T00:00:06Z", "reopened", "open", "main", "neuer")
+	if state, base, title := read(); state != "open" || base != "main" || title != "neuer" {
+		t.Fatalf("after reopening: %s %s %s", state, base, title)
+	}
+}

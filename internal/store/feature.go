@@ -246,7 +246,7 @@ func (a *ProjectAccess) fillRelated(project string, in []feature.Ref) []feature.
 			if err != nil || k.Scope.Project != project || !a.CanSeeKnowledge(k) {
 				continue
 			}
-			r.Title, r.State = k.Title, k.Type
+			r.Title, r.State = oneLine(k.Title, maxLineTitle), k.Type
 		case feature.KindPain:
 			p, err := a.st.PainByID(r.ID)
 			if err != nil || p.Project != project || !a.CanSeePain(p) {
@@ -959,6 +959,16 @@ func (s *Store) featuresAffectedBy(ideaID int64) ([]int64, error) {
 // SearchFeatures liefert die Features des Projekts, die der Betrachter lesen darf,
 // nach Nummer. State "" heißt aktive, "all" alle.
 func (a *ProjectAccess) SearchFeatures(f feature.Filter) ([]feature.Feature, error) {
+	return a.listFeatures(f, func(feature.Feature) bool { return true })
+}
+
+// DeliverableFeatures ist SearchFeatures für Agenten: nur Features, die
+// CanDeliverFeature durchlässt.
+func (a *ProjectAccess) DeliverableFeatures(f feature.Filter) ([]feature.Feature, error) {
+	return a.listFeatures(f, a.CanDeliverFeature)
+}
+
+func (a *ProjectAccess) listFeatures(f feature.Filter, keep func(feature.Feature) bool) ([]feature.Feature, error) {
 	if f.Limit <= 0 {
 		f.Limit = 100
 	}
@@ -978,7 +988,7 @@ func (a *ProjectAccess) SearchFeatures(f feature.Filter) ([]feature.Feature, err
 	}
 	out := make([]feature.Feature, 0, len(list))
 	for _, x := range list {
-		if a.Allow(x.Project, ResFeature, ActRead, Object{}) {
+		if a.Allow(x.Project, ResFeature, ActRead, Object{}) && keep(x) {
 			a.fillFeatureRefs(&x)
 			out = append(out, x)
 		}
@@ -1010,6 +1020,10 @@ func (s *Store) searchFeatures(f feature.Filter) ([]feature.Feature, error) {
 		}
 		q += ` AND (instr(lower(v.name), ?) > 0 OR instr(lower(v.summary), ?) > 0 OR instr(lower(v.behavior), ?) > 0 OR instr(lower(v.limits), ?) > 0 OR instr(lower(v.areas), ?) > 0)`
 		args = append(args, w, w, w, w, w)
+	}
+	if d, dArgs := f.Dates.Where("f.created_at", "f.updated_at"); d != "" {
+		q += ` AND ` + d
+		args = append(args, dArgs...)
 	}
 	q += ` ORDER BY f.id`
 	if f.Path == "" {

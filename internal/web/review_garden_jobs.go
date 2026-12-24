@@ -244,8 +244,7 @@ func (a *app) planCriterion(pa *store.ProjectAccess, note store.Knowledge) (crit
 
 // gardenerNote says whether a note is the gardener's: harness and reference are
 // only a claim, so the account that wrote it has to be the one the server names
-// as the gardener's, and nobody may have changed it since (a note is archived
-// before every change, so a note with a history was edited).
+// as the gardener's, and nobody may have changed what it says since.
 func (a *app) gardenerNote(note store.Knowledge) error {
 	return a.vouch(note, func() bool { return true })
 }
@@ -254,6 +253,8 @@ func (a *app) gardenerNote(note store.Knowledge) error {
 // with the proof the note holds. The call is that of request_record_progress
 // criterion_met; the evidence says whose proposal it was and who confirmed it.
 func (a *app) reviewCriterion(w http.ResponseWriter, r *http.Request) {
+	a.autoApply.Lock()
+	defer a.autoApply.Unlock()
 	note, ok := a.lookupKnowledge(w, r, store.ActRead)
 	if !ok {
 		return
@@ -269,8 +270,7 @@ func (a *app) reviewCriterion(w http.ResponseWriter, r *http.Request) {
 		// as in every other path that sets a criterion.
 		_ = a.store.ClaimDistilledRequest(plan.criterion.ID, store.RefCriterion, person)
 	}
-	evidence := fmt.Sprintf("%s (Gärtner-Vorschlag %s, bestätigt von %s)", plan.evidence, knref.Format(note.ID), person)
-	err = a.store.SetCriterionState(plan.criterion.ID, "met", requestdomain.Evidence{Kind: plan.kind, Ref: evidence, Person: person, GitAnchor: gitanchor.Web()})
+	_, err = a.applyCriterion(plan, "bestätigt von "+person, person)
 	switch {
 	case err == nil:
 		a.stampActor(r, actor.Criterion, plan.criterion.ID)
@@ -286,6 +286,13 @@ func (a *app) reviewCriterion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, a.afterDecision(r, note, "criterion"), http.StatusSeeOther)
+}
+
+// applyCriterion records the criterion of a plan as met and returns the proof
+// as it was written; how says who decided it.
+func (a *app) applyCriterion(plan criterionPlan, how, person string) (string, error) {
+	evidence := fmt.Sprintf("%s (Gärtner-Vorschlag %s, %s)", plan.evidence, knref.Format(plan.note.ID), how)
+	return evidence, a.store.SetCriterionState(plan.criterion.ID, "met", requestdomain.Evidence{Kind: plan.kind, Ref: evidence, Person: person, GitAnchor: gitanchor.Web()})
 }
 
 // ghostFacts is what a description note holds besides its text.
@@ -348,11 +355,14 @@ func ghostTitleOf(path string) string { return "[Gärtner] Beschreibung? " + pat
 
 // describePlan is what confirming a description note does.
 type describePlan struct {
-	note    store.Knowledge
-	path    string
-	facts   ghostFacts
-	old     store.GhostFile
-	hadOld  bool
+	note   store.Knowledge
+	path   string
+	facts  ghostFacts
+	old    store.GhostFile
+	hadOld bool
+	// unseen: old is a description the gardener was not given, by an account without
+	// write access. Only a person, who sees both texts, may replace it.
+	unseen  bool
 	project string
 }
 
@@ -391,7 +401,8 @@ func (a *app) planDescribe(pa *store.ProjectAccess, note store.Knowledge) (descr
 	if p.hadOld && strings.TrimSpace(old.Description) != "" {
 		was = store.GhostDescriptionHash(old.Description)
 	}
-	if p.hadOld && old.Kind == "dir" || was != facts.Was {
+	p.unseen = p.hadOld && facts.Was == "keine" && !pa.CanDeliverGhost(old)
+	if p.hadOld && old.Kind == "dir" || was != facts.Was && !p.unseen {
 		return p, errNothingToDo
 	}
 	p.path, p.facts, p.project = path, facts, note.Scope.Project
@@ -402,6 +413,8 @@ func (a *app) planDescribe(pa *store.ProjectAccess, note store.Knowledge) (descr
 // is that of context_describe_file (PutGhostFile); the ghost carries the mark
 // that says it was proposed by the gardener and confirmed by this person.
 func (a *app) reviewDescribe(w http.ResponseWriter, r *http.Request) {
+	a.autoApply.Lock()
+	defer a.autoApply.Unlock()
 	note, ok := a.lookupKnowledge(w, r, store.ActRead)
 	if !ok {
 		return
@@ -411,13 +424,7 @@ func (a *app) reviewDescribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	person := personOf(r)
-	_, err = a.store.PutGhostFile(store.GhostFile{
-		Project: plan.project, Path: plan.path, Kind: "file", Description: plan.facts.Description,
-		ContentSHA: plan.facts.SHA, GitBlob: plan.facts.Blob, LineCount: plan.facts.Lines,
-		Person: person, Harness: gardenerHarness, SessionRef: fmt.Sprintf("%s%d", gardenGhostWrittenRef, note.ID),
-		GitAnchor: gitanchor.Web(),
-	})
-	if err != nil {
+	if err := a.applyDescribe(plan, person); err != nil {
 		http.Error(w, "could not save", http.StatusInternalServerError)
 		return
 	}
@@ -426,6 +433,17 @@ func (a *app) reviewDescribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, a.afterDecision(r, note, "described"), http.StatusSeeOther)
+}
+
+// applyDescribe writes the description of a plan.
+func (a *app) applyDescribe(plan describePlan, person string) error {
+	_, err := a.store.PutGhostFile(store.GhostFile{
+		Project: plan.project, Path: plan.path, Kind: "file", Description: plan.facts.Description,
+		ContentSHA: plan.facts.SHA, GitBlob: plan.facts.Blob, LineCount: plan.facts.Lines,
+		Person: person, Harness: gardenerHarness, SessionRef: gardenGhostWrittenRef + strconv.FormatInt(plan.note.ID, 10),
+		GitAnchor: gitanchor.Web(),
+	})
+	return err
 }
 
 // paragraphs splits a text into its non-empty lines, for the card.

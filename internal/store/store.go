@@ -268,6 +268,8 @@ CREATE TABLE IF NOT EXISTS knowledge(
   -- Aufgabe — und das trifft die Mehrheit der Einträge.
   regression_state TEXT NOT NULL DEFAULT '',
   regression_test TEXT NOT NULL DEFAULT '',
+  -- '1': taken over from the entries it superseded, not set on this one.
+  regression_carried TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS knowledge_groups(
   id INTEGER PRIMARY KEY, project TEXT NOT NULL,
@@ -1274,6 +1276,10 @@ func openWithOptions(path string, options OpenOptions, seed bool) (*Store, error
 		return nil, err
 	}
 	if err := ensureKnowledgeColumn(db, "regression_test"); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureKnowledgeColumn(db, "regression_carried"); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

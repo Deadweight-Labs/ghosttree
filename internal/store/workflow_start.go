@@ -110,8 +110,8 @@ func (s *Store) StartWorkflowRun(actorPrincipal string, in WorkflowStartInput) (
 	}
 	var started int
 	hourAgo := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM workflow_runs WHERE trigger_id=? AND created_at>? AND reason NOT IN (?,?,?)`,
-		trig.ID, hourAgo, SkipChain, SkipChainDepth, SkipRate).Scan(&started); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM workflow_runs WHERE trigger_id=? AND created_at>? AND reason NOT IN (?,?,?,?)`,
+		trig.ID, hourAgo, SkipChain, SkipChainDepth, SkipRate, SkipRelease).Scan(&started); err != nil {
 		return WorkflowRun{}, err
 	}
 	if started >= WorkflowTriggerHourlyCap {

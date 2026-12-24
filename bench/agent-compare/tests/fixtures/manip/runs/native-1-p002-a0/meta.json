@@ -1,0 +1,40 @@
+{
+ "version": 1,
+ "run_id": "native-1-p002-a0",
+ "status": "ok",
+ "repo": "example/tally",
+ "arm": "native",
+ "rep": 1,
+ "chain": "native-1",
+ "index": 2,
+ "position": 3,
+ "pr": 3,
+ "klasse": "II",
+ "schicht": "wissensabhängig",
+ "outcome": "gelöst",
+ "attempt": 0,
+ "usage": {
+  "session": {
+   "cost_usd": 0.001845,
+   "input_tokens": 6,
+   "output_tokens": 1395,
+   "cache_tokens": 49165,
+   "requests": 3,
+   "cache_creation_tokens": 5699,
+   "cache_read_tokens": 43466
+  },
+  "background": {
+   "cost_usd": null,
+   "input_tokens": null,
+   "output_tokens": null,
+   "cache_tokens": null,
+   "requests": null
+  },
+  "wall_s": 9.205
+ },
+ "isolation_sha256": "7a33083f2e1bec6e63d56ee9793573256a6af11256a1047d8a4a2cf02e192366",
+ "started": 1797431865.8805676,
+ "agent_notes": {
+  "session_id": "sess-0003"
+ }
+}

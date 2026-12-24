@@ -106,7 +106,7 @@ func TestSupersedingEntryGetsItsOwnAnchor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	newID, err := st.InsertKnowledgeSuperseding(Knowledge{Type: "note", Title: "neu", Body: "y", Person: "robin", GitAnchor: anchorAt(commitB, "main")},
+	newID, _, err := st.InsertKnowledgeSuperseding(Knowledge{Type: "note", Title: "neu", Body: "y", Person: "robin", GitAnchor: anchorAt(commitB, "main")},
 		[]int64{oldID}, "überholt", RelationActor{Name: "robin"})
 	if err != nil {
 		t.Fatal(err)

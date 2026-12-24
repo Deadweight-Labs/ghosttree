@@ -65,6 +65,9 @@ type Knowledge struct {
 	// Closure is set only on the detail read of an entry that was superseded or
 	// retired.
 	Closure *KnowledgeClosure `json:"closure,omitempty"`
+	// Carried is set only on the answer to a write that superseded entries: which
+	// of their marks this one took over.
+	Carried *CarriedMarks `json:"carried,omitempty"`
 	// Explanation is the agent's "Kurz erklärt" text, sent when an entry is
 	// written. The server stores it beside the entry; reads never fill it.
 	Explanation string `json:"explanation,omitempty"`
@@ -72,6 +75,9 @@ type Knowledge struct {
 	// alone, as MatchSemantic. A hit of the full-text index leaves it empty,
 	// which is also how every other read leaves it.
 	Match string `json:"match,omitempty"`
+	// Withheld: the entry exists, but agents do not get its text; Body is empty
+	// then. Set only by WithholdKnowledge, never stored.
+	Withheld bool `json:"withheld,omitempty"`
 	// GitAnchor ist der Git-Stand, an dem diese Fassung geschrieben wurde
 	// (REQ-597). Beim Schreiben setzt ihn der Server aus dem Header des Clients,
 	// nie aus dem Body; beim Lesen füllt ihn scanKnowledge. nil heißt: ohne
@@ -584,6 +590,9 @@ type KnowledgeVersion struct {
 	ChangedAt   string `json:"changed_at"`
 	// GitAnchor ist der Anker, den diese Fassung hatte, als sie galt.
 	GitAnchor *gitanchor.Anchor `json:"git_anchor,omitempty"`
+	// Withheld: agents do not get this version; title and body are left out. Set
+	// only by WithholdKnowledgeHistory, never stored.
+	Withheld bool `json:"withheld,omitempty"`
 }
 
 func archiveKnowledgeTx(tx *sql.Tx, id int64, editor, changedAt string) error {

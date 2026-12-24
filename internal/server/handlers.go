@@ -5,19 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Deadweight-Labs/ghosttree/internal/actor"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/activation"
+	"github.com/Deadweight-Labs/ghosttree/internal/actor"
 	"github.com/Deadweight-Labs/ghosttree/internal/deliverylog"
 	"github.com/Deadweight-Labs/ghosttree/internal/explain"
 	"github.com/Deadweight-Labs/ghosttree/internal/feature"
 	"github.com/Deadweight-Labs/ghosttree/internal/ghost"
 	"github.com/Deadweight-Labs/ghosttree/internal/humantask"
 	"github.com/Deadweight-Labs/ghosttree/internal/idea"
+	"github.com/Deadweight-Labs/ghosttree/internal/knref"
+	"github.com/Deadweight-Labs/ghosttree/internal/links"
 	"github.com/Deadweight-Labs/ghosttree/internal/pain"
 	"github.com/Deadweight-Labs/ghosttree/internal/profile"
 	"github.com/Deadweight-Labs/ghosttree/internal/query"
@@ -265,6 +267,7 @@ func (a *api) createKnowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	k := req.Knowledge
+	k.Carried = nil
 	k.Scope = scope.CanonicalAxes(k.Scope)
 	if req.AutoScope != nil {
 		req.AutoScope.Context = scope.CanonicalAxes(req.AutoScope.Context)
@@ -323,8 +326,11 @@ func (a *api) createKnowledge(w http.ResponseWriter, r *http.Request) {
 	k.Explanation = ""
 	var id int64
 	var err error
+	var marks store.CarriedMarks
 	if len(req.Supersedes) > 0 {
-		id, err = a.st.InsertKnowledgeSuperseding(k, req.Supersedes, req.SupersedeReason, supersedeActor(r, k.Harness))
+		actor := supersedeActor(r, k.Harness)
+		actor.MayJudge = a.access(r).MayJudgeKnowledge(k)
+		id, marks, err = a.st.InsertKnowledgeSuperseding(k, req.Supersedes, req.SupersedeReason, actor)
 		if writeSupersedeError(w, err) {
 			return
 		}
@@ -346,6 +352,7 @@ func (a *api) createKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
+	saved.Carried = carriedAnswer(marks)
 	writeJSON(w, 200, a.access(r).KnowledgeView(saved))
 }
 
@@ -384,13 +391,16 @@ func (a *api) listKnowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pa := a.access(r)
-	keep := pa.CanSeeKnowledge
 	if r.URL.Query().Get("deliverable") == "1" {
 		// For readers that hand the content on to agents or into files (the
 		// repository mirror): the same test as the bootstrap.
-		keep = func(k store.Knowledge) bool { return pa.CanSeeKnowledge(k) && pa.CanDeliverKnowledge(k) }
+		keep := func(k store.Knowledge) bool { return pa.CanSeeKnowledge(k) && pa.CanDeliverKnowledge(k) }
+		writeJSON(w, 200, pa.KnowledgeViews(filterTo(ks, 0, keep)))
+		return
 	}
-	writeJSON(w, 200, pa.KnowledgeViews(filterTo(ks, 0, keep)))
+	// Everybody else gets the withheld ones too, without their text: the gardener
+	// counts them, and its own notes tell it what it already proposed.
+	writeJSON(w, 200, pa.WithholdKnowledgeList(pa.KnowledgeViews(filterTo(ks, 0, pa.CanSeeKnowledge))))
 }
 
 func (a *api) insertMigratedKnowledge(w http.ResponseWriter, r *http.Request) {
@@ -551,7 +561,12 @@ func (a *api) pendingKnowledge(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ev, n = pa.EvidenceView(k.Scope.Project, ev, n)
-		out = append(out, PendingEntry{Knowledge: pa.KnowledgeView(k), Evidence: ev, MigrationEvidence: pa.MigrationEvidenceView(k.Scope.Project, migrationProof), Recurrence: n})
+		k = pa.WithholdKnowledge(pa.KnowledgeView(k))
+		if k.Withheld {
+			// The quotes are the text in other words.
+			ev, migrationProof = []store.Evidence{}, nil
+		}
+		out = append(out, PendingEntry{Knowledge: k, Evidence: ev, MigrationEvidence: pa.MigrationEvidenceView(k.Scope.Project, migrationProof), Recurrence: n})
 	}
 	writeJSON(w, 200, out)
 }
@@ -559,7 +574,8 @@ func (a *api) pendingKnowledge(w http.ResponseWriter, r *http.Request) {
 // getKnowledge answers with one entry and its untouched body. Every other read
 // path abbreviates: the bootstrap folds against a budget, a search hit shows a
 // snippet. Somewhere the whole thing has to come back the way it went in, or
-// storing a long document is a promise the archive does not keep.
+// storing a long document is a promise the archive does not keep. An entry agents
+// do not get comes back without its text and says so (withheld).
 func (a *api) getKnowledge(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
@@ -579,11 +595,12 @@ func (a *api) getKnowledge(w http.ResponseWriter, r *http.Request) {
 	if denyAccess(w, a.access(r).CheckKnowledge(k, store.ActRead)) {
 		return
 	}
-	k.Closure = a.access(r).KnowledgeClosure(k)
+	pa := a.access(r)
+	k.Closure = pa.KnowledgeClosure(k)
 	if k.Scope.Machine != "" {
 		k.SharedWith = a.st.EntryShareOrgs(principalOf(r), store.EntryKnowledge, k.ID)
 	}
-	writeJSON(w, 200, a.access(r).KnowledgeView(k))
+	writeJSON(w, 200, pa.WithholdKnowledge(pa.KnowledgeView(k)))
 }
 
 func (a *api) knowledgeHistory(w http.ResponseWriter, r *http.Request) {
@@ -607,12 +624,20 @@ func (a *api) knowledgeHistory(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
+	if k, err = a.st.KnowledgeByID(id); err != nil {
+		writeStoreError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !a.access(r).CanDeliverKnowledge(k) {
+		writeCoded(w, http.StatusForbidden, "not_delivered", "agents do not get what this account wrote; a person can read it in the web interface")
+		return
+	}
 	history, err := a.st.KnowledgeHistory(id)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, history)
+	writeJSON(w, http.StatusOK, a.access(r).WithholdKnowledgeHistory(k, history))
 }
 
 // setRegressionCover trägt ein, womit ein Eintrag abgesichert ist. Eigener
@@ -655,7 +680,8 @@ func (a *api) regressionGaps(w http.ResponseWriter, r *http.Request) {
 	}
 	// Die Zahl der Unbeurteilten reist mit: eine kurze Lückenliste ohne sie
 	// liest sich als Entwarnung, obwohl niemand hingesehen hat.
-	writeJSON(w, http.StatusOK, map[string]any{"gaps": a.access(r).KnowledgeViews(gaps), "unreviewed": unreviewed})
+	pa := a.access(r)
+	writeJSON(w, http.StatusOK, map[string]any{"gaps": pa.WithholdKnowledgeList(pa.KnowledgeViews(gaps)), "unreviewed": unreviewed})
 }
 
 func (a *api) patchKnowledge(w http.ResponseWriter, r *http.Request) {
@@ -719,6 +745,9 @@ func (a *api) patchKnowledge(w http.ResponseWriter, r *http.Request) {
 		if !a.checkKnowledgeRef(w, r, id, store.ActVerify) {
 			return
 		}
+		if !a.checkJudgement(w, r, id) {
+			return
+		}
 		if confidence == "verified" {
 			patch["confirmed_by"] = personOf(r)
 		} else {
@@ -730,6 +759,27 @@ func (a *api) patchKnowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// checkJudgement is mayJudge for the entry with this number.
+func (a *api) checkJudgement(w http.ResponseWriter, r *http.Request, id int64) bool {
+	k, err := a.st.KnowledgeByID(id)
+	if err != nil {
+		writeStoreError(w, http.StatusInternalServerError, err)
+		return false
+	}
+	return a.mayJudge(w, r, k)
+}
+
+// mayJudge refuses a token that judges or moves an entry agents do not get, and names
+// the page where a person does it.
+func (a *api) mayJudge(w http.ResponseWriter, r *http.Request, k store.Knowledge) bool {
+	if err := a.access(r).CheckKnowledgeJudgement(k); err != nil {
+		writeCoded(w, http.StatusForbidden, "web_session_required", err.Error()+"; a person signed in to the web interface does: "+
+			links.New(a.requestBaseURL(r), k.Scope.Project).Knowledge(k.ID))
+		return false
+	}
+	return true
 }
 
 type searchResult struct {
@@ -840,7 +890,7 @@ func (a *api) search(w http.ResponseWriter, r *http.Request) {
 	// laufen nur mit kind=sessions.
 	if kind == "sessions" && !anchor.Active() && !origin.Active() {
 		st, done := gaps.budget("sessions")
-		hits, err := a.searchSessions(st, pa, q, filter, r.URL.Query().Get("exclude_session"), limit, fetch, store.SearchAuto)
+		hits, err := a.searchSessions(st, pa, q, filter, r.URL.Query().Get("exclude_session"), limit, fetch, store.SearchAuto, nil)
 		err = done(err)
 		if err != nil {
 			if !gaps.add("sessions", err) {
@@ -892,7 +942,7 @@ func (a *api) search(w http.ResponseWriter, r *http.Request) {
 //
 // st is the store to read through: a.st, or a view of it that ends with the
 // time budget of the area (searchGaps.budget).
-func (a *api) searchSessions(st *store.Store, pa *store.ProjectAccess, q string, filter scope.Axes, excludeSession string, limit, fetch int, mode store.SearchMode) ([]store.SessionHit, error) {
+func (a *api) searchSessions(st *store.Store, pa *store.ProjectAccess, q string, filter scope.Axes, excludeSession string, limit, fetch int, mode store.SearchMode, dates query.Dates) ([]store.SessionHit, error) {
 	dbFilter, viewFilter, fetchSessions := a.sessionFilters(filter, fetch)
 	// Mit Durchsetzung steht die lesbare Menge vor dem Rang fest: ein
 	// verborgener Treffer darf weder einen sichtbaren verdrängen noch
@@ -913,7 +963,7 @@ func (a *api) searchSessions(st *store.Store, pa *store.ProjectAccess, q string,
 		}
 	}
 	hits, err := st.SearchSessionsWith(q, store.SessionSearch{
-		Filter: dbFilter, ExcludeSession: excludeSession, Limit: fetchSessions, Keep: readable, Prefilter: pre, Mode: mode,
+		Filter: dbFilter, ExcludeSession: excludeSession, Limit: fetchSessions, Keep: readable, Prefilter: pre, Mode: mode, Dates: dates,
 	})
 	if err != nil {
 		return nil, err
@@ -986,7 +1036,7 @@ func (a *api) bootstrap(w http.ResponseWriter, r *http.Request) {
 	entries, withheldBroad := a.withoutUntiedBroad(entries, axesFromQuery(r).Project)
 	end()
 	end = ph.start("render")
-	body, shown, sizes := renderBootstrapWith(entries, intParam(r, "budget", defaultBudget), false, withheldBroad, pa.Standings().KnowledgeStanding)
+	body, shown, sizes := renderBootstrapWith(entries, intParam(r, "budget", defaultBudget), false, withheldBroad, axesFromQuery(r).Project != "", pa.Standings().KnowledgeStanding)
 	end()
 	// Recorded before the answer goes out, so the first prompt of the session
 	// cannot be handled ahead of it. A failed write costs only a possible repeat
@@ -1025,6 +1075,7 @@ func (a *api) bootstrap(w http.ResponseWriter, r *http.Request) {
 		}
 		section("ledger", func() {
 			fmt.Fprintf(out, "\n## Work ledger (ghosttree)\n\n%d open %s in this scope. For substantial feature, architecture, migration, or multi-session work, search the request ledger first; continue a match or create one with explicit acceptance criteria. Trivial local fixes and routine maintenance do not require a request.\n", openRequests, plural)
+			a.writeReadyRequests(out, pa, axesFromQuery(r).Project)
 		})
 	}
 	// Das Arbeitspaket des Branches (REQ-601), geerbt vom Ursprung, wenn der
@@ -1097,6 +1148,20 @@ func RenderBootstrapPreview(entries []store.Knowledge, budget int) string {
 // new stayed active side by side ("share created", "share removed again").
 const keepCurrentHint = "Before writing, search; if a known state changed, supersede the old entry (context_remember supersedes) instead of adding a follow-up.\n"
 
+// openByNumberHint says how to read a line in full. The lines are cut, and the
+// number is only of use to a reader who knows where to put it. It is said once,
+// in the briefing.
+const openByNumberHint = "Lines are shortened; KN-n in full: context_search knowledge_id=<n>.\n"
+
+// entryRef is the number a delivered line starts with, "KN-42 ", the way the
+// search writes it. An entry that is not stored has none.
+func entryRef(k store.Knowledge) string {
+	if k.ID == 0 {
+		return ""
+	}
+	return knref.Format(k.ID) + " "
+}
+
 func renderBootstrap(entries []store.Knowledge, budget int, includeStaged bool) string {
 	out, _ := renderBootstrapShown(entries, budget, includeStaged)
 	return out
@@ -1115,18 +1180,20 @@ func renderBootstrapShown(entries []store.Knowledge, budget int, includeStaged b
 // characters each shown entry took, in the order of shown (REQ-636: the
 // delivery log counts per entry).
 func renderBootstrapParts(entries []store.Knowledge, budget int, includeStaged bool) (string, []int64, []int) {
-	return renderBootstrapWith(entries, budget, includeStaged, 0, nil)
+	return renderBootstrapWith(entries, budget, includeStaged, 0, true, nil)
 }
 
 // renderBootstrapWith is renderBootstrapParts for an entry list from which
 // withheldBroad machine and global entries were left out because they have no
 // tie to the project (REQ-641). The briefing says so in its closing line: an
-// agent cannot search for what it has no reason to think exists.
-func renderBootstrapWith(entries []store.Knowledge, budget int, includeStaged bool, withheldBroad int, standing standingFunc) (string, []int64, []int) {
+// agent cannot search for what it has no reason to think exists. inProject says
+// whether the session is in a project at all, which decides how the broad
+// entries are introduced.
+func renderBootstrapWith(entries []store.Knowledge, budget int, includeStaged bool, withheldBroad int, inProject bool, standing standingFunc) (string, []int64, []int) {
 	if budget <= 0 {
 		budget = defaultBudget
 	}
-	if len(entries) == 0 {
+	if len(entries) == 0 && withheldBroad == 0 {
 		return "", nil, nil
 	}
 	var instructions, confirmed, staged []store.Knowledge
@@ -1152,6 +1219,7 @@ func renderBootstrapWith(entries []store.Knowledge, budget int, includeStaged bo
 	var sizes []int
 	b.WriteString("## Known context (ghosttree)\n")
 	b.WriteString(keepCurrentHint)
+	b.WriteString(openByNumberHint)
 	writeInstructions(&b, instructions, standing, &shown, &sizes)
 	// Instructions do not compete for the context budget. Preserve the same
 	// allowance for all remaining groups regardless of instruction length.
@@ -1177,8 +1245,12 @@ func renderBootstrapWith(entries []store.Knowledge, budget int, includeStaged bo
 	var broadSizes []int
 	// One heading for the whole group: the types are listed pitfalls first inside
 	// it, without a second set of type headings under the project's.
+	broadHeading := "\n### Machine and global knowledge tied to this project\n"
+	if !inProject {
+		broadHeading = "\n### Machine and global knowledge that applies everywhere\n"
+	}
 	noTypeHeadings := map[string]bool{"pitfall": true, "decision": true, "note": true, "plan": true}
-	truncated := writeGroups(&broadPart, broad, broadLimit, "\n### Machine and global knowledge tied to this project\n", noTypeHeadings, standing, &broadShown, &broadSizes)
+	truncated := writeGroups(&broadPart, broad, broadLimit, broadHeading, noTypeHeadings, standing, &broadShown, &broadSizes)
 	headings := map[string]bool{}
 	truncated = writeGroups(&b, projectScoped, contentLimit-broadPart.Len(), "", headings, standing, &shown, &sizes) || truncated
 	b.WriteString(broadPart.String())
@@ -1190,7 +1262,7 @@ func renderBootstrapWith(entries []store.Knowledge, budget int, includeStaged bo
 	if truncated {
 		b.WriteString("…(truncated, use context_search for more)\n")
 	}
-	writeHeldIndex(&b, held)
+	writeHeldIndex(&b, held, inProject)
 	return b.String(), shown, sizes
 }
 
@@ -1198,7 +1270,7 @@ func renderBootstrapWith(entries []store.Knowledge, budget int, includeStaged bo
 // would not defer the knowledge, it would hide it: an agent cannot search for a
 // kind of material it has no reason to think exists. A line of counts costs
 // almost nothing and turns the omission into an invitation.
-func writeHeldIndex(b *strings.Builder, held map[string]int) {
+func writeHeldIndex(b *strings.Builder, held map[string]int, inProject bool) {
 	if len(held) == 0 {
 		return
 	}
@@ -1219,7 +1291,12 @@ func writeHeldIndex(b *strings.Builder, held map[string]int) {
 		if n == 1 {
 			noun = "entry"
 		}
-		parts = append(parts, fmt.Sprintf("%d machine or global %s without a link to this project", n, noun))
+		why := "without a link to this project"
+		if !inProject {
+			// Such a session often is about the machine or a server itself.
+			why = "not marked as applying everywhere (search them before you work on a server or on this machine itself)"
+		}
+		parts = append(parts, fmt.Sprintf("%d machine or global %s %s", n, noun, why))
 	}
 	if len(parts) == 0 {
 		return
@@ -1231,7 +1308,7 @@ func writeHeldIndex(b *strings.Builder, held map[string]int) {
 func writePreviewGroup(b *strings.Builder, entries []store.Knowledge, limit int) bool {
 	b.WriteString("\n## Unconfirmed preview (not binding; approve before agent delivery)\n")
 	for _, k := range entries {
-		line := fmt.Sprintf("- [preview only | %s] %s — %s\n", oneLine(scopeLabel(k.Scope)), entryTitle(k.Title), oneLine(k.Body))
+		line := fmt.Sprintf("- %s[preview only | %s] %s — %s\n", entryRef(k), oneLine(scopeLabel(k.Scope)), entryTitle(k.Title), oneLine(k.Body))
 		if b.Len()+len(line) > limit {
 			return true
 		}
@@ -1320,7 +1397,7 @@ func writeGroups(b *strings.Builder, entries []store.Knowledge, budget int, head
 			if provenance := entryProvenance(k, standing); provenance != "" {
 				label += " | " + provenance
 			}
-			line := fmt.Sprintf("- [%s] %s — %s\n", oneLine(label), entryTitle(k.Title), truncate(oneLine(k.Body), 200))
+			line := fmt.Sprintf("- %s[%s] %s — %s\n", entryRef(k), oneLine(label), entryTitle(k.Title), truncate(oneLine(k.Body), 200))
 			if !headings[t] {
 				line = "\n### " + t + "\n" + line
 			}
@@ -1382,7 +1459,7 @@ func writeInstructions(b *strings.Builder, instructions []store.Knowledge, stand
 		if limit > 0 {
 			body = truncate(body, limit)
 		}
-		line := fmt.Sprintf("- [%s] %s — %s", oneLine(label), entryTitle(k.Title), body)
+		line := fmt.Sprintf("- %s[%s] %s — %s", entryRef(k), oneLine(label), entryTitle(k.Title), body)
 		if standing != nil {
 			line += " (by " + standing(k).Who() + ")"
 		}
@@ -1496,13 +1573,12 @@ func (a *api) ghostsForPath(w http.ResponseWriter, r *http.Request) {
 	// Mit Branch und Abstammung gilt je Pfad die Beschreibung des Branches, sonst
 	// eines Vorfahren, sonst der Projektebene (#713); ohne Branch die Projektebene.
 	ax := axesFromQuery(r)
-	entries, err := a.st.GhostFilesForDeliveryAt(q.Get("project"), q.Get("path"), q.Get("session"), ax.Branch, ax.Lineage)
+	pa := a.access(r)
+	out, err := pa.DeliverableGhostsForPath(q.Get("project"), q.Get("path"), q.Get("session"), ax.Branch, ax.Lineage)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	pa := a.access(r)
-	out := filterTo(entries, 0, func(g store.GhostFile) bool { return pa.CanSeeGhost(g) && pa.CanDeliverGhost(g) })
 	standings := pa.Standings()
 	for i := range out {
 		out[i].Author = standings.GhostStanding(out[i]).Who()
@@ -1533,20 +1609,23 @@ func (a *api) ghostsMove(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"from": in.From, "to": in.To})
 }
 
+// ghostHistory beliefert den Hook, context_search und den Gärtner: jede Fassung
+// geht einzeln durch die Auslieferungsregel.
 func (a *api) ghostHistory(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	pa := a.access(r)
 	if !a.listGate(w, r, scope.NormalizeRemote(q.Get("project")), store.ResGhost) {
 		return
 	}
 	// Der Hook will nur die Zahl. Den ganzen Text zu übertragen, um ihn dann
 	// zu zählen, wäre auf einem Pfad mit 900-ms-Budget die falsche Rechnung.
 	if q.Get("count") != "" {
-		n, err := a.st.GhostHistoryCount(q.Get("project"), q.Get("path"))
+		versions, err := a.st.GhostFileHistory(q.Get("project"), q.Get("path"), 0)
 		if err != nil {
 			writeStoreError(w, http.StatusInternalServerError, err)
 			return
 		}
-		writeJSON(w, 200, map[string]int{"count": n})
+		writeJSON(w, 200, map[string]int{"count": len(pa.DeliverableGhostVersions(versions))})
 		return
 	}
 	limit := intParam(r, "limit", 0)
@@ -1557,26 +1636,56 @@ func (a *api) ghostHistory(w http.ResponseWriter, r *http.Request) {
 	if q.Get("chain") != "" {
 		read = a.st.GhostFileChain
 	}
-	versions, err := read(q.Get("project"), q.Get("path"), limit)
+	full, err := read(q.Get("project"), q.Get("path"), 0)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
+	versions := pa.DeliverableGhostVersions(full)
+	if limit > 0 {
+		// Die aktuelle Fassung an der Spitze zählt nicht zur Historie.
+		if len(versions) > 0 && versions[0].ReplacedAt == "" {
+			limit++
+		}
+		versions = versions[:min(limit, len(versions))]
+	}
+	if len(versions) > 0 && versions[0].ReplacedAt == "" {
+		versions[0].Kept = ghost.UnexplainedKept(versions[0].Description, full, versions)
+	}
 	writeJSON(w, 200, versions)
 }
 
+// ghostTree beliefert Agenten: der Spiegel schreibt daraus .ghosttree/tree/, und
+// context_get antwortet daraus. Es gilt die Auslieferungsregel, nicht nur das Leserecht.
+// withheld=1 nennt zusätzlich, ohne Text, was sie zurückhält: ctx erkennt daran
+// umgezogene und verwaiste Dateien, und der Gärtner, was er einem Menschen überlässt
+// (left_to_person), bevor eine Session dafür bezahlt ist.
 func (a *api) ghostTree(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if !a.listGateEntries(w, r, scope.NormalizeRemote(q.Get("project")), store.ResGhost) {
 		return
 	}
 	ax := axesFromQuery(r)
-	entries, err := a.st.GhostFilesUnderAt(q.Get("project"), q.Get("prefix"), ax.Branch, ax.Lineage)
+	pa := a.access(r)
+	out, withheld, err := pa.DeliverableGhosts(q.Get("project"), q.Get("prefix"), ax.Branch, ax.Lineage)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, 200, filterTo(entries, 0, a.access(r).CanSeeGhost))
+	if q.Get("withheld") == "1" {
+		for _, g := range withheld {
+			if g.Branch == "" {
+				chain, err := a.st.GhostFileChain(g.Project, g.Path, 0)
+				if err != nil {
+					writeStoreError(w, http.StatusInternalServerError, err)
+					return
+				}
+				g.LeftToPerson = len(chain) > 0 && chain[0].ReplacedAt == "" && leftToPerson(pa, chain)
+			}
+			out = append(out, g)
+		}
+	}
+	writeJSON(w, 200, out)
 }
 
 func (a *api) searchGhosts(w http.ResponseWriter, r *http.Request) {
@@ -1629,7 +1738,7 @@ func (a *api) searchGhosts(w http.ResponseWriter, r *http.Request) {
 	// appear nor move a visible one.
 	entries, err := a.st.SearchGhostFilesWith(parsed.Text, store.GhostSearch{
 		Project: project, Limit: fetch, Keep: readable, Prefilter: pa.GhostPrefilter(),
-		Anchor: anchor, Origin: origin,
+		Anchor: anchor, Origin: origin, Dates: parsed.Dates(),
 	})
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
@@ -1657,6 +1766,15 @@ func authorIDOf(r *http.Request) int64 {
 	return id
 }
 
+// leftToPerson says whether the gardener has to leave the current description,
+// chain[0], alone: it is not given it, so it cannot keep what others wrote in it,
+// and replacing it would lose that without a word. Who wrote a paragraph is read
+// from the whole history: it stays its author's when that account may no longer write.
+func leftToPerson(pa *store.ProjectAccess, chain []store.GhostVersion) bool {
+	return len(pa.DeliverableGhostVersions(chain[:1])) == 0 &&
+		(chain[0].Harness != store.GardenerHarness || len(ghost.Kept(ghost.Attribute(chain[0].Description, chain))) > 0)
+}
+
 // gardenerDescribes lets the gardener's account write a description itself
 // (REQ-629) and refuses every other use of its marks. "From the gardener,
 // adopted by <person>" stays the review page's; through this call only the
@@ -1676,8 +1794,12 @@ func (a *api) gardenerDescribes(w http.ResponseWriter, r *http.Request, g store.
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return false
 	}
-	if len(chain) == 0 {
+	if len(chain) == 0 || chain[0].ReplacedAt != "" {
 		return true
+	}
+	if leftToPerson(a.access(r), chain) {
+		writeCoded(w, http.StatusConflict, ghost.WithheldCode, "an account without write access wrote the current description or part of it; the gardener is not given it and does not replace it, a person decides")
+		return false
 	}
 	if missing := ghost.MissingKept(ghost.Attribute(chain[0].Description, chain), g.Description); len(missing) > 0 {
 		writeCoded(w, http.StatusConflict, "kept_paragraphs", fmt.Sprintf("%d paragraph(s) written by an agent or a person are missing or changed; the gardener keeps them word for word", len(missing)))

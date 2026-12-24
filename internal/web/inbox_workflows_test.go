@@ -18,17 +18,28 @@ import (
 // pull request. It returns the run and its results.
 func seedWorkflowProposals(t *testing.T, e shellEnv) (store.WorkflowRun, []store.WorkflowResult) {
 	t.Helper()
+	var proposed []workflow.Result
+	for _, title := range []string{"Links laufen ab", "Ablauf ist einstellbar", "Zehn Minuten sind knapp"} {
+		proposed = append(proposed, workflow.Result{Kind: workflow.ResultKnowledge, Type: "pitfall", Title: title, Body: "Aus dem Merge.", Evidence: []string{"Anmeldung per Link"}})
+	}
+	return runProposing(t, e, "feat: Anmeldung per Link mit Ablaufzeit", proposed...)
+}
+
+// runProposing runs a workflow once in shellProject that proposes the results,
+// all of one kind, on the merge of a pull request with the title.
+func runProposing(t *testing.T, e shellEnv, title string, proposed ...workflow.Result) (store.WorkflowRun, []store.WorkflowResult) {
+	t.Helper()
 	cat := workflow.DefaultCatalog()
 	spec := cat[workflow.EchoName]
 	spec.Results = workflow.ResultKinds
 	spec.Run = workflow.BlockFunc(func(_ context.Context, in workflow.Input) (store.WorkflowRunOutcome, error) {
-		for _, title := range []string{"Links laufen ab", "Ablauf ist einstellbar", "Zehn Minuten sind knapp"} {
-			in.Propose(workflow.Result{Kind: workflow.ResultKnowledge, Type: "pitfall", Title: title, Body: "Aus dem Merge.", Evidence: []string{"Anmeldung per Link"}})
+		for _, r := range proposed {
+			in.Propose(r)
 		}
 		return store.WorkflowRunOutcome{State: store.RunDone, Result: "echo"}, nil
 	})
 	cat[workflow.EchoName] = spec
-	text := "---\non: pr.merged\ninputs: [pr.title]\nuses: ghosttree/echo\nresults:\n  knowledge: 3\n---\n"
+	text := "---\non: pr.merged\ninputs: [pr.title]\nuses: ghosttree/echo\nresults:\n  " + proposed[0].Kind + ": 3\n---\n"
 	d, rep := workflow.Check(text, workflow.Env{Catalog: cat})
 	if !rep.OK() {
 		t.Fatal(rep.Errors)
@@ -37,7 +48,7 @@ func seedWorkflowProposals(t *testing.T, e shellEnv) (store.WorkflowRun, []store
 		t.Fatal(err)
 	}
 	if _, _, err := e.St.RecordWorkflowEvent(store.WorkflowEventInput{Kind: store.EventPRMerged, Project: shellProject, SubjectKind: "pr", SubjectID: "7",
-		Data: map[string]string{"base": "main", "default_branch": "1", "title": "feat: Anmeldung per Link mit Ablaufzeit"}, Origin: store.EventOrigin{Kind: store.OriginSystem, Person: "github"},
+		Data: map[string]string{"base": "main", "default_branch": "1", "title": title}, Origin: store.EventOrigin{Kind: store.OriginSystem, Person: "github"},
 		DedupeKey: "pr.merged:" + shellProject + "#7"}); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +61,7 @@ func seedWorkflowProposals(t *testing.T, e shellEnv) (store.WorkflowRun, []store
 		t.Fatalf("runs: %v %v", runs, err)
 	}
 	results, err := e.St.WorkflowResultsOf(runs[0].ID)
-	if err != nil || len(results) != 3 {
+	if err != nil || len(results) != len(proposed) {
 		t.Fatalf("results: %+v %v", results, err)
 	}
 	return runs[0], results

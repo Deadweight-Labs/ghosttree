@@ -34,6 +34,9 @@ import "database/sql"
 // richtig befunden hat; ohne das ließe sich der Punkt bei einem Umbau, der kein
 // Verhalten ändert, nie abhaken.
 //
+// feature_adoptions hält fest, dass ein Mensch den Text einer Fassung übernommen
+// hat (REQ-934), nur anfügend: Fassungen und ihre Schreiber bleiben, wie sie sind.
+//
 // feature_deliveries merkt, welche Fassung eines Features eine Session schon als
 // Kontext bekommen hat (wie ghost_deliveries): je Session und Feature einmal je
 // Fassung, damit ein Bereich nicht bei jedem Dateizugriff dasselbe wiederholt und
@@ -81,6 +84,17 @@ CREATE TRIGGER IF NOT EXISTS feature_versions_immutable BEFORE UPDATE ON feature
   BEGIN SELECT RAISE(ABORT,'feature_versions is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS feature_versions_no_delete BEFORE DELETE ON feature_versions
   BEGIN SELECT RAISE(ABORT,'feature_versions is append-only'); END;
+CREATE TABLE IF NOT EXISTS feature_adoptions(
+  feature_id INTEGER NOT NULL REFERENCES features(id) ON DELETE RESTRICT,
+  revision INTEGER NOT NULL CHECK(revision >= 1),
+  account_id INTEGER NOT NULL CHECK(account_id > 0),
+  person TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(feature_id, revision, account_id));
+CREATE TRIGGER IF NOT EXISTS feature_adoptions_immutable BEFORE UPDATE ON feature_adoptions
+  BEGIN SELECT RAISE(ABORT,'feature_adoptions is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS feature_adoptions_no_delete BEFORE DELETE ON feature_adoptions
+  BEGIN SELECT RAISE(ABORT,'feature_adoptions is append-only'); END;
 CREATE TABLE IF NOT EXISTS feature_version_requests(
   version_id INTEGER NOT NULL REFERENCES feature_versions(id) ON DELETE RESTRICT,
   request_id INTEGER NOT NULL,

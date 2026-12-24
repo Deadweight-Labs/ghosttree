@@ -145,6 +145,7 @@ var linkRules = map[string]linkRule{
 	"POST /ui/orgs/garden":                      linkProof,
 	"POST /ui/orgs/workflows":                   linkProof,
 	"POST /ui/orgs/workflow-policy":             linkProof,
+	"POST /ui/orgs/apply-open":                  linkProof,
 	"POST /ui/orgs/session-sharing":             linkProof,
 	"POST /ui/orgs/models":                      linkProof,
 	"POST /ui/orgs/ai/connection":               linkProof,
@@ -158,6 +159,7 @@ var linkRules = map[string]linkRule{
 	"POST /ui/orgs/ai/release":                  linkProof,
 	"POST /ui/orgs/ai/grant":                    linkProof,
 	"POST /ui/gardener/undo":                    linkProof,
+	"POST /ui/features/{id}/adopt":              linkProof,
 	"POST /ui/handover":                         linkProof,
 	"POST /ui/orgs/takeover":                    linkProof,
 	"GET /ui/orgs/source/callback":              linkProof,
@@ -221,5 +223,10 @@ func reloginHref(r *http.Request) string {
 			target = next
 		}
 	}
+	return reloginTo(target)
+}
+
+// reloginTo is the sign-in with a proof that comes back to target.
+func reloginTo(target string) string {
 	return "/ui/login?relogin=1&next=" + url.QueryEscape(target)
 }

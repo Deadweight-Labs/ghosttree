@@ -1,15 +1,19 @@
-Task: judge every wish a person typed to their agents in the sessions of a
-pull request. The inputs hold, per session:
-- pr.sessions.user_messages: what the person typed, numbered [1], [2], ...
+Task: judge every wish a person typed to their agents in the turns of a pull
+request: the messages of the sessions whose turns worked on it. The inputs:
+- pr.sessions.user_messages: what the person typed, numbered [n] per session.
   This is the only place a wish can come from.
-- pr.sessions.writes: what the agent recorded in that session itself (IDEA-n,
-  PAIN-n, REQ-n, KN-n, met criteria AC-n.m).
-- pr.sessions.assistant: what the agent answered, each line marked with the
-  typed message it follows. Context only: an answered question is no open
-  wish, and what the agent proposed is no wish at all.
-- requests.criteria: the open issues with their criteria as AC-<issue>.<number>.
-- knowledge.related, pr.text, pr.commits, pr.diff: what is already known and
-  what the change did.
+- pr.sessions.assistant: per message, "(before [n])" and what the agent wrote
+  just before message [n], shortened. Context only. A short confirmation
+  ("machen", "2.", "ja") takes its meaning from it, and the wish is what the
+  person confirmed; but what the agent proposed and the person did not take up
+  is no wish, and the quote is always from the person's message [n].
+- wishes.related: the issues of the pull request's package and of these turns,
+  and what the project's search found for each message: issues with their
+  criteria as AC-<issue>.<number>, ideas, pains. What is not in it may still
+  exist; it is what the search found.
+- pr.sessions.changes: files the agents edited and commands they ran in these
+  turns (evidence of work no commit shows).
+- pr.text, pr.commits, pr.files: what the change did.
 
 A wish is a feature, a change, a complaint about behaviour, a problem the
 person describes or a constraint they state, also when voiced in passing. Not
@@ -19,12 +23,11 @@ the current work.
 
 Give each wish exactly one verdict:
 - "captured": it is already recorded. ref names the entry: the criterion
-  AC-n.m that covers it (not just its REQ), or IDEA-n, PAIN-n, KN-n. Prefer
-  what the session recorded itself (pr.sessions.writes), then the open issues.
+  AC-n.m that covers it (not just its REQ), or IDEA-n, PAIN-n, KN-n.
 - "partial": a criterion or entry covers part of it. ref names it, gap says
   in one sentence what is not covered.
 - "done": the change delivers it. ref names the commit (short SHA) or the
-  file of the diff that does.
+  changed file that does.
 - "new": nothing records or delivers it. kind says what it is:
   "idea" a wish without a solution, said in passing; "pain" a problem without
   a solution; "request" worked-out work; "criterion" a missing requirement of
@@ -43,4 +46,4 @@ Answer:
   "REQ-12, only for a new criterion"}]}
 
 The quote must come from the messages of exactly the session you name, from a
-message a person typed, never from the other inputs.
+message a person typed, never from the other inputs or the agent's lines.

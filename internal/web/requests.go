@@ -126,6 +126,9 @@ type activityLine struct {
 type requestResult struct {
 	Text, Kind string
 	Fail       bool
+	// Note: the line says whom a text did not reach. It floats over the page, which
+	// opens at the new comment and not at its top.
+	Note bool
 }
 
 type requestView struct {
@@ -157,6 +160,7 @@ type requestView struct {
 	Result                   *requestResult
 	Open, CanEdit, CanWork   bool
 	CanComplete              bool
+	ReadyPR                  int64 // the merged pull request it only waits to be completed after
 	RawTitle, RawDescription string
 	Types, Kinds             []filterOption
 	Priorities               []string
@@ -466,6 +470,7 @@ func (a *app) buildRequestView(w http.ResponseWriter, r *http.Request) (*request
 		v.Progress = strconv.Itoa(v.Done) + "/" + strconv.Itoa(v.Total)
 	}
 	v.CanComplete = v.Open && v.CanEdit && open == 0
+	v.ReadyPR = detail.ReadyPR
 	v.Work = a.workLines(l, pa, detail.Work, now)
 	v.Sess = requestSessionBlock(l, pa, req.ID)
 	v.Relations = a.relationLines(l, pa, detail.Relations)

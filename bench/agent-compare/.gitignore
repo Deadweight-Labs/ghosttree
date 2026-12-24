@@ -1,1 +1,14 @@
 __pycache__/
+
+# Aufgaben-Pipeline (replay/): Daten der Zielrepos liegen unter ~/bench-private und nie im Repo.
+# Diese Muster fangen ab, falls jemand die Ausgabe doch in den Baum legt.
+*.jsonl
+replay/contracts/
+replay/mirrors/
+replay/texts/
+replay/work/
+replay/gomodcache/
+replay/gocache/
+replay/bin/
+replay/goscan/goscan
+bench-private/

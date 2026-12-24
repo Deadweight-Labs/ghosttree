@@ -89,7 +89,7 @@ func TestLeanBootstrapIsShortAndKeepsTheInstructions(t *testing.T) {
 			t.Errorf("the lean briefing lacks the binding instruction %q:\n%s", rule, lean)
 		}
 	}
-	if strings.Count(lean, "- [") < 4 || !strings.Contains(lean, "project pitfall") {
+	if strings.Count(lean, "- KN-") < 4 || !strings.Contains(lean, "project pitfall") {
 		t.Errorf("the lean briefing carries no pitfall of the project:\n%s", lean)
 	}
 	for _, gone := range []string{"machine pitfall", "decision ", "Work ledger", "open request", "Also in scope"} {

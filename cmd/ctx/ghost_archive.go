@@ -81,7 +81,7 @@ func ghostArchive(args []string, stdout io.Writer) int {
 		live[e.Path] = true
 	}
 	c := client.New(cfg)
-	stored, err := c.GhostTree(gitCtx.Project, "")
+	stored, err := c.GhostTreeWithheld(gitCtx.Project)
 	if err != nil {
 		fmt.Fprintln(stdout, err)
 		return 1
@@ -96,6 +96,7 @@ func ghostArchive(args []string, stdout io.Writer) int {
 		return 1
 	}
 	var targets []store.GhostArchiveTarget
+	withheld := 0
 	for _, p := range paths {
 		if live[p] {
 			fmt.Fprintf(stdout, "%s ist noch versioniert; keine Archivierung\n", p)
@@ -119,14 +120,22 @@ func ghostArchive(args []string, stdout io.Writer) int {
 			fmt.Fprintln(stdout, err)
 			return 1
 		}
-		if candidate.File != g {
+		if !sameGhost(candidate.File, g) {
 			fmt.Fprintf(stdout, "%s wurde inzwischen geändert; Vorschau erneut prüfen\n", p)
 			return 1
 		}
 		targets = append(targets, candidate.Target)
-		if !confirm {
-			fmt.Fprintf(stdout, "Vorschau: %s [%s]\n", p, g.Kind)
+		note := ""
+		if g.Withheld {
+			withheld++
+			note = " (Text zurückgehalten)"
 		}
+		if !confirm {
+			fmt.Fprintf(stdout, "Vorschau: %s [%s]%s\n", p, g.Kind, note)
+		}
+	}
+	if withheld > 0 {
+		fmt.Fprintf(stdout, "%d zurückgehalten: von einem Konto ohne Schreibrecht geschrieben, Text nur in der Weboberfläche\n", withheld)
 	}
 	if !confirm {
 		fmt.Fprintln(stdout, "Keine Änderung. Nach Prüfung dieselben Pfade mit --reason <grund> --confirm-deleted bestätigen.")
@@ -147,6 +156,16 @@ func ghostArchive(args []string, stdout io.Writer) int {
 		fmt.Fprintf(stdout, "bereits archiviert: %s\n", p)
 	}
 	return 0
+}
+
+// sameGhost vergleicht die Zeile der Vorschau mit der des Baums. Text und Anker
+// zählen nicht: den Text eines zurückgehaltenen Eintrags liefert keiner der beiden
+// Wege, die Anker nur der Baum. Jedes Schreiben setzt updated_at neu.
+func sameGhost(a, b store.GhostFile) bool {
+	for _, g := range []*store.GhostFile{&a, &b} {
+		g.GitAnchor, g.OriginContext, g.Withheld, g.LeftToPerson = nil, nil, false, false
+	}
+	return a == b
 }
 
 func archiveRepoEntries(root string) ([]ghost.Entry, error) {

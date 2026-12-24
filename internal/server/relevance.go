@@ -152,7 +152,7 @@ func (a *api) relevant(w http.ResponseWriter, r *http.Request) {
 	for _, h := range hits {
 		k := h.Knowledge
 		label := k.Type + "|" + scopeLabel(k.Scope) + "|by " + standing(k).Who()
-		line := fmt.Sprintf("- [%s] %s — %s (triggered by %q)\n", oneLine(label), entryTitle(k.Title), truncate(oneLine(k.Body), 400), h.Term)
+		line := fmt.Sprintf("- %s[%s] %s — %s (triggered by %q)\n", entryRef(k), oneLine(label), entryTitle(k.Title), truncate(oneLine(k.Body), 400), h.Term)
 		body.WriteString(line)
 		parts = append(parts, deliverylog.Part{Via: deliverylog.ViaRelevance, Kind: deliverylog.KindKnowledge, ID: h.ID, Chars: deliverylog.Runes(line)})
 	}
@@ -265,7 +265,7 @@ func (a *api) hintLine(r *http.Request, pa *store.ProjectAccess, term string, wh
 	ctx, cancel := context.WithTimeout(r.Context(), hintSessionBudget)
 	defer cancel()
 	endSessions := ph.start("hint_sessions")
-	hits, err := a.searchSessions(a.st.WithContext(ctx), pa, term, where, session, hintSessionScan, a.overfetch(hintSessionScan), store.SearchFullTextOnly)
+	hits, err := a.searchSessions(a.st.WithContext(ctx), pa, term, where, session, hintSessionScan, a.overfetch(hintSessionScan), store.SearchFullTextOnly, nil)
 	endSessions()
 	// Also without an error: a search that ran out of time may hand back the part
 	// it had, and a word that looks rare because the count is incomplete is the

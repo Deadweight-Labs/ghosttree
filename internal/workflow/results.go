@@ -62,17 +62,18 @@ type Result struct {
 	Target      string `json:"target,omitempty"`
 	// The merge close (REQ-834): a met criterion names its number in the issue
 	// (RequestID) and the proof the block checked, "commit:<sha>" or
-	// "file:<path>"; a follow-up names the package and the pull request it
-	// leaves, the issues the rest comes from and the open criteria it carries.
-	Criterion int      `json:"criterion,omitempty"`
-	Proof     string   `json:"proof,omitempty"`
-	PackageID int64    `json:"package_id,omitempty"`
-	PR        int64    `json:"pr,omitempty"`
-	Origins   []int64  `json:"origins,omitempty"`
-	Criteria  []string `json:"criteria,omitempty"`
+	// "file:<path>". Origins are the issues a follow-up of an earlier version
+	// came from.
+	Criterion int     `json:"criterion,omitempty"`
+	Proof     string  `json:"proof,omitempty"`
+	PackageID int64   `json:"package_id,omitempty"`
+	PR        int64   `json:"pr,omitempty"`
+	Origins   []int64 `json:"origins,omitempty"`
 	// PainID is the pain a pain_close result is about (REQ-849): Body is the
 	// sentence on what remains, Proof the commit or file of the change.
 	PainID int64 `json:"pain_id,omitempty"`
+	// Path is the file a description is about; Body is the description.
+	Path string `json:"path,omitempty"`
 }
 
 // MinEvidenceRunes is the shortest quote that counts as evidence: a word or two
@@ -113,10 +114,9 @@ type Gate struct {
 	Inputs string
 	// Trusted is the part of Inputs that members of the project wrote (what the
 	// declared inputs not marked Foreign hold, and what the read tools of a
-	// prompt without web tools returned). The owner's automatic approval covers a
-	// result only if its quotes are found there: a quote in the text of a pull
-	// request from GitHub or on a web page was written by whoever wanted it
-	// found, so such a result waits for a person.
+	// prompt without web tools returned). A result that applies by itself on a
+	// quote from elsewhere (the text of a pull request, a web page) is marked
+	// with store.ResultForeignEvidence on the run page.
 	Trusted string
 	// Sources are the texts a result may name as its source (Result.Session),
 	// by name: what a person typed in one session.
@@ -149,12 +149,11 @@ func (g Gate) usedCount() map[string]int {
 // text of the result (title, body, reason), not at its quotes or the session it
 // names: the model may quote one session and write from another. A run that
 // read any private session gives every result to the only private owner there
-// is, and refuses it when several come into question. Only text the server
-// built itself (a follow-up) is nobody's in particular, and a run that read no
+// is, and refuses it when several come into question. A run that read no
 // private session leaves everything public. -1 owns what belongs to a private
 // session of nobody: it is read by no one.
 func (g Gate) ownerOf(r Result) (owner int64, ok bool) {
-	if len(g.Owners) == 0 || r.Kind == ResultFollowUp {
+	if len(g.Owners) == 0 {
 		return 0, true
 	}
 	all := map[int64]bool{}
@@ -244,7 +243,7 @@ func (g Gate) Apply(results []Result) (GateReport, error) {
 				rec.State, rec.Reason = store.ResultRejected, store.ResultInvalid
 				rep.Rejected++
 			} else {
-				rec.State, rec.Ref = store.ResultAuto, "hint"
+				rec.State, rec.Ref = store.ResultAuto, hintRefPrefix+strconv.Itoa(used[r.Kind])
 				rep.Hints++
 			}
 			if _, err := g.Store.RecordWorkflowResult(rec); err != nil {
@@ -256,14 +255,14 @@ func (g Gate) Apply(results []Result) (GateReport, error) {
 		rec.Payload = string(payload)
 		w := writer{st: g.Store, run: g.Run, person: person, account: account}
 		if g.autoApplies(r) {
-			ref, err := w.apply(r, 0)
+			ref, err := w.applyAuto(r)
 			if err != nil {
 				rec.State, rec.Reason, rec.Payload = store.ResultRejected, store.ResultInvalid, ""
 				_, _ = g.Store.RecordWorkflowResult(rec)
 				rep.Rejected++
 				continue
 			}
-			rec.State, rec.Ref = store.ResultAuto, ref
+			rec.State, rec.Ref, rec.Reason = store.ResultAuto, ref, g.foreignMark(r)
 			if _, err := g.Store.RecordWorkflowResult(rec); err != nil {
 				return rep, err
 			}
@@ -302,7 +301,7 @@ func (g Gate) applyDry(results []Result) (GateReport, error) {
 			rep.Rejected++
 		case g.autoApplies(r):
 			used[r.Kind]++
-			rec.Outcome = store.DryWouldApply
+			rec.Outcome, rec.Reason = store.DryWouldApply, g.foreignMark(r)
 			rep.Auto++
 		default:
 			used[r.Kind]++
@@ -357,7 +356,7 @@ func (g Gate) verdict(r Result, used map[string]int, account int64, person strin
 		return store.ResultInvalid
 	case account == 0 || person == "":
 		return store.ResultInvalid
-	case (r.Kind == ResultIssue || r.Kind == ResultFollowUp) && r.SameAs > 0:
+	case r.Kind == ResultIssue && r.SameAs > 0:
 		// The wish is already an open issue: the record points to it, and
 		// nothing is proposed a second time.
 		if openRequestIn(g.Store, g.Run.Project, r.SameAs) {
@@ -374,11 +373,9 @@ func (g Gate) verdict(r Result, used map[string]int, account int64, person strin
 	return ""
 }
 
-// autoApplies says whether the owner's automatic approval applies a result at
-// once. A comment and a requirement always wait for a person: they are words
-// in a place people talk (and the policy does not offer them). The automatic
-// approval covers knowledge, issues, criteria and relations, including the link
-// of an idea to a feature, which one click takes back.
+// autoApplies says whether a result applies at once: every result of a kind the
+// owner switched on does (KN-6055), except what was taken from a private
+// session. Each can be taken back from the run page (UndoAuto).
 func (g Gate) autoApplies(r Result) bool {
 	if r.Kind == ResultHint {
 		return true
@@ -394,31 +391,28 @@ func (g Gate) autoApplies(r Result) bool {
 		// a secret) is not published by itself: it stays a proposal an owner reads.
 		return ok && owner == 0 && store.CheckChronicleAuto(r.Title, r.Body, r.Open) == nil
 	}
-	// Declaring a problem (even partly) dealt with is a person's decision
-	// (KN-5670): a proposal, never applied by itself.
-	if r.Kind == ResultPainClose {
-		return false
-	}
-	// A verdict on an entry never applies by itself, whatever an older policy
-	// says: its quote comes from an entry an agent may have written, and lifting
-	// widens who reads it (REQ-101, KN-5651).
-	if isBranchKnowledgeKind(r.Kind) {
-		return false
-	}
 	if owner, ok := g.ownerOf(r); owner != 0 || !ok {
 		// A result from a private session waits for its owner, whatever its
 		// kind: an automatic approval would make it public without them
 		// (REQ-833).
 		return false
 	}
-	return g.Policy.Auto(r.Kind) && (r.Kind == ResultKnowledge || g.trustedEvidence(r)) && (r.IdeaID == 0 || r.Kind == ResultRelation)
+	return g.Policy.Auto(r.Kind)
+}
+
+// foreignMark is the note on a result that applies by itself although its quote
+// is not in text of a member; empty for the chronicle, which rests on the diff
+// by design, and for knowledge, which starts quarantined.
+func (g Gate) foreignMark(r Result) string {
+	if r.Kind == ResultChronicle || r.Kind == ResultHint || r.Kind == ResultKnowledge || g.trustedEvidence(r) {
+		return ""
+	}
+	return store.ResultForeignEvidence
 }
 
 // trustedEvidence says whether the quotes of a result stand in text that
 // members wrote: the trusted inputs, or what a person typed in the session the
-// result names. It decides the automatic approval of issues, criteria and
-// relations; knowledge needs no such check, since what a run applies of it
-// starts as an untrusted entry that nothing delivers before a person reviews it.
+// result names.
 func (g Gate) trustedEvidence(r Result) bool {
 	if r.Session != "" {
 		return hasEvidence(r.Evidence, g.Sources[r.Session])
@@ -469,8 +463,8 @@ func validResult(st *store.Store, project string, r Result) string {
 		if r.KnowledgeID <= 0 || strings.TrimSpace(r.Body) == "" {
 			return store.ResultInvalid
 		}
-	case ResultFollowUp, ResultCriterionMet:
-		return validPackageClose(st, project, r)
+	case ResultCriterionMet:
+		return validCriterionMet(st, project, r)
 	case ResultPainClose:
 		return validPainClose(st, project, r)
 	case ResultComment:
@@ -484,9 +478,9 @@ func validResult(st *store.Store, project string, r Result) string {
 		if utf8.RuneCountInString(strings.TrimSpace(r.Title)) > idea.MaxRequirement {
 			return store.ResultInvalid
 		}
+	case ResultDescription:
+		return validDescription(st, project, r)
 	default:
-		// A kind the engine cannot write yet (a description of a file is the
-		// gardener's, through its own unit).
 		return store.ResultInvalid
 	}
 	return ""
@@ -537,11 +531,7 @@ func (w writer) propose(r Result) (int64, error) {
 	if w.run.DryRun {
 		return 0, errDryRunWrite
 	}
-	id, err := w.st.InsertKnowledge(w.note(r))
-	if err == nil && r.Kind == ResultFollowUp {
-		w.notifyFollowUp(r, 0)
-	}
-	return id, err
+	return w.st.InsertKnowledge(w.note(r))
 }
 
 // note is the staged entry of a proposal. Acceptance compares the entry with
@@ -562,8 +552,6 @@ func (w writer) note(r Result) store.Knowledge {
 		k.Title = ResultTitlePrefix + "Pain? " + r.Title
 	case ResultCriterion:
 		k.Title = fmt.Sprintf("%sKriterium? REQ-%d: %s", ResultTitlePrefix, r.RequestID, r.Title)
-	case ResultFollowUp:
-		k.Title = ResultTitlePrefix + "Folgeauftrag? " + r.Title
 	case ResultCriterionMet:
 		k.Title = fmt.Sprintf("%sKriterium erfüllt? AC-%d.%d: %s", ResultTitlePrefix, r.RequestID, r.Criterion, r.Title)
 	case ResultPainClose:
@@ -578,6 +566,8 @@ func (w writer) note(r Result) store.Knowledge {
 		k.Title = fmt.Sprintf("%sKommentar? IDEA-%d", ResultTitlePrefix, r.IdeaID)
 	case ResultRequirement:
 		k.Title = fmt.Sprintf("%sAnforderung? IDEA-%d: %s", ResultTitlePrefix, r.IdeaID, r.Title)
+	case ResultDescription:
+		k.Title = ResultTitlePrefix + "Beschreibung? " + r.Path
 	case ResultChronicle:
 		k.Title, k.Body = chronicleNote(r)
 	case ResultKnowledgeRetire, ResultKnowledgePromote:
@@ -645,8 +635,6 @@ func (w writer) apply(r Result, noteID int64) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("REQ-%d#%d", r.RequestID, c.ID), nil
-	case ResultFollowUp:
-		return w.applyFollowUp(r, noteID)
 	case ResultCriterionMet:
 		return w.applyCriterionMet(r)
 	case ResultPainClose:
@@ -666,10 +654,13 @@ func (w writer) apply(r Result, noteID int64) (string, error) {
 	case ResultKnowledgeRetire, ResultKnowledgePromote:
 		return w.applyBranchKnowledge(r)
 	case ResultComment:
-		if _, err := w.access().AddComment(store.CommentOnIdea, r.IdeaID, r.Body, store.CommentActor{Person: w.person}); err != nil {
+		c, err := w.access().AddComment(store.CommentOnIdea, r.IdeaID, r.Body, store.CommentActor{Person: w.person})
+		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("IDEA-%d", r.IdeaID), nil
+		return fmt.Sprintf("IDEA-%d#%d", r.IdeaID, c.ID), nil
+	case ResultDescription:
+		return w.applyDescription(r)
 	case ResultChronicle:
 		return w.applyChronicle(r, noteID)
 	case ResultRequirement:
@@ -720,6 +711,14 @@ var ErrProposalChanged = errors.New("the proposal changed since the run made it"
 // person who accepted is recorded on the result. A proposal whose text went with
 // the retention can no longer be applied.
 func AcceptProposal(st *store.Store, noteID, by int64) (string, error) {
+	return acceptProposal(st, noteID, by, store.ResultAccepted)
+}
+
+// acceptProposal is AcceptProposal with the state the result ends in: accepted
+// by a person, or auto for a proposal that a switched-on kind applies later
+// (ApplyOpenProposals), with the rights of the owner who asked for it.
+func acceptProposal(st *store.Store, noteID, by int64, state string) (string, error) {
+	auto := state == store.ResultAuto
 	res, err := st.WorkflowResultOfNote(noteID)
 	if err != nil {
 		return "", ErrNotProposal
@@ -729,8 +728,11 @@ func AcceptProposal(st *store.Store, noteID, by int64) (string, error) {
 		return "", ErrNotProposal
 	}
 	// A proposal from a private session is accepted by its owner alone.
-	if res.Owner != 0 && res.Owner != by {
+	if res.Owner != 0 && (auto || res.Owner != by) {
 		return "", ErrNotProposal
+	}
+	if r.Kind == ResultFollowUp {
+		return "", errFollowUpCovered
 	}
 	run, _, err := st.WorkflowRunByID(res.RunID)
 	if err != nil {
@@ -773,18 +775,27 @@ func AcceptProposal(st *store.Store, noteID, by int64) (string, error) {
 			return "", ErrProposalAuthorGone
 		}
 	}
-	if isBranchKnowledgeKind(r.Kind) {
+	if isBranchKnowledgeKind(r.Kind) && !auto {
 		// A verdict on an entry changes it in the name of the person who
 		// accepted it, not of the account the run acts for.
 		if acc, err := st.AccountByPrincipalID(fmt.Sprintf("person:%d", by)); err == nil {
 			w.person = acc.Name
 		}
 	}
-	ref, err := w.apply(r, noteID)
-	if err != nil {
+	if auto {
+		// Nobody decided it.
+		by = 0
+	}
+	// Claimed before anything is written: of a person's click and the automatic
+	// application at the same moment only one gets here with the proposal.
+	if err := st.ClaimWorkflowResult(res.ID, state, by); err != nil {
 		return "", err
 	}
-	return ref, st.SettleWorkflowResult(res.ID, store.ResultProposed, store.ResultAccepted, ref, by)
+	ref, err := w.apply(r, noteID)
+	if err != nil {
+		return "", errors.Join(err, st.UnclaimWorkflowResult(res.ID, state))
+	}
+	return ref, st.SettleWorkflowResult(res.ID, state, state, ref, by)
 }
 
 // undoIdeaLink removes the link of an idea to a feature that an automatic
@@ -817,12 +828,18 @@ func runAccess(st *store.Store, res store.WorkflowResult) (*store.ProjectAccess,
 }
 
 // UndoAuto takes back an automatic approval: the knowledge entry is retired,
-// the issue dropped, the criterion waived, the relation removed. Whoever may
+// the issue dropped, the criterion waived, the relation removed; the other kinds
+// go back to what they were (auto_apply.go). A proposal that was closed as
+// outdated waits again. What somebody changed since is left alone and the undo is
+// refused. Whoever may
 // review the project's proposals may take one back (owner, lead, or a member
 // with the right to review): the automatic approval stood in for exactly that
 // review. The caller checks (the handler of /ui/workflows/undo).
 func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 	res, err := st.WorkflowResultByID(resultID)
+	if err == nil && res.ClosedAsOutdated() {
+		return st.ReopenOutdatedProposal(res.NoteID, by, person)
+	}
 	// A verdict on an entry a person accepted can be taken back as well: it
 	// changes only where an entry applies or whether it does.
 	if err != nil || (res.State != store.ResultAuto && !(res.State == store.ResultAccepted && isBranchKnowledgeKind(res.Kind))) {
@@ -881,6 +898,8 @@ func UndoAuto(st *store.Store, resultID, by int64, person string) error {
 		err = st.RetireChronicle(id)
 	case ResultKnowledgeRetire, ResultKnowledgePromote:
 		err = undoBranchKnowledge(st, res, by, person)
+	case ResultCriterionMet, ResultPainClose, ResultRequirement, ResultComment, ResultDescription, ResultHint:
+		err = undoApplied(st, res, by, reason, person)
 	case ResultRelation:
 		if strings.HasPrefix(res.Ref, "FEAT-") {
 			err = undoIdeaLink(st, res)

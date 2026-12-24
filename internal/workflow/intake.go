@@ -192,8 +192,9 @@ var Intake = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOut
 		return store.WorkflowRunOutcome{}, errNoDefinition
 	}
 	if len(in.Data.Sessions) == 0 {
-		// Nothing typed by a person: no call, no cost.
-		return done("", "", "no typed messages in the sessions of the pull request"), nil
+		// Nothing new typed by a person in a turn of the pull request: no call,
+		// no cost (REQ-881, AC-881.3).
+		return done("", "", "no new typed messages in the turns of the pull request: no model call"), nil
 	}
 	var ans struct {
 		Wishes []intakeWish `json:"wishes"`
@@ -206,7 +207,7 @@ var Intake = BlockFunc(func(ctx context.Context, in Input) (store.WorkflowRunOut
 	// show it. The old name sees no such input but the list of open issues, and
 	// knows no criterion: there a wish is captured by an issue, REQ-n.
 	alias := strings.HasPrefix(in.Def.Uses, PRWishesName)
-	known := in.Values["pr.sessions.writes"] + "\n" + in.Values["requests.criteria"]
+	known := in.Values[WishesRelatedInput] + "\n" + in.Values["pr.sessions.writes"] + "\n" + in.Values["requests.criteria"]
 	if alias {
 		known = in.Values["requests.open"]
 	}

@@ -139,7 +139,10 @@ func (a *api) getRequest(w http.ResponseWriter, r *http.Request) {
 		writeRequestError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.access(r).RequestDetailView(detail))
+	pa := a.access(r)
+	view := pa.RequestDetailView(detail)
+	view.MentionedBy, view.MentionedByMore = pa.RequestMentions(detail)
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (a *api) completeRequest(w http.ResponseWriter, r *http.Request) {

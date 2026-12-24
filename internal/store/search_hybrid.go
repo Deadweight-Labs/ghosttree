@@ -10,6 +10,7 @@ import (
 
 	"github.com/Deadweight-Labs/ghosttree/internal/embed"
 	"github.com/Deadweight-Labs/ghosttree/internal/originctx"
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 )
 
@@ -78,6 +79,8 @@ type KnowledgeSearch struct {
 	// Origin filtert nach Zeitpunkt und Bereich des Entstehungskontexts der
 	// aktuellen Fassung (REQ-600); ohne Kontext zählt created_at.
 	Origin originctx.Filter
+	// Dates begrenzt auf created: und updated: der Suchzeile.
+	Dates query.Dates
 	// Settled leaves out what is not settled knowledge: staged and quarantined
 	// entries and every note of the gardener. It is the agent view of search,
 	// the same rule delivery applies (see deliverable), so a proposal nobody has
@@ -137,6 +140,10 @@ func (s *Store) searchKnowledgeWith(q string, o KnowledgeSearch) ([]Knowledge, e
 	if of, ofArgs := originWhere(o.Origin, "k.origin_id", "k.created_at"); of != "" {
 		where = "(" + where + ") AND " + of
 		args = append(slices.Clone(args), ofArgs...)
+	}
+	if d, dArgs := o.Dates.Where("k.created_at", "k.updated_at"); d != "" {
+		where = "(" + where + ") AND " + d
+		args = append(slices.Clone(args), dArgs...)
 	}
 	switch {
 	case o.Settled:

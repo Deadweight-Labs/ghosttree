@@ -202,7 +202,7 @@ func TestContextGetWithoutPathsIsTheFullBriefingUnderLean(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := text(t, res)
-		if strings.Count(got, "- [") < 6 || strings.Contains(got, "Not loaded up front, find them by tool search") {
+		if strings.Count(got, "- KN-") < 6 || strings.Contains(got, "Not loaded up front, find them by tool search") {
 			t.Errorf("profile %s: context_get did not return the full briefing:\n%s", p, got)
 		}
 	}

@@ -50,7 +50,7 @@ made itself has no such signature, and the client installs it only with
 The public installer is for a machine that has no ghosttree server to ask:
 
 ```sh
-curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sh
+curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sh
 ```
 
 It finds the newest stable release on GitHub (`--version v0.1.0-rc.3` for
@@ -77,7 +77,7 @@ One command sets a server up on a Linux machine with systemd, from the
 installer above or from a `ctx` you already have:
 
 ```sh
-curl -fsSL https://downloads.deadweightlabs.com/ghosttree/install.sh | sh -s -- --server
+curl -fsSL https://github.com/Deadweight-Labs/ghosttree/releases/latest/download/install.sh | sh -s -- --server
 # or, with ctx at hand: sudo ctx server install
 ```
 
@@ -533,7 +533,7 @@ profile. What a harness does with that differs:
 The profile is set on purpose only: without the variable, and with a value other
 than `lean` or `full`, the session is `full`. `ctx status` shows which profile
 applies to the shell it runs in, and `ctx doctor --only budget` names the hook
-budget of both profiles ("bis zu 24.000 (lean: 6.000)") next to the profile of
+budget of both profiles ("up to 24,000, lean: 6,000") next to the profile of
 that shell; a budget receipt does not record the profile of its session. The
 profile of a session that a harness started with its own environment is not
 visible from there.
@@ -585,3 +585,29 @@ directly ignores the switch, the schedule and the budget and records no run. Eac
 needs a checkout at `<repos-dir>/<owner>/<name>`. The automatic approvals run
 inside the server every ten minutes, on the authority of the owner who switched
 the rules on, and each one can be undone on the Gardener tab.
+
+The rule "Everything" applies every open proposal the way a click on the review
+page would, older ones too. The other rules take only proposals filed after they
+were set. A correction becomes a new version of the entry, if the proposed text
+can stand for the whole entry. "Outdated" waits a day. A proposal that cannot be
+applied stays open and shows its reason: a contradiction always needs a person,
+an entry that a person verified or that changed after the proposal is left alone,
+and what a person took back is not applied to the same target again.
+
+A proposal whose target is settled or gone is closed instead, by the rule
+"Everything" and, for the proposals of workflows, by "Apply now": its note is
+archived as if a person had rejected it, and the Gardener tab and the run page say
+"Closed automatically" with the reason. Undo there, or restoring the note, opens
+it again; it is not closed a second time.
+
+The rules apply at most 25 proposals per repository in 24 hours; the owner
+changes the number in the gardener settings. "Apply now" is exempt and does not
+use up the day.
+
+Automatic approvals never set `verified`, delete nothing, and leave alone what
+is private or held back.
+
+In the policy of the workflows an owner picks the kinds of result that apply
+without review; each can be undone on the run page. Proposals that were open
+before a kind or a rule was switched on wait until the owner presses "Apply now"
+under the policy.

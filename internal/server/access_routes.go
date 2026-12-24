@@ -121,6 +121,7 @@ var accessRoutes = map[string]routeClass{
 	"POST /api/knowledge/{id}/move":               classProject,
 	"POST /api/knowledge/{id}/retire":             classProject,
 	"POST /api/knowledge/{id}/supersede":          classProject,
+	"POST /api/knowledge/{id}/unmerge":            classProject,
 	"PUT /api/knowledge/{id}/regression":          classProject,
 	"GET /api/knowledge/regression-gaps":          classProject,
 	"PUT /api/knowledge/{id}/everywhere":          classProject,

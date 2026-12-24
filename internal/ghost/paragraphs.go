@@ -44,12 +44,28 @@ func Attribute(current string, chain []store.GhostVersion) []Paragraph {
 			}
 		}
 	}
+	if len(chain) > 0 {
+		for _, p := range chain[0].Kept {
+			first[p] = false
+		}
+	}
 	var out []Paragraph
 	for _, p := range Paragraphs(current) {
 		out = append(out, Paragraph{Text: p, Gardener: seen[p] && first[p]})
 	}
 	return out
 }
+
+// UnexplainedKept lists the paragraphs of current that others wrote by the whole
+// history full, and that delivered, the part of it the reader gets, would make the
+// gardener's. The server names them, so that the gardener keeps what it enforces.
+func UnexplainedKept(current string, full, delivered []store.GhostVersion) []string {
+	return MissingKept(Attribute(current, full), strings.Join(Kept(Attribute(current, delivered)), "\n\n"))
+}
+
+// WithheldCode is the error code of the server for a description of the gardener
+// that would replace what others wrote and the gardener is not given.
+const WithheldCode = "description_withheld"
 
 // Kept lists the paragraphs the gardener may not change.
 func Kept(old []Paragraph) []string {

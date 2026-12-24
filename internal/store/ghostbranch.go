@@ -3,6 +3,8 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -191,41 +193,67 @@ func pickLayer(branch string, base GhostFile, hasBase bool, overlays []GhostFile
 	return base, hasBase
 }
 
-// ghostAtTx liefert die auf dem Branch gültige Beschreibung eines Pfades (null
-// oder eine). Ohne Branch ist das die Projektebene.
-func ghostAtTx(q rowsQuerier, project, path, branch string, lineage []string) ([]GhostFile, error) {
+// ghostLayers sind die Beschreibungen eines Pfades, die für eine Lesung in Frage
+// kommen: die der Projektebene und die des Branches und seiner Vorfahren.
+type ghostLayers struct {
+	base     GhostFile
+	hasBase  bool
+	overlays []GhostFile
+}
+
+// pick wählt mit pickLayer unter den Ebenen, die keep zulässt (nil: alle).
+func (l ghostLayers) pick(branch string, keep func(GhostFile) bool) (GhostFile, bool) {
+	if keep == nil {
+		return pickLayer(branch, l.base, l.hasBase, l.overlays)
+	}
+	var overlays []GhostFile
+	for _, o := range l.overlays {
+		if keep(o) {
+			overlays = append(overlays, o)
+		}
+	}
+	return pickLayer(branch, l.base, l.hasBase && keep(l.base), overlays)
+}
+
+func pickLayers(layers []ghostLayers, branch string) []GhostFile {
+	out := make([]GhostFile, 0, len(layers))
+	for _, l := range layers {
+		if g, ok := l.pick(branch, nil); ok {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// ghostLayersAtTx liest die Ebenen eines Pfades. Ohne Branch ist das die
+// Projektebene.
+func ghostLayersAtTx(q rowsQuerier, project, path, branch string, lineage []string) (ghostLayers, error) {
+	var l ghostLayers
 	rows, err := q.Query(`SELECT `+ghostCols+` FROM ghost_files WHERE project=? AND path=?`, project, path)
 	if err != nil {
-		return nil, err
+		return l, err
 	}
 	base, err := scanGhostFilesRaw(rows)
 	if err != nil {
-		return nil, err
+		return l, err
+	}
+	if len(base) > 0 {
+		l.base, l.hasBase = base[0], true
 	}
 	layers := branchLayers(branch, lineage)
 	if len(layers) == 0 {
-		return base, nil
+		return l, nil
 	}
 	args := []any{project, path}
-	for _, l := range layers {
-		args = append(args, l)
+	for _, b := range layers {
+		args = append(args, b)
 	}
 	rows, err = q.Query(`SELECT `+ghostBranchCols+` FROM ghost_branch_files WHERE project=? AND path=? AND branch IN (`+placeholders(len(layers))+`)`, args...)
 	if err != nil {
-		return nil, err
+		return l, err
 	}
-	overlays, err := scanGhostBranchRows(rows)
-	if err != nil {
-		return nil, err
-	}
-	var b GhostFile
-	if len(base) > 0 {
-		b = base[0]
-	}
-	if g, ok := pickLayer(branch, b, len(base) > 0, overlays); ok {
-		return []GhostFile{g}, nil
-	}
-	return nil, nil
+	l.overlays, err = scanGhostBranchRows(rows)
+	return l, err
 }
 
 // GhostFileAt ist GhostFileByPath auf einem Branch: die Beschreibung des
@@ -234,10 +262,11 @@ func (s *Store) GhostFileAt(project, path, branch string, lineage []string) (Gho
 	if s.reader != nil {
 		return s.reader.GhostFileAt(project, path, branch, lineage)
 	}
-	gs, err := ghostAtTx(s.db, project, path, branch, lineage)
+	l, err := ghostLayersAtTx(s.db, project, path, branch, lineage)
 	if err != nil {
 		return GhostFile{}, err
 	}
+	gs := pickLayers([]ghostLayers{l}, branch)
 	if len(gs) == 0 {
 		return GhostFile{}, sql.ErrNoRows
 	}
@@ -278,65 +307,57 @@ func (s *Store) GhostFilesUnderAt(project, prefix, branch string, lineage []stri
 	if s.reader != nil {
 		return s.reader.GhostFilesUnderAt(project, prefix, branch, lineage)
 	}
-	base, err := s.GhostFilesUnder(project, prefix)
-	layers := branchLayers(branch, lineage)
-	if err != nil || len(layers) == 0 {
-		return base, err
-	}
-	query := `SELECT ` + ghostBranchCols + ` FROM ghost_branch_files WHERE project=? AND branch IN (` + placeholders(len(layers)) + `)`
-	args := []any{project}
-	for _, l := range layers {
-		args = append(args, l)
-	}
-	if prefix != "" {
-		query += ` AND (path = ? OR path LIKE ?)`
-		args = append(args, prefix, prefix+"/%")
-	}
-	rows, err := s.db.Query(query, args...)
+	layers, err := s.ghostLayersUnder(project, prefix, branch, lineage)
 	if err != nil {
 		return nil, err
 	}
-	overlays, err := scanGhostBranchRows(rows)
-	if err != nil {
-		return nil, err
-	}
-	if len(overlays) == 0 {
-		return base, nil
-	}
-	byPath := map[string][]GhostFile{}
-	for _, o := range overlays {
-		byPath[o.Path] = append(byPath[o.Path], o)
-	}
-	out := make([]GhostFile, 0, len(base)+len(byPath))
-	seen := map[string]bool{}
-	for _, b := range base {
-		seen[b.Path] = true
-		if ovs := byPath[b.Path]; len(ovs) > 0 {
-			g, _ := pickLayer(branch, b, true, ovs)
-			out = append(out, g)
-			continue
-		}
-		out = append(out, b)
-	}
-	for path, ovs := range byPath {
-		if !seen[path] {
-			g, _ := pickLayer(branch, GhostFile{}, false, ovs)
-			out = append(out, g)
-		}
-	}
-	sortGhosts(out)
-	if err := s.attachBranchGhostAnchors(out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	out := pickLayers(layers, branch)
+	return out, s.attachBranchGhostAnchors(out)
 }
 
-func sortGhosts(gs []GhostFile) {
-	for i := 1; i < len(gs); i++ {
-		for j := i; j > 0 && gs[j].Path < gs[j-1].Path; j-- {
-			gs[j], gs[j-1] = gs[j-1], gs[j]
+// ghostLayersUnder liest die Ebenen aller Pfade unter prefix, nach Pfad geordnet.
+func (s *Store) ghostLayersUnder(project, prefix, branch string, lineage []string) ([]ghostLayers, error) {
+	if s.reader != nil {
+		return s.reader.ghostLayersUnder(project, prefix, branch, lineage)
+	}
+	base, err := s.GhostFilesUnder(project, prefix)
+	if err != nil {
+		return nil, err
+	}
+	byPath := map[string]*ghostLayers{}
+	for _, b := range base {
+		byPath[b.Path] = &ghostLayers{base: b, hasBase: true}
+	}
+	if layers := branchLayers(branch, lineage); len(layers) > 0 {
+		query := `SELECT ` + ghostBranchCols + ` FROM ghost_branch_files WHERE project=? AND branch IN (` + placeholders(len(layers)) + `)`
+		args := []any{project}
+		for _, l := range layers {
+			args = append(args, l)
+		}
+		if prefix != "" {
+			query += ` AND (path = ? OR path LIKE ?)`
+			args = append(args, prefix, prefix+"/%")
+		}
+		rows, err := s.db.Query(query, args...)
+		if err != nil {
+			return nil, err
+		}
+		overlays, err := scanGhostBranchRows(rows)
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range overlays {
+			if byPath[o.Path] == nil {
+				byPath[o.Path] = &ghostLayers{}
+			}
+			byPath[o.Path].overlays = append(byPath[o.Path].overlays, o)
 		}
 	}
+	out := make([]ghostLayers, 0, len(byPath))
+	for _, p := range slices.Sorted(maps.Keys(byPath)) {
+		out = append(out, *byPath[p])
+	}
+	return out, nil
 }
 
 // promoteGhostBranchTx hebt beim Merge eines PRs die Beschreibungen des

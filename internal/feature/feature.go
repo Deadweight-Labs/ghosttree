@@ -18,6 +18,7 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/gitanchor"
 	"github.com/Deadweight-Labs/ghosttree/internal/idea"
 	"github.com/Deadweight-Labs/ghosttree/internal/originctx"
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 )
 
@@ -101,6 +102,8 @@ type Feature struct {
 	// voller Stand und kann Text einer früheren unverändert übernehmen; vertraut
 	// wird darum nur, wenn jeder von ihnen im Projekt schreiben darf.
 	VersionPersons []string `json:"-"`
+	// Withheld: Agenten bekommen den Text nicht, er fehlt in dieser Antwort.
+	Withheld bool `json:"withheld,omitempty"`
 	// Match ist "semantic", wenn nur die Bedeutung das Feature fand; sonst leer.
 	Match string `json:"match,omitempty"`
 }
@@ -177,6 +180,8 @@ type Version struct {
 	// GitAnchor trägt, wenn bekannt, die PR-Nummer des Branches (anchor.pr).
 	GitAnchor     *gitanchor.Anchor  `json:"git_anchor,omitempty"`
 	OriginContext *originctx.Context `json:"origin_context,omitempty"`
+	// Withheld: Agenten bekommen diese Fassung nicht, Text und Nachricht fehlen.
+	Withheld bool `json:"withheld,omitempty"`
 }
 
 // PRs sind die Pull Requests, die die Fassung tragen: der genannte und der des
@@ -211,6 +216,8 @@ type Filter struct {
 	// Path liefert nur Features, deren Bereiche diesen Pfad enthalten.
 	Path  string
 	Limit int
+	// Dates begrenzt auf created: und updated: der Suchzeile.
+	Dates query.Dates
 }
 
 // ValidState sagt, ob s ein Zustand ist.

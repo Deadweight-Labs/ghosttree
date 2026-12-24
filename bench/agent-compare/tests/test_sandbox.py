@@ -425,6 +425,14 @@ class BackendDescriptionTest(unittest.TestCase):
             sbx.remove_containers("kette1")
         self.assertIn("label=bench.run=kette1", calls[0])
         self.assertIn(f"label=bench.owner={os.getuid()}", calls[0])
+        self.assertFalse(any(a.startswith("label=bench.pid=") for a in calls[0]))
+        calls.clear()
+        # Parallele Prozesse (ein Repo je Prozess) fahren Ketten mit derselben Kennung: das Aufräumen einer Kette
+        # darf nur Container des eigenen Harness-Prozesses treffen.
+        with mock.patch.object(sbx.subprocess, "run", fake_run):
+            sbx.remove_containers("vanilla-1", pid=os.getpid())
+        self.assertIn("label=bench.run=vanilla-1", calls[0])
+        self.assertIn(f"label=bench.pid={os.getpid()}", calls[0])
 
     def test_containers_carry_owner_labels(self):
         box = sbx.make_sandbox("container", make_spec(), self.dir / "c", image="img:test")
@@ -1046,3 +1054,40 @@ exit 0
             docker.chmod(0o755)
             with self.assertRaises(sbx.IsolationError):
                 sbx.remove_containers(run_id="r1", docker=str(docker))
+
+
+    def test_a_removal_that_is_already_in_progress_is_waited_for(self):
+        """`--rm` and `docker rm -f` race: docker answers "removal ... already in progress", then "No such" a moment later (REQ-888)."""
+        with tempfile.TemporaryDirectory() as d:
+            docker = Path(d) / "docker"
+            docker.write_text(f"""#!/bin/sh
+case "$1" in
+  rm) echo "Error response from daemon: removal of container x is already in progress" >&2; exit 1 ;;
+  inspect)
+    n=$(cat {d}/n 2>/dev/null || echo 0); echo $((n+1)) > {d}/n
+    if [ "$n" -lt 2 ]; then echo abc; exit 0; fi
+    echo "Error: No such object: x" >&2; exit 1 ;;
+esac
+exit 0
+""")
+            docker.chmod(0o755)
+            box = sbx.ContainerSandbox(make_spec(), d, docker=str(docker))
+            box.started = True
+            box.stop()
+
+    def test_a_removal_that_never_finishes_still_raises(self):
+        with tempfile.TemporaryDirectory() as d:
+            docker = Path(d) / "docker"
+            docker.write_text("""#!/bin/sh
+case "$1" in
+  rm) echo "removal of container x is already in progress" >&2; exit 1 ;;
+  inspect) echo abc; exit 0 ;;
+esac
+exit 0
+""")
+            docker.chmod(0o755)
+            box = sbx.ContainerSandbox(make_spec(), d, docker=str(docker))
+            box.REMOVE_WAIT_S = 1
+            box.started = True
+            with self.assertRaises(sbx.IsolationError):
+                box.stop()

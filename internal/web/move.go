@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
@@ -67,6 +68,16 @@ func (a *app) knowledgeMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pa := a.access(r)
+	// As over the API: elsewhere agents may get the entry with all its versions. A
+	// session from a one-time link, an owner's or one of ctx web, can be an agent's
+	// and does not release it, like the routes under linkProof.
+	unreviewed := k
+	unreviewed.ConfirmedBy = ""
+	_, fromLink := r.Context().Value(linkSessionKey{}).(time.Time)
+	if (fromLink || !fromSignIn(r)) && !pa.CanDeliverKnowledge(unreviewed) {
+		a.proofRequired(w, r)
+		return
+	}
 	project := strings.TrimSpace(r.FormValue("project"))
 	machine := strings.TrimSpace(r.FormValue("machine"))
 	// The machine field is prefilled with the entry's machine; a chosen project

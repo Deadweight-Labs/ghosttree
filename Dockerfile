@@ -6,7 +6,7 @@
 # builds it for amd64 and arm64 and pushes it to ghcr.io/deadweight-labs/ghosttree;
 # compose.yaml (deploy/downloads/ghosttree/) runs it.
 #
-#   docker build --build-arg VERSION=0.1.1 -t ghosttree .
+#   docker build --build-arg VERSION=0.2.0 -t ghosttree .
 
 ARG GO_IMAGE=golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f
 ARG BASE_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab

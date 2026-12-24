@@ -7,6 +7,7 @@ import (
 
 	"github.com/Deadweight-Labs/ghosttree/internal/gitanchor"
 	"github.com/Deadweight-Labs/ghosttree/internal/originctx"
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 )
 
@@ -159,6 +160,21 @@ type Detail struct {
 	// viewer may read them; Labels are the labels set on it (REQ-600).
 	Ideas  []IdeaRef  `json:"ideas,omitempty"`
 	Labels []LabelRef `json:"labels,omitempty"`
+	// MentionedBy are knowledge entries that name this request as REQ-n, newest
+	// first, as far as the viewer may be given them; MentionedByMore counts those
+	// beyond the listed ones. Only the read of one request fills them.
+	MentionedBy     []KnowledgeRef `json:"mentioned_by,omitempty"`
+	MentionedByMore int            `json:"mentioned_by_more,omitempty"`
+	// ReadyPR is the merged pull request that makes an open request ready to
+	// complete, 0 when it is not. It is computed on reading and changes nothing.
+	ReadyPR int64 `json:"ready_pr,omitempty"`
+}
+
+// KnowledgeRef is a knowledge entry that names a request.
+type KnowledgeRef struct {
+	ID    int64  `json:"id"`
+	Type  string `json:"type"`
+	Title string `json:"title"`
 }
 
 // IdeaRef is an idea that led to a request, as far as the viewer may read it.
@@ -246,6 +262,8 @@ type SearchFilter struct {
 	// Anlegen (REQ-600); ohne Kontext zählt created_at. Der Server löst die
 	// Angabe auf, bevor sie hier ankommt.
 	Origin originctx.Filter
+	// Dates begrenzt auf created: und updated: der Suchzeile.
+	Dates query.Dates
 	// FullDescription gibt die Beschreibung ungekürzt zurück. Für eine
 	// Trefferliste falsch — 24 volle Beschreibungen sprengen jedes Werkzeuglimit
 	// —, für den Dateispiegel notwendig: der gibt sich nicht als Liste aus,
@@ -272,10 +290,10 @@ type SearchFilter struct {
 	// ohne Besitzer. Alle anderen globalen Aufträge fallen unter Restrict weg.
 	GlobalAccount int64
 	GlobalOwner   bool
-	// UnclaimedAuthor: Aufträge dieses Autors in Remotes ohne Projektzeile bleiben
+	// UnclaimedAccount: Aufträge dieses Kontos in Remotes ohne Projektzeile bleiben
 	// sichtbar; UnclaimedAll (Instanz-Admin) zeigt alle dort.
-	UnclaimedAuthor string
-	UnclaimedAll    bool
+	UnclaimedAccount int64
+	UnclaimedAll     bool
 	// HideHeld lässt distillierte, noch nicht übernommene Aufträge aus privaten
 	// Sessions anderer Konten weg (HeldViewer ist das Konto des Betrachters,
 	// HeldInstanceOwner der Besitzer von Altbestand ohne Konto).

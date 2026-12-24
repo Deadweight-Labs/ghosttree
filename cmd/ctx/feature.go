@@ -114,6 +114,9 @@ func renderFeatureText(o featureView) string {
 			fmt.Fprintf(&b, "\n%s\n%s\n", title, strings.TrimSpace(text))
 		}
 	}
+	if o.Version != nil && o.Version.Withheld {
+		fmt.Fprintf(&b, "\n%s\n", featureWithheldNote)
+	}
 	section("What it is", c.Summary)
 	section("How it behaves now", c.Behavior)
 	section("Limits", c.Limits)
@@ -152,6 +155,9 @@ func renderFeatureText(o featureView) string {
 		if v.Message != "" {
 			line += ": " + v.Message
 		}
+		if v.Withheld {
+			line += " (text not shown)"
+		}
 		if len(cause) > 0 {
 			line += " (" + strings.Join(cause, ", ") + ")"
 		}
@@ -162,6 +168,8 @@ func renderFeatureText(o featureView) string {
 	}
 	return b.String()
 }
+
+const featureWithheldNote = "the text is not shown: an account without write access wrote part of it"
 
 func cmdFeature(args []string, stdout io.Writer) int {
 	args, jsonMode := removeBoolArg(args, "--json")
@@ -272,7 +280,12 @@ func cmdFeature(args []string, stdout io.Writer) int {
 			return fail(err)
 		}
 		if jsonMode {
-			return writeRequestCLIResult(stdout, true, map[string]any{"feature": v.Feature, "versions": v.Versions, "version": v.Version}, nil, nil)
+			return writeRequestCLIResult(stdout, true, map[string]any{"feature": v.Feature, "versions": v.Versions, "version": v.Version, "withheld": v.Feature.Withheld}, nil, nil)
+		}
+		if v.Feature.Withheld {
+			fmt.Fprintf(stdout, "%s [%s] %s\n", v.Feature.HumanID(), v.Feature.State, featureWithheldNote)
+			fmt.Fprintln(stdout, card(v.Feature))
+			return 0
 		}
 		featureLines(stdout, v)
 		fmt.Fprintln(stdout, card(v.Feature))
@@ -369,17 +382,21 @@ func cmdFeature(args []string, stdout io.Writer) int {
 			if err != nil {
 				return fail(err)
 			}
-			f, err := c.GetFeature(id)
+			f, withheld, err := c.FeatureAfterWrite(id, res.Project, res.Version.Revision)
 			if err != nil {
 				return fail(err)
 			}
 			if jsonMode {
-				return writeRequestCLIResult(stdout, true, map[string]any{"feature": f, "version": res.Version, "unchanged": res.Unchanged}, nil, nil)
+				return writeRequestCLIResult(stdout, true, map[string]any{"feature": f, "version": res.Version, "unchanged": res.Unchanged, "withheld": withheld}, nil, nil)
 			}
 			if res.Unchanged {
 				fmt.Fprintf(stdout, "%s unchanged: stays at version %d (no new version)\n", f.HumanID(), res.Version.Revision)
 			} else {
 				fmt.Fprintf(stdout, "%s is at version %d\n", f.HumanID(), res.Version.Revision)
+			}
+			if withheld {
+				fmt.Fprintln(stdout, featureWithheldNote)
+				return 0
 			}
 			fmt.Fprintln(stdout, card(f))
 			return 0
@@ -623,7 +640,7 @@ func featureImport(stdout io.Writer, jsonMode bool, c *client.Client, project, f
 	if len(feats) == 0 {
 		return fail(fmt.Errorf("no list items found in %s", file))
 	}
-	existing, err := c.SearchFeatures(project, "all", "", "", 500)
+	existing, err := c.FeaturesWithheld(project)
 	if err != nil {
 		return fail(err)
 	}
@@ -647,7 +664,10 @@ func featureImport(stdout io.Writer, jsonMode bool, c *client.Client, project, f
 		if exists {
 			st.Action, st.Feature = "update", old.HumanID()
 		}
-		if apply {
+		// Nobody here has seen what stands there, so the page does not replace it.
+		if old.Withheld {
+			st.Action = "withheld"
+		} else if apply {
 			if exists {
 				if _, err := c.UpdateFeature(old.ID, client.FeatureInput{Patch: patch, Message: "imported from " + file}); err != nil {
 					return fail(fmt.Errorf("%s: %w", df.Name, err))
@@ -665,14 +685,21 @@ func featureImport(stdout io.Writer, jsonMode bool, c *client.Client, project, f
 	if jsonMode {
 		return writeRequestCLIResult(stdout, true, map[string]any{"applied": apply, "steps": steps}, nil, nil)
 	}
+	withheld := 0
 	for _, st := range steps {
 		note := ""
 		if !st.Mapped {
 			note = " (no entry in the map: name guessed, no paths)"
 		}
+		if st.Action == "withheld" {
+			note, withheld = " (left as it is: agents do not get its text; a person takes it over in the web interface)", withheld+1
+		}
 		fmt.Fprintf(stdout, "%s %s %s, %d paths%s\n", st.Action, st.Feature, st.Name, st.Areas, note)
 	}
 	if !apply {
+		if withheld > 0 {
+			fmt.Fprintf(stdout, "%d of them withheld, --apply leaves them as they are\n", withheld)
+		}
 		fmt.Fprintf(stdout, "dry run: %d items of %s, nothing was written; run again with --apply\n", len(steps), file)
 	}
 	return 0

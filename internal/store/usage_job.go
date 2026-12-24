@@ -14,8 +14,8 @@ import (
 
 // Der Auswertungsschritt des Nutzungsnachweises (REQ-645, P3 des Konzepts
 // "Schlankes Profil und Kontext, der hilft"). Er füllt context_delivery_log.used
-// und judged_at, schreibt die Quelle "used" des Projektbezugs und führt
-// knowledge_usage fort. Was er entscheidet, steht in usage_judge.go; hier steht,
+// und judged_at und führt knowledge_usage fort. Einen Projektbezug stiftet das
+// Urteil nicht (affinity.go). Was er entscheidet, steht in usage_judge.go; hier steht,
 // wie er an die Daten kommt, ohne die Schreibsperre zu halten.
 //
 // Ablauf eines Schritts:
@@ -139,7 +139,6 @@ type judgeVerdict struct {
 	Via         string
 	Kind        string
 	ObjectID    int64
-	Project     string
 	Account     int64
 	Session     string
 	DeliveredAt string
@@ -349,7 +348,7 @@ func (s *Store) planJudgement(ctx context.Context, now time.Time, opt JudgeOptio
 	more := n == judgeRowCap || len(seen) == opt.MaxSessions && n > 0
 	for i := range plans {
 		p := &plans[i]
-		r, err := s.db.QueryContext(ctx, `SELECT d.id, d.via, d.kind, d.object_id, d.project, d.delivered_at FROM context_delivery_log d
+		r, err := s.db.QueryContext(ctx, `SELECT d.id, d.via, d.kind, d.object_id, d.delivered_at FROM context_delivery_log d
 			WHERE d.account_id = ? AND d.session_key = ? AND `+openJudgeable+` AND d.subagent = 0 AND d.held_out = 0 AND d.delivered_at < ?
 			AND `+servedByServer+`
 			ORDER BY d.delivered_at, d.id`, p.account, p.key, settled)
@@ -358,7 +357,7 @@ func (s *Store) planJudgement(ctx context.Context, now time.Time, opt JudgeOptio
 		}
 		for r.Next() {
 			v := judgeVerdict{Account: p.account, Session: p.key}
-			if err := r.Scan(&v.RowID, &v.Via, &v.Kind, &v.ObjectID, &v.Project, &v.DeliveredAt); err != nil {
+			if err := r.Scan(&v.RowID, &v.Via, &v.Kind, &v.ObjectID, &v.DeliveredAt); err != nil {
 				r.Close()
 				return nil, false, err
 			}
@@ -606,9 +605,8 @@ func (s *Store) applyJudgement(vs []judgeVerdict, at string) ([]judgeVerdict, er
 		id      int64
 	}
 	type sum struct {
-		used    int
-		project string
-		at      string
+		used int
+		at   string
 	}
 	per := map[entry]*sum{}
 	for _, v := range applied {
@@ -618,7 +616,7 @@ func (s *Store) applyJudgement(vs []judgeVerdict, at string) ([]judgeVerdict, er
 		k := entry{v.Account, v.Session, v.ObjectID}
 		e := per[k]
 		if e == nil {
-			e = &sum{project: v.Project}
+			e = &sum{}
 			per[k] = e
 		}
 		e.used = max(e.used, v.Used)
@@ -640,15 +638,6 @@ func (s *Store) applyJudgement(vs []judgeVerdict, at string) ([]judgeVerdict, er
 			  last_used_at = MAX(last_used_at, excluded.last_used_at), updated_at = excluded.updated_at`,
 			k.id, picked, followed, last, at); err != nil {
 			return nil, err
-		}
-		// Ein breiter Eintrag, der in diesem Projekt zugestellt und aufgegriffen
-		// wurde, hat Bezug zu ihm (KN-4500). Projektwissen braucht keinen.
-		if picked == 1 && e.project != "" {
-			if _, err := tx.Exec(`INSERT INTO knowledge_project_affinity(knowledge_id, project, source)
-				SELECT id, ?, 'used' FROM knowledge WHERE id = ? AND project = ''
-				ON CONFLICT DO NOTHING`, e.project, k.id); err != nil {
-				return nil, err
-			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

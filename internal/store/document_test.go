@@ -202,3 +202,60 @@ func TestRenamedDocumentKeepsItsOldSlugs(t *testing.T) {
 		t.Error("a title change made an old slug")
 	}
 }
+
+// The list shows what was written last first (REQ-927). The date is the one of
+// the newest revision, which the list shows: a rename is no new text and moves
+// nothing. Documents of the same second keep one order, the newest entry first.
+func TestDocumentsListNewestRevisionFirst(t *testing.T) {
+	s := newDocStore(t)
+	at := func(d Document, rev int, ts string) {
+		t.Helper()
+		if _, err := s.db.Exec(`UPDATE document_revisions SET created_at=? WHERE document_id=? AND revision=?`, ts, d.ID, rev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	made := map[string]Document{}
+	for _, d := range []struct{ slug, kind, ts string }{
+		{"a-old", "plan", "2026-01-01T10:00:00Z"},
+		{"b-same", "spec", "2026-01-02T10:00:00Z"},
+		{"c-same", "plan", "2026-01-02T10:00:00Z"},
+		{"z-new", "spec", "2026-01-03T10:00:00Z"},
+	} {
+		doc, err := s.CreateDocument(Document{Project: "p", Slug: d.slug, Kind: d.kind, Title: d.slug}, "x", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		at(doc, 1, d.ts)
+		made[d.slug] = doc
+	}
+	order := func(kind string) string {
+		t.Helper()
+		ds, err := s.Documents("p", kind, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var slugs []string
+		for _, d := range ds {
+			slugs = append(slugs, d.Slug)
+		}
+		return strings.Join(slugs, " ")
+	}
+	if got := order(""); got != "z-new c-same b-same a-old" {
+		t.Fatalf("order = %s", got)
+	}
+	if got := order("plan"); got != "c-same a-old" {
+		t.Fatalf("order of one kind = %s", got)
+	}
+	if err := s.PatchDocument(made["b-same"].ID, map[string]string{"title": "Renamed"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := order(""); got != "z-new c-same b-same a-old" {
+		t.Fatalf("a new title moved the document: %s", got)
+	}
+	if _, err := s.PushRevision(made["a-old"].ID, 1, "y", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := order(""); got != "a-old z-new c-same b-same" {
+		t.Fatalf("a new revision comes first: %s", got)
+	}
+}

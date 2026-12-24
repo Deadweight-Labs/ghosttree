@@ -141,3 +141,35 @@ func TestPendingEntryNamesSessionByPublicAddress(t *testing.T) {
 		t.Fatalf("evidence lines wrong:\n%s", got)
 	}
 }
+
+// Approving the whole queue leaves out what only a person in the web interface may
+// approve, and says so; the listing says why there is no text.
+func TestBulkApprovalLeavesWithheldEntriesToTheWeb(t *testing.T) {
+	var patched []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PATCH" {
+			patched = append(patched, r.URL.Path)
+			w.WriteHeader(204)
+			return
+		}
+		json.NewEncoder(w).Encode([]map[string]any{
+			{"knowledge": map[string]any{"id": 7, "type": "pitfall", "title": "a", "confidence": "staged", "withheld": true}},
+			{"knowledge": map[string]any{"id": 9, "type": "pitfall", "title": "b", "confidence": "staged"}},
+		})
+	}))
+	defer srv.Close()
+	withConfig(t, srv.URL)
+
+	var out bytes.Buffer
+	if code := cmdReview(nil, &out); code != 0 || strings.Count(out.String(), store.KnowledgeWithheldNote) != 1 {
+		t.Errorf("listing = %d %s", code, out.String())
+	}
+	out.Reset()
+	if code := cmdReview([]string{"approve", "--all"}, &out); code != 0 || len(patched) != 1 || patched[0] != "/api/knowledge/9" || !strings.Contains(out.String(), "1 entries left for the review page") || strings.Contains(out.String(), "nothing awaiting") {
+		t.Errorf("approve --all = %d, patched %v: %s", code, patched, out.String())
+	}
+	patched = nil
+	if code := cmdReview([]string{"reject", "--all"}, &out); code != 0 || len(patched) != 2 {
+		t.Errorf("reject --all = %d, patched %v", code, patched)
+	}
+}

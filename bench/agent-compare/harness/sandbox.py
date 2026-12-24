@@ -29,6 +29,7 @@ import secrets
 import shutil
 import struct
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -43,7 +44,7 @@ TOKEN_ENV = "ANTHROPIC_AUTH_TOKEN"
 # Nur diese Namen darf die Umgebung des Agenten tragen. Nichts wird vom Harness geerbt.
 ALLOWED_ENV_NAMES = frozenset({
     "PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "SHELL", "TMPDIR",
-    "GOTOOLCHAIN", "GOCACHE", "GOMODCACHE", "GOPROXY", "GOFLAGS", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL",
+    "XDG_CONFIG_HOME", "GOTOOLCHAIN", "GOCACHE", "GOMODCACHE", "GOPROXY", "GOFLAGS", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "ANTHROPIC_BASE_URL", TOKEN_ENV,
 })
@@ -390,18 +391,24 @@ class ContainerSandbox(Sandbox):
     def facts_summary(self):
         return {k: self.facts.get(k) for k in ("image", "image_id", "container", "network_mode") if k in self.facts}
 
+    def entry(self):
+        """(Entrypoint, Argumente) des Containers. Eine Sitzung läuft per exec in einem Container, der nur wartet;
+        ein Dienst (der ghosttree-Server der Kette, replay/real.py) überschreibt das."""
+        return "sleep", ["infinity"]
+
     def run_args(self):
         s = self.spec
+        entrypoint, entry_args = self.entry()
         args = [self.docker, "run", "-d", "--init", "--name", self.name, "--label", "bench.sandbox=1",
                 "--label", f"bench.run={s.run_id}", "--label", f"bench.owner={os.getuid()}",
                 "--label", f"bench.pid={os.getpid()}", "--network", s.network, "--read-only", "--cap-drop", "ALL",
                 "--security-opt", "no-new-privileges", "--user", f"{s.uid}:{s.gid}",
                 "--cpus", str(s.limits["cpus"]), "--memory", s.limits["memory"], "--memory-swap", s.limits["memory"],
                 "--pids-limit", str(s.limits["pids"]), "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777",
-                "--entrypoint", "sleep"]
+                "--entrypoint", entrypoint]
         for m in self.all_mounts():
             args += ["--mount", f"type=bind,src={m.src},dst={m.dst}" + ("" if m.rw else ",readonly")]
-        return args + [self.image, "infinity"]
+        return args + [self.image, *entry_args]
 
     def _docker(self, *args, check=True):
         r = subprocess.run([self.docker, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
@@ -458,17 +465,27 @@ class ContainerSandbox(Sandbox):
             bad.append("Grenzen für Speicher oder Prozesse fehlen")
         return bad
 
+    REMOVE_WAIT_S = 15  # how long stop() waits for a removal that docker reports as already in progress
+
     def stop(self):
         if self.started or self.facts:
             r = subprocess.run([self.docker, "rm", "-f", self.name], capture_output=True, text=True,
                                stdin=subprocess.DEVNULL)
             # A container that survives keeps the agent's background processes running: then neither
             # "the session instance has ended" nor "no concurrent writer before mounting" holds.
-            gone = subprocess.run([self.docker, "inspect", "--format", "{{.Id}}", self.name], capture_output=True,
-                                  text=True, stdin=subprocess.DEVNULL)
-            # Fail closed: only docker's own "no such container" proves it is gone; any other
-            # failure of inspect (daemon unreachable, wrapper error) proves nothing.
-            proven_gone = gone.returncode != 0 and "no such" in (gone.stderr or "").lower()
+            # `--rm` removes the container on its own as soon as the process ends; `docker rm -f` then fails with
+            # "removal ... already in progress" while the daemon is still cleaning up. That is not a survivor: wait
+            # until docker itself says "no such container" (first real run, REQ-888).
+            deadline = time.monotonic() + self.REMOVE_WAIT_S
+            while True:
+                gone = subprocess.run([self.docker, "inspect", "--format", "{{.Id}}", self.name], capture_output=True,
+                                      text=True, stdin=subprocess.DEVNULL)
+                # Fail closed: only docker's own "no such container" proves it is gone; any other
+                # failure of inspect (daemon unreachable, wrapper error) proves nothing.
+                proven_gone = gone.returncode != 0 and "no such" in (gone.stderr or "").lower()
+                if proven_gone or time.monotonic() >= deadline or "in progress" not in (r.stderr or "").lower():
+                    break
+                time.sleep(0.3)
             if not proven_gone:
                 raise IsolationError(f"Container {self.name} ließ sich nicht entfernen: "
                                      f"{(r.stderr or gone.stderr).strip()[:200]}")
@@ -652,16 +669,19 @@ def _pid_alive(pid):
     return True
 
 
-def remove_containers(run_id=None, docker=None):
+def remove_containers(run_id=None, docker=None, pid=None):
     """Entfernt Sandbox-Container nach Kennung (Label), nie nach einem Muster in Prozessen.
 
     Mit Kennung: die eigenen Container dieses Laufs. Ohne Kennung: nur eigene (Label bench.owner = Benutzer) und
     verwaiste (der Harness-Prozess aus bench.pid lebt nicht mehr). Container anderer Benutzer, laufender Kampagnen
-    und solche ohne Angabe bleiben unberührt."""
+    und solche ohne Angabe bleiben unberührt. `pid` beschränkt zusätzlich auf Container dieses Harness-Prozesses
+    (Label bench.pid): Mehrere Prozesse fahren gleichzeitig Ketten mit derselben Kennung (`vanilla-1` je Repo)."""
     docker = docker or os.environ.get("BENCH_DOCKER", "docker")
     flt = ["--filter", "label=bench.sandbox=1", "--filter", f"label=bench.owner={os.getuid()}"]
     if run_id:
         flt += ["--filter", f"label=bench.run={run_id}"]
+    if pid is not None:
+        flt += ["--filter", f"label=bench.pid={int(pid)}"]
     r = subprocess.run([docker, "ps", "-a", *flt, "--format", '{{.ID}} {{.Label "bench.pid"}}'], capture_output=True,
                        text=True, stdin=subprocess.DEVNULL)
     ids = []

@@ -575,7 +575,7 @@ func (a *app) searchRequests(ctx context.Context, l lang, st *store.Store, pa *s
 		project = "\x00hidden"
 	}
 	filter := requestdomain.SearchFilter{Scope: scope.Axes{Project: project}, Query: sl.text,
-		Commit: sl.anchor.Commit, PR: sl.anchor.PR, Origin: sl.origin}
+		Commit: sl.anchor.Commit, PR: sl.anchor.PR, Origin: sl.origin, Dates: sl.q.Dates()}
 	// Without qualifiers a single line reads only the window, and the total is one
 	// COUNT on the same filter (rights are part of it). With qualifiers the hits
 	// that survive them are the count, and the lines of a quick filter overlap so
@@ -652,7 +652,7 @@ func (a *app) searchIdeas(l lang, st *store.Store, pa *store.ProjectAccess, sl s
 	}
 	var all []found
 	for _, p := range visibleProjects(pa, sl.project) {
-		list, cut, err := pa.SearchIdeasCut(idea.Filter{Project: p, State: "all", Query: sl.text, Limit: sl.fetch})
+		list, cut, err := pa.SearchIdeasCut(idea.Filter{Project: p, State: "all", Query: sl.text, Limit: sl.fetch, Dates: sl.q.Dates()})
 		if err != nil {
 			continue
 		}
@@ -689,7 +689,7 @@ func (a *app) searchKnowledge(l lang, st *store.Store, pa *store.ProjectAccess, 
 	}
 	limit := a.overfetch(sl.fetch)
 	entries, err := st.SearchKnowledgeWith(sl.text, store.KnowledgeSearch{
-		Axes: scope.Axes{Project: project}, Operator: true, Anchor: sl.anchor, Origin: sl.origin,
+		Axes: scope.Axes{Project: project}, Operator: true, Anchor: sl.anchor, Origin: sl.origin, Dates: sl.q.Dates(),
 		Limit: limit, Viewer: pa.Viewer(), Keep: readable, Prefilter: pa.KnowledgePrefilter(),
 		// Die Vorschläge des Gärtners gehören in die Prüfung; in der Suche
 		// erscheinen sie nur, wenn die Zeile nach ihnen fragt.
@@ -771,7 +771,7 @@ func (a *app) searchTasks(l lang, st *store.Store, pa *store.ProjectAccess, sl s
 	words := strings.Fields(strings.ToLower(sl.text))
 	for _, p := range visibleProjects(pa, sl.project) {
 		// ListHumanTasks is the visibility check; the text match runs on what it lets through.
-		tasks, err := st.ListHumanTasks(pa, store.TaskFilter{Project: p, State: "all", Limit: tasksShown})
+		tasks, err := st.ListHumanTasks(pa, store.TaskFilter{Project: p, State: "all", Limit: tasksShown, Dates: sl.q.Dates()})
 		if err != nil {
 			continue
 		}
@@ -822,7 +822,7 @@ func (a *app) searchDecisions(l lang, st *store.Store, pa *store.ProjectAccess, 
 	}
 	words := strings.Fields(strings.ToLower(sl.text))
 	for _, p := range visibleProjects(pa, sl.project) {
-		list, err := pa.SearchDecisions(store.DecisionFilter{Project: p, State: "all", Limit: tasksShown})
+		list, err := pa.SearchDecisions(store.DecisionFilter{Project: p, State: "all", Limit: tasksShown, Dates: sl.q.Dates()})
 		if err != nil {
 			continue
 		}
@@ -864,7 +864,7 @@ func (a *app) searchPains(l lang, st *store.Store, pa *store.ProjectAccess, sl s
 	// embedding of the query (and one timeout), and one share of hits for meaning
 	// alone for the whole group, so that the neighbours of a project early in the
 	// alphabet do not crowd out the hit of a later one.
-	list, err := pa.SearchPains(pain.Filter{Projects: projects, State: "all", Query: sl.text, Limit: sl.fetch})
+	list, err := pa.SearchPains(pain.Filter{Projects: projects, State: "all", Query: sl.text, Limit: sl.fetch, Dates: sl.q.Dates()})
 	if err != nil {
 		return g
 	}

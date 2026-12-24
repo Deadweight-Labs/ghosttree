@@ -102,9 +102,14 @@ type FeatureOutput struct {
 	Version  *feature.Version  `json:"version,omitempty"`
 	// Unchanged: nichts hat sich gegenüber der jüngsten Fassung geändert, es
 	// entstand keine neue.
-	Unchanged bool   `json:"unchanged,omitempty"`
-	URL       string `json:"url,omitempty"`
+	Unchanged bool `json:"unchanged,omitempty"`
+	// Withheld: written, but the text is not given to agents, because an account
+	// without write access wrote part of it.
+	Withheld bool   `json:"withheld,omitempty"`
+	URL      string `json:"url,omitempty"`
 }
+
+const featureWithheld = " The text is not shown: an account without write access wrote part of it."
 
 type FeatureListOutput struct {
 	Features []feature.Feature `json:"features"`
@@ -201,14 +206,17 @@ func (s *Server) handleFeatureUpdate(_ context.Context, _ *mcp.CallToolRequest, 
 	if err != nil {
 		return nil, FeatureOutput{}, err
 	}
-	f, err := s.client.GetFeature(in.ID)
+	f, withheld, err := s.client.FeatureAfterWrite(in.ID, res.Project, res.Version.Revision)
 	if err != nil {
 		return nil, FeatureOutput{}, err
 	}
-	out := FeatureOutput{Feature: f, Version: &res.Version, Unchanged: res.Unchanged, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
+	out := FeatureOutput{Feature: f, Withheld: withheld, Version: &res.Version, Unchanged: res.Unchanged, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
 	text := fmt.Sprintf("%s is at version %d.", f.HumanID(), res.Version.Revision)
 	if res.Unchanged {
 		text = fmt.Sprintf("Nothing changed: %s stays at version %d (no new version).", f.HumanID(), res.Version.Revision)
+	}
+	if withheld {
+		return textResult(text + featureWithheld + "\nlink: " + out.URL), out, nil
 	}
 	return s.withCard(textResult(text), s.builder().FeatureCard(f)), out, nil
 }
@@ -218,8 +226,12 @@ func (s *Server) handleFeatureState(_ context.Context, _ *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, FeatureOutput{}, err
 	}
-	out := FeatureOutput{Feature: f, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
-	return s.withCard(textResult(fmt.Sprintf("%s is now %s.", f.HumanID(), f.State)), s.builder().FeatureCard(f)), out, nil
+	out := FeatureOutput{Feature: f, Withheld: f.Withheld, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
+	text := fmt.Sprintf("%s is now %s.", f.HumanID(), f.State)
+	if f.Withheld {
+		return textResult(text + featureWithheld + "\nlink: " + out.URL), out, nil
+	}
+	return s.withCard(textResult(text), s.builder().FeatureCard(f)), out, nil
 }
 
 func (s *Server) handleFeatureLink(_ context.Context, _ *mcp.CallToolRequest, in FeatureLinkInput) (*mcp.CallToolResult, FeatureOutput, error) {
@@ -232,10 +244,12 @@ func (s *Server) handleFeatureLink(_ context.Context, _ *mcp.CallToolRequest, in
 	}
 	var f feature.Feature
 	var err error
+	done := "linked to"
 	switch in.Action {
 	case "", "link":
 		f, err = s.client.LinkFeature(in.ID, in.Kind, in.Ref, rel)
 	case "unlink":
+		done = "unlinked from"
 		f, err = s.client.UnlinkFeature(in.ID, in.Kind, in.Ref, rel)
 	default:
 		return nil, FeatureOutput{}, fmt.Errorf("action is link or unlink")
@@ -243,7 +257,10 @@ func (s *Server) handleFeatureLink(_ context.Context, _ *mcp.CallToolRequest, in
 	if err != nil {
 		return nil, FeatureOutput{}, err
 	}
-	out := FeatureOutput{Feature: f, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
+	out := FeatureOutput{Feature: f, Withheld: f.Withheld, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
+	if f.Withheld {
+		return textResult(fmt.Sprintf("%s is %s %s %d.%s\nlink: %s", f.HumanID(), done, in.Kind, in.Ref, featureWithheld, out.URL)), out, nil
+	}
 	return s.withCard(textResult(RenderFeature(out)), s.builder().FeatureCard(f)), out, nil
 }
 
@@ -281,12 +298,16 @@ func (s *Server) handleFeatureCheck(_ context.Context, _ *mcp.CallToolRequest, i
 	if err := s.client.ConfirmFeatureUnchanged(in.ID, in.PR, in.Note); err != nil {
 		return nil, FeatureOutput{}, err
 	}
-	f, err := s.client.GetFeature(in.ID)
+	f, withheld, err := s.client.FeatureAfterWrite(in.ID, "", 0)
 	if err != nil {
 		return nil, FeatureOutput{}, err
 	}
+	text := fmt.Sprintf("Recorded: the description of %s still holds for PR #%d.", f.HumanID(), in.PR)
+	if withheld {
+		return textResult(text + featureWithheld), FeatureOutput{Feature: f, Withheld: true}, nil
+	}
 	out := FeatureOutput{Feature: f, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
-	return s.withCard(textResult(fmt.Sprintf("Recorded: the description of %s still holds for PR #%d.", f.HumanID(), in.PR)), s.builder().FeatureCard(f)), out, nil
+	return s.withCard(textResult(text), s.builder().FeatureCard(f)), out, nil
 }
 
 // RenderFeatureChecklist schreibt die Punkte eines PRs.
@@ -333,6 +354,9 @@ func RenderFeature(o FeatureOutput) string {
 			fmt.Fprintf(&b, "\n## %s\n%s\n", title, strings.TrimSpace(text))
 		}
 	}
+	if o.Version != nil && o.Version.Withheld {
+		b.WriteString("\n" + strings.TrimSpace(featureWithheld) + "\n")
+	}
 	section("What it is", c.Summary)
 	section("How it behaves now", c.Behavior)
 	section("Limits", c.Limits)
@@ -377,6 +401,9 @@ func RenderFeature(o FeatureOutput) string {
 			line := fmt.Sprintf("- version %d, %s, %s", v.Revision, v.CreatedAt, oneLine(v.Person))
 			if v.Message != "" {
 				line += ": " + oneLine(v.Message)
+			}
+			if v.Withheld {
+				line += " (text not shown)"
 			}
 			var cause []string
 			if v.Idea > 0 {

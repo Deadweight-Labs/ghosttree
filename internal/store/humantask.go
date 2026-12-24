@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/humantask"
+	"github.com/Deadweight-Labs/ghosttree/internal/query"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
 )
 
@@ -473,6 +474,8 @@ type TaskFilter struct {
 	// Since keeps, with State closed, only tasks finished at or after this time
 	// (RFC3339). Empty keeps all.
 	Since string
+	// Dates keeps what the created: and updated: of a search line ask for.
+	Dates query.Dates
 }
 
 func (s *Store) ListHumanTasks(pa *ProjectAccess, f TaskFilter) ([]humantask.Task, error) {
@@ -532,6 +535,10 @@ func (s *Store) taskRows(f TaskFilter, account int64) ([]humantask.Task, error) 
 	} else if f.Mine {
 		where = append(where, `(t.assignee_account=? OR (t.assignee_account=0 AND t.state='open'))`)
 		args = append(args, account)
+	}
+	if d, dArgs := f.Dates.Where("t.created_at", "t.updated_at"); d != "" {
+		where = append(where, d)
+		args = append(args, dArgs...)
 	}
 	order := `CASE t.state WHEN 'open' THEN 0 WHEN 'done' THEN 1 WHEN 'confirmed' THEN 2 ELSE 3 END, t.id`
 	if f.State == "closed" {

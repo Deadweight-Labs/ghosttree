@@ -64,8 +64,11 @@ const (
 	areaRoot   = "(Wurzel)"
 	areaNoRef  = "(ohne Dateibezug)"
 	minSharedW = 4
-	maxBodyLen = 5000
 	maxFails   = 2
+
+	// MaxBodyLen is how much of an entry a session sees; the text it proposes for
+	// a longer one cannot be the whole text.
+	MaxBodyLen = 5000
 )
 
 func dirKey(f string) string {
@@ -234,7 +237,7 @@ Arbeitsweise: Prüfe die Einträge im Zusammenhang. Wer denselben Code-Bereich b
 
 Gründlichkeit: Ein Urteil ohne eigenes Nachschlagen ist wertlos. Schlage für jeden Eintrag mindestens eine Aussage im Code nach (Grep, Read oder git log) und urteile nach dem, was du dort gesehen hast, nicht nach dem Eintragstext oder deiner Erinnerung. Die Turns sind eine Grenze, kein Ziel, aber sie sind für gründliche Arbeit da: Nutze sie. Was du nicht nachgesehen hast, ist "unclear"; schreibe nie "habe ich nicht geprüft" in ein holds, stale oder correction.
 
-Urteile: holds (gilt nach Code und Commits weiter), stale (Gegenstand existiert nicht mehr oder ist überholt), correction (im Kern gültig, ein Detail stimmt nicht mehr; "correction" enthält dann den korrigierten Text), unclear (kein Urteil möglich). Ein Eintrag der Form "wir haben X an Datum bewusst nicht getan" bleibt gültig, solange die Begründung zutrifft.
+Urteile: holds (gilt nach Code und Commits weiter), stale (Gegenstand existiert nicht mehr oder ist überholt), correction (im Kern gültig, ein Detail stimmt nicht mehr; "correction" enthält dann den vollständigen korrigierten Text des Eintrags, denn er ersetzt den bisherigen ganz), unclear (kein Urteil möglich). Ein Eintrag der Form "wir haben X an Datum bewusst nicht getan" bleibt gültig, solange die Begründung zutrifft.
 
 Belege: Bei stale und correction ist mindestens ein Beleg Pflicht, sonst wird das Urteil verworfen. Ein Beleg ist entweder "pfad/zur/datei.go:123" (genau eine Zeile, die Datei existiert im Checkout) oder ein Commit-Hash mit mindestens 8 Zeichen (git_log gibt ihn mit 12 Zeichen aus). Erfinde nichts; ein Beleg gilt nur, wenn du die Datei gelesen oder durchsucht hast bzw. ein Werkzeug den Hash ausgab.
 
@@ -259,8 +262,8 @@ func PackagePrompt(p Package, project string, maxTurns int) string {
 	}
 	for _, e := range p.Entries {
 		body := strings.TrimSpace(e.Body)
-		if len(body) > maxBodyLen {
-			cut := body[:maxBodyLen]
+		if len(body) > MaxBodyLen {
+			cut := body[:MaxBodyLen]
 			if i := strings.LastIndex(cut, "\n"); i > 0 {
 				cut = cut[:i]
 			}

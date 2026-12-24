@@ -34,8 +34,13 @@ func (a *ProjectAccess) projectPrefilter(alias string, withoutProject bool) Pref
 	if a.IsAdmin() || !a.st.AccessEnforced() {
 		unclaimed += `)`
 	} else {
-		unclaimed += ` AND ` + alias + `.person != '' AND ` + alias + `.person = ?)`
-		args = append(args, a.principal.Label)
+		// Every name the account ever bore; the row rule sorts out a name another
+		// account bore too.
+		names := a.bearers().namesOf(a.account)
+		unclaimed += ` AND ` + alias + `.person != '' AND ` + alias + `.person IN (` + placeholders(len(names)) + `))`
+		for _, n := range names {
+			args = append(args, n)
+		}
 	}
 	clauses = append(clauses, unclaimed)
 	return Prefilter{SQL: strings.Join(clauses, " OR "), Args: args}

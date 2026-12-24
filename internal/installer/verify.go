@@ -306,8 +306,12 @@ func channelChecks(h Harness, home string) []Check {
 		if !ok {
 			continue
 		}
-		check := hookCheck(h.Name+" "+string(channel)+" hook", path, event, command, matcher,
-			"run '"+ctxRun()+" install "+h.Name+"' — this harness can fire the event and nothing is answering it")
+		fix := "run '" + ctxRun() + " install " + h.Name + "' — this harness can fire the event and nothing is answering it"
+		if channel == ChannelPauseGate {
+			// ctx mcp learns only from this hook where a call was made (REQ-928).
+			fix += "; until then nothing written through the MCP tools records its commit and branch"
+		}
+		check := hookCheck(h.Name+" "+string(channel)+" hook", path, event, command, matcher, fix)
 		check.Component = ComponentHooks
 		checks = append(checks, check)
 	}

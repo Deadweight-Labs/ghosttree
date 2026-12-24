@@ -97,6 +97,9 @@ func (a *app) gardenBlock(r *http.Request, pa *store.ProjectAccess, project stri
 			Token: v.Token, Next: "review", Filter: project,
 		}
 		a.decorateGardenRow(l, pa, k, &row)
+		if key := applyFailureKeys[a.store.ApplyFailure(k.ID)]; key != "" && row.Warn == "" {
+			row.Warn = l.msg("wf.apply.not", l.msg(key))
+		}
 		if row.CanApprove {
 			v.ApproveIDs = append(v.ApproveIDs, row.ID)
 		}

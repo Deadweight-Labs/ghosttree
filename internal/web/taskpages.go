@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/Deadweight-Labs/ghosttree/internal/actor"
 	"html"
 	"html/template"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/actor"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/humantask"
 	requestdomain "github.com/Deadweight-Labs/ghosttree/internal/request"
@@ -92,6 +93,9 @@ type taskPageView struct {
 	OpenSteps int
 	Question  string
 	ReportAsk bool
+	// SignIn leads to the full sign-in and back, in the place of the button, when
+	// the session (ctx web, a token) may not report the task but its person may.
+	SignIn string
 	// Result is the line after a refused report (?fail=).
 	Result *requestResult
 }
@@ -148,7 +152,7 @@ func (a *app) taskNoteAdd(w http.ResponseWriter, r *http.Request) {
 
 // canOpenRepo sagt, ob der Betrachter die Repository-Seite des Projekts öffnen darf.
 func (a *app) canOpenRepo(r *http.Request, pa *store.ProjectAccess, remote string) bool {
-	if !repoPathOK(remote) {
+	if !repoAddressable(remote) {
 		return false
 	}
 	opts, _ := a.projectOptions(r, pa)
@@ -332,7 +336,11 @@ func (a *app) taskDetail(w http.ResponseWriter, r *http.Request, remote, id stri
 	v.Note = a.taskNoteFor(l, t.ID, nil)
 	a.taskSteps(r2, l, pa, t, v)
 	v.First = firstOf(l, a.actorViewOf(l, pa, actor.Task, t.ID, t.CreatedBy, true), t.CreatedBy, l.msg("tasks.asked_ch"), v.Age, "", "")
-	if browserPrincipal(r).May(store.RightDecideHuman) && t.State == humantask.Open && pa.CheckTask(t, store.ActWork) == nil {
+	mayWork := t.State == humantask.Open && pa.CheckTask(t, store.ActWork) == nil
+	if mayWork && !fromSignIn(r) {
+		v.SignIn = reloginTo(taskHrefOf(t))
+	}
+	if browserPrincipal(r).May(store.RightDecideHuman) && mayWork {
 		v.CanDone, v.DoneAction, v.Report = true, "/ui/tasks/done", true
 		v.Composer = &composerView{Action: "/ui/tasks/" + strconv.FormatInt(t.ID, 10) + "/note", Token: v.Token, Name: "note", Avatar: browserPrincipal(r).Label,
 			Placeholder: l.msg("tasks.note_placeholder"), Submit: l.msg("tasks.note_send"), Required: true, MaxLen: taskNoteChars, Hidden: []hiddenField{{"back", "task"}}}

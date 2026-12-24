@@ -192,6 +192,46 @@ func (s *Store) resolveTextMentions(project string, authorAccount int64, author,
 	return reached, unreached, nil
 }
 
+// AgentTextMentions are the typed @names of a text that mean an agent. A text
+// outside the rooms wakes no agent (the person behind it is told instead), so
+// the page says that no running agent was reached. Which names are agents is what
+// the member list of the room says, so only who may read that list (member and
+// up, as in UnreachedMentions) gets an answer.
+func (a *ProjectAccess) AgentTextMentions(project, body string) []string {
+	tokens := textMentionTokens(body)
+	if len(tokens) == 0 {
+		return nil
+	}
+	reader := a.st
+	if reader.reader != nil {
+		reader = reader.reader
+	}
+	tx, err := reader.db.Begin()
+	if err != nil {
+		return nil
+	}
+	defer tx.Rollback()
+	actor := principalOfID(a.account)
+	access := reader.CoordinationFor(Principal{ID: actor, Label: a.principal.Label}, "")
+	if access.projectRoomGate(RoomProject, RoomKeyForProject(project), ResAgents, tx) != nil {
+		return nil
+	}
+	candidates, err := access.mentionCandidatesTx(tx, actor, RoomKeyForProject(project))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, token := range tokens {
+		if IsBroadcastToken(token) {
+			continue
+		}
+		if hit, _ := resolveMentionToken(candidates, token); hit != nil && !strings.HasPrefix(hit.id, "person:") {
+			out = append(out, token)
+		}
+	}
+	return out
+}
+
 func agentOwnerTx(tx *sql.Tx, external string) string {
 	var owner string
 	if err := tx.QueryRow(`SELECT COALESCE(principal_id,'') FROM coord_agents WHERE external_id=?`, external).Scan(&owner); err != nil {
