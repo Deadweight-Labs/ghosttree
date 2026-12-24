@@ -265,6 +265,7 @@ func (a *api) createKnowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	k := req.Knowledge
+	k.Carried = nil
 	k.Scope = scope.CanonicalAxes(k.Scope)
 	if req.AutoScope != nil {
 		req.AutoScope.Context = scope.CanonicalAxes(req.AutoScope.Context)
@@ -323,8 +324,11 @@ func (a *api) createKnowledge(w http.ResponseWriter, r *http.Request) {
 	k.Explanation = ""
 	var id int64
 	var err error
+	var marks store.CarriedMarks
 	if len(req.Supersedes) > 0 {
-		id, err = a.st.InsertKnowledgeSuperseding(k, req.Supersedes, req.SupersedeReason, supersedeActor(r, k.Harness))
+		actor := supersedeActor(r, k.Harness)
+		actor.MayJudge = a.access(r).MayJudgeKnowledge(k)
+		id, marks, err = a.st.InsertKnowledgeSuperseding(k, req.Supersedes, req.SupersedeReason, actor)
 		if writeSupersedeError(w, err) {
 			return
 		}
@@ -346,6 +350,7 @@ func (a *api) createKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
+	saved.Carried = carriedAnswer(marks)
 	writeJSON(w, 200, a.access(r).KnowledgeView(saved))
 }
 

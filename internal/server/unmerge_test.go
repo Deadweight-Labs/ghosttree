@@ -35,7 +35,7 @@ func TestUnmergeRestoresTheEntryAndLeavesTheSuccessorAlone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.st.SupersedeKnowledge(newer, []int64{older}, "automatisch", store.RelationActor{Name: "robin", AccountID: 1, Via: "web"}); err != nil {
+		if _, err := f.st.SupersedeKnowledge(newer, []int64{older}, "automatisch", store.RelationActor{Name: "robin", AccountID: 1, Via: "web"}); err != nil {
 			t.Fatal(err)
 		}
 		undo, _ := json.Marshal(map[string]any{"links": links})
@@ -84,10 +84,26 @@ func TestUnmergeRestoresTheEntryAndLeavesTheSuccessorAlone(t *testing.T) {
 
 	// An entry a person superseded is not this command's.
 	byHand, by := write("by hand", "trusted"), write("by", "trusted")
-	if err := f.st.SupersedeKnowledge(by, []int64{byHand}, "neu", store.RelationActor{Name: "robin", AccountID: 1, Via: "cli"}); err != nil {
+	if _, err := f.st.SupersedeKnowledge(by, []int64{byHand}, "neu", store.RelationActor{Name: "robin", AccountID: 1, Via: "cli"}); err != nil {
 		t.Fatal(err)
 	}
 	f.expect(t, "robin", 404, "POST", idPath("/api/knowledge/%d/unmerge", byHand), nil)
+
+	// The entry that stayed was retired since (REQ-935): the replaced one comes back,
+	// the retired one does not.
+	under, head := write("under", "trusted"), write("head", "trusted")
+	merge(under, head)
+	f.expect(t, "robin", 200, "POST", idPath("/api/knowledge/%d/retire", head), map[string]string{"reason": "gone"})
+	if k := entry(under); k.Status != "superseded" {
+		t.Errorf("retiring the head changed what it replaced: %+v", k)
+	}
+	f.expect(t, "robin", 200, "POST", idPath("/api/knowledge/%d/unmerge", under), nil)
+	if k := entry(under); k.Status != "active" || k.SupersededBy != 0 {
+		t.Errorf("restored under a retired head: %+v", k)
+	}
+	if k := entry(head); k.Status != "deprecated" {
+		t.Errorf("the undo revived the retired entry: %+v", k)
+	}
 
 	// Changed since: refused, and the merge stays logged.
 	moved := write("moved", "trusted")

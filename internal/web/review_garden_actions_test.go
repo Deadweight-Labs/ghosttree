@@ -207,6 +207,35 @@ func TestMergeSupersedesTheOlderEntryByTheNewerAndClosesTheNote(t *testing.T) {
 	}
 }
 
+// REQ-935: a merge a person confirms carries the regression state, and the result
+// line says when one stayed behind.
+func TestMergeCarriesTheRegressionState(t *testing.T) {
+	for _, c := range []struct{ own, want, done string }{{"", "covered", "merged"}, {"uncovered", "uncovered", "merged_left"}} {
+		e, _ := gardenActEnv(t)
+		older := gardenEntry(t, e.St, shellProject, "pitfall", "Dienst alt", "trusted")
+		newer := gardenEntry(t, e.St, shellProject, "pitfall", "Dienst neu", "trusted")
+		if err := e.St.SetRegressionCover(older, "covered", "TestDienst"); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.St.SetRegressionCover(newer, c.own, ""); err != nil {
+			t.Fatal(err)
+		}
+		note := gardenDuplicateNote(t, e.St, shellProject, older, newer)
+		resp := sameOriginPostForm(t, e.Lead, e.Base+"/ui/review/"+idStr(note)+"/merge", url.Values{"csrf_token": {renderedCSRFToken(t, e.Lead, e.Base+"/ui/review")}})
+		resp.Body.Close()
+		if to := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || !strings.Contains(to, "done="+c.done+"&") {
+			t.Fatalf("own %q: merge = %d to %s", c.own, resp.StatusCode, to)
+		}
+		if k, _ := e.St.KnowledgeByID(newer); k.RegressionState != c.want {
+			t.Errorf("own %q: state %q (%q)", c.own, k.RegressionState, k.RegressionTest)
+		}
+		_, page := fetchPage(t, e.Lead, e.Base+"/ui/review?done="+c.done+"&k="+idStr(newer)+"&source=gardener")
+		if !strings.Contains(page, "now replaces the older entry") || strings.Contains(page, "Not every regression state was kept") != (c.done == "merged_left") {
+			t.Errorf("result line of %s missing", c.done)
+		}
+	}
+}
+
 func TestMergeKeepsTheNewestOfSeveralDuplicates(t *testing.T) {
 	e, _ := gardenActEnv(t)
 	a := gardenEntry(t, e.St, shellProject, "pitfall", "Eins", "trusted")

@@ -21,6 +21,15 @@ func supersedeActor(r *http.Request, via string) store.RelationActor {
 	return store.RelationActor{Name: personOf(r), AccountID: authorIDOf(r), Via: via}
 }
 
+// carriedAnswer ist, was mit den Merkmalen der abgelösten Einträge geschah, für
+// die Antwort; nil, wenn sie keine trugen.
+func carriedAnswer(m store.CarriedMarks) *store.CarriedMarks {
+	if m.Empty() {
+		return nil
+	}
+	return &m
+}
+
 // checkSupersedable prüft vor dem Schreiben, dass der neue Eintrag die alten
 // ablösen darf. Verlangt wird dasselbe Recht wie für Ändern und Zurückziehen im
 // Web (ActEdit am alten Eintrag). Ein Eintrag, den der Aufrufer nicht sehen
@@ -127,10 +136,6 @@ func (a *api) retireKnowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.st.RetireKnowledge(id, in.Reason, personOf(r)); err != nil {
-		if errors.Is(err, store.ErrHasPredecessors) {
-			writeCoded(w, http.StatusConflict, "has_predecessors", err.Error())
-			return
-		}
 		if writeSupersedeError(w, err) {
 			return
 		}
@@ -174,7 +179,10 @@ func (a *api) supersedeKnowledge(w http.ResponseWriter, r *http.Request) {
 	if !a.checkSupersedable(w, r, newer, in.Supersedes, in.Reason) {
 		return
 	}
-	if err := a.st.SupersedeKnowledge(id, in.Supersedes, in.Reason, supersedeActor(r, in.Via)); err != nil {
+	actor := supersedeActor(r, in.Via)
+	actor.MayJudge = a.access(r).MayJudgeKnowledge(newer)
+	marks, err := a.st.SupersedeKnowledge(id, in.Supersedes, in.Reason, actor)
+	if err != nil {
 		if writeSupersedeError(w, err) {
 			return
 		}
@@ -186,6 +194,7 @@ func (a *api) supersedeKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
+	saved.Carried = carriedAnswer(marks)
 	writeJSON(w, http.StatusOK, a.changedKnowledge(r, saved))
 }
 

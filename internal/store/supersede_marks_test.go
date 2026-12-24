@@ -1,0 +1,129 @@
+package store
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Deadweight-Labs/ghosttree/internal/scope"
+)
+
+// AC-935.1: which regression state a replacement has afterwards. It never claims
+// more than the entries it replaces said together.
+func TestWhichRegressionStateGoesOver(t *testing.T) {
+	pit := func(id int64, state, test string) markedEntry {
+		return markedEntry{id: id, typ: "pitfall", project: "p", state: state, test: test}
+	}
+	next := pit(9, "", "")
+	for _, c := range []struct {
+		name        string
+		next        markedEntry
+		olds        []markedEntry
+		mayNot      bool
+		state, test string
+		left        []string // why, in order
+	}{
+		{name: "covered", next: next, olds: []markedEntry{pit(1, "covered", "TestA")}, state: "covered", test: "TestA"},
+		{name: "uncovered", next: next, olds: []markedEntry{pit(1, "uncovered", "")}, state: "uncovered"},
+		{name: "not applicable", next: next, olds: []markedEntry{pit(1, "not_applicable", "")}, state: "not_applicable"},
+		{name: "never judged", next: next, olds: []markedEntry{pit(1, "", "")}},
+		{name: "no right", next: next, olds: []markedEntry{pit(1, "covered", "TestA")}, mayNot: true, left: []string{whyRight}},
+		{name: "same test twice", next: next, olds: []markedEntry{pit(1, "covered", "TestA"), pit(2, "covered", "TestA")}, state: "covered", test: "TestA"},
+		{name: "two tests", next: next, olds: []markedEntry{pit(1, "covered", "TestA"), pit(2, "covered", "TestB")}, state: "covered", test: "TestA; TestB"},
+		{name: "a gap stays a gap", next: next, olds: []markedEntry{pit(1, "covered", "TestA"), pit(2, "uncovered", "")}, state: "uncovered", left: []string{whyUncovered}},
+		{name: "a gap next to one never judged", next: next, olds: []markedEntry{pit(1, "", ""), pit(2, "uncovered", "")}, state: "uncovered"},
+		{name: "covered next to one never judged", next: next, olds: []markedEntry{pit(1, "covered", "TestA"), pit(2, "", "")}, left: []string{whyUnjudged}},
+		{name: "a note has no regression question", next: next, olds: []markedEntry{pit(1, "covered", "TestA"), {id: 2, typ: "note", project: "p"}}, state: "covered", test: "TestA"},
+		{name: "covered next to not applicable", next: next, olds: []markedEntry{pit(1, "not_applicable", ""), pit(2, "covered", "TestA")}, state: "covered", test: "TestA", left: []string{whyOtherCover}},
+		{name: "covered without a test", next: next, olds: []markedEntry{pit(1, "covered", " ")}, left: []string{whyNoTest}},
+		{name: "one of two names no test", next: next, olds: []markedEntry{pit(1, "covered", ""), pit(2, "covered", "TestB")}, left: []string{whyNoTest, whyUnjudged}},
+		{name: "other type", next: markedEntry{id: 9, typ: "decision", project: "p"}, olds: []markedEntry{pit(1, "covered", "TestA")}, left: []string{whyType}},
+		{name: "own judgement", next: pit(9, "covered", "TestOwn"), olds: []markedEntry{pit(1, "uncovered", "")}, left: []string{whyOwn}},
+		{name: "own judgement, the same", next: pit(9, "covered", "TestA"), olds: []markedEntry{pit(1, "covered", "TestA")}},
+	} {
+		m := planMarks(c.next, c.olds, !c.mayNot)
+		var left []string
+		for _, l := range m.Left {
+			left = append(left, l.Why)
+		}
+		if m.Regression != c.state || m.Test != c.test || strings.Join(left, "|") != strings.Join(c.left, "|") {
+			t.Errorf("%s: %q (%q), left %q", c.name, m.Regression, m.Test, left)
+		}
+		if m.Regression == "covered" && strings.TrimSpace(m.Test) == "" {
+			t.Errorf("%s: covered without a test", c.name)
+		}
+	}
+}
+
+// Both ways of superseding write the marks, through the writer queue too, and make
+// no new version of the entry for them.
+func TestSupersedingCarriesTheMarks(t *testing.T) {
+	s := openTest(t)
+	judge := relActor
+	judge.MayJudge = true
+	entry := func(ax scope.Axes) int64 {
+		t.Helper()
+		id, err := s.InsertKnowledge(Knowledge{Type: "pitfall", Title: "t", Body: "b", Scope: ax})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	box := scope.Axes{Machine: "box"}
+	marked := func() int64 {
+		t.Helper()
+		id := entry(box)
+		if err := s.SetKnowledgeEverywhere(id, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetRegressionCover(id, "covered", "TestBox"); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	check := func(name string, id int64, m CarriedMarks, want bool) {
+		t.Helper()
+		k, err := s.KnowledgeByID(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tied, err := s.TiedBroadKnowledge("any/project")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tied[id] != want || m.Everywhere != want || (k.RegressionState == "covered" && k.RegressionTest == "TestBox") != want || (m.Regression == "covered") != want {
+			t.Errorf("%s: everywhere %v, %q %q, answer %+v", name, tied[id], k.RegressionState, k.RegressionTest, m)
+		}
+		if !want && len(m.Left) != 2 {
+			t.Errorf("%s: left %+v", name, m.Left)
+		}
+		if h, _ := s.KnowledgeHistory(id); len(h) != 0 {
+			t.Errorf("%s: the marks made a version", name)
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		actor RelationActor
+		want  bool
+	}{{"may judge", judge, true}, {"may not", relActor, false}} {
+		id := entry(box)
+		m, err := s.SupersedeKnowledge(id, []int64{marked()}, "r", c.actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check("existing, "+c.name, id, m, c.want)
+		id, m, err = s.InsertKnowledgeSuperseding(Knowledge{Type: "pitfall", Title: "n", Body: "b", Scope: box}, []int64{marked()}, "r", c.actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check("new, "+c.name, id, m, c.want)
+	}
+
+	// The flag of an entry that has moved into a project means nothing there.
+	old, next := entry(scope.Axes{Project: "p"}), entry(scope.Axes{Project: "p"})
+	if _, err := s.DB().Exec(`UPDATE knowledge SET everywhere=1 WHERE id=?`, old); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := s.SupersedeKnowledge(next, []int64{old}, "r", judge); err != nil || !m.Empty() {
+		t.Errorf("project entry: %+v, %v", m, err)
+	}
+}

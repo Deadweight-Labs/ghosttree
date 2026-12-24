@@ -669,7 +669,9 @@ func (a *app) approveMerge(pa *store.ProjectAccess, plan mergePlan, by string) (
 	if err != nil {
 		return store.GardenAuto{}, err
 	}
-	if err := a.applyMerge(plan, "automatisch freigegeben, Regel von "+by, store.RelationActor{Name: by, AccountID: pa.ViewerAccount(), Via: "web"}); err != nil {
+	// Without MayJudge: carries has seen that the one that stays has the marks
+	// already, and the undo does not touch it.
+	if _, err := a.applyMerge(plan, "automatisch freigegeben, Regel von "+by, store.RelationActor{Name: by, AccountID: pa.ViewerAccount(), Via: "web"}); err != nil {
 		return store.GardenAuto{}, err
 	}
 	return store.GardenAuto{TargetKind: autoMerge, TargetID: knref.Format(plan.keep.ID), Before: strings.Join(old, ", "), After: knref.Format(plan.keep.ID),

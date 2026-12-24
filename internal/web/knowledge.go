@@ -273,7 +273,7 @@ var levelKeys = map[string]string{
 var doneKeys = map[string]string{
 	"approved": "knowledge.done.approved", "rejected": "knowledge.done.rejected",
 	"released": "knowledge.done.released", "retired": "knowledge.done.retired", "restored": "knowledge.done.restored", "saved": "knowledge.done.saved",
-	"merged": "knowledge.done.merged", "covered": "knowledge.done.covered", "untestable": "knowledge.done.untestable",
+	"merged": "knowledge.done.merged", "merged_left": "knowledge.done.merged_left", "covered": "knowledge.done.covered", "untestable": "knowledge.done.untestable",
 	"criterion": "knowledge.done.criterion", "described": "knowledge.done.described",
 }
 

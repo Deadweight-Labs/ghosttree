@@ -84,14 +84,14 @@ func TestUndoSupersedeRestoresTheChain(t *testing.T) {
 		ids = append(ids, id)
 	}
 	who := RelationActor{Name: "alice", Via: "web"}
-	if err := st.SupersedeKnowledge(ids[1], ids[:1], "alt", who); err != nil {
+	if _, err := st.SupersedeKnowledge(ids[1], ids[:1], "alt", who); err != nil {
 		t.Fatal(err)
 	}
 	links, err := st.SupersededLinks([]int64{ids[1]})
 	if err != nil || len(links) != 2 {
 		t.Fatalf("links = %+v %v", links, err)
 	}
-	if err := st.SupersedeKnowledge(ids[2], []int64{ids[1]}, "doppelt", who); err != nil {
+	if _, err := st.SupersedeKnowledge(ids[2], []int64{ids[1]}, "doppelt", who); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.UndoSupersede(ids[2], links, "zurück", who); err != nil {
