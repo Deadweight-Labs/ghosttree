@@ -91,11 +91,32 @@ func TestAdoptingAFeature(t *testing.T) {
 			t.Errorf("%s took the feature over (%v)", who, err)
 		}
 	}
+	// Without enforcement somebody of the organization may act without a role in the
+	// project, but only a writer answers for a text: the record would count once
+	// enforcement is on.
+	code, _, _ := st.CreateInvitation("person:1", org.ID, "", OrgMember, 0)
+	if _, err := st.AcceptInvitation("person:5", code); err != nil {
+		t.Fatal(err)
+	}
+	st.SetAccessMode(AccessMode{})
+	err = as("person:5", "root", WebSessionKind).AdoptFeature(f.ID, 2)
+	st.SetAccessMode(AccessMode{Enforce: true})
+	if list, _ := ben().FeatureAdoptions(f.ID); err == nil || len(list) != 0 {
+		t.Errorf("taken over without a role: %+v, %v", list, err)
+	}
 	if x, _ := ben().FeatureView(f.ID); !ben().MayAdoptFeature(x) || as("person:2", "ben", "").MayAdoptFeature(x) {
 		t.Error("the page offers it to the wrong one")
 	}
 	if err := ben().AdoptFeature(f.ID, 2); err != nil || !delivered() {
 		t.Fatalf("taken over, delivered = %v, %v", delivered(), err)
+	}
+	// The second of two clicks at the same moment finds the first one's record: both
+	// passed the check above before either wrote.
+	if err := st.commitFeatureAdoption(f.ID, 2, 2, "ben"); err != nil {
+		t.Errorf("the same take-over twice: %v", err)
+	}
+	if err := st.commitFeatureAdoption(f.ID, 1, 2, "ben"); err == nil {
+		t.Error("an older version was taken over")
 	}
 	// Where it came from stays readable.
 	vs, _ := ben().FeatureVersions(f.ID, true)
@@ -114,6 +135,10 @@ func TestAdoptingAFeature(t *testing.T) {
 	write(3, "gone", "fourth")
 	if delivered() {
 		t.Error("a later version of a non-writer is delivered")
+	}
+	// The form of a version that is not the current one any more, sent again.
+	if err := st.commitFeatureAdoption(f.ID, 2, 2, "ben"); err == nil || delivered() {
+		t.Errorf("an outdated take-over reports success (%v)", err)
 	}
 	if err := ben().AdoptFeature(f.ID, 4); err != nil || !delivered() {
 		t.Errorf("taken over again: %v", err)

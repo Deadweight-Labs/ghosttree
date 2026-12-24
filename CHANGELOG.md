@@ -173,6 +173,10 @@ Versioning, with pre-1.0 compatibility rules described in
   knowledge that agents get.
 - Changing the state or the links of a feature says when its text is withheld, and
   `ctx feature import` names such features and goes on instead of failing.
+- Taking a feature text over twice at the same moment reports success both times,
+  and earlier versions without their text say so (`withheld`).
+- `ctx snapshot export` and `ctx snapshot verify` take `--db` and `--project`: the
+  operator reads the whole snapshot from the database on the server host.
 
 ### Security
 
@@ -190,6 +194,19 @@ Versioning, with pre-1.0 compatibility rules described in
   the features an idea changes, references (`/api/refs`), the list of unguarded
   fixes, the triage of broad entries, and the answers to changing a feature or an
   entry. A change that succeeded is reported as one, without the text.
+- Only a person signed in to the web interface reviews and releases a knowledge
+  entry that agents do not get. A token is refused with the address of the page;
+  `ctx review approve --all` leaves such entries out and counts them. Reviewing any
+  other entry with a token, and rejecting, work as before. No token, and no session
+  from a one-time link, moves such an entry or one whose earlier versions agents do
+  not get. An entry moved to another project is `trusted` there, no longer
+  `verified`: a review counts in the project it was given in.
+- The knowledge list of the API, the entries that wait for review and context
+  snapshots give agents no such text either. Lists name the entry (`withheld`), a
+  snapshot keeps it and refuses it when read. With such entries in a snapshot,
+  `ctx snapshot export` with a token fails and `verify` counts what it could not
+  check.
+- The title of such an entry reaches agents as one line of at most 200 characters.
 
 ## 0.1.1 — 2026-12-14
 

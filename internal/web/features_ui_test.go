@@ -286,6 +286,13 @@ func TestFeaturePageLetsAWriterTakeAWithheldTextOver(t *testing.T) {
 		x, err := pa.FeatureView(f.ID)
 		return err == nil && e.St.Access(store.Principal{ID: "person:1", Label: "alice"}).CanDeliverFeature(x)
 	}
+	for name, token := range map[string][]string{"missing": nil, "wrong": {"nope"}} {
+		r := sameOriginPostForm(t, e.Member, e.Base+action, url.Values{"project": {shellProject}, "base": {"3"}, "csrf_token": token})
+		r.Body.Close()
+		if r.StatusCode != http.StatusForbidden || delivered() {
+			t.Errorf("%s csrf token = %d", name, r.StatusCode)
+		}
+	}
 	if r := postForm(t, e, e.Guest, action, url.Values{"project": {shellProject}, "base": {"3"}}); r.StatusCode != http.StatusForbidden || delivered() {
 		t.Errorf("guest = %d", r.StatusCode)
 	}

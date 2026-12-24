@@ -625,7 +625,7 @@ func (a *ProjectAccess) MachineEntries(host string) ([]MachineEntry, error) {
 		if !a.CanSeeKnowledge(k) {
 			continue
 		}
-		out = append(out, MachineEntry{Kind: EntryKnowledge, ID: k.ID, Title: k.Title, Type: k.Type, Project: k.Scope.Project})
+		out = append(out, MachineEntry{Kind: EntryKnowledge, ID: k.ID, Title: oneLine(k.Title, maxLineTitle), Type: k.Type, Project: k.Scope.Project})
 		nk++
 	}
 	nr := 0

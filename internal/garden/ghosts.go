@@ -776,11 +776,12 @@ func ghostStand(body string) string {
 
 // GhostProposed says whether the gardener has a description proposal for this
 // version of the file, in whatever state it is now. A person who said no is not
-// asked again every night; only a change to the file reopens the question.
+// asked again every night; only a change to the file reopens the question. A note
+// that came without its text cannot say which version it was about and counts.
 func GhostProposed(existing []store.Knowledge, p, blob string) bool {
 	ref := GhostRef(p)
 	for _, k := range existing {
-		if k.Harness == Harness && k.SessionRef == ref && ghostStand(k.Body) == blob {
+		if k.Harness == Harness && k.SessionRef == ref && (k.Withheld || ghostStand(k.Body) == blob) {
 			return true
 		}
 	}

@@ -354,6 +354,9 @@ func RenderFeature(o FeatureOutput) string {
 			fmt.Fprintf(&b, "\n## %s\n%s\n", title, strings.TrimSpace(text))
 		}
 	}
+	if o.Version != nil && o.Version.Withheld {
+		b.WriteString("\n" + strings.TrimSpace(featureWithheld) + "\n")
+	}
 	section("What it is", c.Summary)
 	section("How it behaves now", c.Behavior)
 	section("Limits", c.Limits)
@@ -398,6 +401,9 @@ func RenderFeature(o FeatureOutput) string {
 			line := fmt.Sprintf("- version %d, %s, %s", v.Revision, v.CreatedAt, oneLine(v.Person))
 			if v.Message != "" {
 				line += ": " + oneLine(v.Message)
+			}
+			if v.Withheld {
+				line += " (text not shown)"
 			}
 			var cause []string
 			if v.Idea > 0 {

@@ -101,6 +101,13 @@ func (a *api) moveKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
+	// Elsewhere agents may get the entry with all its versions: moving releases it. A
+	// review does not count here, it vouches for the text of today only.
+	unreviewed := k
+	unreviewed.ConfirmedBy = ""
+	if !a.mayJudge(w, r, unreviewed) {
+		return
+	}
 	var to scope.Axes
 	switch {
 	case strings.TrimSpace(in.Project) != "":

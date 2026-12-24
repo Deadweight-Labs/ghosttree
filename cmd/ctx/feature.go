@@ -114,6 +114,9 @@ func renderFeatureText(o featureView) string {
 			fmt.Fprintf(&b, "\n%s\n%s\n", title, strings.TrimSpace(text))
 		}
 	}
+	if o.Version != nil && o.Version.Withheld {
+		fmt.Fprintf(&b, "\n%s\n", featureWithheldNote)
+	}
 	section("What it is", c.Summary)
 	section("How it behaves now", c.Behavior)
 	section("Limits", c.Limits)
@@ -151,6 +154,9 @@ func renderFeatureText(o featureView) string {
 		line := fmt.Sprintf("v%d %s %s", v.Revision, v.CreatedAt, v.Person)
 		if v.Message != "" {
 			line += ": " + v.Message
+		}
+		if v.Withheld {
+			line += " (text not shown)"
 		}
 		if len(cause) > 0 {
 			line += " (" + strings.Join(cause, ", ") + ")"
