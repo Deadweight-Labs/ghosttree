@@ -80,7 +80,7 @@ func renderLeanBootstrap(entries []store.Knowledge, versionNote string, standing
 		if wrote == leanPitfalls {
 			break
 		}
-		line := fmt.Sprintf("- [%s] %s — %s\n", oneLine(scopeLabel(k.Scope)), entryTitle(k.Title), truncate(oneLine(k.Body), leanPitfallChars))
+		line := fmt.Sprintf("- %s[%s] %s — %s\n", entryRef(k), oneLine(scopeLabel(k.Scope)), entryTitle(k.Title), truncate(oneLine(k.Body), leanPitfallChars))
 		if wrote == 0 {
 			line = "\n### pitfall\n" + line
 		}
@@ -100,6 +100,6 @@ func renderLeanBootstrap(entries []store.Knowledge, versionNote string, standing
 // which tools the session does not carry up front. It names them because an
 // agent cannot look for a tool it has no reason to think exists.
 func leanFooter() string {
-	return "\nMore: `context_search`; the mirror starts at `.ghosttree/INDEX.md`. Not loaded up front, find them by tool search: " +
+	return "\nMore: `context_search` (knowledge_id=<n> opens KN-n); the mirror starts at `.ghosttree/INDEX.md`. Not loaded up front, find them by tool search: " +
 		strings.Join(profile.Lean.Deferred(), ", ") + ".\n"
 }

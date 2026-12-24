@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"time"
 
@@ -198,6 +199,13 @@ func writeMirrorDocs(root, repoRoot string, docs []mirror.Doc) error {
 			continue
 		}
 		byDir[dir] = append(byDir[dir], ghost.Doc{Path: rest, Body: d.Body})
+	}
+	// Bleibt vom Wissen nichts übrig, muss auch das alte weg: der Index nennt dann
+	// null Einträge. Nur hier, denn Pains fehlen auch nach einem Abruffehler.
+	if _, ok := byDir["knowledge"]; !ok {
+		if _, err := os.Lstat(filepath.Join(root, "knowledge")); err == nil {
+			byDir["knowledge"] = nil
+		}
 	}
 	for dir, group := range byDir {
 		if dir == "" {

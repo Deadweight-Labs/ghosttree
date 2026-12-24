@@ -78,7 +78,7 @@ type PainView struct {
 // Build erzeugt den ganzen Spiegel. Reine Funktion: sie liest keine Datei und
 // schreibt keine, damit der Inhalt ohne Dateisystem prüfbar bleibt.
 func Build(in Input) []Doc {
-	knowledge := deliverable(in.Knowledge)
+	knowledge, gardenerNotes := deliverable(in.Knowledge)
 	mentions := backlinks(knowledge, in.Requests)
 	motivated := motivators(in.Pains)
 
@@ -97,22 +97,30 @@ func Build(in Input) []Doc {
 		docs = append(docs, Doc{Path: painPath(p.Pain), Body: painBody(p)})
 	}
 	docs = append(docs, threadDocs(in.Threads)...)
-	docs = append(docs, Doc{Path: "INDEX.md", Body: index(in, len(knowledge))})
+	docs = append(docs, Doc{Path: "INDEX.md", Body: index(in, len(knowledge), gardenerNotes)})
 	return docs
 }
 
 // deliverable hält zurück, was eine Sitzung auch nicht bekäme. Ein Dateisystem
 // hat keine Vertrauensstufen: nebeneinander sieht ungeprüft aus wie geprüft,
 // und wer den Unterschied nicht sieht, handelt nach dem Ungeprüften.
-func deliverable(entries []store.Knowledge) []store.Knowledge {
-	out := make([]store.Knowledge, 0, len(entries))
+//
+// Notizen des Gärtners fehlen ebenso: sie sind Vorschläge zu anderen Einträgen,
+// kein Wissen über das Projekt, und keine Zustellung bringt sie (dieselbe Regel
+// wie im Store, notGardener). Ihre Zahl steht im Index.
+func deliverable(entries []store.Knowledge) (out []store.Knowledge, gardenerNotes int) {
+	out = make([]store.Knowledge, 0, len(entries))
 	for _, k := range entries {
 		if k.Confidence == "quarantined" || k.Status == "archived" {
 			continue
 		}
+		if k.Harness == store.GardenerHarness {
+			gardenerNotes++
+			continue
+		}
 		out = append(out, k)
 	}
-	return out
+	return out, gardenerNotes
 }
 
 func knowledgeBody(k store.Knowledge, mentionedBy, motivatedBy []string) string {
@@ -215,7 +223,7 @@ func plural(n int, one, many string) string {
 	return many
 }
 
-func index(in Input, knowledgeCount int) string {
+func index(in Input, knowledgeCount, gardenerNotes int) string {
 	var b strings.Builder
 	b.WriteString("# .ghosttree — what is known here\n\n")
 	fmt.Fprintf(&b, "Project %s, machine %s.\n", in.Project, in.Machine)
@@ -223,7 +231,10 @@ func index(in Input, knowledgeCount int) string {
 		fmt.Fprintf(&b, "Written %s — refresh with `ctx mirror`.\n", in.At)
 	}
 	b.WriteString("\n")
-	fmt.Fprintf(&b, "- `knowledge/` — %d entries: pitfalls, decisions and notes. Exactly what a session in this repository is given.\n", knowledgeCount)
+	fmt.Fprintf(&b, "- `knowledge/` — %d entries: pitfalls, decisions and notes. What a session in this repository can search.\n", knowledgeCount)
+	if gardenerNotes > 0 {
+		fmt.Fprintf(&b, "  Not here: %d %s of the gardener, suggestions about other entries. Find them with `context_search` and `author:gardener`, or on the review page.\n", gardenerNotes, plural(gardenerNotes, "note", "notes"))
+	}
 	fmt.Fprintf(&b, "- `docs/` — %d %s, in full. This is a generated projection; local edits are overwritten.\n", len(in.Documents), plural(len(in.Documents), "document", "documents"))
 	b.WriteString("- `edit/` — local document worktree. Edit these files and publish them with `ctx doc push`; the mirror never writes here.\n")
 	b.WriteString("- `workflows/` — local worktree of the workflows of this repository, one `<name>.md` each (the truth is on the server). Pull them with `ctx workflow pull`, edit, publish with `ctx workflow push <name> -m \"...\"`; the mirror never writes here.\n")

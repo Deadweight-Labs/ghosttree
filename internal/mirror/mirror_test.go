@@ -386,3 +386,28 @@ func TestPathPartsFromTheServerCannotLeaveTheMirror(t *testing.T) {
 		t.Fatalf("an honest type was changed: %v", docs)
 	}
 }
+
+// REQ-929: a note of the gardener is a suggestion about another entry. It is not
+// written among the knowledge, and the index says that it is missing and where
+// it is.
+func TestGardenerNotesStayOutAndTheIndexSaysSo(t *testing.T) {
+	in := sampleInput()
+	in.Knowledge = append(in.Knowledge,
+		store.Knowledge{ID: 50, Type: "note", Title: "Ist KN-42 überholt?", Body: "b", Confidence: "staged", Status: "active", Harness: store.GardenerHarness},
+		store.Knowledge{ID: 51, Type: "note", Title: "Ist KN-43 überholt?", Body: "b", Confidence: "trusted", Status: "active", Harness: store.GardenerHarness})
+	got := docsByPath(Build(in))
+	for p := range got {
+		if strings.HasPrefix(p, "knowledge/") && (strings.Contains(p, "/50-") || strings.Contains(p, "/51-")) {
+			t.Errorf("a gardener note is in the mirror: %s", p)
+		}
+	}
+	index := got["INDEX.md"]
+	for _, want := range []string{"`knowledge/` — 3 entries", "2 notes of the gardener", "author:gardener"} {
+		if !strings.Contains(index, want) {
+			t.Errorf("index lacks %q:\n%s", want, index)
+		}
+	}
+	if plain := docsByPath(Build(sampleInput()))["INDEX.md"]; strings.Contains(plain, "gardener") {
+		t.Errorf("no note is missing, yet the index says so:\n%s", plain)
+	}
+}
