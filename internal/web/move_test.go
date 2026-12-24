@@ -161,6 +161,20 @@ func TestALinkSessionDoesNotMoveAWithheldEntry(t *testing.T) {
 	}
 	link := browser(t)
 	sameOriginPostForm(t, link, e.Base+"/ui/login/code", url.Values{"code": {code}}).Body.Close()
+	// The link an owner makes for a member signs in as a person, and is a link all the same.
+	if err := e.St.SetProjectRole("person:1", shellHiddenProject, "person:4", store.RoleLead, false, store.RoleViaCLI); err != nil {
+		t.Fatal(err)
+	}
+	orgs, err := e.St.ListOrgs("person:1")
+	if err != nil || len(orgs) == 0 {
+		t.Fatalf("orgs: %v %v", orgs, err)
+	}
+	issued, _, err := e.St.IssueMemberLoginLink("person:1", orgs[0].ID, "person:4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerLink := browser(t)
+	sameOriginPostForm(t, ownerLink, e.Base+"/ui/login/code", url.Values{"code": {issued}}).Body.Close()
 	for _, c := range []struct {
 		name   string
 		client *http.Client
@@ -169,6 +183,8 @@ func TestALinkSessionDoesNotMoveAWithheldEntry(t *testing.T) {
 	}{
 		{"link, held", link, held, http.StatusForbidden},
 		{"link, only reviewed", link, reviewed, http.StatusForbidden},
+		{"owner's link, held", ownerLink, held, http.StatusForbidden},
+		{"owner's link, only reviewed", ownerLink, reviewed, http.StatusForbidden},
 		{"link, open", link, open, http.StatusSeeOther},
 		{"signed in, held", e.Owner, held, http.StatusSeeOther},
 	} {
