@@ -198,7 +198,7 @@ Versioning, with pre-1.0 compatibility rules described in
   entry that agents do not get. A token is refused with the address of the page;
   `ctx review approve --all` leaves such entries out and counts them. Reviewing any
   other entry with a token, and rejecting, work as before. No token moves such an
-  entry either, and an entry moved to another project is `trusted` there, no longer
+  entry, or one whose earlier versions agents do not get, and an entry moved to another project is `trusted` there, no longer
   `verified`: a review counts in the project it was given in.
 - The knowledge list of the API, the entries that wait for review and context
   snapshots give agents no such text either. Lists name the entry (`withheld`), a

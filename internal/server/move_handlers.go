@@ -93,13 +93,19 @@ func (a *api) moveKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeCoded(w, http.StatusBadRequest, "invalid_target", "name exactly one target: project, machine or global")
 		return
 	}
-	// In another project the entry may be one agents get: moving releases it.
-	if !a.checkKnowledgeRef(w, r, id, store.ActEdit) || !a.checkJudgement(w, r, id) {
+	if !a.checkKnowledgeRef(w, r, id, store.ActEdit) {
 		return
 	}
 	k, err := a.st.KnowledgeByID(id)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
+		return
+	}
+	// Elsewhere agents may get the entry with all its versions: moving releases it. A
+	// review does not count here, it vouches for the text of today only.
+	unreviewed := k
+	unreviewed.ConfirmedBy = ""
+	if !a.mayJudge(w, r, unreviewed) {
 		return
 	}
 	var to scope.Axes

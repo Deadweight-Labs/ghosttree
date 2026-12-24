@@ -1119,7 +1119,7 @@ func (a *ProjectAccess) CheckKnowledgeJudgement(k Knowledge) error {
 }
 
 // ErrJudgeInWeb: der Eintrag wird Agenten vorenthalten, ein Token prüft ihn nicht.
-var ErrJudgeInWeb = errors.New("agents do not get the text of this entry, so no token reviews, moves or releases it")
+var ErrJudgeInWeb = errors.New("agents do not get the text of this entry or of earlier versions, so no token reviews, moves or releases it")
 
 // WithholdKnowledgeHistory leert Titel und Text der früheren Fassungen, wenn der
 // Eintrag nur wegen seiner Prüfung ausgeliefert wird: sie gilt dem heutigen Text.

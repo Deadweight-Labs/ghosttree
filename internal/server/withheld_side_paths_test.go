@@ -242,3 +242,28 @@ func TestMovingAWithheldEntryDoesNotReleaseIt(t *testing.T) {
 	// What agents get is moved with a token as before.
 	f.expect(t, "lena", 200, "POST", idPath("/api/knowledge/%d/move", f.id["k-mia"]), map[string]string{"project": accOther})
 }
+
+// A review releases the text of today. No token carries the entry to a project where
+// the versions before it are given out too.
+func TestMovingAReviewedEntryDoesNotReleaseItsHistory(t *testing.T) {
+	f, _, _ := strangerTexts(t)
+	for who, role := range map[string]string{"person:2": store.RoleLead, "person:5": store.RoleMember} {
+		if err := f.st.SetProjectRole("person:1", accOther, who, role, false, store.RoleViaAPI); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := heldEntry(t, f, "their pitfall", "trusted")
+	if err := f.st.UpdateKnowledgeFromWeb(id, map[string]string{"body": "checked text", "confidence": "verified", "confirmed_by": "lena"}, "lena"); err != nil {
+		t.Fatal(err)
+	}
+	path := idPath("/api/knowledge/%d", id)
+	if out := f.expect(t, "lena", 200, "GET", path, nil); !strings.Contains(out, "checked text") {
+		t.Fatalf("a reviewed entry = %s", out)
+	}
+	if out := f.expect(t, "lena", 403, "POST", path+"/move", map[string]string{"project": accOther}); !strings.Contains(out, "web_session_required") {
+		t.Errorf("move = %s", out)
+	}
+	if out := f.expect(t, "lena", 200, "GET", path+"/history", nil); strings.Contains(out, "strangertext") || !strings.Contains(out, `"withheld":true`) {
+		t.Errorf("history = %s", out)
+	}
+}

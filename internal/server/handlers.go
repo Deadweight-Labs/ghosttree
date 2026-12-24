@@ -761,17 +761,22 @@ func (a *api) patchKnowledge(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// checkJudgement refuses a judgement or a move with a token on an entry agents do not get and
-// names the page where a person gives it.
+// checkJudgement is mayJudge for the entry with this number.
 func (a *api) checkJudgement(w http.ResponseWriter, r *http.Request, id int64) bool {
 	k, err := a.st.KnowledgeByID(id)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return false
 	}
+	return a.mayJudge(w, r, k)
+}
+
+// mayJudge refuses a token that judges or moves an entry agents do not get, and names
+// the page where a person does it.
+func (a *api) mayJudge(w http.ResponseWriter, r *http.Request, k store.Knowledge) bool {
 	if err := a.access(r).CheckKnowledgeJudgement(k); err != nil {
 		writeCoded(w, http.StatusForbidden, "web_session_required", err.Error()+"; a person signed in to the web interface does: "+
-			links.New(a.requestBaseURL(r), k.Scope.Project).Knowledge(id))
+			links.New(a.requestBaseURL(r), k.Scope.Project).Knowledge(k.ID))
 		return false
 	}
 	return true
