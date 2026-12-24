@@ -270,10 +270,10 @@ def _hook_contexts(events):
 
 
 def _hook_entries(text):
-    """Einträge der Hook-Ausgabe: Listenpunkte „- [typ|…] …“ mit Fortsetzungszeilen."""
+    """Einträge der Hook-Ausgabe: Listenpunkte „- [typ|…] …“ oder „- KN-12 [typ|…] …“ mit Fortsetzungszeilen."""
     items, cur = [], None
     for line in text.splitlines():
-        if line.startswith("- ["):
+        if re.match(r"- (KN-\d+ )?\[", line):
             if cur:
                 items.append("\n".join(cur))
             cur = [line]
@@ -336,7 +336,7 @@ def _ghosttree(events, run_dir, meta, calls, results):
             items = _hook_entries(text)
             n += len(items)
             for it in items:
-                m = re.match(r"- \[[^\]|]*\|[^\]|]*\|[^\]]*\]\s*", it)
+                m = re.match(r"- (?:KN-\d+ )?\[[^\]|]*\|[^\]|]*\|[^\]]*\]\s*", it)
                 entries.append({"quelle": key, "text": it[m.end() if m else 0:][:MAX_STORED_TEXT], "at": i, "id": None,
                                 "kopf": m.group(0).strip() if m else ""})
         per_source[key] = {"zeichen": chars, "eintraege": n}

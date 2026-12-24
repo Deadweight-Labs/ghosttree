@@ -96,3 +96,18 @@ func TestEverydayVerdictDependsOnOwnSessionsAlone(t *testing.T) {
 		}
 	}
 }
+
+// The newest sessions decide, not the oldest: a word that became a subject is one,
+// and a subject that is only mentioned by now is not.
+func TestEverydayVerdictFollowsTheNewestSessions(t *testing.T) {
+	s := openTest(t)
+	spreadWord(t, s, 7, "neu-a", "zorbulax", everydaySessions, 1)
+	spreadWord(t, s, 7, "neu-b", "zorbulax", everydaySessions, 5)
+	spreadWord(t, s, 7, "alt-a", "quibbert", everydaySessions, 5)
+	spreadWord(t, s, 7, "alt-b", "quibbert", everydaySessions, 1)
+	for w, want := range map[string]bool{"zorbulax": false, "quibbert": true} {
+		if v, err := s.newLanguageGate("person:7").everyday(w); err != nil || v != want {
+			t.Errorf("%q: everyday = %v %v, want %v", w, v, err, want)
+		}
+	}
+}

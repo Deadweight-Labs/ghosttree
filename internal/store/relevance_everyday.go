@@ -27,8 +27,9 @@ const (
 	// before its spread says anything.
 	everydaySessions = 30
 	// everydayPerSession is the mean number of chunks per session under which a
-	// word counts as everyday language. Measured on archived prompts: everyday
-	// words lie between 1.0 and 2.3, names mostly above 2.5.
+	// word counts as everyday language. Measured on the words of archived prompts:
+	// most everyday words lie under it, most names above, and between 2 and 3 the
+	// two overlap.
 	everydayPerSession = 2.4
 )
 
@@ -60,7 +61,11 @@ func (g *languageGate) everyday(term string) (bool, error) {
 }
 
 // spread is the verdict itself: newest chunks first, until enough sessions are
-// seen. An account with fewer sessions than that has no answer to look for.
+// seen, or so many chunks that the mean can no longer fall under the limit. An
+// account with fewer sessions than that has no answer to look for.
+//
+// LIMIT -1 is no limit, but it keeps the order: without it SQLite drops the ORDER
+// BY of a subquery that is joined, and the oldest sessions would decide.
 func (g *languageGate) spread(term string) (bool, error) {
 	var own int
 	if err := g.s.queryRow(`SELECT COUNT(*) FROM (SELECT 1 FROM sessions
@@ -68,7 +73,7 @@ func (g *languageGate) spread(term string) (bool, error) {
 		g.account, g.account, g.owner, everydaySessions).Scan(&own); err != nil || own < everydaySessions {
 		return false, err
 	}
-	rows, err := g.s.db.QueryContext(g.s.ctx(), `SELECT ci.session_id FROM (`+wordHits("")+` ORDER BY 1 DESC) h
+	rows, err := g.s.db.QueryContext(g.s.ctx(), `SELECT ci.session_id FROM (`+wordHits("")+` ORDER BY 1 DESC LIMIT -1) h
 		CROSS JOIN chunk_index ci ON ci.chunk_id = h.rid CROSS JOIN sessions se ON se.id = ci.session_id
 		WHERE se.account_id = ? OR (se.account_id = 0 AND ? = ?)`,
 		append(wordArgs(`"`+term+`"`), g.account, g.account, g.owner)...)
@@ -83,8 +88,12 @@ func (g *languageGate) spread(term string) (bool, error) {
 			return false, err
 		}
 		chunks++
-		if sessions[id] = true; len(sessions) >= everydaySessions {
-			return float64(chunks) < everydayPerSession*everydaySessions, nil
+		sessions[id] = true
+		if float64(chunks) >= everydayPerSession*everydaySessions {
+			return false, nil
+		}
+		if len(sessions) >= everydaySessions {
+			return true, nil
 		}
 	}
 	return false, rows.Err()
