@@ -882,6 +882,9 @@ func renderKnowledgeFull(k store.Knowledge) string {
 	if k.Closure != nil {
 		header += "\n" + k.Closure.Summary()
 	}
+	if k.Withheld {
+		return header + "\n\n" + store.KnowledgeWithheldNote + "\n"
+	}
 	return header + "\n\n" + k.Body + "\n"
 }
 

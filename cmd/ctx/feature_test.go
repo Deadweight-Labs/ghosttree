@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/collector"
 	"github.com/Deadweight-Labs/ghosttree/internal/config"
 	"github.com/Deadweight-Labs/ghosttree/internal/feature"
+	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
@@ -293,5 +295,47 @@ func TestFeatureUpdateOfAWithheldFeatureIsNoError(t *testing.T) {
 	code, out := painTaskRun(t, "feature", "update", "FEAT-1", "--limits", "x", "--project", cliHere)
 	if code != 0 || !strings.Contains(out, "FEAT-1 is at version 3") || !strings.Contains(out, "not shown") || strings.Contains(out, "strangertext") {
 		t.Errorf("update: %d %s", code, out)
+	}
+}
+
+// AC-934.4: state, link and import name a withheld feature; the import goes on.
+func TestFeatureCommandsNameAWithheldFeature(t *testing.T) {
+	st := moveCLIFixture(t)
+	st.SetAccessMode(store.AccessMode{Enforce: true})
+	if code, out := painTaskRun(t, "feature", "add", "Pakete", "--behavior", "strangertext", "--project", cliHere); code != 0 {
+		t.Fatal(out)
+	}
+	theirs := "strangertext"
+	if _, _, err := st.Access(store.Principal{ID: "person:1"}).UpdateFeature(1, store.UpdateFeatureInput{Patch: feature.Patch{Summary: &theirs}, Actor: feature.Actor{Person: "somebody gone"}}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.InsertKnowledge(store.Knowledge{Type: "pitfall", Title: "their pitfall", Body: "strangertext", Scope: scope.Axes{Project: cliHere}, Person: "somebody gone", Confidence: "trusted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kn := fmt.Sprintf("KN-%d", id)
+	for _, args := range [][]string{{"knowledge", "show", fmt.Sprint(id)}, {"feature", "link", "FEAT-1", "knowledge", kn}, {"feature", "unlink", "FEAT-1", "knowledge", kn},
+		{"feature", "retire", "FEAT-1", "--reason", "weg"}, {"feature", "reopen", "FEAT-1"}} {
+		if code, out := painTaskRun(t, args...); code != 0 || !strings.Contains(out, "text is not shown") || strings.Contains(out, "strangertext") {
+			t.Errorf("%v: %d %s", args, code, out)
+		}
+	}
+	dir := t.TempDir()
+	md, mp := filepath.Join(dir, "features.md"), filepath.Join(dir, "features-map.json")
+	if err := os.WriteFile(md, []byte("- Packages of a branch.\n- An inbox for people.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mp, []byte(`[{"match":"Packages","name":"pakete","areas":["a"]},{"match":"An inbox","name":"Inbox","areas":["b"]}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range [][]string{nil, {"--apply"}} {
+		code, out := painTaskRun(t, append([]string{"feature", "import", md, "--project", cliHere}, extra...)...)
+		if code != 0 || !strings.Contains(out, "withheld FEAT-1 pakete") || !strings.Contains(out, "Inbox") {
+			t.Errorf("import %v: %d %s", extra, code, out)
+		}
+	}
+	list, err := st.Access(store.Principal{ID: "person:1"}).SearchFeatures(feature.Filter{Project: cliHere})
+	if err != nil || len(list) != 2 || list[0].Revision != 2 || list[1].Name != "Inbox" {
+		t.Errorf("after the import: %+v, %v", list, err)
 	}
 }

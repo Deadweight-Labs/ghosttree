@@ -150,6 +150,7 @@ and calls nothing).
 // those are what a person does on the review page.
 type gardenStore interface {
 	ProjectKnowledge(project string, includeArchived bool) ([]store.Knowledge, error)
+	DeliverableKnowledge(ax scope.Axes) ([]store.Knowledge, error)
 	Remember(k store.Knowledge, autoCtx scope.Axes) (store.Knowledge, error)
 	garden.ThreadSink
 	garden.GhostWriter
@@ -521,7 +522,12 @@ func verifyCheckout(root, project string) error {
 // run is over already (nothing to check, or the store could not be read) and
 // code is its exit status.
 func gardenDue(st gardenStore, project string, opts gardenOpts, stdout io.Writer) (entries []garden.Entry, known map[int64]garden.Entry, code int, done bool) {
+	// What is due goes to a model, so only what agents get is asked about.
 	all, err := st.ProjectKnowledge(project, false)
+	var delivered []store.Knowledge
+	if err == nil {
+		delivered, err = st.DeliverableKnowledge(scope.Axes{Project: project})
+	}
 	if err != nil {
 		fmt.Fprintf(stdout, "cannot read knowledge: %v\n", err)
 		return nil, nil, 1, true
@@ -534,8 +540,16 @@ func gardenDue(st gardenStore, project string, opts gardenOpts, stdout io.Writer
 		return nil, nil, 1, true
 	}
 	known = map[int64]garden.Entry{}
+	deliver, withheld := map[int64]bool{}, 0
+	for _, k := range delivered {
+		deliver[k.ID] = true
+	}
 	for _, k := range all {
 		if !opts.Types[k.Type] || k.Status != "active" || k.Scope.Project != project || k.Harness == garden.Harness {
+			continue
+		}
+		if !deliver[k.ID] {
+			withheld++
 			continue
 		}
 		e := garden.Entry{ID: k.ID, Type: k.Type, Title: k.Title, Body: k.Body, ObservedAt: k.ObservedAt, CreatedAt: k.CreatedAt, UpdatedAt: k.UpdatedAt,
@@ -546,6 +560,9 @@ func gardenDue(st gardenStore, project string, opts gardenOpts, stdout io.Writer
 		e.AskCover = e.Type == "pitfall" && e.Regression == "" && !garden.CoverProposed(withArchived, e)
 		entries = append(entries, e)
 		known[e.ID] = e
+	}
+	if withheld > 0 {
+		fmt.Fprintf(stdout, "%d entries left out: agents do not get what these accounts wrote\n", withheld)
 	}
 	// Oldest observation first: those are the ones most likely to have been
 	// overtaken, and a limited run should spend itself there. Rotation then

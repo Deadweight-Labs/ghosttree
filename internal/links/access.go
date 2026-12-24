@@ -38,8 +38,8 @@ func (r AccessReader) GetIdea(id int64) (idea.Idea, error) { return r.PA.IdeaVie
 
 func (r AccessReader) GetFeature(id int64) (feature.Feature, error) {
 	f, err := r.PA.FeatureView(id)
-	if err == nil && r.ForAgents && !r.PA.CanDeliverFeature(f) {
-		f.Content = feature.Content{Name: f.Name}
+	if err == nil && r.ForAgents {
+		f = r.PA.WithholdFeature(f)
 	}
 	return f, err
 }

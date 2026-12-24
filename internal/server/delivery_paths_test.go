@@ -236,3 +236,132 @@ func TestTheGardenerNeverReplacesWhatAPersonWroteUnseen(t *testing.T) {
 	}
 	must(write("gardener", "internal/adopted.go", merged, later))
 }
+
+// AC-934.1: a held-back entry read by its number comes without its text and says so.
+func TestAWithheldEntryByNumberCarriesNoText(t *testing.T) {
+	f, _, _ := strangerTexts(t)
+	add := func(who, confidence string) int64 {
+		id, err := f.st.InsertKnowledge(store.Knowledge{Type: "pitfall", Title: "their pitfall", Body: "strangertext body", Scope: scope.Axes{Project: accProject}, Person: who, Confidence: confidence})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	held := add("gus", "trusted")
+	path := idPath("/api/knowledge/%d", held)
+	for _, who := range []string{"lena", "mia"} {
+		out := f.expect(t, who, 200, "GET", path, nil)
+		if strings.Contains(out, "strangertext") || !strings.Contains(out, `"withheld":true`) || !strings.Contains(out, "their pitfall") {
+			t.Errorf("%s: %s", who, out)
+		}
+	}
+	if out := f.expect(t, "lena", 403, "GET", path+"/history", nil); !strings.Contains(out, "not_delivered") || strings.Contains(out, "strangertext") {
+		t.Errorf("history = %s", out)
+	}
+	if out := f.expect(t, "lena", 200, "POST", path+"/retire", map[string]string{"reason": "strangertext reason"}); !strings.Contains(out, `"withheld":true`) {
+		t.Errorf("retire = %s", out)
+	}
+	if out := f.expect(t, "lena", 200, "GET", path, nil); strings.Contains(out, "strangertext") || !strings.Contains(out, `"kind":"retired"`) {
+		t.Errorf("a retired one = %s", out)
+	}
+	// Whoever is signed in to the web interface reads it as before.
+	if k, err := f.st.Access(store.Principal{ID: "person:2", Label: "lena"}).KnowledgeRead(held); err != nil || k.Body == "" {
+		t.Errorf("a person lost the text: %+v, %v", k, err)
+	}
+	// Verifying vouches for the text of today, not for what stood there before.
+	vouched := idPath("/api/knowledge/%d", add("gus", "trusted"))
+	f.expect(t, "lena", 204, "PATCH", vouched, map[string]any{"title": "checked title", "body": "checked text"})
+	f.expect(t, "rex", 204, "PATCH", vouched, map[string]any{"confidence": "verified"})
+	if out := f.expect(t, "lena", 200, "GET", vouched, nil); !strings.Contains(out, "checked text") {
+		t.Errorf("a verified entry = %s", out)
+	}
+	if out := f.expect(t, "lena", 200, "GET", vouched+"/history", nil); strings.Contains(out, "strangertext") || strings.Contains(out, "their pitfall") || !strings.Contains(out, `"person":"gus"`) {
+		t.Errorf("history of a verified entry = %s", out)
+	}
+	ours := add("mia", "trusted")
+	if out := f.expect(t, "lena", 200, "GET", idPath("/api/knowledge/%d", ours), nil); !strings.Contains(out, "strangertext body") || strings.Contains(out, "withheld") {
+		t.Errorf("a member's entry = %s", out)
+	}
+	f.expect(t, "lena", 200, "GET", idPath("/api/knowledge/%d/history", ours), nil)
+}
+
+// AC-934.2: the tree names what the gardener has to leave to a person, by the rule
+// it is refused by.
+func TestTheTreeNamesWhatTheGardenerLeavesToAPerson(t *testing.T) {
+	f := gardenerAPI(t)
+	if err := f.st.SetProjectRole("person:1", accProject, "person:5", store.RoleMember, false, store.RoleViaAPI); err != nil {
+		t.Fatal(err)
+	}
+	put := func(path, person, harness, text string) {
+		if _, err := f.st.PutGhostFile(store.GhostFile{Project: accProject, Path: path, Kind: "file", Description: text, Person: person, Harness: harness}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("person.go", "gus", "mcp", "a person's text")
+	put("own.go", "gus", store.GardenerHarness, "the gardener's text")
+	put("mixed.go", "gus", "mcp", "a person's paragraph")
+	put("mixed.go", "gus", store.GardenerHarness, "the gardener's text\n\na person's paragraph")
+	put("ours.go", "mia", "mcp", "a member's text")
+	if err := f.st.SetProjectRole("person:1", accProject, "person:5", store.RoleGuest, false, store.RoleViaAPI); err != nil {
+		t.Fatal(err)
+	}
+	var tree []store.GhostFile
+	if err := json.Unmarshal([]byte(f.expect(t, "gardener", 200, "GET", "/api/ghosts/tree?withheld=1&project="+url.QueryEscape(accProject), nil)), &tree); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][2]bool{}
+	for _, g := range tree {
+		got[g.Path] = [2]bool{g.Withheld, g.LeftToPerson}
+	}
+	for path, want := range map[string][2]bool{"person.go": {true, true}, "mixed.go": {true, true}, "own.go": {true, false}, "ours.go": {}} {
+		if got[path] != want {
+			t.Errorf("%s: withheld, left to a person = %v, want %v", path, got[path], want)
+		}
+	}
+}
+
+// AC-934.3, AC-934.4: no token takes a feature over; the list names it on request;
+// after a person did, agents get this text but not the versions before it.
+func TestAgentsGetAFeatureAgainOnceAPersonTookItOver(t *testing.T) {
+	f, theirs, _ := strangerTexts(t)
+	path := idPath("/api/features/%d", theirs)
+	project := "project=" + url.QueryEscape(accProject)
+	lena := store.Principal{ID: "person:2", Label: "lena"}
+	behavior := "rewritten by lena"
+	name := "Fresh name"
+	if _, _, err := f.st.Access(lena).UpdateFeature(theirs, store.UpdateFeatureInput{Patch: feature.Patch{Name: &name, Summary: &behavior, Behavior: &behavior}, Actor: feature.Actor{AccountID: 2, Person: "lena"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(t, "lena", 403, "GET", path, nil)
+	for _, sub := range []string{"/adopt", "/adoptions"} {
+		if code, _ := f.call(t, "lena", "POST", path+sub, map[string]int{"base": 2}); code != 404 && code != 405 {
+			t.Errorf("a token reaches %s: %d", sub, code)
+		}
+	}
+	if out := f.expect(t, "lena", 200, "GET", "/api/features?state=all&withheld=1&"+project, nil); strings.Count(out, `"withheld":true`) != 1 || !strings.Contains(out, name) || strings.Contains(out, behavior) {
+		t.Errorf("list with withheld = %s", out)
+	}
+	if out := f.expect(t, "lena", 200, "GET", "/api/features?state=all&withheld=1&q=rewritten&"+project, nil); strings.Contains(out, name) {
+		t.Errorf("a search tells what a withheld text contains: %s", out)
+	}
+	for _, change := range []struct {
+		sub  string
+		body map[string]any
+	}{{"/state", map[string]any{"state": "retired", "reason": "r"}}, {"/state", map[string]any{"state": "active"}}} {
+		if out := f.expect(t, "lena", 200, "POST", path+change.sub, change.body); !strings.Contains(out, `"withheld":true`) {
+			t.Errorf("%s = %s", change.sub, out)
+		}
+	}
+	lena.TokenKind = store.WebSessionKind
+	if err := f.st.Access(lena).AdoptFeature(theirs, 2); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.expect(t, "mia", 200, "GET", path, nil); !strings.Contains(out, behavior) || strings.Contains(out, "withheld") {
+		t.Errorf("after the take-over = %s", out)
+	}
+	for _, sub := range []string{"/versions?full=1", "/version?revision=1"} {
+		if out := f.expect(t, "mia", 200, "GET", path+sub, nil); strings.Contains(out, "strangertext") || !strings.Contains(out, `"person":"gus"`) {
+			t.Errorf("%s = %s", sub, out)
+		}
+	}
+}

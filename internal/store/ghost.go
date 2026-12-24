@@ -39,6 +39,9 @@ type GhostFile struct {
 	// Withheld: the description exists, but agents do not get it; Description is
 	// empty then. Set only by a read that asks for it, never stored.
 	Withheld bool `json:"withheld,omitempty"`
+	// LeftToPerson: withheld, and the gardener may not replace it either, because
+	// a person wrote it or part of it. Set only together with Withheld.
+	LeftToPerson bool `json:"left_to_person,omitempty"`
 	// GitAnchor ist der Git-Stand, an dem diese Beschreibung geschrieben wurde
 	// (REQ-597). Der Server setzt ihn beim Schreiben aus dem Header, nie aus
 	// dem Body.

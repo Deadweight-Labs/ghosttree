@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -86,7 +87,7 @@ func (f *gardenFakeStore) GetRequest(id int64) (requestdomain.Detail, error) {
 	return requestdomain.Detail{}, errors.New("no such request")
 }
 
-func (f *gardenFakeStore) GhostTree(string, string) ([]store.GhostFile, error) { return f.ghosts, nil }
+func (f *gardenFakeStore) GhostTreeWithheld(string) ([]store.GhostFile, error) { return f.ghosts, nil }
 
 func (f *gardenFakeStore) GhostReviews(string, string) ([]store.GhostReview, error) {
 	return f.reviews, nil
@@ -115,6 +116,12 @@ func (f *gardenFakeStore) PutGhostAnchored(g store.GhostFile, a gitanchor.Anchor
 
 func (f *gardenFakeStore) ProjectKnowledge(string, bool) ([]store.Knowledge, error) {
 	return append(append([]store.Knowledge{}, f.entries...), f.written...), nil
+}
+
+// DeliverableKnowledge leaves out what "a stranger" wrote.
+func (f *gardenFakeStore) DeliverableKnowledge(scope.Axes) ([]store.Knowledge, error) {
+	all, err := f.ProjectKnowledge("", false)
+	return slices.DeleteFunc(all, func(k store.Knowledge) bool { return k.Person == "a stranger" }), err
 }
 
 func (f *gardenFakeStore) Remember(k store.Knowledge, _ scope.Axes) (store.Knowledge, error) {

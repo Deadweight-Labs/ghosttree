@@ -152,6 +152,9 @@ type GhostRotation struct {
 	// looked at and deliberately left empty; Looked paths the gardener looked at
 	// already in this state; Proposed paths have a proposal of the gardener standing.
 	Fresh, Skipped, Reviewed, Looked, Proposed int
+	// Withheld paths want a description, but a person whose texts agents do not get
+	// wrote the present one, and only a person replaces it: no session is paid for them.
+	Withheld int
 	// Merged is how many of the chosen files merges brought; MergedLeft how many
 	// more they brought than one run takes (MaxMergedGhosts).
 	Merged, MergedLeft int
@@ -159,15 +162,15 @@ type GhostRotation struct {
 
 // Summary is the sentence for the report.
 func (r GhostRotation) Summary() string {
-	if r.Due == 0 && r.Looked == 0 && r.Proposed == 0 {
+	if r.Due == 0 && r.Looked == 0 && r.Proposed == 0 && r.Withheld == 0 {
 		return ""
 	}
 	merged := ""
 	if r.Merged > 0 {
 		merged = fmt.Sprintf(" (%d davon aus Merges, die zuerst drankommen)", r.Merged)
 	}
-	return fmt.Sprintf("Beschreibungen: %d Pfade wollen eine neue oder erste Beschreibung%s; nicht dran: %d vom Gärtner schon angesehen, %d mit stehendem Vorschlag, %d aktuell, %d ohne Bedarf, %d bewusst leer gelassen.",
-		r.Due, merged, r.Looked, r.Proposed, r.Fresh, r.Skipped, r.Reviewed)
+	return fmt.Sprintf("Beschreibungen: %d Pfade wollen eine neue oder erste Beschreibung%s; nicht dran: %d vom Gärtner schon angesehen, %d mit stehendem Vorschlag, %d aktuell, %d ohne Bedarf, %d bewusst leer gelassen, %d übersprungen (Text eines Kontos ohne Schreibrecht, ein Mensch entscheidet).",
+		r.Due, merged, r.Looked, r.Proposed, r.Fresh, r.Skipped, r.Reviewed, r.Withheld)
 }
 
 // ghostSkipNames are files that need no description: they say what they are, or
@@ -292,7 +295,8 @@ func (r *Repo) fileFreshness(g store.GhostFile) (f ghost.Freshness, sha, blob st
 // that need no description (the skip list, binary and generated files, files too
 // large to read in a session), files somebody looked at and left empty, files the
 // gardener already looked at in their present state, and files with a proposal of
-// the gardener standing (in any state) are left out. Within a state the order is
+// the gardener standing (in any state) are left out, and so, counted, are those a
+// person has to decide (GhostFile.LeftToPerson). Within a state the order is
 // by how much changed, then by path, so a night's files lie together in the tree.
 //
 // described is the stored descriptions by path, reviewedEmpty the paths that
@@ -315,7 +319,7 @@ func SelectGhosts(repo *Repo, described map[string]store.GhostFile, reviewedEmpt
 			continue
 		}
 		g, has := described[p]
-		if !has || g.Kind == "dir" || strings.TrimSpace(g.Description) == "" {
+		if !g.LeftToPerson && (!has || g.Kind == "dir" || strings.TrimSpace(g.Description) == "") {
 			if reviewedEmpty[p] {
 				rot.Reviewed++
 				continue
@@ -337,6 +341,10 @@ func SelectGhosts(repo *Repo, described map[string]store.GhostFile, reviewedEmpt
 		case GhostStale, GhostUnknown, GhostDrifted:
 			if !repo.suitable(p) {
 				rot.Skipped++
+				continue
+			}
+			if g.LeftToPerson {
+				rot.Withheld++
 				continue
 			}
 			c := GhostPath{Path: p, State: f.State, Percent: f.Percent, Old: strings.TrimSpace(g.Description), SHA: sha, Blob: blob, Lines: lines}
@@ -394,15 +402,16 @@ func SelectGhosts(repo *Repo, described map[string]store.GhostFile, reviewedEmpt
 		}
 		out = append(out, c)
 	}
-	out = append(out, newDirs(repo, described, seen, merged)...)
+	dirs, withheld := newDirs(repo, described, seen, merged)
+	out = append(out, dirs...)
+	rot.Withheld += withheld
 	rot.Merged = fromMerges
 	return out, rot
 }
 
 // newDirs are the directories of the files a merge brought new that have no
-// description yet, each once.
-func newDirs(repo *Repo, described map[string]store.GhostFile, seen map[int64]Seen, merged map[string]Merge) []GhostPath {
-	var out []GhostPath
+// description yet, each once, and how many of them are left to a person.
+func newDirs(repo *Repo, described map[string]store.GhostFile, seen map[int64]Seen, merged map[string]Merge) (out []GhostPath, withheld int) {
 	done := map[string]bool{}
 	var paths []string
 	for p := range merged {
@@ -416,6 +425,10 @@ func newDirs(repo *Repo, described map[string]store.GhostFile, seen map[int64]Se
 			continue
 		}
 		done[d] = true
+		if described[d].LeftToPerson {
+			withheld++
+			continue
+		}
 		if g, ok := described[d]; ok && strings.TrimSpace(g.Description) != "" {
 			continue
 		}
@@ -429,7 +442,7 @@ func newDirs(repo *Repo, described map[string]store.GhostFile, seen map[int64]Se
 		}
 		out = append(out, c)
 	}
-	return out
+	return out, withheld
 }
 
 // ChunkGhosts splits the chosen files into sessions of at most perSession files,

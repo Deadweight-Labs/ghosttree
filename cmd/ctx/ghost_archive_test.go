@@ -276,3 +276,42 @@ func TestWithheldDescriptionsAreNamedAndMoveWithTheirFile(t *testing.T) {
 		t.Fatalf("archive: %d %s", code, &out)
 	}
 }
+
+// ctx doctor and the coverage count a withheld description as one that is there.
+func TestDoctorAndCoverageKnowWithheldDescriptions(t *testing.T) {
+	st, repo := archiveCLISetup(t)
+	st.SetAccessMode(store.AccessMode{Enforce: true})
+	const project = "github.com/test/repo"
+	if _, err := st.CreateOrg("person:1", "Acme", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claimInOrg(st, "person:1", project); err != nil {
+		t.Fatal(err)
+	}
+	makeDefaultBranch(t, repo)
+	put := func(path string) {
+		if _, err := st.PutGhostFile(store.GhostFile{Project: project, Path: path, Kind: "file", Description: "strangertext", Person: "somebody gone", GitBlob: blobOf(t, repo, "internal/store/store.go")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doctor := func(want string) {
+		t.Helper()
+		var out bytes.Buffer
+		cmdDoctor([]string{"--only", "tree"}, &out)
+		if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "strangertext") {
+			t.Errorf("want %q:\n%s", want, &out)
+		}
+	}
+	put("internal/store/store.go")
+	doctor("1 of ")
+	var out bytes.Buffer
+	if code := cmdGhost([]string{"status", "--report"}, &out); code != 0 {
+		t.Fatalf("status: %d %s", code, &out)
+	}
+	out.Reset()
+	if code := cmdGhost([]string{"status", "--state", "described"}, &out); code != 0 || !strings.Contains(out.String(), "internal/store/store.go") || strings.Contains(out.String(), "strangertext") {
+		t.Errorf("described: %d %s", code, &out)
+	}
+	put("gone.go")
+	doctor("descriptions without a file: gone.go")
+}

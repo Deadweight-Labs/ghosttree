@@ -102,6 +102,8 @@ type Feature struct {
 	// voller Stand und kann Text einer früheren unverändert übernehmen; vertraut
 	// wird darum nur, wenn jeder von ihnen im Projekt schreiben darf.
 	VersionPersons []string `json:"-"`
+	// Withheld: Agenten bekommen den Text nicht, er fehlt in dieser Antwort.
+	Withheld bool `json:"withheld,omitempty"`
 	// Match ist "semantic", wenn nur die Bedeutung das Feature fand; sonst leer.
 	Match string `json:"match,omitempty"`
 }

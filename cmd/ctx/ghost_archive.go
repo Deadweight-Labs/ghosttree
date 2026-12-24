@@ -163,7 +163,7 @@ func ghostArchive(args []string, stdout io.Writer) int {
 // Wege, die Anker nur der Baum. Jedes Schreiben setzt updated_at neu.
 func sameGhost(a, b store.GhostFile) bool {
 	for _, g := range []*store.GhostFile{&a, &b} {
-		g.GitAnchor, g.OriginContext, g.Withheld = nil, nil, false
+		g.GitAnchor, g.OriginContext, g.Withheld, g.LeftToPerson = nil, nil, false, false
 	}
 	return a == b
 }

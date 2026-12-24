@@ -163,9 +163,22 @@ Versioning, with pre-1.0 compatibility rules described in
   the gardener's account for the check, the ones already there included, and
   still say that nobody confirmed them.
 - The knowledge list in the web interface takes `created:` and `updated:`.
+- A person with write access takes over the text of a feature that agents do not
+  get because somebody who wrote it left: "Take over text" on its page, signed in,
+  never with a token. Agents get that version and later ones of members, not the
+  versions before it. The page keeps who wrote what and who took it over, and the
+  take-over holds as long as that account may write.
+- The gardener leaves out descriptions only a person may replace before it pays
+  for a session, and its report counts them. It asks its model only about
+  knowledge that agents get.
+- Changing the state or the links of a feature says when its text is withheld, and
+  `ctx feature import` names such features and goes on instead of failing.
 
 ### Security
 
+- A knowledge entry that agents do not get no longer hands out its text when read
+  by number (`context_search` with `knowledge_id`, `ctx knowledge show`, the API and
+  its history). The answer says so and links to the web interface.
 - Whoever takes over a placeholder name another account gave up ("user",
   "admin") no longer vouches for the texts that account wrote, and hooks, briefing
   and search no longer deliver texts and confirmations of a disabled account.
