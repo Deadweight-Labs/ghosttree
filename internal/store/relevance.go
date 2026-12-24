@@ -22,12 +22,14 @@ import (
 // words matching one entry will outrank one rare word matching another, which is
 // exactly backwards for deciding whether to speak at all.
 //
-// A word is distinctive only if it passes two gates. The first is rarity among
+// A word is distinctive only if it passes three gates. The first is rarity among
 // the entries, above. The second is rarity in the reader's own language,
 // measured on the text of the reader's own sessions and on nobody else's
 // (relevance_language.go): a word can be in few entries only because nobody
 // files pitfalls about it — "dinge", "things" — and a sentence that merely says
-// it is not asking for them.
+// it is not asking for them. The third is how the word is spread over those
+// sessions (relevance_everyday.go): an everyday word can be rare by count and
+// is still no subject.
 //
 // The reader should also meet an entry once. Delivery remembers, per account and
 // harness session, what it handed over — here and in the start-up briefing — and
@@ -182,10 +184,13 @@ func (f PhaseFunc) begin(name string) func() {
 	return f(name)
 }
 
-// rareTerm is a word that got past both gates: df entries name it.
+// rareTerm is a word that got past the first two gates: df entries name it.
+// everyday says that the third found it to be a word of everyday language: it
+// gets no hint, and it brings an entry only together with a second word.
 type rareTerm struct {
-	term string
-	df   int
+	term     string
+	df       int
+	everyday bool
 }
 
 func (s *Store) relevance(q RelevanceQuery) (Relevance, error) {
@@ -236,8 +241,15 @@ func (s *Store) relevance(q RelevanceQuery) (Relevance, error) {
 		if err != nil {
 			return out, err
 		}
-		if ok {
-			rare = append(rare, rareTerm{term: term, df: n})
+		if !ok {
+			continue
+		}
+		everyday, err := gate.everyday(term)
+		if err != nil {
+			return out, err
+		}
+		if !everyday || n > 0 {
+			rare = append(rare, rareTerm{term: term, df: n, everyday: everyday})
 		}
 	}
 	if len(rare) == 0 {
@@ -259,7 +271,13 @@ func (s *Store) relevance(q RelevanceQuery) (Relevance, error) {
 	// them. Nothing breaks the tie by how common a word is in the session text:
 	// that count includes sessions the reader may not open, and an order that
 	// followed it would let a guest compare how often two words occur there.
-	sort.SliceStable(named, func(i, j int) bool { return named[i].df < named[j].df })
+	// Everyday words come last: a word that can speak alone is asked first.
+	sort.SliceStable(named, func(i, j int) bool {
+		if named[i].everyday != named[j].everyday {
+			return named[j].everyday
+		}
+		return named[i].df < named[j].df
+	})
 	if len(named) > maxRareTerms {
 		named = named[:maxRareTerms]
 	}
@@ -283,7 +301,16 @@ func (s *Store) relevance(q RelevanceQuery) (Relevance, error) {
 		// the whole subject: a codename is rarely in a title, and what it is
 		// stands in the one entry that names it.
 		match := `title : "` + r.term + `"`
-		if r.df <= veryRare {
+		if r.everyday {
+			// Alone it says nothing. With another rare word of the sentence in the
+			// same title it does: a name said in passing everywhere, next to what
+			// the entry says about it.
+			others := otherTerms(rare, r.term)
+			if others == "" {
+				continue
+			}
+			match += ` AND title : (` + others + `)`
+		} else if r.df <= veryRare {
 			match = `"` + r.term + `"`
 		}
 		query := `SELECT ` + prefix(knowledgeCols, "k.") + `
@@ -339,7 +366,7 @@ func (s *Store) relevance(q RelevanceQuery) (Relevance, error) {
 func (s *Store) hintTerms(q RelevanceQuery, rare []rareTerm, veryRare int, where string, args []any) ([]HintTerm, error) {
 	var hintable []rareTerm
 	for _, r := range rare {
-		if r.df <= veryRare {
+		if r.df <= veryRare && !r.everyday {
 			hintable = append(hintable, r)
 		}
 	}
@@ -381,6 +408,17 @@ func (s *Store) hintTerms(q RelevanceQuery, rare []rareTerm, veryRare int, where
 		out = append(out, hint)
 	}
 	return out, nil
+}
+
+// otherTerms is the rare words of the sentence except one, any of which may match.
+func otherTerms(rare []rareTerm, except string) string {
+	var out []string
+	for _, r := range rare {
+		if r.term != except {
+			out = append(out, `"`+r.term+`"`)
+		}
+	}
+	return strings.Join(out, " OR ")
 }
 
 // documentFrequency counts the active entries that name the term, up to upTo. The

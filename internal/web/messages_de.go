@@ -203,6 +203,7 @@ var messagesDE = map[string]string{
 	"knowledge.done.retired":            "Zurückgezogen: %s",
 	"knowledge.done.restored":           "Wiederhergestellt: %s",
 	"knowledge.done.merged":             "Zusammengeführt: %s ersetzt jetzt den älteren Eintrag",
+	"knowledge.done.merged_left":        "Zusammengeführt: %s ersetzt jetzt den älteren Eintrag. Nicht jeder Regressionsstand wurde übernommen",
 	"knowledge.done.covered":            "Als abgesichert vermerkt: %s",
 	"knowledge.done.untestable":         "Als nicht testbar vermerkt: %s",
 	"knowledge.done.criterion":          "Kriterium als erfüllt vermerkt: %s",

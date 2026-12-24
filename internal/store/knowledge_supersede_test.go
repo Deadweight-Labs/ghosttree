@@ -13,7 +13,7 @@ func TestSupersedeHidesOldEntriesButKeepsThemReachable(t *testing.T) {
 	a, b := relEntry(t, s, "p", "share created"), relEntry(t, s, "p", "share created again")
 	n := relEntry(t, s, "p", "share removed")
 
-	if err := s.SupersedeKnowledge(n, []int64{a, b}, "the share was removed", relActor); err != nil {
+	if _, err := s.SupersedeKnowledge(n, []int64{a, b}, "the share was removed", relActor); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []int64{a, b} {
@@ -70,7 +70,7 @@ func TestSupersedeRejectsWhatCannotBeSuperseded(t *testing.T) {
 		{"unknown entry", n, []int64{9999}, "why"},
 	}
 	for _, c := range cases {
-		if err := s.SupersedeKnowledge(c.newID, c.olds, c.reason, relActor); err == nil {
+		if _, err := s.SupersedeKnowledge(c.newID, c.olds, c.reason, relActor); err == nil {
 			t.Errorf("%s: accepted", c.name)
 		}
 	}
@@ -80,7 +80,7 @@ func TestSupersedeRejectsWhatCannotBeSuperseded(t *testing.T) {
 	if err := s.RetireKnowledge(a, "gone", "robin"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SupersedeKnowledge(n, []int64{a}, "why", relActor); !errors.Is(err, ErrNotCurrent) {
+	if _, err := s.SupersedeKnowledge(n, []int64{a}, "why", relActor); !errors.Is(err, ErrNotCurrent) {
 		t.Errorf("retired entry: %v", err)
 	}
 }
@@ -91,7 +91,7 @@ func TestSupersedeIsAllOrNothing(t *testing.T) {
 	if err := s.RetireKnowledge(b, "gone", "robin"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SupersedeKnowledge(n, []int64{a, b}, "why", relActor); err == nil {
+	if _, err := s.SupersedeKnowledge(n, []int64{a, b}, "why", relActor); err == nil {
 		t.Fatal("expected failure on the retired entry")
 	}
 	if k, _ := s.KnowledgeByID(a); k.Status != "active" || k.SupersededBy != 0 {
@@ -105,16 +105,16 @@ func TestSupersedeIsAllOrNothing(t *testing.T) {
 func TestSupersedeRepointsEarlierGenerations(t *testing.T) {
 	s := openTest(t)
 	a, b, c := relEntry(t, s, "p", "v1"), relEntry(t, s, "p", "v2"), relEntry(t, s, "p", "v3")
-	if err := s.SupersedeKnowledge(b, []int64{a}, "v2", relActor); err != nil {
+	if _, err := s.SupersedeKnowledge(b, []int64{a}, "v2", relActor); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SupersedeKnowledge(c, []int64{b}, "v3", relActor); err != nil {
+	if _, err := s.SupersedeKnowledge(c, []int64{b}, "v3", relActor); err != nil {
 		t.Fatal(err)
 	}
 	if k, _ := s.KnowledgeByID(a); k.Status != "superseded" || k.SupersededBy != c {
 		t.Errorf("v1 must point at the current head: %+v", k)
 	}
-	if err := s.SupersedeKnowledge(a, []int64{c}, "cycle", relActor); err == nil {
+	if _, err := s.SupersedeKnowledge(a, []int64{c}, "cycle", relActor); err == nil {
 		t.Error("a superseded entry cannot supersede its successor")
 	}
 }

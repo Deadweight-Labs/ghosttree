@@ -11,7 +11,7 @@ import (
 func TestKnowledgeClosureNamesTheReasonOfASupersededOrRetiredEntry(t *testing.T) {
 	s := openTest(t)
 	old, fresh, gone, live := relEntry(t, s, "p", "old"), relEntry(t, s, "p", "new"), relEntry(t, s, "p", "gone"), relEntry(t, s, "p", "live")
-	if err := s.SupersedeKnowledge(fresh, []int64{old}, "the state changed", relActor); err != nil {
+	if _, err := s.SupersedeKnowledge(fresh, []int64{old}, "the state changed", relActor); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RetireKnowledge(gone, "the thing was removed", "robin"); err != nil {
@@ -51,7 +51,7 @@ func TestSupersedeNeedsAReplacementThatIsDeliverable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SupersedeKnowledge(staged, []int64{old}, "r", relActor); !errors.Is(err, ErrNotDeliverable) {
+	if _, err := s.SupersedeKnowledge(staged, []int64{old}, "r", relActor); !errors.Is(err, ErrNotDeliverable) {
 		t.Fatalf("staged replacement: %v", err)
 	}
 	if k, _ := s.KnowledgeByID(old); k.Status != "active" {

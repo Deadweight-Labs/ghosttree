@@ -369,9 +369,6 @@ func TestSecondEditDoesNotClaimTheDescriptionIsMissing(t *testing.T) {
 		// sie zählen nicht als Auslieferung von Beschreibungen.
 		case strings.HasPrefix(r.URL.Path, "/api/runbook"):
 			w.Write([]byte(`[]`))
-		// Ebenso die Features des Bereichs (REQ-612), parallel zu den Beschreibungen.
-		case strings.HasPrefix(r.URL.Path, "/api/features"):
-			w.Write([]byte(`{}`))
 		default:
 			mu.Lock()
 			deliveries++

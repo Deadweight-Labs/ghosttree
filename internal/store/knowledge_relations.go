@@ -94,6 +94,9 @@ type RelationActor struct {
 	AccountID int64 // persons.id, 0 when unknown
 	Role      string
 	Via       string // mcp|cli|web|distiller|migration
+	// MayJudge: the actor may set the regression state and "applies everywhere"
+	// on the entry that supersedes (ActVerify), so both go over to it.
+	MayJudge bool
 }
 
 func (a RelationActor) valid() error {

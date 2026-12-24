@@ -85,6 +85,12 @@ class ManipFixtureTest(FixtureCase):
         self.assertEqual(m["aufgegriffen"]["eintraege"], 1)
         self.assertIn("c.counts", m["aufgegriffen"]["details"][0]["bezeichner"])
 
+    def test_entries_are_counted_with_and_without_their_number(self):
+        old = "- [pitfall|x|2026] Titel A — Text\n  weiter\n- [note|x|2026] Titel B — Text"
+        new = old.replace("- [", "- KN-12 [")
+        self.assertEqual(len(manip._hook_entries(old)), 2)
+        self.assertEqual(manip._hook_entries(new), [e.replace("- [", "- KN-12 [") for e in manip._hook_entries(old)])
+
     def test_deliveries_not_confirmed_by_the_server_are_flagged(self):
         """KN-4511: das Transkript allein ist kein Beleg."""
         make_db(self.run_dir("ghosttree-1-p002-a0"), "sess-0000", relevance=100)

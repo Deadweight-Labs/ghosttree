@@ -485,8 +485,9 @@ func (a *app) confirmGardenNote(note store.Knowledge, person string, by int64) e
 	return err
 }
 
-// applyMerge supersedes the older entries of a plan; how says who decided it.
-func (a *app) applyMerge(plan mergePlan, how string, actor store.RelationActor) error {
+// applyMerge supersedes the older entries of a plan; how says who decided it. The
+// marks it returns are those of the older entries.
+func (a *app) applyMerge(plan mergePlan, how string, actor store.RelationActor) (store.CarriedMarks, error) {
 	return a.store.SupersedeKnowledge(plan.keep.ID, plan.replaced(), fmt.Sprintf("Gärtner-Vorschlag %s, %s", knref.Format(plan.note.ID), how), actor)
 }
 
@@ -517,7 +518,7 @@ func (a *app) reviewMerge(w http.ResponseWriter, r *http.Request) {
 	}
 	person := personOf(r)
 	account, _ := store.AccountNumericID(browserPrincipal(r).ID)
-	err = a.applyMerge(plan, "bestätigt von "+person, store.RelationActor{Name: person, AccountID: account, Via: "web"})
+	marks, err := a.applyMerge(plan, "bestätigt von "+person, store.RelationActor{Name: person, AccountID: account, Via: "web", MayJudge: pa.MayJudgeKnowledge(plan.keep)})
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrNotCurrent), errors.Is(err, store.ErrNotDeliverable), errors.Is(err, store.ErrScopeMismatch),
@@ -532,7 +533,11 @@ func (a *app) reviewMerge(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not save", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, a.afterDecision(r, plan.keep, "merged"), http.StatusSeeOther)
+	done := "merged"
+	if len(marks.Left) > 0 {
+		done = "merged_left"
+	}
+	http.Redirect(w, r, a.afterDecision(r, plan.keep, done), http.StatusSeeOther)
 }
 
 // reviewCover records the regression verdict a note of the gardener proposes:

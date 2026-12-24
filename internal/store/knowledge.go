@@ -65,6 +65,9 @@ type Knowledge struct {
 	// Closure is set only on the detail read of an entry that was superseded or
 	// retired.
 	Closure *KnowledgeClosure `json:"closure,omitempty"`
+	// Carried is set only on the answer to a write that superseded entries: which
+	// of their marks this one took over.
+	Carried *CarriedMarks `json:"carried,omitempty"`
 	// Explanation is the agent's "Kurz erklärt" text, sent when an entry is
 	// written. The server stores it beside the entry; reads never fill it.
 	Explanation string `json:"explanation,omitempty"`

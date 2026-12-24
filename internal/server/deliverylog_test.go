@@ -74,7 +74,7 @@ func TestRelevantAnswersWithPartsAndNothingToSayHasNoHeader(t *testing.T) {
 	if len(parts) != 1 || parts[0].Via != deliverylog.ViaRelevance || parts[0].Kind != deliverylog.KindKnowledge || parts[0].ID != id {
 		t.Fatalf("parts %+v", parts)
 	}
-	line := body[strings.Index(body, "- ["):]
+	line := body[strings.Index(body, "- KN-"):]
 	if parts[0].Chars != deliverylog.Runes(line) {
 		t.Errorf("chars %d, the line has %d", parts[0].Chars, deliverylog.Runes(line))
 	}

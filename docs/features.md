@@ -102,8 +102,8 @@ The complete list of what Ghosttree does in the current development version. The
   reports the paths), closed by a new version that names the pull request or by a
   note that the description still holds. An idea can say which feature it changes
   and shows that feature's description next to the wish; its implementation
-  carries the description forward. An agent working in a feature's paths gets it
-  in short, once per session and version. `ctx feature export` writes this page
+  carries the description forward. An agent gets the features of a path in short
+  when it asks with `context_get` and the path. `ctx feature export` writes this page
   from the features, `ctx feature import` takes its items as features
   (`docs/features-map.json` names them and their paths).
 

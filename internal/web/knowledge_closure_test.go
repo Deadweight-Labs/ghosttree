@@ -23,7 +23,7 @@ func TestKnowledgePageShowsWhyAnEntryWasRetiredOrReplaced(t *testing.T) {
 	if err := e.St.RetireKnowledge(gone, "the tunnel was closed", "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.St.SupersedeKnowledge(fresh, []int64{old}, "the share was removed", store.RelationActor{Name: "alice", Via: "cli"}); err != nil {
+	if _, err := e.St.SupersedeKnowledge(fresh, []int64{old}, "the share was removed", store.RelationActor{Name: "alice", Via: "cli"}); err != nil {
 		t.Fatal(err)
 	}
 

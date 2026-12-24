@@ -13,6 +13,7 @@ import (
 
 	"github.com/Deadweight-Labs/ghosttree/internal/client"
 	"github.com/Deadweight-Labs/ghosttree/internal/config"
+	"github.com/Deadweight-Labs/ghosttree/internal/mirror"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 )
 
@@ -146,6 +147,24 @@ func TestWriteMirrorLeavesTheGhostTreeAlone(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(tree, "__dir.md")); err != nil {
 		t.Fatalf("the mirror wiped the ghost tree: %v", err)
+	}
+}
+
+func TestTheMirrorClearsKnowledgeWhenNoneIsLeft(t *testing.T) {
+	repo := gitRepo(t)
+	root := filepath.Join(repo, ".ghosttree")
+	old := filepath.Join(root, "knowledge", "note", "7-alt.md")
+	if err := writeMirrorDocs(root, repo, []mirror.Doc{{Path: "knowledge/note/7-alt.md", Body: "alt"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeMirrorDocs(root, repo, []mirror.Doc{{Path: "INDEX.md", Body: "leer"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("the old entry is still there: %v", err)
 	}
 }
 

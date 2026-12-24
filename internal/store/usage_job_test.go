@@ -173,30 +173,17 @@ func TestJudgeDeliveriesReadsTheTranscriptOfAFinishedSession(t *testing.T) {
 	}
 }
 
-// REQ-645 AC 3: a broad entry that was delivered in a project and picked up there
-// is tied to that project (source used); one that was not is not.
-func TestJudgeDeliveriesTiesPickedUpBroadEntriesToTheProject(t *testing.T) {
+// REQ-929: picking an entry up is a coincidence of words too often to say that
+// the entry belongs to the project. The judgement counts it and ties nothing.
+func TestJudgeDeliveriesTiesNothingToTheProject(t *testing.T) {
 	s := openTest(t)
 	f := newUsageFixture(t, s, false)
 	f.judge(t)
-	for id, want := range map[int64]int{f.picked: 1, f.none: 0, f.followed: 1} {
-		if n := logCount(t, s, `SELECT COUNT(*) FROM knowledge_project_affinity WHERE knowledge_id=? AND project=? AND source='used'`, id, logProject); n != want {
-			t.Errorf("entry %d: %d affinity rows from use, want %d", id, n, want)
-		}
+	if got, _ := f.used(t, f.picked); got != UsedPickedUp {
+		t.Fatalf("setup: used = %d, want picked up", got)
 	}
-	// An entry that belongs to a project already needs no tie.
-	own, err := s.InsertKnowledge(Knowledge{Type: "note", Title: "Eigenes Projektwissen hier", Body: "x", Scope: scope.Axes{Project: logProject}, Person: "robin"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	serve(t, s, f.account, f.session, own)
-	if err := s.RecordContextLog(ContextLogBatch{Project: logProject, SessionRef: f.session, Harness: "claude", Events: []DeliveryEvent{{
-		Call: "own", At: f.base.Format(time.RFC3339), Parts: []deliverylog.Part{{Via: deliverylog.ViaRelevance, Kind: deliverylog.KindKnowledge, ID: own, Chars: 50}}}}}, f.account); err != nil {
-		t.Fatal(err)
-	}
-	f.judge(t)
-	if n := logCount(t, s, `SELECT COUNT(*) FROM knowledge_project_affinity WHERE knowledge_id=?`, own); n != 0 {
-		t.Errorf("project knowledge got %d affinity rows", n)
+	if n := logCount(t, s, `SELECT COUNT(*) FROM knowledge_project_affinity`); n != 0 {
+		t.Errorf("%d ties from use, want none", n)
 	}
 }
 

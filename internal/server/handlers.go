@@ -18,6 +18,7 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/ghost"
 	"github.com/Deadweight-Labs/ghosttree/internal/humantask"
 	"github.com/Deadweight-Labs/ghosttree/internal/idea"
+	"github.com/Deadweight-Labs/ghosttree/internal/knref"
 	"github.com/Deadweight-Labs/ghosttree/internal/pain"
 	"github.com/Deadweight-Labs/ghosttree/internal/profile"
 	"github.com/Deadweight-Labs/ghosttree/internal/query"
@@ -265,6 +266,7 @@ func (a *api) createKnowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	k := req.Knowledge
+	k.Carried = nil
 	k.Scope = scope.CanonicalAxes(k.Scope)
 	if req.AutoScope != nil {
 		req.AutoScope.Context = scope.CanonicalAxes(req.AutoScope.Context)
@@ -323,8 +325,11 @@ func (a *api) createKnowledge(w http.ResponseWriter, r *http.Request) {
 	k.Explanation = ""
 	var id int64
 	var err error
+	var marks store.CarriedMarks
 	if len(req.Supersedes) > 0 {
-		id, err = a.st.InsertKnowledgeSuperseding(k, req.Supersedes, req.SupersedeReason, supersedeActor(r, k.Harness))
+		actor := supersedeActor(r, k.Harness)
+		actor.MayJudge = a.access(r).MayJudgeKnowledge(k)
+		id, marks, err = a.st.InsertKnowledgeSuperseding(k, req.Supersedes, req.SupersedeReason, actor)
 		if writeSupersedeError(w, err) {
 			return
 		}
@@ -346,6 +351,7 @@ func (a *api) createKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
+	saved.Carried = carriedAnswer(marks)
 	writeJSON(w, 200, a.access(r).KnowledgeView(saved))
 }
 
@@ -1001,7 +1007,7 @@ func (a *api) bootstrap(w http.ResponseWriter, r *http.Request) {
 	entries, withheldBroad := a.withoutUntiedBroad(entries, axesFromQuery(r).Project)
 	end()
 	end = ph.start("render")
-	body, shown, sizes := renderBootstrapWith(entries, intParam(r, "budget", defaultBudget), false, withheldBroad, pa.Standings().KnowledgeStanding)
+	body, shown, sizes := renderBootstrapWith(entries, intParam(r, "budget", defaultBudget), false, withheldBroad, axesFromQuery(r).Project != "", pa.Standings().KnowledgeStanding)
 	end()
 	// Recorded before the answer goes out, so the first prompt of the session
 	// cannot be handled ahead of it. A failed write costs only a possible repeat
@@ -1113,6 +1119,20 @@ func RenderBootstrapPreview(entries []store.Knowledge, budget int) string {
 // new stayed active side by side ("share created", "share removed again").
 const keepCurrentHint = "Before writing, search; if a known state changed, supersede the old entry (context_remember supersedes) instead of adding a follow-up.\n"
 
+// openByNumberHint says how to read a line in full. The lines are cut, and the
+// number is only of use to a reader who knows where to put it. It is said once,
+// in the briefing.
+const openByNumberHint = "Lines are shortened; KN-n in full: context_search knowledge_id=<n>.\n"
+
+// entryRef is the number a delivered line starts with, "KN-42 ", the way the
+// search writes it. An entry that is not stored has none.
+func entryRef(k store.Knowledge) string {
+	if k.ID == 0 {
+		return ""
+	}
+	return knref.Format(k.ID) + " "
+}
+
 func renderBootstrap(entries []store.Knowledge, budget int, includeStaged bool) string {
 	out, _ := renderBootstrapShown(entries, budget, includeStaged)
 	return out
@@ -1131,18 +1151,20 @@ func renderBootstrapShown(entries []store.Knowledge, budget int, includeStaged b
 // characters each shown entry took, in the order of shown (REQ-636: the
 // delivery log counts per entry).
 func renderBootstrapParts(entries []store.Knowledge, budget int, includeStaged bool) (string, []int64, []int) {
-	return renderBootstrapWith(entries, budget, includeStaged, 0, nil)
+	return renderBootstrapWith(entries, budget, includeStaged, 0, true, nil)
 }
 
 // renderBootstrapWith is renderBootstrapParts for an entry list from which
 // withheldBroad machine and global entries were left out because they have no
 // tie to the project (REQ-641). The briefing says so in its closing line: an
-// agent cannot search for what it has no reason to think exists.
-func renderBootstrapWith(entries []store.Knowledge, budget int, includeStaged bool, withheldBroad int, standing standingFunc) (string, []int64, []int) {
+// agent cannot search for what it has no reason to think exists. inProject says
+// whether the session is in a project at all, which decides how the broad
+// entries are introduced.
+func renderBootstrapWith(entries []store.Knowledge, budget int, includeStaged bool, withheldBroad int, inProject bool, standing standingFunc) (string, []int64, []int) {
 	if budget <= 0 {
 		budget = defaultBudget
 	}
-	if len(entries) == 0 {
+	if len(entries) == 0 && withheldBroad == 0 {
 		return "", nil, nil
 	}
 	var instructions, confirmed, staged []store.Knowledge
@@ -1168,6 +1190,7 @@ func renderBootstrapWith(entries []store.Knowledge, budget int, includeStaged bo
 	var sizes []int
 	b.WriteString("## Known context (ghosttree)\n")
 	b.WriteString(keepCurrentHint)
+	b.WriteString(openByNumberHint)
 	writeInstructions(&b, instructions, standing, &shown, &sizes)
 	// Instructions do not compete for the context budget. Preserve the same
 	// allowance for all remaining groups regardless of instruction length.
@@ -1193,8 +1216,12 @@ func renderBootstrapWith(entries []store.Knowledge, budget int, includeStaged bo
 	var broadSizes []int
 	// One heading for the whole group: the types are listed pitfalls first inside
 	// it, without a second set of type headings under the project's.
+	broadHeading := "\n### Machine and global knowledge tied to this project\n"
+	if !inProject {
+		broadHeading = "\n### Machine and global knowledge that applies everywhere\n"
+	}
 	noTypeHeadings := map[string]bool{"pitfall": true, "decision": true, "note": true, "plan": true}
-	truncated := writeGroups(&broadPart, broad, broadLimit, "\n### Machine and global knowledge tied to this project\n", noTypeHeadings, standing, &broadShown, &broadSizes)
+	truncated := writeGroups(&broadPart, broad, broadLimit, broadHeading, noTypeHeadings, standing, &broadShown, &broadSizes)
 	headings := map[string]bool{}
 	truncated = writeGroups(&b, projectScoped, contentLimit-broadPart.Len(), "", headings, standing, &shown, &sizes) || truncated
 	b.WriteString(broadPart.String())
@@ -1206,7 +1233,7 @@ func renderBootstrapWith(entries []store.Knowledge, budget int, includeStaged bo
 	if truncated {
 		b.WriteString("…(truncated, use context_search for more)\n")
 	}
-	writeHeldIndex(&b, held)
+	writeHeldIndex(&b, held, inProject)
 	return b.String(), shown, sizes
 }
 
@@ -1214,7 +1241,7 @@ func renderBootstrapWith(entries []store.Knowledge, budget int, includeStaged bo
 // would not defer the knowledge, it would hide it: an agent cannot search for a
 // kind of material it has no reason to think exists. A line of counts costs
 // almost nothing and turns the omission into an invitation.
-func writeHeldIndex(b *strings.Builder, held map[string]int) {
+func writeHeldIndex(b *strings.Builder, held map[string]int, inProject bool) {
 	if len(held) == 0 {
 		return
 	}
@@ -1235,7 +1262,12 @@ func writeHeldIndex(b *strings.Builder, held map[string]int) {
 		if n == 1 {
 			noun = "entry"
 		}
-		parts = append(parts, fmt.Sprintf("%d machine or global %s without a link to this project", n, noun))
+		why := "without a link to this project"
+		if !inProject {
+			// Such a session often is about the machine or a server itself.
+			why = "not marked as applying everywhere (search them before you work on a server or on this machine itself)"
+		}
+		parts = append(parts, fmt.Sprintf("%d machine or global %s %s", n, noun, why))
 	}
 	if len(parts) == 0 {
 		return
@@ -1247,7 +1279,7 @@ func writeHeldIndex(b *strings.Builder, held map[string]int) {
 func writePreviewGroup(b *strings.Builder, entries []store.Knowledge, limit int) bool {
 	b.WriteString("\n## Unconfirmed preview (not binding; approve before agent delivery)\n")
 	for _, k := range entries {
-		line := fmt.Sprintf("- [preview only | %s] %s — %s\n", oneLine(scopeLabel(k.Scope)), entryTitle(k.Title), oneLine(k.Body))
+		line := fmt.Sprintf("- %s[preview only | %s] %s — %s\n", entryRef(k), oneLine(scopeLabel(k.Scope)), entryTitle(k.Title), oneLine(k.Body))
 		if b.Len()+len(line) > limit {
 			return true
 		}
@@ -1336,7 +1368,7 @@ func writeGroups(b *strings.Builder, entries []store.Knowledge, budget int, head
 			if provenance := entryProvenance(k, standing); provenance != "" {
 				label += " | " + provenance
 			}
-			line := fmt.Sprintf("- [%s] %s — %s\n", oneLine(label), entryTitle(k.Title), truncate(oneLine(k.Body), 200))
+			line := fmt.Sprintf("- %s[%s] %s — %s\n", entryRef(k), oneLine(label), entryTitle(k.Title), truncate(oneLine(k.Body), 200))
 			if !headings[t] {
 				line = "\n### " + t + "\n" + line
 			}
@@ -1398,7 +1430,7 @@ func writeInstructions(b *strings.Builder, instructions []store.Knowledge, stand
 		if limit > 0 {
 			body = truncate(body, limit)
 		}
-		line := fmt.Sprintf("- [%s] %s — %s", oneLine(label), entryTitle(k.Title), body)
+		line := fmt.Sprintf("- %s[%s] %s — %s", entryRef(k), oneLine(label), entryTitle(k.Title), body)
 		if standing != nil {
 			line += " (by " + standing(k).Who() + ")"
 		}

@@ -98,6 +98,9 @@ func (a *ProjectAccess) ownsGlobal(obj Object) bool {
 	if !a.valid {
 		return false
 	}
+	if obj.New {
+		return true
+	}
 	var author int64
 	switch {
 	case obj.EntryID != 0:

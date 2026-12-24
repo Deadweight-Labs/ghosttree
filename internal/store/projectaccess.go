@@ -104,6 +104,9 @@ var (
 type Object struct {
 	// Own: das Objekt gehört dem Aufrufer (Autor, Besitzer der Session).
 	Own bool
+	// New: der Aufrufer legt das Objekt gerade an, es hat noch keine Nummer, über
+	// die sich der Autor nachschlagen ließe.
+	New bool
 	// Shared: der Besitzer hat die Session ausdrücklich freigegeben (Stufe
 	// project oder guests).
 	Shared bool
@@ -896,6 +899,18 @@ func (a *ProjectAccess) CheckKnowledgeCreate(k Knowledge) error {
 		return a.Check(k.Scope.Project, ResKnowledge, ActVerify, obj)
 	}
 	return nil
+}
+
+// MayJudgeKnowledge: darf der Aufrufer Regressionsstand und „gilt überall“ an
+// diesem Eintrag setzen? Beides verlangt das Verified-Recht. Einen Eintrag ohne
+// Nummer legt er gerade selbst an.
+func (a *ProjectAccess) MayJudgeKnowledge(k Knowledge) bool {
+	if k.ID != 0 {
+		return a.CheckKnowledge(k, ActVerify) == nil
+	}
+	obj := knowledgeObject(a, k)
+	obj.Own, obj.New = true, true
+	return a.Check(k.Scope.Project, ResKnowledge, ActVerify, obj) == nil
 }
 
 // CanSeeSessionMeta: Metadaten (wer arbeitet wo).

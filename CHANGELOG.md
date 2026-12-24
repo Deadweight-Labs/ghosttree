@@ -8,6 +8,26 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Changed
 
+- An entry that supersedes others takes over their regression state and "applies
+  everywhere" when the writer may set them; the answer names what it took and what
+  it did not. With one uncovered fix among several, the new entry is uncovered, in
+  whatever order they are superseded. Taking an automatic cover back clears it in
+  the entries that took it over. An entry that superseded others can be retired;
+  those stay superseded.
+- Knowledge lines that reach an agent unasked start with the number of the entry
+  (`KN-42`), and the briefing says how to open one in full.
+- Machine and global knowledge is in the briefing only when it arose in the
+  project, a session of the project is evidence for it, or it is marked with
+  `ctx knowledge everywhere`. Having been picked up in a project no longer counts.
+  Sessions outside a project get the marked entries only. The briefing names how
+  many were left out.
+- A single everyday word of a prompt no longer brings an entry or a hint. Which
+  words are everyday language is read from how they are spread over your own
+  sessions; commits, numbers and rare names still fire.
+- Feature descriptions no longer arrive with a tool call; `context_get` with a
+  path and the search return them.
+- The `.ghosttree/knowledge` mirror leaves out the gardener's notes; its index
+  says how many there are and how to find them.
 - The merge close no longer makes a follow-up issue or a task. Required criteria
   that stay open stay on their issue, and the package shows "Merged with rest". A
   saved workflow that declares `followup` keeps running; a follow-up that still

@@ -200,6 +200,7 @@ var messages = map[string]string{
 	"knowledge.done.retired":            "Retired: %s",
 	"knowledge.done.restored":           "Restored: %s",
 	"knowledge.done.merged":             "Merged: %s now replaces the older entry",
+	"knowledge.done.merged_left":        "Merged: %s now replaces the older entry. Not every regression state was kept",
 	"knowledge.done.covered":            "Recorded as covered: %s",
 	"knowledge.done.untestable":         "Recorded as not testable: %s",
 	"knowledge.done.criterion":          "Criterion recorded as met: %s",

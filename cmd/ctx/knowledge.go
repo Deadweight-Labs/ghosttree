@@ -78,7 +78,8 @@ const supersedeUsage = `usage: ctx knowledge supersede <id> --old ID[,ID...] --r
 Marks the existing entry <id> as the replacement of the older entries. They stop
 appearing in search and the briefing and stay readable through their history.
 You need the right to edit <id> and every older entry, and all of them must have
-exactly the same scope.
+exactly the same scope. The regression state and "applies everywhere" of the
+older entries go over to <id> if you may set them; the answer names what did not.
 
   --old ID[,ID...]  ids of the older entries <id> replaces (required)
   --reason R        what changed (required)`
@@ -99,7 +100,8 @@ Retires an entry whose subject no longer exists and that has no replacement to
 write. It stops appearing in search and the briefing and stays readable through
 its history. It needs the same right as editing the entry in the web. If the
 state changed rather than vanished, write the new state with 'ctx knowledge add
---supersedes' or use 'ctx knowledge supersede'.
+--supersedes' or use 'ctx knowledge supersede'. Entries it had superseded stay
+superseded.
 
   --reason R  why the entry is no longer true or needed (required)`
 
@@ -249,8 +251,20 @@ func addKnowledge(c *client.Client, here scope.Axes, k store.Knowledge, scopeHin
 		msg += "; superseded " + knref.List(supersedes)
 	}
 	fmt.Fprintln(stdout, msg)
+	printCarried(stdout, saved)
 	cliCard(stdout, clientBuilder(c, here.Project).KnowledgeCard(saved))
 	return 0
+}
+
+// printCarried says which marks of the superseded entries the new one took over
+// and which it did not.
+func printCarried(stdout io.Writer, k store.Knowledge) {
+	if k.Carried == nil {
+		return
+	}
+	for _, line := range k.Carried.Lines(k.ID) {
+		fmt.Fprintln(stdout, line)
+	}
 }
 
 func parseIDList(flagName, s string) ([]int64, error) {
@@ -363,6 +377,7 @@ func cmdKnowledgeSupersede(args []string, stdout io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "%s now supersedes %s\n", knref.Format(saved.ID), knref.List(ids))
+	printCarried(stdout, saved)
 	cliCard(stdout, cliBuilder(cfg, requestProjectAxes(cfg.Machine).Project).KnowledgeCard(saved))
 	return 0
 }
