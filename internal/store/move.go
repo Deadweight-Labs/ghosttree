@@ -27,7 +27,9 @@ type KnowledgeMove struct {
 
 // MoveKnowledge legt einen Eintrag in ein anderes Projekt, auf eine andere
 // Maschine oder global. Der Zweig bleibt nicht stehen: er gehört zum alten
-// Projekt. Die Rechtsprüfung (Quelle und Ziel) liegt beim Aufrufer.
+// Projekt. Eine Bestätigung auch nicht: im anderen Projekt hat den Eintrag niemand
+// geprüft, dort gilt er wieder als trusted ohne Bestätiger. Die Rechtsprüfung
+// (Quelle und Ziel) liegt beim Aufrufer.
 func (s *Store) MoveKnowledge(id int64, to scope.Axes, person string) error {
 	to = scope.CanonicalAxes(scope.Axes{Project: to.Project, Machine: to.Machine})
 	if s.writer != nil {
@@ -51,6 +53,11 @@ func (s *Store) MoveKnowledge(id int64, to scope.Axes, person string) error {
 	if _, err := tx.Exec(`UPDATE knowledge SET project=?, branch='', machine=?, updated_at=?, last_modified_by=? WHERE id=?`,
 		to.Project, to.Machine, ts, person, id); err != nil {
 		return err
+	}
+	if from.Project != to.Project {
+		if _, err := tx.Exec(`UPDATE knowledge SET confidence='trusted', confirmed_by='' WHERE id=? AND confidence='verified'`, id); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(`UPDATE search_documents SET project=?, branch='', machine=? WHERE kind='knowledge' AND domain_id=?`,
 		to.Project, to.Machine, id); err != nil {

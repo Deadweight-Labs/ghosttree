@@ -93,7 +93,8 @@ func (a *api) moveKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeCoded(w, http.StatusBadRequest, "invalid_target", "name exactly one target: project, machine or global")
 		return
 	}
-	if !a.checkKnowledgeRef(w, r, id, store.ActEdit) {
+	// In another project the entry may be one agents get: moving releases it.
+	if !a.checkKnowledgeRef(w, r, id, store.ActEdit) || !a.checkJudgement(w, r, id) {
 		return
 	}
 	k, err := a.st.KnowledgeByID(id)

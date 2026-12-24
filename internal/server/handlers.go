@@ -761,7 +761,7 @@ func (a *api) patchKnowledge(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// checkJudgement refuses a judgement with a token on an entry agents do not get and
+// checkJudgement refuses a judgement or a move with a token on an entry agents do not get and
 // names the page where a person gives it.
 func (a *api) checkJudgement(w http.ResponseWriter, r *http.Request, id int64) bool {
 	k, err := a.st.KnowledgeByID(id)

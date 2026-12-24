@@ -209,3 +209,36 @@ func TestTheTitleOfAWithheldEntryIsOneShortLine(t *testing.T) {
 		t.Errorf("a person lost the title: %q, %v", k.Title, err)
 	}
 }
+
+// A detour over a project where the author may write releases nothing: no token moves
+// a withheld entry, and a review counts in the project it was given in.
+func TestMovingAWithheldEntryDoesNotReleaseIt(t *testing.T) {
+	f, _, _ := strangerTexts(t)
+	for who, role := range map[string]string{"person:2": store.RoleLead, "person:5": store.RoleMember} {
+		if err := f.st.SetProjectRole("person:1", accOther, who, role, false, store.RoleViaAPI); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := heldEntry(t, f, "their pitfall", "trusted")
+	path := idPath("/api/knowledge/%d", held)
+	if out := f.expect(t, "lena", 403, "POST", path+"/move", map[string]string{"project": accOther}); !strings.Contains(out, "web_session_required") || strings.Contains(out, "strangertext") {
+		t.Errorf("move = %s", out)
+	}
+	if k, err := f.st.KnowledgeByID(held); err != nil || k.Scope.Project != accProject {
+		t.Fatalf("a refused move moved the entry: %+v, %v", k.Scope, err)
+	}
+	// A person moves it; there it is delivered and a token may review it.
+	if err := f.st.MoveKnowledge(held, scope.Axes{Project: accOther}, "lena"); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(t, "lena", 204, "PATCH", path, map[string]string{"confidence": "verified"})
+	f.expect(t, "lena", 200, "POST", path+"/move", map[string]string{"project": accProject})
+	if out := f.expect(t, "mia", 200, "GET", path, nil); strings.Contains(out, "strangertext") || !strings.Contains(out, `"withheld":true`) {
+		t.Errorf("the review of another project released it: %s", out)
+	}
+	if k, err := f.st.KnowledgeByID(held); err != nil || k.Confidence != "trusted" || k.ConfirmedBy != "" {
+		t.Errorf("after the move: %s, confirmed by %q, %v", k.Confidence, k.ConfirmedBy, err)
+	}
+	// What agents get is moved with a token as before.
+	f.expect(t, "lena", 200, "POST", idPath("/api/knowledge/%d/move", f.id["k-mia"]), map[string]string{"project": accOther})
+}
