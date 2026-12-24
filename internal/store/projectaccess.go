@@ -1079,6 +1079,18 @@ func (a *ProjectAccess) WithholdKnowledge(k Knowledge) Knowledge {
 	return k
 }
 
+// WithholdKnowledgeHistory leert Titel und Text der früheren Fassungen, wenn der
+// Eintrag nur wegen seiner Prüfung ausgeliefert wird: sie gilt dem heutigen Text.
+func (a *ProjectAccess) WithholdKnowledgeHistory(k Knowledge, list []KnowledgeVersion) []KnowledgeVersion {
+	k.ConfirmedBy = ""
+	if !a.CanDeliverKnowledge(k) {
+		for i := range list {
+			list[i].Title, list[i].Body = "", ""
+		}
+	}
+	return list
+}
+
 // CanDeliverGhost: bei Ghost-Beschreibungen muss der Autor Schreibrecht haben. Für
 // eine automatisch übernommene steht das Konto ein, das ruleGhostAuthor nennt.
 func (a *ProjectAccess) CanDeliverGhost(g GhostFile) bool {

@@ -622,7 +622,7 @@ func (a *api) knowledgeHistory(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, history)
+	writeJSON(w, http.StatusOK, a.access(r).WithholdKnowledgeHistory(k, history))
 }
 
 // setRegressionCover trägt ein, womit ein Eintrag abgesichert ist. Eigener

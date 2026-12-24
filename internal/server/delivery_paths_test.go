@@ -268,6 +268,16 @@ func TestAWithheldEntryByNumberCarriesNoText(t *testing.T) {
 	if k, err := f.st.Access(store.Principal{ID: "person:2", Label: "lena"}).KnowledgeRead(held); err != nil || k.Body == "" {
 		t.Errorf("a person lost the text: %+v, %v", k, err)
 	}
+	// Verifying vouches for the text of today, not for what stood there before.
+	vouched := idPath("/api/knowledge/%d", add("gus", "trusted"))
+	f.expect(t, "lena", 204, "PATCH", vouched, map[string]any{"title": "checked title", "body": "checked text"})
+	f.expect(t, "rex", 204, "PATCH", vouched, map[string]any{"confidence": "verified"})
+	if out := f.expect(t, "lena", 200, "GET", vouched, nil); !strings.Contains(out, "checked text") {
+		t.Errorf("a verified entry = %s", out)
+	}
+	if out := f.expect(t, "lena", 200, "GET", vouched+"/history", nil); strings.Contains(out, "strangertext") || strings.Contains(out, "their pitfall") || !strings.Contains(out, `"person":"gus"`) {
+		t.Errorf("history of a verified entry = %s", out)
+	}
 	ours := add("mia", "trusted")
 	if out := f.expect(t, "lena", 200, "GET", idPath("/api/knowledge/%d", ours), nil); !strings.Contains(out, "strangertext body") || strings.Contains(out, "withheld") {
 		t.Errorf("a member's entry = %s", out)
