@@ -226,8 +226,12 @@ func (s *Server) handleFeatureState(_ context.Context, _ *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, FeatureOutput{}, err
 	}
-	out := FeatureOutput{Feature: f, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
-	return s.withCard(textResult(fmt.Sprintf("%s is now %s.", f.HumanID(), f.State)), s.builder().FeatureCard(f)), out, nil
+	out := FeatureOutput{Feature: f, Withheld: f.Withheld, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
+	text := fmt.Sprintf("%s is now %s.", f.HumanID(), f.State)
+	if f.Withheld {
+		return textResult(text + featureWithheld + "\nlink: " + out.URL), out, nil
+	}
+	return s.withCard(textResult(text), s.builder().FeatureCard(f)), out, nil
 }
 
 func (s *Server) handleFeatureLink(_ context.Context, _ *mcp.CallToolRequest, in FeatureLinkInput) (*mcp.CallToolResult, FeatureOutput, error) {
@@ -240,10 +244,12 @@ func (s *Server) handleFeatureLink(_ context.Context, _ *mcp.CallToolRequest, in
 	}
 	var f feature.Feature
 	var err error
+	done := "linked to"
 	switch in.Action {
 	case "", "link":
 		f, err = s.client.LinkFeature(in.ID, in.Kind, in.Ref, rel)
 	case "unlink":
+		done = "unlinked from"
 		f, err = s.client.UnlinkFeature(in.ID, in.Kind, in.Ref, rel)
 	default:
 		return nil, FeatureOutput{}, fmt.Errorf("action is link or unlink")
@@ -251,7 +257,10 @@ func (s *Server) handleFeatureLink(_ context.Context, _ *mcp.CallToolRequest, in
 	if err != nil {
 		return nil, FeatureOutput{}, err
 	}
-	out := FeatureOutput{Feature: f, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
+	out := FeatureOutput{Feature: f, Withheld: f.Withheld, URL: s.builder().WithProject(f.Project).Feature(f.ID)}
+	if f.Withheld {
+		return textResult(fmt.Sprintf("%s is %s %s %d.%s\nlink: %s", f.HumanID(), done, in.Kind, in.Ref, featureWithheld, out.URL)), out, nil
+	}
 	return s.withCard(textResult(RenderFeature(out)), s.builder().FeatureCard(f)), out, nil
 }
 

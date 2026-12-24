@@ -559,7 +559,8 @@ func (a *api) pendingKnowledge(w http.ResponseWriter, r *http.Request) {
 // getKnowledge answers with one entry and its untouched body. Every other read
 // path abbreviates: the bootstrap folds against a budget, a search hit shows a
 // snippet. Somewhere the whole thing has to come back the way it went in, or
-// storing a long document is a promise the archive does not keep.
+// storing a long document is a promise the archive does not keep. An entry agents
+// do not get comes back without its text and says so (withheld).
 func (a *api) getKnowledge(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
@@ -579,11 +580,12 @@ func (a *api) getKnowledge(w http.ResponseWriter, r *http.Request) {
 	if denyAccess(w, a.access(r).CheckKnowledge(k, store.ActRead)) {
 		return
 	}
-	k.Closure = a.access(r).KnowledgeClosure(k)
+	pa := a.access(r)
+	k.Closure = pa.KnowledgeClosure(k)
 	if k.Scope.Machine != "" {
 		k.SharedWith = a.st.EntryShareOrgs(principalOf(r), store.EntryKnowledge, k.ID)
 	}
-	writeJSON(w, 200, a.access(r).KnowledgeView(k))
+	writeJSON(w, 200, pa.WithholdKnowledge(pa.KnowledgeView(k)))
 }
 
 func (a *api) knowledgeHistory(w http.ResponseWriter, r *http.Request) {
@@ -605,6 +607,14 @@ func (a *api) knowledgeHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if k, err = a.st.KnowledgeByID(id); err != nil {
+		writeStoreError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !a.access(r).CanDeliverKnowledge(k) {
+		writeCoded(w, http.StatusForbidden, "not_delivered", "agents do not get what this account wrote; a person can read it in the web interface")
 		return
 	}
 	history, err := a.st.KnowledgeHistory(id)
@@ -1587,20 +1597,32 @@ func (a *api) ghostHistory(w http.ResponseWriter, r *http.Request) {
 // ghostTree beliefert Agenten: der Spiegel schreibt daraus .ghosttree/tree/, und
 // context_get antwortet daraus. Es gilt die Auslieferungsregel, nicht nur das Leserecht.
 // withheld=1 nennt zusätzlich, ohne Text, was sie zurückhält: ctx erkennt daran
-// umgezogene und verwaiste Dateien.
+// umgezogene und verwaiste Dateien, und der Gärtner, was er einem Menschen überlässt
+// (left_to_person), bevor eine Session dafür bezahlt ist.
 func (a *api) ghostTree(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if !a.listGateEntries(w, r, scope.NormalizeRemote(q.Get("project")), store.ResGhost) {
 		return
 	}
 	ax := axesFromQuery(r)
-	out, withheld, err := a.access(r).DeliverableGhosts(q.Get("project"), q.Get("prefix"), ax.Branch, ax.Lineage)
+	pa := a.access(r)
+	out, withheld, err := pa.DeliverableGhosts(q.Get("project"), q.Get("prefix"), ax.Branch, ax.Lineage)
 	if err != nil {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
 	if q.Get("withheld") == "1" {
-		out = append(out, withheld...)
+		for _, g := range withheld {
+			if g.Branch == "" {
+				chain, err := a.st.GhostFileChain(g.Project, g.Path, 0)
+				if err != nil {
+					writeStoreError(w, http.StatusInternalServerError, err)
+					return
+				}
+				g.LeftToPerson = len(chain) > 0 && chain[0].ReplacedAt == "" && leftToPerson(pa, chain)
+			}
+			out = append(out, g)
+		}
 	}
 	writeJSON(w, 200, out)
 }
@@ -1683,6 +1705,15 @@ func authorIDOf(r *http.Request) int64 {
 	return id
 }
 
+// leftToPerson says whether the gardener has to leave the current description,
+// chain[0], alone: it is not given it, so it cannot keep what others wrote in it,
+// and replacing it would lose that without a word. Who wrote a paragraph is read
+// from the whole history: it stays its author's when that account may no longer write.
+func leftToPerson(pa *store.ProjectAccess, chain []store.GhostVersion) bool {
+	return len(pa.DeliverableGhostVersions(chain[:1])) == 0 &&
+		(chain[0].Harness != store.GardenerHarness || len(ghost.Kept(ghost.Attribute(chain[0].Description, chain))) > 0)
+}
+
 // gardenerDescribes lets the gardener's account write a description itself
 // (REQ-629) and refuses every other use of its marks. "From the gardener,
 // adopted by <person>" stays the review page's; through this call only the
@@ -1705,16 +1736,11 @@ func (a *api) gardenerDescribes(w http.ResponseWriter, r *http.Request, g store.
 	if len(chain) == 0 || chain[0].ReplacedAt != "" {
 		return true
 	}
-	// Who wrote a paragraph is read from the whole history: a paragraph stays its
-	// author's when that account may no longer write.
-	prior := ghost.Attribute(chain[0].Description, chain)
-	// The gardener is not given this description, so it cannot keep what others wrote
-	// in it, and replacing it would lose that without a word. A person decides.
-	if len(a.access(r).DeliverableGhostVersions(chain[:1])) == 0 && (chain[0].Harness != store.GardenerHarness || len(ghost.Kept(prior)) > 0) {
+	if leftToPerson(a.access(r), chain) {
 		writeCoded(w, http.StatusConflict, ghost.WithheldCode, "an account without write access wrote the current description or part of it; the gardener is not given it and does not replace it, a person decides")
 		return false
 	}
-	if missing := ghost.MissingKept(prior, g.Description); len(missing) > 0 {
+	if missing := ghost.MissingKept(ghost.Attribute(chain[0].Description, chain), g.Description); len(missing) > 0 {
 		writeCoded(w, http.StatusConflict, "kept_paragraphs", fmt.Sprintf("%d paragraph(s) written by an agent or a person are missing or changed; the gardener keeps them word for word", len(missing)))
 		return false
 	}

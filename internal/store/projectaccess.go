@@ -1061,11 +1061,20 @@ func (a *ProjectAccess) CanDeliverKnowledge(k Knowledge) bool {
 	return a.applyDelivery(k.Scope.Project, a.deliverable(k.Scope.Project, textAuthor{a.entryAuthor(k.ID), k.Person, k.CreatedAt}, k.ConfirmedBy, k.Confidence == "verified"))
 }
 
+// KnowledgeWithheldNote steht, wo ein Agent den Text eines Eintrags erwartet, den er
+// nicht bekommt; der Link zur Weboberfläche folgt in der Karte.
+const KnowledgeWithheldNote = "The text is not shown: agents do not get what this account wrote, because it may not write here (any more). A person can read it in the web interface."
+
 // WithholdKnowledge leert den Text eines Eintrags, den Agenten nicht bekommen. Für
 // Antworten der API, die ihn nebenbei mitliefern; Nummer und Titel bleiben.
 func (a *ProjectAccess) WithholdKnowledge(k Knowledge) Knowledge {
 	if !a.CanDeliverKnowledge(k) {
-		k.Body, k.Explanation = "", ""
+		k.Body, k.Explanation, k.Withheld = "", "", true
+		if k.Closure != nil {
+			c := *k.Closure
+			c.Reason = ""
+			k.Closure = &c
+		}
 	}
 	return k
 }
@@ -1130,14 +1139,61 @@ func (a *ProjectAccess) pickDeliverable(layers []ghostLayers, branch string) (ou
 // wenn die Schreiber aller seiner Fassungen im Projekt Schreibrecht haben (eine
 // spätere Fassung eines Mitglieds kann den Text einer früheren übernehmen). Ein
 // Fremder kann in einem unbeanspruchten Projekt Features anlegen; der Text
-// erreicht die Agenten des späteren Besitzers nicht.
+// erreicht die Agenten des späteren Besitzers nicht. Hat ein Mensch mit Schreibrecht
+// den Text übernommen (AdoptFeature), zählen nur noch die Fassungen danach.
 func (a *ProjectAccess) CanDeliverFeature(f feature.Feature) bool {
+	return a.applyDelivery(f.Project, a.featureDeliveredFrom(f) > 0)
+}
+
+// featureDeliveredFrom ist die älteste Fassung, deren Text Agenten bekommen: 1,
+// wenn allen Schreibern zu trauen ist, sonst die übernommene; 0 heißt keine.
+func (a *ProjectAccess) featureDeliveredFrom(f feature.Feature) int {
 	ok := a.deliverable(f.Project, textAuthor{name: f.VersionPerson}, "", false) &&
 		a.deliverable(f.Project, textAuthor{f.AuthorID, f.Person, f.CreatedAt}, "", false)
 	for _, p := range f.VersionPersons {
 		ok = ok && a.deliverable(f.Project, textAuthor{name: p}, "", false)
 	}
-	return a.applyDelivery(f.Project, ok)
+	if ok {
+		return 1
+	}
+	adoptions, last, err := a.st.featureAdoptions(f.ID)
+	if err != nil {
+		return 0
+	}
+	writes := a.writerRule(f.Project)
+	for _, ad := range adoptions {
+		if !writes(ad.AccountID) {
+			continue
+		}
+		for person, revision := range last {
+			if revision > ad.Revision && !a.deliverable(f.Project, textAuthor{name: person}, "", false) {
+				return 0
+			}
+		}
+		return ad.Revision
+	}
+	return 0
+}
+
+// WithholdFeature leert den Text eines Features, den Agenten nicht bekommen;
+// Nummer und Name bleiben. Das Gegenstück zu WithholdKnowledge.
+func (a *ProjectAccess) WithholdFeature(f feature.Feature) feature.Feature {
+	if !a.CanDeliverFeature(f) {
+		f.Content, f.Reason, f.Withheld = feature.Content{Name: f.Name}, "", true
+	}
+	return f
+}
+
+// WithholdFeatureVersions leert die Fassungen vor der übernommenen: die Übernahme
+// gilt dem Text, den der Mensch gesehen hat, nicht dem davor.
+func (a *ProjectAccess) WithholdFeatureVersions(f feature.Feature, list []feature.Version) []feature.Version {
+	from := a.featureDeliveredFrom(f)
+	for i, v := range list {
+		if v.Revision < from && !a.applyDelivery(f.Project, false) {
+			list[i].Content, list[i].Message = feature.Content{}, ""
+		}
+	}
+	return list
 }
 
 // CanSeeGhost: Lesefilter für Ghost-Listen (der Autor sieht seine eigenen).

@@ -358,6 +358,7 @@ func newApp(st *store.Store, opts ...Option) http.Handler {
 	} {
 		a.handle(mux, "POST /ui/features/"+suffix, a.requirePerson(limitBody(a.requireCSRF(h))))
 	}
+	a.handle(mux, "POST /ui/features/{id}/adopt", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.featureAdopt)))))
 	a.handle(mux, "POST /ui/labels/make", a.requirePerson(limitBody(a.requireCSRF(http.HandlerFunc(a.labelMake)))))
 	a.handle(mux, "POST /ui/runbooks/write", a.requirePerson(limitBodyN(maxRunbookForm, a.requireCSRF(http.HandlerFunc(a.runbookWrite)))))
 	a.handle(mux, "POST /ui/workflows/visual", a.requirePerson(limitBodyN(maxWorkflowForm, a.requireCSRF(http.HandlerFunc(a.workflowVisual)))))
@@ -916,6 +917,7 @@ var webRoutes = map[string]webClass{
 	"POST /ui/features/create":      webAdmin,
 	"POST /ui/features/{id}/edit":   webAdmin,
 	"POST /ui/features/{id}/link":   webAdmin,
+	"POST /ui/features/{id}/adopt":  webAdmin,
 	"POST /ui/features/{id}/unlink": webAdmin,
 	"POST /ui/packages/{id}/update": webAdmin,
 	"POST /ui/packages/{id}/state":  webAdmin,

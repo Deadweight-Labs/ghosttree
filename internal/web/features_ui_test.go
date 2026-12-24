@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -259,5 +260,42 @@ func TestIdeaWorkshopShowsTodayNextToWantedForAffectedFeatures(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("workshop lacks %q", want)
 		}
+	}
+}
+
+// AC-934.3: a signed-in writer takes a withheld text over on the page.
+func TestFeaturePageLetsAWriterTakeAWithheldTextOver(t *testing.T) {
+	e, pa := listEnv(t)
+	e.St.SetAccessMode(store.AccessMode{Enforce: true})
+	f, _ := featureFixture(t, e, pa, shellProject)
+	id := strconv.FormatInt(f.ID, 10)
+	page, action := e.Base+"/ui/x/shell/features/"+id, "/ui/features/"+id+"/adopt"
+	if _, out := fetchPage(t, e.Member, page); strings.Contains(out, action) {
+		t.Error("a delivered feature offers the take-over")
+	}
+	if _, _, err := pa.UpdateFeature(f.ID, store.UpdateFeatureInput{Patch: feature.Patch{Limits: nStr("Written by a guest.")}, Actor: feature.Actor{AccountID: 3, Person: "gina"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, out := fetchPage(t, e.Guest, page); strings.Contains(out, action) || !strings.Contains(out, "Written by a guest.") {
+		t.Error("a guest may take it over or lost the text")
+	}
+	if _, out := fetchPage(t, e.Member, page); !strings.Contains(out, action) || !strings.Contains(out, "Written by a guest.") || !strings.Contains(out, "Agents do not get this text.") {
+		t.Error("a member does not see the take-over")
+	}
+	delivered := func() bool {
+		x, err := pa.FeatureView(f.ID)
+		return err == nil && e.St.Access(store.Principal{ID: "person:1", Label: "alice"}).CanDeliverFeature(x)
+	}
+	if r := postForm(t, e, e.Guest, action, url.Values{"project": {shellProject}, "base": {"3"}}); r.StatusCode != http.StatusForbidden || delivered() {
+		t.Errorf("guest = %d", r.StatusCode)
+	}
+	if r := postForm(t, e, e.Member, action, url.Values{"project": {shellProject}, "base": {"2"}}); r.StatusCode == http.StatusSeeOther && strings.Contains(r.Header.Get("Location"), "done=adopted") || delivered() {
+		t.Errorf("an older version = %d", r.StatusCode)
+	}
+	if r := postForm(t, e, e.Member, action, url.Values{"project": {shellProject}, "base": {"3"}}); r.StatusCode != http.StatusSeeOther || !strings.Contains(r.Header.Get("Location"), "done=adopted") || !delivered() {
+		t.Fatalf("member = %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	if _, out := fetchPage(t, e.Member, page); strings.Contains(out, action) || !strings.Contains(out, "took over the text of version 3") || !strings.Contains(out, "wrote version 3") {
+		t.Error("the page does not say who took the text over")
 	}
 }

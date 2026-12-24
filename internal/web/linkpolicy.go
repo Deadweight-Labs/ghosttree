@@ -159,6 +159,7 @@ var linkRules = map[string]linkRule{
 	"POST /ui/orgs/ai/release":                  linkProof,
 	"POST /ui/orgs/ai/grant":                    linkProof,
 	"POST /ui/gardener/undo":                    linkProof,
+	"POST /ui/features/{id}/adopt":              linkProof,
 	"POST /ui/handover":                         linkProof,
 	"POST /ui/orgs/takeover":                    linkProof,
 	"GET /ui/orgs/source/callback":              linkProof,

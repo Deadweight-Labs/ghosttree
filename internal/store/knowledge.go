@@ -72,6 +72,9 @@ type Knowledge struct {
 	// alone, as MatchSemantic. A hit of the full-text index leaves it empty,
 	// which is also how every other read leaves it.
 	Match string `json:"match,omitempty"`
+	// Withheld: the entry exists, but agents do not get its text; Body is empty
+	// then. Set only by WithholdKnowledge, never stored.
+	Withheld bool `json:"withheld,omitempty"`
 	// GitAnchor ist der Git-Stand, an dem diese Fassung geschrieben wurde
 	// (REQ-597). Beim Schreiben setzt ihn der Server aus dem Header des Clients,
 	// nie aus dem Body; beim Lesen füllt ihn scanKnowledge. nil heißt: ohne

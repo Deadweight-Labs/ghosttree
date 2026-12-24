@@ -87,7 +87,7 @@ var featureFieldKeys = map[string]string{
 
 var featureDoneKeys = map[string]string{
 	"created": "features.done.created", "saved": "features.done.saved", "unchanged": "features.done.unchanged",
-	"linked": "features.done.linked", "unlinked": "features.done.unlinked",
+	"adopted": "features.done.adopted", "linked": "features.done.linked", "unlinked": "features.done.unlinked",
 }
 
 // featureFail is the refusal of the store in words, and the field it is about.
@@ -191,6 +191,29 @@ func (a *app) featureEdit(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, featureLink(f.Project, f.ID)+"?done="+done, http.StatusSeeOther)
 }
 
+// featureAdopt is POST /ui/features/{id}/adopt: the person takes over the text of
+// the version on the page, and agents get it again.
+func (a *app) featureAdopt(w http.ResponseWriter, r *http.Request) {
+	if !fromSignIn(r) {
+		a.notInteractive(w, r)
+		return
+	}
+	f, pa, ok := a.featureManage(w, r)
+	if !ok {
+		return
+	}
+	if err := pa.AdoptFeature(f.ID, int(formNumber(r.FormValue("base")))); err != nil {
+		if requestdomain.Code(err) == "" {
+			a.accessDenied(w, r, err)
+			return
+		}
+		text, field := featureFail(a.langFor(r), err)
+		a.failFormTo(w, r, featureLink(f.Project, f.ID), http.StatusUnprocessableEntity, text, field)
+		return
+	}
+	http.Redirect(w, r, featureLink(f.Project, f.ID)+"?done=adopted", http.StatusSeeOther)
+}
+
 // featureLinkAdd is POST /ui/features/{id}/link.
 func (a *app) featureLinkAdd(w http.ResponseWriter, r *http.Request) {
 	f, pa, ok := a.featureManage(w, r)
@@ -282,6 +305,10 @@ func init() {
 	add("features.done.created", "Feature created.", "Feature angelegt.")
 	add("features.done.saved", "New version saved.", "Neue Fassung gespeichert.")
 	add("features.done.unchanged", "Nothing changed, no new version.", "Nichts geändert, keine neue Fassung.")
+	add("features.done.adopted", "Text taken over. Agents get it again.", "Text übernommen. Agenten bekommen ihn wieder.")
+	add("features.held", "Agents do not get this text.", "Agenten bekommen diesen Text nicht.")
+	add("features.held.adopt", "Take over text", "Text übernehmen")
+	add("features.ev.adopted", "took over the text of version %d", "hat den Text von Fassung %d übernommen")
 	add("features.done.linked", "Linked.", "Verknüpft.")
 	add("features.done.unlinked", "Link removed.", "Verknüpfung gelöst.")
 	add("features.fail", "The feature could not be saved.", "Das Feature konnte nicht gespeichert werden.")

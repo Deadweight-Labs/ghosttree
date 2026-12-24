@@ -177,3 +177,36 @@ func TestAWriteToAWithheldFeatureIsNoError(t *testing.T) {
 		t.Errorf("check: %v %s", failed, out)
 	}
 }
+
+// AC-934.1, AC-934.4: what an agent is told instead of a held-back text.
+func TestWithheldTextsAreNamedToTheAgent(t *testing.T) {
+	c, st := newTestClient(t)
+	st.SetAccessMode(store.AccessMode{Enforce: true})
+	session := connect(t, &Server{client: c, ctxAxes: scope.Axes{Project: "github.com/x/y"}})
+	if out, failed := callTool(t, session, "feature_create", map[string]any{"name": "Pakete", "behavior": "strangertext"}); failed {
+		t.Fatal(out)
+	}
+	theirs := "strangertext"
+	if _, _, err := st.Access(store.Principal{ID: "person:1"}).UpdateFeature(1, store.UpdateFeatureInput{Patch: feature.Patch{Summary: &theirs}, Actor: feature.Actor{Person: "somebody gone"}}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.InsertKnowledge(store.Knowledge{Type: "pitfall", Title: "their pitfall", Body: "strangertext", Scope: scope.Axes{Project: "github.com/x/y"}, Person: "somebody gone", Confidence: "trusted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"context_search", map[string]any{"knowledge_id": id}, "/knowledge/"},
+		{"feature_link", map[string]any{"id": 1, "kind": "knowledge", "ref": id}, "FEAT-1 is linked to knowledge"},
+		{"feature_link", map[string]any{"id": 1, "kind": "knowledge", "ref": id, "action": "unlink"}, "FEAT-1 is unlinked from knowledge"},
+		{"feature_state", map[string]any{"id": 1, "state": "retired", "reason": "weg"}, "FEAT-1 is now retired"},
+	} {
+		out, failed := callTool(t, session, call.tool, call.args)
+		if failed || !strings.Contains(out, call.want) || !strings.Contains(out, "text is not shown") || !strings.Contains(out, "link: ") || strings.Contains(out, "strangertext") {
+			t.Errorf("%s: %v %s", call.tool, failed, out)
+		}
+	}
+}

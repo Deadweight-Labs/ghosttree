@@ -102,6 +102,8 @@ type featureView struct {
 	Base                  string
 	// RelAffects and RelOrigin are the two relations the link form offers.
 	RelAffects, RelOrigin string
+	// Adopt: agents do not get the text, and the viewer may take it over.
+	Adopt bool
 }
 
 type featureUsageLine struct {
@@ -386,6 +388,7 @@ func (a *app) featureDetail(w http.ResponseWriter, r *http.Request, remote, id s
 	}
 	makerView := a.actorViewOf(l, pa, actor.Feature, f.ID, maker, true)
 	v.Items = a.featureItems(l, pa, view, versions, f, now, makerView)
+	v.Adopt = pa.MayAdoptFeature(f)
 	v.First = firstOf(l, makerView, maker, l.msg("features.described_ch"), longAge(l, now, parseTime(madeAt)), l.msg("features.rev", f.Revision), "")
 	seen := map[string]bool{}
 	for _, ver := range versions {
@@ -456,6 +459,17 @@ func (a *app) featureItems(l lang, pa *store.ProjectAccess, view *repoView, vers
 		}
 		it.Head += template.HTML(pills.String())
 		items = append(items, it)
+	}
+	adoptions, _ := pa.FeatureAdoptions(f.ID)
+	for _, ad := range adoptions {
+		it := tlItem{ID: "adopted-" + strconv.Itoa(ad.Revision) + "-" + strconv.FormatInt(ad.AccountID, 10), Act: "feature.adopted", Who: ad.Person, Icon: "check",
+			Age: longAge(l, now, parseTime(ad.CreatedAt)), Head: template.HTML(html.EscapeString(l.msg("features.ev.adopted", ad.Revision)))}
+		// Behind its version, before the next one.
+		at := slices.IndexFunc(versions, func(v feature.Version) bool { return v.Revision > ad.Revision })
+		if at < 0 {
+			at = len(items)
+		}
+		items = slices.Insert(items, at, it)
 	}
 	if f.State == feature.Retired {
 		items = append(items, tlItem{ID: "retired", Act: "feature.retired", Icon: "drop", Head: template.HTML(html.EscapeString(l.msg("features.ev.retired"))),

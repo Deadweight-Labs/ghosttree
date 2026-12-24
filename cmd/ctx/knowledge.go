@@ -409,7 +409,11 @@ func cmdKnowledgeShow(args []string, stdout io.Writer) int {
 	if k.Closure != nil {
 		fmt.Fprintln(stdout, k.Closure.Summary())
 	}
-	fmt.Fprintf(stdout, "\n%s\n", k.Body)
+	body := k.Body
+	if k.Withheld {
+		body = store.KnowledgeWithheldNote
+	}
+	fmt.Fprintf(stdout, "\n%s\n", body)
 	cliCard(stdout, cliBuilder(cfg, requestProjectAxes(cfg.Machine).Project).KnowledgeCard(k))
 	return 0
 }

@@ -66,6 +66,14 @@ func (c *Client) SearchFeatures(project, state, text, path string, limit int) ([
 	return out, err
 }
 
+// FeaturesWithheld lists every feature of the project; those agents do not get come
+// with number and name only and Withheld. An older server leaves them out.
+func (c *Client) FeaturesWithheld(project string) ([]feature.Feature, error) {
+	var out []feature.Feature
+	err := c.do("GET", "/api/features", url.Values{"project": {project}, "state": {"all"}, "limit": {"500"}, "withheld": {"1"}}, nil, &out)
+	return out, err
+}
+
 // FeatureVersions listet die Fassungen; full bringt die langen Felder mit.
 func (c *Client) FeatureVersions(id int64, full bool) ([]feature.Version, error) {
 	q := url.Values{}
