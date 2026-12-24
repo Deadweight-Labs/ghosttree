@@ -193,10 +193,14 @@ func TestProjectlessRequestsLeaveEveryProjectLedger(t *testing.T) {
 func TestNoteForAMachineWithoutSessionsReachesSessionsOnIt(t *testing.T) {
 	f := accessAPI(t, true)
 	title := "media-vm: transcoder crashes on hevc"
-	f.expect(t, "robin", 200, "POST", "/api/knowledge", map[string]any{
+	created := decode[struct {
+		ID int64 `json:"id"`
+	}](t, f.expect(t, "robin", 200, "POST", "/api/knowledge", map[string]any{
 		"type": "pitfall", "title": title, "body": "use the software path",
 		"scope": scope.Axes{Machine: "media-vm"},
-	})
+	}))
+	// Outside a project the briefing carries what applies everywhere (REQ-929).
+	f.expect(t, "robin", 204, "PUT", idPath("/api/knowledge/%d/everywhere", created.ID), map[string]bool{"everywhere": true})
 	boot := func(who, machine string) string {
 		return f.expect(t, who, 200, "GET", "/api/context/bootstrap?machine="+machine, nil)
 	}
