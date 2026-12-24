@@ -6,6 +6,34 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-25
+
+### Highlights
+
+- Less noise for agents: the briefing carries only what arose in the project,
+  every entry comes with its number, and an everyday word in a prompt no longer
+  brings an unrelated entry.
+- One rule decides whether a text reaches an agent: the account that wrote it
+  must be allowed to write in the project. Search, hooks, mirror, lists,
+  snapshots and workflows all follow it, and renaming an account no longer loses
+  its texts.
+- Workflows and the gardener can apply their results without review, kind by
+  kind and rule by rule. Every result is logged and can be undone.
+- Documents and ideas work together with a chat: "Copy for chat" on a document
+  and `/ghost idea` to think an idea through.
+
+### Before you upgrade
+
+- Update the server and `ctx` together. With withheld entries, an older `ctx`
+  stops at `ctx snapshot export`, `ctx snapshot verify` and
+  `ctx review approve --all` with the message of the server.
+- Run `ctx install` again on every machine: it adds a hook for subagents and
+  updates the installed skill.
+- Machine and global knowledge from elsewhere is no longer in every briefing.
+  Mark what should be with `ctx knowledge everywhere`.
+- Look at the workflow policy: a kind that is switched on now applies all its
+  results, also those whose evidence is from a pull request or the web.
+
 ### Changed
 
 - An entry that supersedes others takes over their regression state and "applies
