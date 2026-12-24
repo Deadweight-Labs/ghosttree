@@ -202,7 +202,8 @@ func (a *app) featureAdopt(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := pa.AdoptFeature(f.ID, int(formNumber(r.FormValue("base")))); err != nil {
+	base, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("base")))
+	if err := pa.AdoptFeature(f.ID, base); err != nil {
 		if requestdomain.Code(err) == "" {
 			a.accessDenied(w, r, err)
 			return
