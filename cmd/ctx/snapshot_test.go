@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,9 @@ import (
 	"testing"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/config"
+	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/snapshot"
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 func TestSnapshotCommandUsageAndFilterValidation(t *testing.T) {
@@ -121,4 +124,39 @@ func snapshotCLIHead() (snapshot.Head, snapshot.Entry) {
 	head := snapshot.Head{Project: "github.com/deadweight-labs/ghosttree", Name: "mark", SchemaVersion: snapshot.SchemaVersion, State: "sealed", GitObjectFormat: "sha1", GitCommit: strings.Repeat("a", 40), GitMetadataSource: "server-verified", ActorID: "person:1", CreatedAt: "2026-08-30T00:00:00Z", EntryCount: 1, PayloadBytesTotal: entry.PayloadSize, Counts: counts}
 	head.ContentDigest, _ = snapshot.ContentDigest(snapshot.DigestHeadFromHead(head), []snapshot.EntrySummary{summary})
 	return head, entry
+}
+
+// The operator reads the database: the whole snapshot, with what agents do not get.
+func TestSnapshotExportAndVerifyFromTheDatabase(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "ghosttree.db")
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const project = "github.com/x/y"
+	if _, err := st.InsertKnowledge(store.Knowledge{Type: "note", Title: "t", Body: "strangertext body", Person: "nobody", Scope: scope.Axes{Project: project}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateContextSnapshot(context.Background(), snapshot.CreateInput{Project: project, Name: "mark", ActorID: "person:1",
+		Git: snapshot.GitProvenance{ObjectFormat: "sha1", Commit: strings.Repeat("a", 40), MetadataSource: "client-reported"}}, snapshot.DefaultLimits(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostics bytes.Buffer
+	if code := cmdSnapshot([]string{"export", "mark", "--project", "https://github.com/x/y.git", "--db", db}, &out, &diagnostics); code != 0 || !strings.Contains(out.String(), "strangertext body") {
+		t.Fatalf("export = %d %s%s", code, out.String(), diagnostics.String())
+	}
+	if v, err := snapshot.VerifyExport(&out); err != nil || !v.Full {
+		t.Errorf("the export does not verify: %+v, %v", v, err)
+	}
+	out.Reset()
+	if code := cmdSnapshot([]string{"verify", "mark", "--project", project, "--db", db}, &out, &diagnostics); code != 0 || !strings.Contains(out.String(), `"Full":true`) {
+		t.Errorf("verify = %d %s", code, out.String())
+	}
+	out.Reset()
+	if code := cmdSnapshot([]string{"verify", "mark", "--project", project}, &out, &diagnostics); code == 0 || !strings.Contains(out.String(), "--db") {
+		t.Errorf("--project without --db = %d %s", code, out.String())
+	}
 }

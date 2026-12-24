@@ -11,6 +11,7 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/config"
 	"github.com/Deadweight-Labs/ghosttree/internal/garden"
 	"github.com/Deadweight-Labs/ghosttree/internal/knref"
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 const reviewUsage = `usage: ctx review [--project <remote>] [--limit <n>]
@@ -108,8 +109,18 @@ func cmdReview(args []string, stdout io.Writer) int {
 			fmt.Fprintln(stdout, "--all takes no ids: it acts on the whole queue")
 			return 2
 		}
+		// Only a person in the web interface approves an entry agents do not get;
+		// rejecting one gives nothing out.
+		left := 0
 		for _, p := range queued {
+			if p.Knowledge.Withheld && action == "approve" {
+				left++
+				continue
+			}
 			ids = append(ids, p.Knowledge.ID)
+		}
+		if left > 0 {
+			fmt.Fprintf(stdout, "%d entries left for the review page of the web interface: agents do not get their text\n", left)
 		}
 		if len(ids) == 0 {
 			fmt.Fprintln(stdout, "nothing awaiting review")
@@ -195,7 +206,11 @@ func writePendingEntry(stdout io.Writer, p client.PendingEntry) {
 	fmt.Fprintf(stdout, "       scope: %s\n", strings.Join(scopeParts, ", "))
 	// The claim, not just its source. Deciding whether a quote supports a
 	// finding is impossible while only one of the two is on screen.
-	for line := range strings.SplitSeq(strings.TrimSpace(k.Body), "\n") {
+	body := k.Body
+	if k.Withheld {
+		body = store.KnowledgeWithheldNote
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(body), "\n") {
 		fmt.Fprintf(stdout, "       %s\n", line)
 	}
 	if suffix := activationSuffix(k.Activation); suffix != "" {

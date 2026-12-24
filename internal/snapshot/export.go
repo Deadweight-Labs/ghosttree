@@ -21,6 +21,9 @@ type Verification struct {
 	Full         bool
 	HeadBound    bool
 	Digest       *Digest
+	// Withheld counts the entries whose payload the reader did not get: their
+	// digests are part of the verified chain, their payloads are not checked.
+	Withheld int64
 }
 
 type exportEnvelopeV2 struct {
@@ -45,7 +48,7 @@ func WriteExport(dst io.Writer, head Head, counts map[string]int64, entries []En
 		}
 		return ordered[i].Key < ordered[j].Key
 	})
-	if err := verifyEntries(head, counts, ordered, filter == nil); err != nil {
+	if err := verifyEntries(head, counts, ordered, filter == nil, nil); err != nil {
 		return err
 	}
 
@@ -90,7 +93,7 @@ func VerifyExport(src io.Reader) (Verification, error) {
 	if err := validateExportFilter(envelope.Filter, envelope.Entries); err != nil {
 		return Verification{}, err
 	}
-	if err := verifyEntries(head, envelope.Counts, envelope.Entries, envelope.Filter == nil); err != nil {
+	if err := verifyEntries(head, envelope.Counts, envelope.Entries, envelope.Filter == nil, nil); err != nil {
 		return Verification{}, err
 	}
 	verification := Verification{SnapshotName: head.Name, EntryCount: int64(len(envelope.Entries)), Full: envelope.Filter == nil}
@@ -120,7 +123,10 @@ func validateExportFilter(filter *ExportFilter, entries []Entry) error {
 	return nil
 }
 
-func verifyEntries(head Head, counts map[string]int64, entries []Entry, full bool) error {
+// verifyEntries checks the payloads and, with full, that the entries are the whole
+// snapshot. Of the withheld ones (by index) there is no payload to check; their
+// size and digest go into the sums all the same.
+func verifyEntries(head Head, counts map[string]int64, entries []Entry, full bool, withheld map[int]bool) error {
 	summaries := make([]EntrySummary, len(entries))
 	derivedCounts := make(map[string]int64)
 	var total int64
@@ -130,16 +136,10 @@ func verifyEntries(head Head, counts map[string]int64, entries []Entry, full boo
 			return integrityError(fmt.Errorf("entries are not uniquely ordered"))
 		}
 		previousDomain, previousKey = entry.Domain, entry.Key
-		if !json.Valid(entry.Payload) {
-			return integrityError(fmt.Errorf("invalid payload JSON"))
-		}
-		if supportedSchemaVersion(head.SchemaVersion) {
-			if err := ValidateCanonical(entry.Payload); err != nil {
-				return integrityError(fmt.Errorf("%s/%s: %w", entry.Domain, entry.Key, err))
+		if !withheld[i] {
+			if err := verifyPayload(head, entry); err != nil {
+				return err
 			}
-		}
-		if int64(len(entry.Payload)) != entry.PayloadSize || EntryDigest(entry.Payload) != entry.PayloadDigest {
-			return integrityError(fmt.Errorf("payload size or digest mismatch"))
 		}
 		total += entry.PayloadSize
 		derivedCounts[entry.Domain]++
@@ -171,6 +171,21 @@ func verifyEntries(head Head, counts map[string]int64, entries []Entry, full boo
 	}
 	if len(derivedCounts) != 0 {
 		return integrityError(fmt.Errorf("counts omit domains"))
+	}
+	return nil
+}
+
+func verifyPayload(head Head, entry Entry) error {
+	if !json.Valid(entry.Payload) {
+		return integrityError(fmt.Errorf("invalid payload JSON"))
+	}
+	if supportedSchemaVersion(head.SchemaVersion) {
+		if err := ValidateCanonical(entry.Payload); err != nil {
+			return integrityError(fmt.Errorf("%s/%s: %w", entry.Domain, entry.Key, err))
+		}
+	}
+	if int64(len(entry.Payload)) != entry.PayloadSize || EntryDigest(entry.Payload) != entry.PayloadDigest {
+		return integrityError(fmt.Errorf("payload size or digest mismatch"))
 	}
 	return nil
 }

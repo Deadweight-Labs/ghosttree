@@ -19,6 +19,7 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/humantask"
 	"github.com/Deadweight-Labs/ghosttree/internal/idea"
 	"github.com/Deadweight-Labs/ghosttree/internal/knref"
+	"github.com/Deadweight-Labs/ghosttree/internal/links"
 	"github.com/Deadweight-Labs/ghosttree/internal/pain"
 	"github.com/Deadweight-Labs/ghosttree/internal/profile"
 	"github.com/Deadweight-Labs/ghosttree/internal/query"
@@ -390,13 +391,16 @@ func (a *api) listKnowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pa := a.access(r)
-	keep := pa.CanSeeKnowledge
 	if r.URL.Query().Get("deliverable") == "1" {
 		// For readers that hand the content on to agents or into files (the
 		// repository mirror): the same test as the bootstrap.
-		keep = func(k store.Knowledge) bool { return pa.CanSeeKnowledge(k) && pa.CanDeliverKnowledge(k) }
+		keep := func(k store.Knowledge) bool { return pa.CanSeeKnowledge(k) && pa.CanDeliverKnowledge(k) }
+		writeJSON(w, 200, pa.KnowledgeViews(filterTo(ks, 0, keep)))
+		return
 	}
-	writeJSON(w, 200, pa.KnowledgeViews(filterTo(ks, 0, keep)))
+	// Everybody else gets the withheld ones too, without their text: the gardener
+	// counts them, and its own notes tell it what it already proposed.
+	writeJSON(w, 200, pa.WithholdKnowledgeList(pa.KnowledgeViews(filterTo(ks, 0, pa.CanSeeKnowledge))))
 }
 
 func (a *api) insertMigratedKnowledge(w http.ResponseWriter, r *http.Request) {
@@ -557,7 +561,12 @@ func (a *api) pendingKnowledge(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ev, n = pa.EvidenceView(k.Scope.Project, ev, n)
-		out = append(out, PendingEntry{Knowledge: pa.KnowledgeView(k), Evidence: ev, MigrationEvidence: pa.MigrationEvidenceView(k.Scope.Project, migrationProof), Recurrence: n})
+		k = pa.WithholdKnowledge(pa.KnowledgeView(k))
+		if k.Withheld {
+			// The quotes are the text in other words.
+			ev, migrationProof = []store.Evidence{}, nil
+		}
+		out = append(out, PendingEntry{Knowledge: k, Evidence: ev, MigrationEvidence: pa.MigrationEvidenceView(k.Scope.Project, migrationProof), Recurrence: n})
 	}
 	writeJSON(w, 200, out)
 }
@@ -672,11 +681,7 @@ func (a *api) regressionGaps(w http.ResponseWriter, r *http.Request) {
 	// Die Zahl der Unbeurteilten reist mit: eine kurze Lückenliste ohne sie
 	// liest sich als Entwarnung, obwohl niemand hingesehen hat.
 	pa := a.access(r)
-	views := pa.KnowledgeViews(gaps)
-	for i := range views {
-		views[i] = pa.WithholdKnowledge(views[i])
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"gaps": views, "unreviewed": unreviewed})
+	writeJSON(w, http.StatusOK, map[string]any{"gaps": pa.WithholdKnowledgeList(pa.KnowledgeViews(gaps)), "unreviewed": unreviewed})
 }
 
 func (a *api) patchKnowledge(w http.ResponseWriter, r *http.Request) {
@@ -740,6 +745,9 @@ func (a *api) patchKnowledge(w http.ResponseWriter, r *http.Request) {
 		if !a.checkKnowledgeRef(w, r, id, store.ActVerify) {
 			return
 		}
+		if !a.checkJudgement(w, r, id) {
+			return
+		}
 		if confidence == "verified" {
 			patch["confirmed_by"] = personOf(r)
 		} else {
@@ -751,6 +759,22 @@ func (a *api) patchKnowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// checkJudgement refuses a judgement with a token on an entry agents do not get and
+// names the page where a person gives it.
+func (a *api) checkJudgement(w http.ResponseWriter, r *http.Request, id int64) bool {
+	k, err := a.st.KnowledgeByID(id)
+	if err != nil {
+		writeStoreError(w, http.StatusInternalServerError, err)
+		return false
+	}
+	if err := a.access(r).CheckKnowledgeJudgement(k); err != nil {
+		writeCoded(w, http.StatusForbidden, "web_session_required", err.Error()+"; a person signed in to the web interface does: "+
+			links.New(a.requestBaseURL(r), k.Scope.Project).Knowledge(id))
+		return false
+	}
+	return true
 }
 
 type searchResult struct {

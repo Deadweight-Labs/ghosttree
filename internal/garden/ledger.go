@@ -589,7 +589,7 @@ func CriterionProposed(existing []store.Knowledge, p Proof) bool {
 		if k.Harness != Harness || k.SessionRef != ref {
 			continue
 		}
-		if k.Confidence == proposalState && k.Status == "active" {
+		if k.Withheld || k.Confidence == proposalState && k.Status == "active" {
 			return true
 		}
 		theirs := proofLines(k.Body)

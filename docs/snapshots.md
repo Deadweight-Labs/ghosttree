@@ -56,6 +56,30 @@ the metadata head. Verification reports `Full: true` for a complete export and
 `HeadBound: true`. Filtered exports always report `HeadBound: false` and no
 verified snapshot digest. New snapshots use schema 3.
 
+## What agents do not get
+
+A snapshot holds every knowledge entry and description of the project, also those
+whose author may not write there (any more). Agents do not get these texts, in a
+snapshot as anywhere else, and the rule is asked when the snapshot is read:
+
+- The list of entries names them with key, size, and digest and marks them
+  `withheld`. Asked for one by its key, the server answers
+  `snapshot_entry_withheld`.
+- `ctx snapshot export` with a token fails with that error instead of writing an
+  incomplete file.
+- `ctx snapshot verify` with a token checks the metadata head, the digest chain, and
+  every payload it gets. `Withheld` counts the others; `Full` is then false.
+
+The operator exports and verifies the whole snapshot on the server host, from the
+database, while the server runs or not:
+
+```bash
+ctx snapshot export <name> --project github.com/owner/repository --db /path/to/ghosttree.db -o file
+ctx snapshot verify <name> --project github.com/owner/repository --db /path/to/ghosttree.db
+```
+
+The stored snapshot and its digests never change.
+
 Sealed snapshots have no update, delete, or redaction API. Treat messages and
 all snapshotted context as permanent, keep secrets out, and use `show` before
 `export` so large historical payloads enter a tool or model context only when

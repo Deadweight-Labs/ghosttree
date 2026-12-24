@@ -66,6 +66,14 @@ func (s *Store) commitFeatureAdoption(id int64, revision int, account int64, per
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		// The same person took this version over a moment ago (a double click).
+		var there bool
+		if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM feature_adoptions WHERE feature_id=? AND revision=? AND account_id=?)`, id, revision, account).Scan(&there); err != nil {
+			return err
+		}
+		if there {
+			return nil
+		}
 		return requestdomain.NewRuleError("version_changed", fmt.Sprintf("version %d of FEAT-%d is not the current one", revision, id), "read the current version first", nil)
 	}
 	return nil

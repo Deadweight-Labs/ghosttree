@@ -148,7 +148,7 @@ func (a *api) contextSnapshotEntries(w http.ResponseWriter, r *http.Request) {
 		writeSnapshotRuleError(w, http.StatusBadRequest, &snapshot.RuleError{Code: "snapshot_invalid_filter"})
 		return
 	}
-	page, err := a.st.ContextSnapshotEntries(r.Context(), project, r.PathValue("name"), filter)
+	page, err := a.access(r).ContextSnapshotEntries(r.Context(), project, r.PathValue("name"), filter)
 	if err != nil {
 		a.writeSnapshotError(w, err)
 		return
@@ -207,6 +207,7 @@ func validSnapshotProject(project string) bool {
 var snapshotStatusByCode = map[string]int{
 	"snapshot_invalid_input": 400, "snapshot_invalid_filter": 400, "snapshot_invalid_cursor": 400,
 	"snapshot_request_too_large": 413,
+	"snapshot_entry_withheld":    403,
 	"snapshot_access_forbidden":  403, "snapshot_release_binding_forbidden": 403,
 	"snapshot_not_found": 404, "snapshot_entry_not_found": 404,
 	"snapshot_name_conflict": 409, "snapshot_tag_mismatch": 409, "snapshot_dirty_worktree": 409, "snapshot_git_changed": 409,

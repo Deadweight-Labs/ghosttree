@@ -590,6 +590,9 @@ type KnowledgeVersion struct {
 	ChangedAt   string `json:"changed_at"`
 	// GitAnchor ist der Anker, den diese Fassung hatte, als sie galt.
 	GitAnchor *gitanchor.Anchor `json:"git_anchor,omitempty"`
+	// Withheld: agents do not get this version; title and body are left out. Set
+	// only by WithholdKnowledgeHistory, never stored.
+	Withheld bool `json:"withheld,omitempty"`
 }
 
 func archiveKnowledgeTx(tx *sql.Tx, id int64, editor, changedAt string) error {

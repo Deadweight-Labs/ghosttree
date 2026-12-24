@@ -269,13 +269,16 @@ func TestAWithheldEntryByNumberCarriesNoText(t *testing.T) {
 		t.Errorf("a person lost the text: %+v, %v", k, err)
 	}
 	// Verifying vouches for the text of today, not for what stood there before.
-	vouched := idPath("/api/knowledge/%d", add("gus", "trusted"))
+	vouchedID := add("gus", "trusted")
+	vouched := idPath("/api/knowledge/%d", vouchedID)
 	f.expect(t, "lena", 204, "PATCH", vouched, map[string]any{"title": "checked title", "body": "checked text"})
-	f.expect(t, "rex", 204, "PATCH", vouched, map[string]any{"confidence": "verified"})
+	if err := f.st.UpdateKnowledgeFromWeb(vouchedID, map[string]string{"confidence": "verified", "confirmed_by": "rex"}, "rex"); err != nil {
+		t.Fatal(err)
+	}
 	if out := f.expect(t, "lena", 200, "GET", vouched, nil); !strings.Contains(out, "checked text") {
 		t.Errorf("a verified entry = %s", out)
 	}
-	if out := f.expect(t, "lena", 200, "GET", vouched+"/history", nil); strings.Contains(out, "strangertext") || strings.Contains(out, "their pitfall") || !strings.Contains(out, `"person":"gus"`) {
+	if out := f.expect(t, "lena", 200, "GET", vouched+"/history", nil); strings.Contains(out, "strangertext") || strings.Contains(out, "their pitfall") || !strings.Contains(out, `"person":"gus"`) || !strings.Contains(out, `"withheld":true`) {
 		t.Errorf("history of a verified entry = %s", out)
 	}
 	ours := add("mia", "trusted")
@@ -360,7 +363,7 @@ func TestAgentsGetAFeatureAgainOnceAPersonTookItOver(t *testing.T) {
 		t.Errorf("after the take-over = %s", out)
 	}
 	for _, sub := range []string{"/versions?full=1", "/version?revision=1"} {
-		if out := f.expect(t, "mia", 200, "GET", path+sub, nil); strings.Contains(out, "strangertext") || !strings.Contains(out, `"person":"gus"`) {
+		if out := f.expect(t, "mia", 200, "GET", path+sub, nil); strings.Contains(out, "strangertext") || !strings.Contains(out, `"person":"gus"`) || strings.Count(out, `"withheld":true`) != 1 {
 			t.Errorf("%s = %s", sub, out)
 		}
 	}

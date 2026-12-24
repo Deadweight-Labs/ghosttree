@@ -121,6 +121,9 @@ type EntrySummary struct {
 	Key           string `json:"key"`
 	PayloadDigest Digest `json:"payload_digest"`
 	PayloadSize   int64  `json:"payload_size"`
+	// Withheld: the entry is in the snapshot, but this reader does not get its
+	// payload. Set in answers only, never stored and not part of any digest.
+	Withheld bool `json:"withheld,omitempty"`
 }
 
 type CreateInput struct {

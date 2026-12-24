@@ -180,6 +180,8 @@ type Version struct {
 	// GitAnchor trägt, wenn bekannt, die PR-Nummer des Branches (anchor.pr).
 	GitAnchor     *gitanchor.Anchor  `json:"git_anchor,omitempty"`
 	OriginContext *originctx.Context `json:"origin_context,omitempty"`
+	// Withheld: Agenten bekommen diese Fassung nicht, Text und Nachricht fehlen.
+	Withheld bool `json:"withheld,omitempty"`
 }
 
 // PRs sind die Pull Requests, die die Fassung tragen: der genannte und der des

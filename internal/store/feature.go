@@ -246,7 +246,7 @@ func (a *ProjectAccess) fillRelated(project string, in []feature.Ref) []feature.
 			if err != nil || k.Scope.Project != project || !a.CanSeeKnowledge(k) {
 				continue
 			}
-			r.Title, r.State = k.Title, k.Type
+			r.Title, r.State = oneLine(k.Title, maxLineTitle), k.Type
 		case feature.KindPain:
 			p, err := a.st.PainByID(r.ID)
 			if err != nil || p.Project != project || !a.CanSeePain(p) {

@@ -46,7 +46,7 @@ func (a *ProjectAccess) resolveLinkTarget(project, kind string, id int64) (strin
 		if err != nil || k.Scope.Project != project || a.CheckKnowledge(k, ActRead) != nil {
 			return "", linkTargetMissing()
 		}
-		return a.st.knowledgeTitle(id), nil
+		return oneLine(a.st.knowledgeTitle(id), maxLineTitle), nil
 	}
 	return "", linkTargetMissing()
 }

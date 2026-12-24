@@ -1080,11 +1080,15 @@ func (a *ProjectAccess) CanDeliverKnowledge(k Knowledge) bool {
 // nicht bekommt; der Link zur Weboberfläche folgt in der Karte.
 const KnowledgeWithheldNote = "The text is not shown: agents do not get what this account wrote, because it may not write here (any more). A person can read it in the web interface."
 
+// maxLineTitle ist die Länge eines Titels in einer Liste, wie im Briefing.
+const maxLineTitle = 200
+
 // WithholdKnowledge leert den Text eines Eintrags, den Agenten nicht bekommen. Für
-// Antworten der API, die ihn nebenbei mitliefern; Nummer und Titel bleiben.
+// Antworten der API, die ihn mitliefern; die Nummer bleibt, vom Titel eine kurze
+// Zeile, damit er nicht selbst zum Text wird.
 func (a *ProjectAccess) WithholdKnowledge(k Knowledge) Knowledge {
 	if !a.CanDeliverKnowledge(k) {
-		k.Body, k.Explanation, k.Withheld = "", "", true
+		k.Title, k.Body, k.Explanation, k.Withheld = oneLine(k.Title, maxLineTitle), "", "", true
 		if k.Closure != nil {
 			c := *k.Closure
 			c.Reason = ""
@@ -1094,13 +1098,36 @@ func (a *ProjectAccess) WithholdKnowledge(k Knowledge) Knowledge {
 	return k
 }
 
+// WithholdKnowledgeList ist WithholdKnowledge für eine Liste.
+func (a *ProjectAccess) WithholdKnowledgeList(ks []Knowledge) []Knowledge {
+	a.WarmKnowledgeAuthors(ks)
+	for i := range ks {
+		ks[i] = a.WithholdKnowledge(ks[i])
+	}
+	return ks
+}
+
+// CheckKnowledgeJudgement: über einen Eintrag, den Agenten nicht bekommen, urteilt
+// nur ein angemeldeter Mensch in der Weboberfläche. Das Urteil gäbe ihn frei, und ein
+// Token gehört meist einem Agenten (wie MayAdoptFeature). Alle anderen Einträge
+// prüft ein Token wie bisher.
+func (a *ProjectAccess) CheckKnowledgeJudgement(k Knowledge) error {
+	if a.principal.SignedIn() || a.CanDeliverKnowledge(k) {
+		return nil
+	}
+	return ErrJudgeInWeb
+}
+
+// ErrJudgeInWeb: der Eintrag wird Agenten vorenthalten, ein Token prüft ihn nicht.
+var ErrJudgeInWeb = errors.New("agents do not get the text of this entry, so no token reviews or releases it")
+
 // WithholdKnowledgeHistory leert Titel und Text der früheren Fassungen, wenn der
 // Eintrag nur wegen seiner Prüfung ausgeliefert wird: sie gilt dem heutigen Text.
 func (a *ProjectAccess) WithholdKnowledgeHistory(k Knowledge, list []KnowledgeVersion) []KnowledgeVersion {
 	k.ConfirmedBy = ""
 	if !a.CanDeliverKnowledge(k) {
 		for i := range list {
-			list[i].Title, list[i].Body = "", ""
+			list[i].Title, list[i].Body, list[i].Withheld = "", "", true
 		}
 	}
 	return list
@@ -1217,7 +1244,7 @@ func (a *ProjectAccess) WithholdFeatureVersions(f feature.Feature, list []featur
 	from := a.featureDeliveredFrom(f)
 	for i, v := range list {
 		if v.Revision < from && !a.applyDelivery(f.Project, false) {
-			list[i].Content, list[i].Message = feature.Content{}, ""
+			list[i].Content, list[i].Message, list[i].Withheld = feature.Content{}, "", true
 		}
 	}
 	return list
