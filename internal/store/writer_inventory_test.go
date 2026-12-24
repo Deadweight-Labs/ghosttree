@@ -856,6 +856,7 @@ var writerMethodClasses = map[string]string{
 	"SetCoordWorkNote":               "write",
 	"SetCriterionState":              "write",
 	"SetRegressionCover":             "write",
+	"TakeBackRegressionCover":        "write",
 	"SetKnowledgeEverywhere":         "write",
 	"RebuildProjectAffinity":         "write",
 	"TiedBroadKnowledge":             "read",

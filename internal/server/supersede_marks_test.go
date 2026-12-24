@@ -74,6 +74,18 @@ func TestSupersedingCarriesTheMarksOnlyWithTheRightToSetThem(t *testing.T) {
 		if tied, err := f.st.TiedBroadKnowledge("any/project"); err != nil || !tied[next.ID] || next.Carried == nil || !next.Carried.Everywhere {
 			t.Errorf("enforce %v: the flag did not go over: %+v, %v", enforce, next.Carried, err)
 		}
+
+		// The same for an entry without project and machine: it is its author's alone,
+		// whether or not the account owns the instance.
+		global := map[string]any{"scope": map[string]string{}}
+		first := read(f.expect(t, "mia", 200, "POST", "/api/knowledge", pitfall(global)))
+		f.expect(t, "mia", 204, "PUT", idPath("/api/knowledge/%d/everywhere", first.ID), map[string]bool{"everywhere": true})
+		f.expect(t, "mia", 204, "PUT", idPath("/api/knowledge/%d/regression", first.ID), map[string]string{"state": "covered", "test": "TestG"})
+		global["supersedes"], global["supersede_reason"] = []int64{first.ID}, "r"
+		second := read(f.expect(t, "mia", 200, "POST", "/api/knowledge", pitfall(global)))
+		if second.Carried == nil || !second.Carried.Everywhere || second.Carried.Test != "TestG" || len(second.Carried.Left) != 0 {
+			t.Errorf("enforce %v: own global entry: %+v", enforce, second.Carried)
+		}
 	}
 }
 

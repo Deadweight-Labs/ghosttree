@@ -84,6 +84,9 @@ func TestAnAgentDecidesWhatIsReversibleLocalAndConventional(t *testing.T) {
 	if err != nil || re.State != idea.DecisionOpen || re.Way != idea.WayHuman {
 		t.Fatalf("overturned: %+v %v", re, err)
 	}
+	if err := w.st.SetRegressionCover(got.KnowledgeID, "covered", "TestOldAnswer"); err != nil {
+		t.Fatal(err)
+	}
 	again, err := w.pa["mia"].CloseDecision(CloseDecisionInput{ID: d.ID, Outcome: idea.DecisionDecided, Answer: "idea_decisions", Reason: "klarer", Actor: w.actor("mia")})
 	if err != nil || again.ByAgent || again.KnowledgeID == got.KnowledgeID {
 		t.Fatalf("%+v %v", again, err)
@@ -93,6 +96,8 @@ func TestAnAgentDecidesWhatIsReversibleLocalAndConventional(t *testing.T) {
 	}
 	if k := knowledgeOf(t, w, again.KnowledgeID); strings.HasPrefix(k.Title, "vom Agenten") || k.Origin != "human" {
 		t.Fatalf("a person's decision is not marked as the agent's: %+v", k)
+	} else if k.RegressionState != "" {
+		t.Fatalf("the new answer took a judgement about the old one over: %+v", k)
 	}
 }
 

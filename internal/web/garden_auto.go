@@ -757,7 +757,7 @@ func (a *app) revertGardenAuto(e store.GardenAuto, actor string) error {
 			return store.ErrGardenAutoGone
 		}
 		state, test, _ := strings.Cut(e.Before, " ")
-		return a.store.SetRegressionCover(kid, state, test)
+		return a.store.TakeBackRegressionCover(kid, state, test)
 	case autoMerge:
 		account, _ := store.AccountNumericID(actor)
 		_, err := a.store.RevertGardenMerge(e, store.RelationActor{Name: name, AccountID: account, Via: "web"})

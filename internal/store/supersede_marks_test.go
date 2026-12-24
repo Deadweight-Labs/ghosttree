@@ -37,6 +37,8 @@ func TestWhichRegressionStateGoesOver(t *testing.T) {
 		{name: "covered without a test", next: next, olds: []markedEntry{pit(1, "covered", " ")}, left: []string{whyNoTest}},
 		{name: "one of two names no test", next: next, olds: []markedEntry{pit(1, "covered", ""), pit(2, "covered", "TestB")}, left: []string{whyNoTest, whyUnjudged}},
 		{name: "other type", next: markedEntry{id: 9, typ: "decision", project: "p"}, olds: []markedEntry{pit(1, "covered", "TestA")}, left: []string{whyType}},
+		{name: "a gap of another type", next: next, olds: []markedEntry{pit(1, "covered", "TestA"), {id: 2, typ: "note", project: "p", state: "uncovered"}}, left: []string{whyType, whyUncovered}},
+		{name: "joined tests again", next: next, olds: []markedEntry{pit(1, "covered", "TestA; TestB"), pit(2, "covered", "TestA")}, state: "covered", test: "TestA; TestB"},
 		{name: "own judgement", next: pit(9, "covered", "TestOwn"), olds: []markedEntry{pit(1, "uncovered", "")}, left: []string{whyOwn}},
 		{name: "own judgement, the same", next: pit(9, "covered", "TestA"), olds: []markedEntry{pit(1, "covered", "TestA")}},
 	} {
@@ -125,5 +127,131 @@ func TestSupersedingCarriesTheMarks(t *testing.T) {
 	}
 	if m, err := s.SupersedeKnowledge(next, []int64{old}, "r", judge); err != nil || !m.Empty() {
 		t.Errorf("project entry: %+v, %v", m, err)
+	}
+}
+
+// Superseding one by one ends where superseding all at once does, in any order; a
+// state somebody set or cleared on the replacement is not worked out again.
+func TestTheOrderOfSupersedingDoesNotMatter(t *testing.T) {
+	s := openTest(t)
+	judge := relActor
+	judge.MayJudge = true
+	pitfall := func(state, test string) int64 {
+		t.Helper()
+		id, err := s.InsertKnowledge(Knowledge{Type: "pitfall", Title: "t", Body: "b", Scope: scope.Axes{Project: "p"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state != "" {
+			if err := s.SetRegressionCover(id, state, test); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	supersede := func(next int64, actor RelationActor, olds ...int64) CarriedMarks {
+		t.Helper()
+		m, err := s.SupersedeKnowledge(next, olds, "r", actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	has := func(name string, id int64, state, test string) {
+		t.Helper()
+		k, err := s.KnowledgeByID(id)
+		if err != nil || k.RegressionState != state || k.RegressionTest != test {
+			t.Errorf("%s: %q (%q) %v, want %q (%q)", name, k.RegressionState, k.RegressionTest, err, state, test)
+		}
+	}
+	type old struct{ state, test string }
+	for name, c := range map[string]struct {
+		a, b        old
+		state, test string
+	}{
+		"covered, uncovered":     {old{"covered", "TestA"}, old{"uncovered", ""}, "uncovered", ""},
+		"uncovered, covered":     {old{"uncovered", ""}, old{"covered", "TestA"}, "uncovered", ""},
+		"covered, never judged":  {old{"covered", "TestA"}, old{}, "", ""},
+		"never judged, covered":  {old{}, old{"covered", "TestA"}, "", ""},
+		"two tests":              {old{"covered", "TestA"}, old{"covered", "TestB"}, "covered", "TestA; TestB"},
+		"covered, not a subject": {old{"covered", "TestA"}, old{"not_applicable", ""}, "covered", "TestA"},
+	} {
+		once, step := pitfall("", ""), pitfall("", "")
+		supersede(once, judge, pitfall(c.a.state, c.a.test), pitfall(c.b.state, c.b.test))
+		supersede(step, judge, pitfall(c.a.state, c.a.test))
+		m := supersede(step, judge, pitfall(c.b.state, c.b.test))
+		has(name+", at once", once, c.state, c.test)
+		has(name+", one by one", step, c.state, c.test)
+		if c.a.state == "covered" && c.state != "covered" && len(m.Left) == 0 {
+			t.Errorf("%s: the answer does not say that the cover went: %+v", name, m)
+		}
+	}
+
+	own := pitfall("covered", "TestOwn")
+	supersede(own, judge, pitfall("covered", "TestA"))
+	supersede(own, judge, pitfall("uncovered", ""))
+	has("own judgement", own, "covered", "TestOwn")
+
+	cleared := pitfall("", "")
+	supersede(cleared, judge, pitfall("covered", "TestA"))
+	if err := s.SetRegressionCover(cleared, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	supersede(cleared, judge, pitfall("covered", "TestB"))
+	has("cleared by somebody", cleared, "", "")
+
+	held := pitfall("", "")
+	supersede(held, judge, pitfall("covered", "TestA"))
+	supersede(held, relActor, pitfall("uncovered", ""))
+	has("a writer without the right changes nothing", held, "covered", "TestA")
+}
+
+// A judgement that is taken back does not live on in what replaced the entry,
+// over any number of steps; one that somebody made there does.
+func TestATakenBackCoverLeavesTheReplacementsToo(t *testing.T) {
+	s := openTest(t)
+	judge := relActor
+	judge.MayJudge = true
+	var ids []int64
+	for range 5 {
+		id, err := s.InsertKnowledge(Knowledge{Type: "pitfall", Title: "t", Body: "b", Scope: scope.Axes{Project: "p"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func(id int64) string {
+		k, err := s.KnowledgeByID(id)
+		must(err)
+		return strings.TrimSpace(k.RegressionState + " " + k.RegressionTest)
+	}
+	must(s.SetRegressionCover(ids[0], "covered", "TestA"))
+	for i := range 2 {
+		_, err := s.SupersedeKnowledge(ids[i+1], []int64{ids[i]}, "r", judge)
+		must(err)
+	}
+	if state(ids[2]) != "covered TestA" {
+		t.Fatalf("not carried: %q", state(ids[2]))
+	}
+	must(s.TakeBackRegressionCover(ids[0], "", ""))
+	for _, id := range ids[:3] {
+		if state(id) != "" {
+			t.Errorf("%d is still %q", id, state(id))
+		}
+	}
+
+	must(s.SetRegressionCover(ids[3], "covered", "TestB"))
+	_, err := s.SupersedeKnowledge(ids[4], []int64{ids[3]}, "r", judge)
+	must(err)
+	must(s.SetRegressionCover(ids[4], "covered", "TestOwn"))
+	must(s.TakeBackRegressionCover(ids[3], "", ""))
+	if state(ids[3]) != "" || state(ids[4]) != "covered TestOwn" {
+		t.Errorf("%q, %q", state(ids[3]), state(ids[4]))
 	}
 }

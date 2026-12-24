@@ -10,8 +10,10 @@ Versioning, with pre-1.0 compatibility rules described in
 
 - An entry that supersedes others takes over their regression state and "applies
   everywhere" when the writer may set them; the answer names what it took and what
-  it did not. With one uncovered fix among several, the new entry is uncovered. An
-  entry that superseded others can be retired; those stay superseded.
+  it did not. With one uncovered fix among several, the new entry is uncovered, in
+  whatever order they are superseded. Taking an automatic cover back clears it in
+  the entries that took it over. An entry that superseded others can be retired;
+  those stay superseded.
 - The merge close no longer makes a follow-up issue or a task. Required criteria
   that stay open stay on their issue, and the package shows "Merged with rest". A
   saved workflow that declares `followup` keeps running; a follow-up that still
