@@ -81,19 +81,29 @@ func TestSupersedeNeedsTheExactScope(t *testing.T) {
 	}
 }
 
-func TestRetireRefusesTheHeadOfAChain(t *testing.T) {
+func TestTheHeadOfAChainCanBeRetired(t *testing.T) {
 	f := accessAPI(t, true)
-	out := f.expect(t, "mia", 200, "POST", "/api/knowledge", supersedeBody("head", f.id["k-mia"]))
+	old := f.id["k-mia"]
+	out := f.expect(t, "mia", 200, "POST", "/api/knowledge", supersedeBody("head", old))
 	var head store.Knowledge
 	if err := json.Unmarshal([]byte(out), &head); err != nil {
 		t.Fatal(err)
 	}
-	code, body := f.call(t, "mia", "POST", idPath("/api/knowledge/%d/retire", head.ID), map[string]string{"reason": "gone"})
-	if code != 409 || !strings.Contains(body, "has_predecessors") {
-		t.Errorf("retire head = %d %s", code, body)
+	path := idPath("/api/knowledge/%d/retire", head.ID)
+	if code, body := f.call(t, "mia", "POST", path, map[string]string{"reason": ""}); code != 400 || !strings.Contains(body, "reason_required") {
+		t.Errorf("without a reason = %d %s", code, body)
 	}
-	if k, _ := f.st.KnowledgeByID(head.ID); k.Status != "active" {
-		t.Errorf("the head was retired: %+v", k)
+	f.expect(t, "mia", 200, "POST", path, map[string]string{"reason": "gone"})
+	if k, _ := f.st.KnowledgeByID(head.ID); k.Status != "deprecated" {
+		t.Errorf("head: %+v", k)
+	}
+	if k, _ := f.st.KnowledgeByID(old); k.Status != "superseded" || k.SupersededBy != head.ID {
+		t.Errorf("predecessor: %+v", k)
+	}
+	for _, read := range []string{"/api/search?kind=knowledge&scope=union&project=" + accProject + "&q=mia+pitfall", "/api/knowledge?project=" + accProject, "/api/knowledge?deliverable=1&project=" + accProject} {
+		if body := f.expect(t, "mia", 200, "GET", read, nil); strings.Contains(body, `"mia pitfall"`) {
+			t.Errorf("%s delivers the predecessor: %s", read, body)
+		}
 	}
 }
 

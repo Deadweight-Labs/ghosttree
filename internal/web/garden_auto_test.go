@@ -232,6 +232,34 @@ func TestTheRuleAllLeavesWhatAClickWouldRefuseAndSaysWhy(t *testing.T) {
 }
 
 // An undo is refused once somebody changed what the rule left.
+// An entry that took the judgement of the rule over loses it with the undo.
+func TestTheUndoOfACoverReachesTheEntryThatReplacedIt(t *testing.T) {
+	noStaleDelay(t)
+	e, _ := gardenActEnv(t)
+	st := e.St
+	old := gardenEntry(t, st, shellProject, "pitfall", "mit Test", "trusted")
+	note := gardenCoverNote(t, st, shellProject, old, garden.Cover{Kind: garden.CoverExisting, File: "a/b_test.go", Test: "TestDienst"})
+	a := New(st).(*appHandler).app
+	if n := a.applyGardenAuto(switchGardener(t, st, store.GardenRuleAll)); n != 1 {
+		t.Fatalf("applied %d", n)
+	}
+	next := gardenEntry(t, st, shellProject, "pitfall", "neu", "trusted")
+	if _, err := st.SupersedeKnowledge(next, []int64{old}, "r", store.RelationActor{Name: "alice", AccountID: 1, Via: "web", MayJudge: true}); err != nil {
+		t.Fatal(err)
+	}
+	if k := mustKnowledge(t, st, next); k.RegressionState != "covered" {
+		t.Fatalf("not carried: %q", k.RegressionState)
+	}
+	if err := a.undoGardenAuto(autoLogOf(t, st)[note], "person:1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{old, next} {
+		if k := mustKnowledge(t, st, id); k.RegressionState != "" || k.RegressionTest != "" {
+			t.Errorf("%d is still %q (%q)", id, k.RegressionState, k.RegressionTest)
+		}
+	}
+}
+
 func TestAnUndoOfTheRuleAllLeavesWhatChangedSince(t *testing.T) {
 	noStaleDelay(t)
 	e, _ := gardenActEnv(t)

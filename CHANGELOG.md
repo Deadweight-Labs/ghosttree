@@ -8,6 +8,12 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Changed
 
+- An entry that supersedes others takes over their regression state and "applies
+  everywhere" when the writer may set them; the answer names what it took and what
+  it did not. With one uncovered fix among several, the new entry is uncovered, in
+  whatever order they are superseded. Taking an automatic cover back clears it in
+  the entries that took it over. An entry that superseded others can be retired;
+  those stay superseded.
 - Knowledge lines that reach an agent unasked start with the number of the entry
   (`KN-42`), and the briefing says how to open one in full.
 - Machine and global knowledge is in the briefing only when it arose in the

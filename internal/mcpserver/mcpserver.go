@@ -703,7 +703,7 @@ func (s *Server) handleRemember(ctx context.Context, _ *mcp.CallToolRequest, in 
 	s.knowledgeChanged()
 	msg := fmt.Sprintf("stored %s [%s|%s]", knref.Format(saved.ID), saved.Type, scopeLabel(saved.Scope))
 	if len(in.Supersedes) > 0 {
-		msg += fmt.Sprintf("; superseded %s", idList(in.Supersedes))
+		msg += fmt.Sprintf("; superseded %s", idList(in.Supersedes)) + carriedLines(saved)
 	}
 	if hint := reasoningHint(saved); hint != "" {
 		msg += "\n" + hint

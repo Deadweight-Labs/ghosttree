@@ -1056,7 +1056,9 @@ func (s *Store) commitDecisionClose(c decisionClose) error {
 		if prevKnowledge > 0 {
 			var status string
 			if err := tx.QueryRow(`SELECT status FROM knowledge WHERE id=?`, prevKnowledge).Scan(&status); err == nil && currentStatus(status) {
-				if err := supersedeTx(tx, id, []int64{prevKnowledge}, "decision "+fmt.Sprintf("DEC-%d", c.ID)+" was decided again: "+c.Reason, RelationActor{Name: c.Actor.Person, Via: "mcp"}); err != nil {
+				// Without MayJudge: the new answer is another statement, a
+				// judgement about the old one does not hold for it.
+				if _, err := supersedeTx(tx, id, []int64{prevKnowledge}, "decision "+fmt.Sprintf("DEC-%d", c.ID)+" was decided again: "+c.Reason, RelationActor{Name: c.Actor.Person, Via: "mcp"}); err != nil {
 					return err
 				}
 			}

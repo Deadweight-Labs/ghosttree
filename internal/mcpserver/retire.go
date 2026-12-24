@@ -8,10 +8,20 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Deadweight-Labs/ghosttree/internal/knref"
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 // idList renders entry ids the way the tools talk about them: KN-12, KN-15.
 func idList(ids []int64) string { return knref.List(ids) }
+
+// carriedLines says which marks of the superseded entries the new one took over
+// and which it did not, one line each; "" when they had none.
+func carriedLines(k store.Knowledge) string {
+	if k.Carried == nil {
+		return ""
+	}
+	return "\n" + strings.Join(k.Carried.Lines(k.ID), "\n")
+}
 
 func (s *Server) handleRetire(_ context.Context, _ *mcp.CallToolRequest, in RetireInput) (*mcp.CallToolResult, any, error) {
 	if in.ID == 0 {
@@ -40,5 +50,6 @@ func (s *Server) handleSupersede(_ context.Context, _ *mcp.CallToolRequest, in S
 		return nil, nil, err
 	}
 	s.knowledgeChanged()
-	return s.withCard(textResult(fmt.Sprintf("%s now supersedes %s: they no longer appear in search or the briefing; their history stays readable", knref.Format(saved.ID), idList(in.Supersedes))), s.builder().KnowledgeCard(saved)), nil, nil
+	msg := fmt.Sprintf("%s now supersedes %s: they no longer appear in search or the briefing; their history stays readable", knref.Format(saved.ID), idList(in.Supersedes))
+	return s.withCard(textResult(msg+carriedLines(saved)), s.builder().KnowledgeCard(saved)), nil, nil
 }

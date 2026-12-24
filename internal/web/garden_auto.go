@@ -669,7 +669,9 @@ func (a *app) approveMerge(pa *store.ProjectAccess, plan mergePlan, by string) (
 	if err != nil {
 		return store.GardenAuto{}, err
 	}
-	if err := a.applyMerge(plan, "automatisch freigegeben, Regel von "+by, store.RelationActor{Name: by, AccountID: pa.ViewerAccount(), Via: "web"}); err != nil {
+	// Without MayJudge: carries has seen that the one that stays has the marks
+	// already, and the undo does not touch it.
+	if _, err := a.applyMerge(plan, "automatisch freigegeben, Regel von "+by, store.RelationActor{Name: by, AccountID: pa.ViewerAccount(), Via: "web"}); err != nil {
 		return store.GardenAuto{}, err
 	}
 	return store.GardenAuto{TargetKind: autoMerge, TargetID: knref.Format(plan.keep.ID), Before: strings.Join(old, ", "), After: knref.Format(plan.keep.ID),
@@ -755,7 +757,7 @@ func (a *app) revertGardenAuto(e store.GardenAuto, actor string) error {
 			return store.ErrGardenAutoGone
 		}
 		state, test, _ := strings.Cut(e.Before, " ")
-		return a.store.SetRegressionCover(kid, state, test)
+		return a.store.TakeBackRegressionCover(kid, state, test)
 	case autoMerge:
 		account, _ := store.AccountNumericID(actor)
 		_, err := a.store.RevertGardenMerge(e, store.RelationActor{Name: name, AccountID: account, Via: "web"})

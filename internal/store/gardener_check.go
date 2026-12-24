@@ -487,7 +487,7 @@ func (s *Store) UndoGardenerCheck(noteID, by int64) error {
 		if err != nil || k.RegressionState != "covered" || k.RegressionTest != rec.After {
 			return ErrGardenerCheck
 		}
-		if err := s.SetRegressionCover(id, "", ""); err != nil {
+		if err := s.TakeBackRegressionCover(id, "", ""); err != nil {
 			return err
 		}
 	case CheckKindStale:

@@ -33,6 +33,25 @@ func TestSupersedeExistingEntryAndReadTheReasonBack(t *testing.T) {
 		t.Errorf("detail of the superseded entry lacks the reason:\n%s", full)
 	}
 
+	// The answers name what went over from the old entry and what did not.
+	covered := func(title, state, test string) int64 {
+		id := remember(title)
+		if err := st.SetRegressionCover(id, state, test); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	a, b := covered("port taken", "covered", "TestPort"), remember("port taken again")
+	want := fmt.Sprintf("kept: regression state covered (TestPort) from KN-%d", a)
+	if got, failed := callTool(t, session, "context_supersede", map[string]any{"id": b, "supersedes": []int64{a}, "reason": "r"}); failed || !strings.Contains(got, want) {
+		t.Errorf("supersede: %v %s", failed, got)
+	}
+	open := covered("port open", "uncovered", "")
+	want = fmt.Sprintf("not kept: regression state covered (TestPort) of KN-%d", b)
+	if got, failed := callTool(t, session, "context_remember", map[string]any{"type": "note", "title": "port closed", "body": "b", "scope_hint": "project", "supersedes": []int64{b, open}, "supersede_reason": "r"}); failed || !strings.Contains(got, want) || !strings.Contains(got, "kept: regression state uncovered") {
+		t.Errorf("remember: %v %s", failed, got)
+	}
+
 	gone := remember("temporary tunnel open")
 	if got, failed := callTool(t, session, "context_retire", map[string]any{"id": gone, "reason": "the tunnel was closed"}); failed {
 		t.Fatal(got)

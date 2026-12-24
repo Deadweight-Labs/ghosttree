@@ -277,6 +277,10 @@ func (s *Store) UndoSupersede(keep int64, links []KnowledgeLink, reason string, 
 			return err
 		}
 	}
+	// keep loses what it only had from the entries that are on their own again.
+	if err := refreshCarriedTx(tx, keep, ts); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
