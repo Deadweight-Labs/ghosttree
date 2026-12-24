@@ -1,6 +1,8 @@
 package store
 
 import (
+	"fmt"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -187,6 +189,55 @@ func TestTheOrderOfSupersedingDoesNotMatter(t *testing.T) {
 		}
 	}
 
+	// The newer entry first, then the older one, then a gap; and a writer without the
+	// right in between does not make a judgement of what was taken over.
+	b, a := pitfall("covered", "TestB"), pitfall("covered", "TestA")
+	back := pitfall("", "")
+	supersede(back, judge, a)
+	supersede(back, judge, b)
+	has("newer first", back, "covered", "TestB; TestA")
+	supersede(back, relActor, pitfall("", ""))
+	has("without the right", back, "covered", "TestB; TestA")
+	m := supersede(back, judge, pitfall("uncovered", ""))
+	has("a gap at last", back, "uncovered", "")
+	if len(m.Left) != 2 || m.Left[0].Why != whyUncovered {
+		t.Errorf("a gap at last: %+v", m)
+	}
+
+	// Any order of any entries, one by one or in two steps, against all at once.
+	kinds := []old{{"covered", "TestA"}, {"covered", "TestB"}, {"covered", "TestA; TestB"}, {"uncovered", ""}, {"not_applicable", ""}, {}}
+	r := rand.New(rand.NewPCG(935, 398))
+	for range 150 {
+		n := 2 + r.IntN(3)
+		var picked []old
+		first, second := make([]int64, n), make([]int64, n)
+		for i := range n {
+			k := kinds[r.IntN(len(kinds))]
+			picked = append(picked, k)
+			first[i], second[i] = pitfall(k.state, k.test), 0
+		}
+		for i, k := range picked {
+			second[i] = pitfall(k.state, k.test)
+		}
+		once, step := pitfall("", ""), pitfall("", "")
+		supersede(once, judge, first...)
+		order := r.Perm(n)
+		cut := 1 + r.IntN(n)
+		var head []int64
+		for _, i := range order[:cut] {
+			head = append(head, second[i])
+		}
+		supersede(step, judge, head...)
+		for _, i := range order[cut:] {
+			supersede(step, judge, second[i])
+		}
+		want, err := s.KnowledgeByID(once)
+		if err != nil {
+			t.Fatal(err)
+		}
+		has(fmt.Sprintf("%v in order %v, first %d", picked, order, cut), step, want.RegressionState, want.RegressionTest)
+	}
+
 	own := pitfall("covered", "TestOwn")
 	supersede(own, judge, pitfall("covered", "TestA"))
 	supersede(own, judge, pitfall("uncovered", ""))
@@ -249,9 +300,47 @@ func TestATakenBackCoverLeavesTheReplacementsToo(t *testing.T) {
 	must(s.SetRegressionCover(ids[3], "covered", "TestB"))
 	_, err := s.SupersedeKnowledge(ids[4], []int64{ids[3]}, "r", judge)
 	must(err)
-	must(s.SetRegressionCover(ids[4], "covered", "TestOwn"))
+	// The same words, said about this entry: still its own judgement.
+	must(s.SetRegressionCover(ids[4], "covered", "TestB"))
 	must(s.TakeBackRegressionCover(ids[3], "", ""))
-	if state(ids[3]) != "" || state(ids[4]) != "covered TestOwn" {
+	if state(ids[3]) != "" || state(ids[4]) != "covered TestB" {
 		t.Errorf("%q, %q", state(ids[3]), state(ids[4]))
+	}
+}
+
+// Taking a supersession back takes back what came with it.
+func TestUndoingASupersessionWorksTheStateOutAgain(t *testing.T) {
+	s := openTest(t)
+	judge := relActor
+	judge.MayJudge = true
+	entry := func(test string) int64 {
+		t.Helper()
+		id, err := s.InsertKnowledge(Knowledge{Type: "pitfall", Title: "t", Body: "b", Scope: scope.Axes{Project: "p"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if test != "" {
+			if err := s.SetRegressionCover(id, "covered", test); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	a, b, keep := entry("TestA"), entry("TestB"), entry("")
+	for _, step := range []struct {
+		id   int64
+		want string
+	}{{b, "TestA"}, {a, ""}} {
+		if step.id == b {
+			if _, err := s.SupersedeKnowledge(keep, []int64{a, b}, "r", judge); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.UndoSupersede(keep, []KnowledgeLink{{ID: step.id, Status: "active"}}, "back", judge); err != nil {
+			t.Fatal(err)
+		}
+		if k, err := s.KnowledgeByID(keep); err != nil || k.RegressionTest != step.want || (k.RegressionState == "covered") != (step.want != "") {
+			t.Errorf("after %d: %q (%q) %v", step.id, k.RegressionState, k.RegressionTest, err)
+		}
 	}
 }

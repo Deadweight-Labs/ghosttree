@@ -41,7 +41,7 @@ func (s *Store) SetRegressionCover(id int64, state, test string) error {
 	// ÜBER den Text und nicht der Text — eine neue Fassung anzulegen, weil
 	// jemand einen Testnamen nachträgt, füllte die Historie mit Rauschen und
 	// machte die echten Umformulierungen darin unauffindbar.
-	res, err := s.db.Exec(`UPDATE knowledge SET regression_state=?, regression_test=?, updated_at=?
+	res, err := s.db.Exec(`UPDATE knowledge SET regression_state=?, regression_test=?, regression_carried='', updated_at=?
 		WHERE id=?`, state, test, now(), id)
 	if err != nil {
 		return err
