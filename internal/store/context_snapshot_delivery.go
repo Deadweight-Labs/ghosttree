@@ -44,7 +44,8 @@ func (a *ProjectAccess) ContextSnapshotEntries(ctx context.Context, project, nam
 }
 
 // deliversSnapshotEntry asks the delivery rule about the payload of an entry.
-// Requests and documents have no such rule, in a snapshot as elsewhere.
+// Requests and documents have no author rule. What held_entries keeps back of them
+// is not asked here yet.
 func (a *ProjectAccess) deliversSnapshotEntry(project, domain string, payload []byte) (bool, error) {
 	switch domain {
 	case "knowledge":

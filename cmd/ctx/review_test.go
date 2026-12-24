@@ -165,7 +165,7 @@ func TestBulkApprovalLeavesWithheldEntriesToTheWeb(t *testing.T) {
 		t.Errorf("listing = %d %s", code, out.String())
 	}
 	out.Reset()
-	if code := cmdReview([]string{"approve", "--all"}, &out); code != 0 || len(patched) != 1 || patched[0] != "/api/knowledge/9" || !strings.Contains(out.String(), "1 entries left for the review page") {
+	if code := cmdReview([]string{"approve", "--all"}, &out); code != 0 || len(patched) != 1 || patched[0] != "/api/knowledge/9" || !strings.Contains(out.String(), "1 entries left for the review page") || strings.Contains(out.String(), "nothing awaiting") {
 		t.Errorf("approve --all = %d, patched %v: %s", code, patched, out.String())
 	}
 	patched = nil

@@ -197,8 +197,9 @@ Versioning, with pre-1.0 compatibility rules described in
 - Only a person signed in to the web interface reviews and releases a knowledge
   entry that agents do not get. A token is refused with the address of the page;
   `ctx review approve --all` leaves such entries out and counts them. Reviewing any
-  other entry with a token, and rejecting, work as before. No token moves such an
-  entry, or one whose earlier versions agents do not get, and an entry moved to another project is `trusted` there, no longer
+  other entry with a token, and rejecting, work as before. No token, and no session
+  from a one-time link, moves such an entry or one whose earlier versions agents do
+  not get. An entry moved to another project is `trusted` there, no longer
   `verified`: a review counts in the project it was given in.
 - The knowledge list of the API, the entries that wait for review and context
   snapshots give agents no such text either. Lists name the entry (`withheld`), a

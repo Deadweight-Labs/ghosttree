@@ -66,9 +66,11 @@ func (s *Store) commitFeatureAdoption(id int64, revision int, account int64, per
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		// The same person took this version over a moment ago (a double click).
+		// The same person took this version over a moment ago (a double click). With a
+		// newer version since, it is not what agents would get: that is no success.
 		var there bool
-		if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM feature_adoptions WHERE feature_id=? AND revision=? AND account_id=?)`, id, revision, account).Scan(&there); err != nil {
+		if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM feature_adoptions WHERE feature_id=?1 AND revision=?2 AND account_id=?3)
+			AND ?2=(SELECT MAX(revision) FROM feature_versions WHERE feature_id=?1)`, id, revision, account).Scan(&there); err != nil {
 			return err
 		}
 		if there {

@@ -136,6 +136,10 @@ func TestAdoptingAFeature(t *testing.T) {
 	if delivered() {
 		t.Error("a later version of a non-writer is delivered")
 	}
+	// The form of a version that is not the current one any more, sent again.
+	if err := st.commitFeatureAdoption(f.ID, 2, 2, "ben"); err == nil || delivered() {
+		t.Errorf("an outdated take-over reports success (%v)", err)
+	}
 	if err := ben().AdoptFeature(f.ID, 4); err != nil || !delivered() {
 		t.Errorf("taken over again: %v", err)
 	}

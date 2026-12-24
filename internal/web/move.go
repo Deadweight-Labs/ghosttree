@@ -67,6 +67,14 @@ func (a *app) knowledgeMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pa := a.access(r)
+	// As over the API: elsewhere agents may get the entry with all its versions. A
+	// session from a one-time link can be an agent's, so it does not release it.
+	unreviewed := k
+	unreviewed.ConfirmedBy = ""
+	if pa.CheckKnowledgeJudgement(unreviewed) != nil {
+		a.notInteractive(w, r)
+		return
+	}
 	project := strings.TrimSpace(r.FormValue("project"))
 	machine := strings.TrimSpace(r.FormValue("machine"))
 	// The machine field is prefilled with the entry's machine; a chosen project

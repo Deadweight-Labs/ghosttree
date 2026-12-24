@@ -123,7 +123,9 @@ func cmdReview(args []string, stdout io.Writer) int {
 			fmt.Fprintf(stdout, "%d entries left for the review page of the web interface: agents do not get their text\n", left)
 		}
 		if len(ids) == 0 {
-			fmt.Fprintln(stdout, "nothing awaiting review")
+			if left == 0 {
+				fmt.Fprintln(stdout, "nothing awaiting review")
+			}
 			return 0
 		}
 		scope := "every project"
