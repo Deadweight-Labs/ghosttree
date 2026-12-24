@@ -17,7 +17,17 @@ The complete list of what Ghosttree does in the current development version. The
   evidence, and ghost-file maintenance.
 - Harness installation and diagnostics for Claude Code, Codex, and OpenCode.
 - A work ledger with acceptance criteria, relationships, evidence, and
-  interrupted-session handoff.
+  interrupted-session handoff. A request with a met criterion, none open and a
+  merged pull request in one of its work packages is shown as ready to complete.
+  That is a hint computed on reading; a person or agent with the right for it
+  completes the request. `request_get` names the knowledge entries that mention
+  the request.
+- Git anchors: what is written through the MCP tools or `ctx` records the commit
+  and branch of the directory the call was made in. Under Claude Code the
+  directory comes from the hooks of `ctx install claude`; without them there is no
+  anchor. Limit: a Claude Code subagent that starts in the repository of the main
+  session and only changes into a worktree with `cd` in Bash is anchored to the
+  directory it started in. Start it in the worktree instead.
 - Work packages: a branch (later a pull request) carries its requests as a
   requirements list, each request mandatory (`pflicht`) or `optional`. A session
   on the branch is briefed with the package at start, a branch cut from another

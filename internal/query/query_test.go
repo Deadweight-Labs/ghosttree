@@ -384,3 +384,58 @@ func TestColonAtTheEndOfAWordIsText(t *testing.T) {
 		}
 	}
 }
+
+// Eingefügte Titel: was kein Qualifier sein kann, ist Text. Was wie ein vertippter
+// oder unvollständiger Qualifier aussieht, bleibt ein Fehler.
+func TestPastedTitlesAreText(t *testing.T) {
+	for _, tc := range []struct{ line, text string }{
+		{"-race im CI scheitert", "-race im CI scheitert"},
+		{"ctx schweigt bei --json", "ctx schweigt bei --json"},
+		{`Fenster 27" breit`, "Fenster 27  breit"},
+		{`"good first`, "good first"},
+		{`"a b" und 27"`, `"a b" und 27`},
+		{"feature: Suche im Kopf", "feature: Suche im Kopf"},
+		{`"continue:false" im Hook`, `"continue:false" im Hook`},
+	} {
+		q, err := Parse(tc.line, testNow)
+		if err != nil || strings.Join(strings.Fields(q.Text), " ") != strings.Join(strings.Fields(tc.text), " ") || len(q.Terms) != 0 {
+			t.Errorf("Parse(%q) = %+v, %v", tc.line, q, err)
+		}
+		// Next to a qualifier a dash is read as a mistyped exception again.
+		q, err = Parse(tc.line+" is:open", testNow)
+		if dashed := strings.Contains(tc.line, "-"); dashed != (err != nil) || !dashed && len(q.Terms) != 1 {
+			t.Errorf("Parse(%q is:open) = %+v, %v", tc.line, q, err)
+		}
+	}
+	for _, line := range []string{"-hello", "foo -bar", `label:"good first`, `27" label:"good first"`, "feature: 12", "feature:",
+		"feature: is:open", "label: bug", "is: open", "continue:false", "-feature: x"} {
+		if q, err := Parse(line, testNow); err == nil {
+			t.Errorf("Parse(%q) accepted a bad line: %+v", line, q)
+		}
+	}
+	if _, err := Parse("continue:false", testNow); !strings.Contains(err.Error(), "put it in quotes") {
+		t.Errorf("the error does not say how to search for the text: %v", err)
+	}
+}
+
+// A known qualifier never becomes text without a word: not inside quotation marks
+// that opened by accident, not behind two dashes and not in capitals.
+func TestAKnownQualifierIsNeverSilentlyText(t *testing.T) {
+	for _, line := range []string{
+		`27" is:open "foo bar"`, `Fenster 27" -label:bug "a b" c`, "foo --label:bug", "--is:open foo", "-Is:closed foo", "-Label:bug foo",
+		`27" is:open 28"`, `foo " is:open " bar`, `"foo "is:open" bar"`, "Is:open foo", "foo (is:open)", `--label:"good first" foo`,
+		"-bug is:open", "is:open -bug", "-bug foo label:x", "--json is:open",
+	} {
+		if q, err := Parse(line, testNow); err == nil {
+			t.Errorf("Parse(%q) hides a qualifier: %+v", line, q)
+		}
+	}
+	for _, line := range []string{`"foo is:open bar"`, `"is:open"`, `"a is:open" foo`, "a -- b", "siehe (feature: x)", "Feature: Suche", "https://x.y/?q=is:open", "fix(web): foo", "PR:2"} {
+		if q, err := Parse(line, testNow); err != nil || len(q.Terms) != 0 || q.Text != line {
+			t.Errorf("Parse(%q) = %+v, %v; want text", line, q, err)
+		}
+	}
+	if q, err := Parse(`"foo is:open" is:closed`, testNow); err != nil || len(q.Terms) != 1 {
+		t.Errorf("a deliberate phrase next to a qualifier = %+v, %v", q, err)
+	}
+}

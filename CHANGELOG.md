@@ -62,6 +62,14 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Added
 
+- A request that only waits to be completed says so: at least one criterion is
+  met, none is open and the pull request of its work package is merged. The
+  `next` line of `request action=get` and of the answer to the last criterion
+  says "ready to complete", the briefing names up to five such requests to an
+  account that may complete them, and the issue page says it beside "Done".
+  Nothing is closed by it.
+- `request action=get` lists the knowledge entries that mention the request, as
+  far as the reader may be given them.
 - "Copy for chat" on a document: title, address and the marked text as a quote,
   with what an agent needs to add the answer as a new revision.
 - A copy button says when the browser did not take the text, and tells a screen
@@ -89,6 +97,12 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Fixed
 
+- What a Claude Code subagent writes from a worktree of its own carries the
+  commit of that worktree, not that of the main session. Where the directory of
+  a call is not known, the entry has no commit. This needs the hooks of
+  `ctx install claude`; `ctx doctor` says so when the hook is missing.
+- A late or repeated GitHub delivery no longer puts a pull request back to an
+  older state, and never changes the head or base of a merged one.
 - "Connect a device" shows the command right after "Install" instead of leading
   members, and owners of an instance in use, to the inbox.
 - A task opened in a session of `ctx web` has a link to the full sign-in, and
@@ -123,12 +137,40 @@ Versioning, with pre-1.0 compatibility rules described in
   is part of the query for every kind but sessions on that page.
 - A word with a colon at its end (`dev: proposals`), as in a pasted title, is
   searched as text instead of being refused as an unknown qualifier.
+- More pasted titles are searched as text: a dash before the first word
+  (`-race fails`) or a flag (`--json`) in a line without a qualifier, a single
+  quotation mark (`27" wide`) and `feature: …` or `task: …` before a word. An
+  unknown qualifier such as `continue:false` stays an error, which now says to
+  put the text in quotes.
+- A known qualifier that would be searched as text without notice is an error:
+  behind two dashes (`--label:bug`), in capitals (`Is:open`) or between
+  quotation marks that opened by accident (`27" is:open "foo bar"`).
+- The gardener no longer replaces a description by a person whose account may not
+  write any more, nor drops a paragraph such a person wrote. It leaves the file to
+  a person, says so and goes on with its run.
+- `ctx ghost archive` names descriptions withheld from agents instead of calling
+  the path undescribed, and `ctx mirror` moves them along with a renamed file.
+- A description on a branch that agents do not get no longer hides the
+  project's description of that path from them.
+- Descriptions that a rule of the gardener or its automatic check applied reach
+  agents. They count as written by the account that switched the rule on, or by
+  the gardener's account for the check, the ones already there included, and
+  still say that nobody confirmed them.
+- The knowledge list in the web interface takes `created:` and `updated:`.
 
 ### Security
 
 - Whoever takes over a placeholder name another account gave up ("user",
   "admin") no longer vouches for the texts that account wrote, and hooks, briefing
   and search no longer deliver texts and confirmations of a disabled account.
+- The mirror in `.ghosttree/tree/`, the history of a description, the feature
+  search, list, page and export of the API, and the inputs of workflows follow the
+  same delivery rule as search and hooks: agents get no text of an account that
+  may not write in the project. The web interface still shows everything.
+- Answers that carry such a text along with something else leave it out as well:
+  the features an idea changes, references (`/api/refs`), the list of unguarded
+  fixes, the triage of broad entries, and the answers to changing a feature or an
+  entry. A change that succeeded is reported as one, without the text.
 
 ## 0.1.1 — 2026-12-14
 

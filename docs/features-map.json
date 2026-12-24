@@ -5,6 +5,7 @@
   {"match": "MCP tools for context lookup", "name": "MCP tools", "areas": ["internal/mcpserver"]},
   {"match": "Harness installation and diagnostics", "name": "Harness installation", "areas": ["internal/installer"]},
   {"match": "A work ledger with acceptance criteria", "name": "Work ledger", "areas": ["internal/request", "internal/store/request.go", "internal/store/requestview.go", "internal/store/requestwork.go"]},
+  {"match": "Git anchors:", "name": "Git anchors", "areas": ["internal/gitanchor", "internal/store/gitanchor.go", "cmd/ctx/calldir.go", "internal/mcpserver/calldir.go"]},
   {"match": "Work packages:", "name": "Work packages", "areas": ["internal/store/package.go", "internal/store/package_view.go", "internal/server/package_handlers.go", "internal/server/package_briefing.go"]},
   {"match": "Runbooks (", "name": "Runbooks", "areas": ["internal/runbook", "internal/store/runbook.go", "internal/server/runbook_handlers.go"]},
   {"match": "Quarantined session distillation", "name": "Session distillation", "areas": ["internal/sessiondistill", "internal/llm", "internal/llmusage"]},

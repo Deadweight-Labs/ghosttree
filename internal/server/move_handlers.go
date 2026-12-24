@@ -137,7 +137,7 @@ func (a *api) moveKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.access(r).KnowledgeView(saved))
+	writeJSON(w, http.StatusOK, a.changedKnowledge(r, saved))
 }
 
 // moveRequest verschiebt einen Auftrag in ein anderes Projekt.

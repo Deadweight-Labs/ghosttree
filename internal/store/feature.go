@@ -959,6 +959,16 @@ func (s *Store) featuresAffectedBy(ideaID int64) ([]int64, error) {
 // SearchFeatures liefert die Features des Projekts, die der Betrachter lesen darf,
 // nach Nummer. State "" heißt aktive, "all" alle.
 func (a *ProjectAccess) SearchFeatures(f feature.Filter) ([]feature.Feature, error) {
+	return a.listFeatures(f, func(feature.Feature) bool { return true })
+}
+
+// DeliverableFeatures ist SearchFeatures für Agenten: nur Features, die
+// CanDeliverFeature durchlässt.
+func (a *ProjectAccess) DeliverableFeatures(f feature.Filter) ([]feature.Feature, error) {
+	return a.listFeatures(f, a.CanDeliverFeature)
+}
+
+func (a *ProjectAccess) listFeatures(f feature.Filter, keep func(feature.Feature) bool) ([]feature.Feature, error) {
 	if f.Limit <= 0 {
 		f.Limit = 100
 	}
@@ -978,7 +988,7 @@ func (a *ProjectAccess) SearchFeatures(f feature.Filter) ([]feature.Feature, err
 	}
 	out := make([]feature.Feature, 0, len(list))
 	for _, x := range list {
-		if a.Allow(x.Project, ResFeature, ActRead, Object{}) {
+		if a.Allow(x.Project, ResFeature, ActRead, Object{}) && keep(x) {
 			a.fillFeatureRefs(&x)
 			out = append(out, x)
 		}

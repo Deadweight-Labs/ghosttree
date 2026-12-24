@@ -14,7 +14,6 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/client"
 	"github.com/Deadweight-Labs/ghosttree/internal/collector"
 	"github.com/Deadweight-Labs/ghosttree/internal/config"
-	"github.com/Deadweight-Labs/ghosttree/internal/gitanchor"
 	"github.com/Deadweight-Labs/ghosttree/internal/mcpserver"
 	"github.com/Deadweight-Labs/ghosttree/internal/profile"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
@@ -220,21 +219,11 @@ func cmdMCP(args []string, stdout io.Writer) int {
 		// A test harness's agents read what they need and write nothing.
 		c.SetReadOnly()
 	}
-	// Jeder Schreibzugriff dieser Sitzung trägt den Git-Stand des
-	// Arbeitsverzeichnisses mit (REQ-597). Das Verzeichnis wird je Aufruf
-	// gelesen, weil der Agent HEAD zwischen zwei Schreibzugriffen verschiebt;
-	// ohne Git ist der Anker leer und der Schreibzugriff läuft ohne.
-	c.SetAnchorSource(func() gitanchor.Anchor {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return gitanchor.Anchor{}
-		}
-		return collector.ResolveAnchor(cwd)
-	})
 	// Dieselbe Sitzung geht auf den verankerten Routen als Kennung mit; Pfade und
 	// Bereiche ermittelt der Server (REQ-600).
 	c.SetOriginSession(currentSessionRef())
 	srv := mcpserver.NewServer(c, hctx.axes, hctx.activation)
+	anchorByCall(c, srv)
 	srv.SetLineageResolver(func(branch string) []string {
 		cwd, err := os.Getwd()
 		if err != nil {

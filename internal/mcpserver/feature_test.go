@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Deadweight-Labs/ghosttree/internal/feature"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 var featureTools = []string{"feature_get", "feature_search", "feature_create", "feature_update", "feature_state", "feature_link", "feature_pr_paths", "feature_check"}
@@ -148,5 +150,30 @@ func TestFeatureToolsOverTheWire(t *testing.T) {
 	}
 	if got, _ := callTool(t, session, "feature_search", nil); !strings.Contains(got, "No features match") {
 		t.Errorf("a retired feature in the list: %s", got)
+	}
+}
+
+// A write that succeeded is reported as one, even when agents do not get the text
+// of the feature.
+func TestAWriteToAWithheldFeatureIsNoError(t *testing.T) {
+	c, st := newTestClient(t)
+	st.SetAccessMode(store.AccessMode{Enforce: true})
+	session := connect(t, &Server{client: c, ctxAxes: scope.Axes{Project: "github.com/x/y"}})
+	if out, failed := callTool(t, session, "feature_create", map[string]any{"name": "Pakete", "behavior": "strangertext"}); failed {
+		t.Fatal(out)
+	}
+	theirs := "strangertext"
+	if _, _, err := st.Access(store.Principal{ID: "person:1"}).UpdateFeature(1, store.UpdateFeatureInput{Patch: feature.Patch{Summary: &theirs}, Actor: feature.Actor{Person: "somebody gone"}}); err != nil {
+		t.Fatal(err)
+	}
+	if out, failed := callTool(t, session, "feature_get", map[string]any{"id": 1}); !failed || !strings.Contains(out, "not_delivered") {
+		t.Fatalf("the feature is delivered: %s", out)
+	}
+	out, failed := callTool(t, session, "feature_update", map[string]any{"id": 1, "limits": "x"})
+	if failed || !strings.Contains(out, "FEAT-1 is at version 3") || !strings.Contains(out, "not shown") || !strings.Contains(out, "/features/1") || strings.Contains(out, "strangertext") {
+		t.Errorf("update: %v %s", failed, out)
+	}
+	if out, failed := callTool(t, session, "feature_check", map[string]any{"id": 1, "pr": 9, "note": "only renamed"}); failed || !strings.Contains(out, "FEAT-1 still holds") || strings.Contains(out, "strangertext") {
+		t.Errorf("check: %v %s", failed, out)
 	}
 }

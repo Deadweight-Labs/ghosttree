@@ -379,7 +379,7 @@ type composerView struct {
 	ModeLabel string
 	Modes     []composerMode
 	// ModeNote is a line right of the status row: why an entry of it cannot be chosen (the open requirements
-	// that keep "Done" shut).
+	// that keep "Done" shut), or that the issue is ready for "Done".
 	ModeNote string
 	Fields   []composerField
 	Signal   *composerSelect

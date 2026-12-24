@@ -18,9 +18,10 @@ import (
 // member reads.
 
 // membersReadKnowledge: an active, confirmed entry of the project, not bound
-// to a machine and not held from its members, that the run's account may read.
+// to a machine and not held from its members, that the run's account may read
+// and that may go to an agent at all.
 func (a *assembler) membersReadKnowledge(k store.Knowledge) bool {
-	return membersReadKnowledgeBy(a.st, a.pa, a.run.Project, k)
+	return membersReadKnowledgeBy(a.st, a.pa, a.run.Project, k) && a.pa.CanDeliverKnowledge(k)
 }
 
 // membersReadKnowledgeBy is that rule for any account's access: the gate asks

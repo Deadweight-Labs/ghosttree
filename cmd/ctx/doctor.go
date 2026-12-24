@@ -435,7 +435,7 @@ func ghostChecks() []installer.Check {
 	if len(files) == 0 {
 		return []installer.Check{{Name: "ghost tree", Unverified: true, Detail: "Git lists no files; the state of the descriptions is unknown"}}
 	}
-	stored, err := c.GhostTree(gitCtx.Project, "")
+	stored, err := c.GhostTreeWithheld(gitCtx.Project)
 	if err != nil {
 		return nil
 	}

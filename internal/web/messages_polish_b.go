@@ -12,6 +12,7 @@ var messagesPolishB = map[string]string{
 	"adm.share.shared_why":    "Everyone in the org sees it",
 	"context.described":       "Descriptions of files and folders",
 	"issue.cx.complete_open":  "Done is possible once all requirements are met (%[1]d of %[2]d still open)",
+	"issue.cx.complete_ready": "Ready to complete: PR #%d is merged",
 }
 
 var messagesPolishBDE = map[string]string{
@@ -23,6 +24,7 @@ var messagesPolishBDE = map[string]string{
 	"adm.share.shared_why":    "Alle in der Org sehen es",
 	"context.described":       "Beschreibungen von Dateien und Ordnern",
 	"issue.cx.complete_open":  "Erledigt geht, sobald alle Anforderungen erfüllt sind (noch %[1]d von %[2]d offen)",
+	"issue.cx.complete_ready": "Bereit zum Abschließen: PR #%d ist gemergt",
 }
 
 func init() {

@@ -451,7 +451,7 @@ func toolFileDescribe(_ context.Context, tb *Toolbox, in toolArgs) (string, erro
 		return "", errNotReadable
 	}
 	g, err := tb.asm.st.GhostFileByPath(tb.project(), p)
-	if err != nil {
+	if err != nil || !pa.CanDeliverGhost(g) {
 		return "no description of " + displayPath(p), nil
 	}
 	return fmt.Sprintf("%s (%s)\n\n%s", displayPath(p), g.Kind, cut(g.Description, 8000)), nil

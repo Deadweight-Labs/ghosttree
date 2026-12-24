@@ -546,3 +546,16 @@ func TestClaudePreToolUseHookIncludesBashAndUpgradesTheOldMatcher(t *testing.T) 
 		t.Fatalf("pre-tool-use hook registered %d times after the upgrade:\n%s", n, raw)
 	}
 }
+
+// Without the gate hook ctx mcp cannot tell where a call was made (REQ-928).
+func TestAMissingGateHookNamesTheMissingAnchors(t *testing.T) {
+	for _, check := range VerifyClaude(t.TempDir()) {
+		if check.Component != ComponentHooks {
+			continue
+		}
+		gate := check.Name == "claude "+string(ChannelPauseGate)+" hook"
+		if named := strings.Contains(check.Fix, "commit and branch"); named != gate || check.OK {
+			t.Errorf("%s: ok %v, fix %q", check.Name, check.OK, check.Fix)
+		}
+	}
+}

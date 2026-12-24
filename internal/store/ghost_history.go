@@ -27,6 +27,10 @@ type GhostVersion struct {
 	Reason      string `json:"reason"`
 	// GitAnchor ist der Anker, den diese Fassung hatte, als sie galt (REQ-597).
 	GitAnchor *gitanchor.Anchor `json:"git_anchor,omitempty"`
+	// Kept, only on the current version of a delivered chain: paragraphs of it that
+	// somebody else wrote than the gardener although the versions delivered with it
+	// do not show that. Derived on delivery, never stored.
+	Kept []string `json:"kept,omitempty"`
 }
 
 const versionCols = `id, project, path, kind, description, content_sha, git_blob,
@@ -127,19 +131,6 @@ func (s *Store) GhostFileChain(project, path string, limit int) ([]GhostVersion,
 		SessionRef: cur.SessionRef, DescribedAt: cur.DescribedAt, GitAnchor: cur.GitAnchor,
 	}
 	return append([]GhostVersion{head}, hist...), nil
-}
-
-// GhostHistoryCount ist die Zahl ohne den Text. Die Auslieferung im Hook nennt
-// nur, DASS es Vorfassungen gibt — den Text dorthin zu kippen wäre genau das
-// Kontextrauschen, gegen das die Entdopplung antritt.
-func (s *Store) GhostHistoryCount(project, path string) (int, error) {
-	if s.reader != nil {
-		return s.reader.GhostHistoryCount(project, path)
-	}
-	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM ghost_file_versions WHERE project=? AND path=?`,
-		project, path).Scan(&n)
-	return n, err
 }
 
 // MoveGhostFile hängt eine Beschreibung auf einen neuen Pfad um und nimmt ihre

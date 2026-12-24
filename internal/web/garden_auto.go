@@ -134,7 +134,7 @@ func (a *app) applyGardenRules(g store.GardenSettings, backlog bool) (applied, c
 	a.autoApply.Lock()
 	defer a.autoApply.Unlock()
 	pa := a.store.Access(store.Principal{ID: enabler, Label: acct.Name, TokenKind: store.WebSessionKind})
-	by := acct.Name + " (Regel, automatisch)"
+	by := store.RuleAuthor(acct.Name)
 	all := g.HasRule(store.GardenRuleAll)
 	projects, _ := a.store.ListProjects(enabler, g.OrgID)
 	for _, p := range projects {
@@ -353,6 +353,9 @@ func (a *app) approveAny(pa *store.ProjectAccess, note store.Knowledge, by strin
 		plan, err := a.planDescribe(pa, note)
 		if err != nil {
 			return none, err
+		}
+		if plan.unseen {
+			return none, errNeedsPerson
 		}
 		return a.approveDescribe(plan, by)
 	}

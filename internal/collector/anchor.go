@@ -99,3 +99,22 @@ func anchorGit(ctx context.Context, cwd string, args ...string) (string, error) 
 	}
 	return strings.TrimSpace(string(out)), nil
 }
+
+// SameRepository says whether two directories belong to one repository, be it
+// through different worktrees. False when either is not in a repository.
+func SameRepository(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), AnchorTimeout)
+	defer cancel()
+	common := func(dir string) string {
+		out, err := anchorGit(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil {
+			return ""
+		}
+		return out
+	}
+	dir := common(a)
+	return dir != "" && dir == common(b)
+}

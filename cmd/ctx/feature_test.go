@@ -11,6 +11,7 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/collector"
 	"github.com/Deadweight-Labs/ghosttree/internal/config"
 	"github.com/Deadweight-Labs/ghosttree/internal/feature"
+	"github.com/Deadweight-Labs/ghosttree/internal/store"
 )
 
 func TestFeatureCLI(t *testing.T) {
@@ -160,21 +161,21 @@ func TestFeatureImportOfThisRepositorysFeaturesPage(t *testing.T) {
 	}
 	md, mp := "../../docs/features.md", "../../docs/features-map.json"
 	code, out := run("feature", "import", md, "--map", mp)
-	if code != 0 || !strings.Contains(out, "dry run: 15 items") || !strings.Contains(out, "create  Work packages, 4 paths") || strings.Contains(out, "no entry in the map") {
+	if code != 0 || !strings.Contains(out, "dry run: 16 items") || !strings.Contains(out, "create  Work packages, 4 paths") || strings.Contains(out, "no entry in the map") {
 		t.Fatalf("dry run: %d %s", code, out)
 	}
 	if code, out := run("feature", "list"); !strings.Contains(out, "no features") {
 		t.Fatalf("a dry run wrote: %d %s", code, out)
 	}
-	if code, out := run("feature", "import", md, "--map", mp, "--apply"); code != 0 || strings.Contains(out, "dry run") || strings.Count(out, "create FEAT-") != 15 {
+	if code, out := run("feature", "import", md, "--map", mp, "--apply"); code != 0 || strings.Contains(out, "dry run") || strings.Count(out, "create FEAT-") != 16 {
 		t.Fatalf("apply: %d %s", code, out)
 	}
-	if code, out := run("feature", "list"); code != 0 || strings.Count(out, "[active]") != 15 || !strings.Contains(out, "Runbooks") {
+	if code, out := run("feature", "list"); code != 0 || strings.Count(out, "[active]") != 16 || !strings.Contains(out, "Runbooks") {
 		t.Fatalf("list after the import: %d %s", code, out)
 	}
 	// Zweiter Lauf: aktualisiert über den Namen, legt nichts doppelt an.
 	code, out = run("feature", "import", md, "--map", mp, "--apply")
-	if code != 0 || strings.Contains(out, "create") || strings.Count(out, "update FEAT-") != 15 {
+	if code != 0 || strings.Contains(out, "create") || strings.Count(out, "update FEAT-") != 16 {
 		t.Fatalf("second run: %d %s", code, out)
 	}
 	if code, out := run("feature", "show", "FEAT-8", "--versions"); code != 0 || strings.Contains(out, "v2 ") {
@@ -276,5 +277,21 @@ func TestHookDeliversNoFeaturesOfAPath(t *testing.T) {
 	fc, err := client.New(cfg).FeatureContext(cliHere, []string{"internal/ghost/build.go"}, "", 0)
 	if err != nil || !strings.Contains(fc.Text, "FEAT-1 Ghost-Beschreibungen") {
 		t.Errorf("asked for by path it is gone: %v %q", err, fc.Text)
+	}
+}
+
+func TestFeatureUpdateOfAWithheldFeatureIsNoError(t *testing.T) {
+	st := moveCLIFixture(t)
+	st.SetAccessMode(store.AccessMode{Enforce: true})
+	if code, out := painTaskRun(t, "feature", "add", "Pakete", "--behavior", "strangertext", "--project", cliHere); code != 0 {
+		t.Fatal(out)
+	}
+	theirs := "strangertext"
+	if _, _, err := st.Access(store.Principal{ID: "person:1"}).UpdateFeature(1, store.UpdateFeatureInput{Patch: feature.Patch{Summary: &theirs}, Actor: feature.Actor{Person: "somebody gone"}}); err != nil {
+		t.Fatal(err)
+	}
+	code, out := painTaskRun(t, "feature", "update", "FEAT-1", "--limits", "x", "--project", cliHere)
+	if code != 0 || !strings.Contains(out, "FEAT-1 is at version 3") || !strings.Contains(out, "not shown") || strings.Contains(out, "strangertext") {
+		t.Errorf("update: %d %s", code, out)
 	}
 }

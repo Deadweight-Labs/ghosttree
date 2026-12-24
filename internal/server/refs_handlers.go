@@ -41,7 +41,7 @@ func (a *api) lookupRefs(w http.ResponseWriter, r *http.Request) {
 	pa := a.access(r)
 	pa.Filtered()
 	b := links.New(a.requestBaseURL(r), project)
-	list, err := links.Lookup(b, links.AccessReader{PA: pa}, refs, project)
+	list, err := links.Lookup(b, links.AccessReader{PA: pa, ForAgents: true}, refs, project)
 	if err != nil {
 		writeCoded(w, http.StatusBadRequest, "invalid_ref", err.Error())
 		return

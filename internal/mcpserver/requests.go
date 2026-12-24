@@ -393,6 +393,15 @@ func renderRequestDetailWith(detail requestdomain.Detail, concise bool, sessions
 			b.WriteByte('\n')
 		}
 	}
+	if len(detail.MentionedBy) > 0 {
+		b.WriteString("\nMentioned by\n")
+		for _, k := range detail.MentionedBy {
+			fmt.Fprintf(&b, "- %s [%s] %s\n", knref.Format(k.ID), k.Type, firstLine(k.Title, 160))
+		}
+		if detail.MentionedByMore > 0 {
+			fmt.Fprintf(&b, "- and %d more (context_search query \"%s\")\n", detail.MentionedByMore, r.HumanID())
+		}
+	}
 	if len(detail.Tasks) > 0 {
 		b.WriteString("\nHuman tasks\n")
 		for _, t := range detail.Tasks {
@@ -461,6 +470,7 @@ func (s *Server) handleRequestSearch(_ context.Context, _ *mcp.CallToolRequest, 
 
 func (s *Server) handleRequestGet(_ context.Context, _ *mcp.CallToolRequest, in RequestGetInput) (*mcp.CallToolResult, RequestDetailOutput, error) {
 	detail, err := s.client.GetRequest(in.RequestID)
+	card := s.builder().RequestCard(detail)
 	concise := in.ResponseFormat != "detailed"
 	if concise {
 		detail.Activity = nil
@@ -479,7 +489,7 @@ func (s *Server) handleRequestGet(_ context.Context, _ *mcp.CallToolRequest, in 
 		if links, lerr := s.client.SessionsForRequest(in.RequestID); lerr == nil {
 			res = &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: renderRequestDetailWith(detail, concise, renderRequestSessions(links))}}}
 		}
-		res = s.withCard(res, s.builder().RequestCard(detail))
+		res = s.withCard(res, card)
 	}
 	return res, out, err
 }

@@ -369,17 +369,21 @@ func cmdFeature(args []string, stdout io.Writer) int {
 			if err != nil {
 				return fail(err)
 			}
-			f, err := c.GetFeature(id)
+			f, withheld, err := c.FeatureAfterWrite(id, res.Project, res.Version.Revision)
 			if err != nil {
 				return fail(err)
 			}
 			if jsonMode {
-				return writeRequestCLIResult(stdout, true, map[string]any{"feature": f, "version": res.Version, "unchanged": res.Unchanged}, nil, nil)
+				return writeRequestCLIResult(stdout, true, map[string]any{"feature": f, "version": res.Version, "unchanged": res.Unchanged, "withheld": withheld}, nil, nil)
 			}
 			if res.Unchanged {
 				fmt.Fprintf(stdout, "%s unchanged: stays at version %d (no new version)\n", f.HumanID(), res.Version.Revision)
 			} else {
 				fmt.Fprintf(stdout, "%s is at version %d\n", f.HumanID(), res.Version.Revision)
+			}
+			if withheld {
+				fmt.Fprintln(stdout, "the text is not shown: an account without write access wrote part of it")
+				return 0
 			}
 			fmt.Fprintln(stdout, card(f))
 			return 0
