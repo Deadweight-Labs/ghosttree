@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -131,12 +133,32 @@ func NeedsRehash(hash string) bool {
 // dummy is a real hash of a password nobody has; checking against it takes as
 // long as a real check, so a sign-in with an unknown address costs the same
 // time as one with a wrong password.
-var dummy, _ = Hash("this password belongs to nobody at all")
+//
+// It is made on first use and not when the package loads: ctx is one binary, and
+// every hook, command and MCP process would pay 64 MiB and tens of milliseconds
+// for a value only the sign-in needs. The server calls Warm before it answers.
+var dummy = sync.OnceValue(func() string {
+	h, err := Hash("this password belongs to nobody at all")
+	if err != nil {
+		panic("passhash: making the dummy hash: " + err.Error())
+	}
+	warmed.Store(true)
+	return h
+})
+
+var warmed atomic.Bool
+
+// Warmed says whether the hash Burn checks against exists.
+func Warmed() bool { return warmed.Load() }
+
+// Warm makes the hash Burn checks against. Without it the first Burn would hash
+// twice, and its duration would tell that the address is unknown.
+func Warm() { dummy() }
 
 // Burn spends the time of one check.
 func Burn(password string) {
 	if len(password) > MaxLength {
 		password = password[:MaxLength]
 	}
-	Verify(password, dummy)
+	Verify(password, dummy())
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/Deadweight-Labs/ghosttree/internal/explain"
 	"github.com/Deadweight-Labs/ghosttree/internal/llmusage"
 	"github.com/Deadweight-Labs/ghosttree/internal/mail"
+	"github.com/Deadweight-Labs/ghosttree/internal/passhash"
 	"github.com/Deadweight-Labs/ghosttree/internal/proxytrust"
 	"github.com/Deadweight-Labs/ghosttree/internal/scope"
 	"github.com/Deadweight-Labs/ghosttree/internal/secretbox"
@@ -259,6 +260,8 @@ func (a *app) uiHeaders(h http.Header) {
 
 func newApp(st *store.Store, opts ...Option) http.Handler {
 	parsePages()
+	// Before the first request, so that no sign-in is slower than the next.
+	passhash.Warm()
 	a := &app{store: st, sessions: newSessions(st), joinLimits: newJoinLimiter(), inviteNames: newInviteNameGuard(), inviteLinks: newInviteLinks(), sourceFlows: newSourceFlows()}
 	for _, opt := range opts {
 		opt(a)
