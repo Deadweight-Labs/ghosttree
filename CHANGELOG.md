@@ -8,6 +8,9 @@ Versioning, with pre-1.0 compatibility rules described in
 
 ### Changed
 
+- `ctx` starts faster: it no longer hashes a password each time it runs. Only the
+  server does that, once, before it answers. Hooks start `ctx` several times per
+  tool call and were the ones to pay for it.
 - An entry that supersedes others takes over their regression state and "applies
   everywhere" when the writer may set them; the answer names what it took and what
   it did not. With one uncovered fix among several, the new entry is uncovered, in
